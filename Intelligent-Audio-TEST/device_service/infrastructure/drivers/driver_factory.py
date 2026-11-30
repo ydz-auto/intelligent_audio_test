@@ -140,10 +140,15 @@ class DeviceDriverFactory:
         """获取所有已注册的专用驱动关键字及其信息"""
         keywords_list = []
         for entry in self._specialized_drivers:
+            driver = entry['driver']
             keywords_list.append({
                 'name': entry['name'],
                 'keywords': entry['original_keywords'],
-                'system': entry['system'].capitalize() if entry['system'] else 'All'
+                'system': entry['system'].capitalize() if entry['system'] else 'All',
+                # 驱动目标设备信息（应用名 / 设备型号 / ROM 版本），供设备表单展示
+                'app_name': getattr(driver, 'app_name', None),
+                'device_model': getattr(driver, 'device_model', None),
+                'rom_version': getattr(driver, 'rom_version', None),
             })
         return keywords_list
 

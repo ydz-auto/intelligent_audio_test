@@ -54,6 +54,8 @@ class AndroidDriver(BaseDeviceDriver):
     platform = DevicePlatform.ANDROID
     keywords = "android.base.v1"
     display_name = "Android 基础驱动"
+    device_model = "Android 设备"
+    rom_version = "Android 全版本"
 
     def __init__(self):
         super().__init__()

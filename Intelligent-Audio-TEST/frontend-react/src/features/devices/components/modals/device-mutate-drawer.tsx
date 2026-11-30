@@ -350,6 +350,12 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
     })
   }, [editingPlaybackId, watchedPlaybackType, currentSplMappingId, splMappingsQuery.data])
 
+  // 当前选择的驱动及其目标设备信息（应用名 / 设备型号 / ROM 版本）
+  const selectedDriverKeyword = useMemo(
+    () => driverKeywords.find((kw) => kw.keywords === form.watch('keywords')) ?? null,
+    [driverKeywords, form.watch('keywords')]
+  )
+
   // INT-1029 抽屉内扫描「选择」→ 回填当前表单（编辑/新增态均可用；nonce 递增触发）
   useEffect(() => {
     if (scanFill && state.open && scanFill.kind === kind) {
@@ -513,7 +519,7 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
                   </Button>
                 </div>
                 <div className='grid grid-cols-2 gap-2.5'>
-                  <Field label='型号' required error={errors.model?.message}>
+                  <Field label='设备型号' required error={errors.model?.message}>
                     <Input {...form.register('model')} placeholder='如：旗舰 S1' className='h-8' />
                   </Field>
                   <Field label='设备类型' required error={errors.deviceType?.message}>
@@ -555,8 +561,8 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
                       </SelectContent>
                     </Select>
                   </Field>
-                  <Field label='系统版本' required error={errors.systemVersion?.message}>
-                    <Input {...form.register('systemVersion')} placeholder='如：12' className='h-8' />
+                  <Field label='ROM 版本' required error={errors.systemVersion?.message}>
+                    <Input {...form.register('systemVersion')} placeholder='如：HarmonyOS 5.0.0.130(SP1C00E130R5P5)' className='h-8' />
                   </Field>
                   {/* API 级别（随设备系统切换，§6.2/设备管理:262-278） */}
                   {form.watch('system') === 'iOS' ? (
@@ -591,7 +597,7 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
                       </Select>
                     </Field>
                   )}
-                  <Field label='应用名称' required error={errors.appName?.message}>
+                  <Field label='应用名' required error={errors.appName?.message}>
                     <Input {...form.register('appName')} className='h-8' />
                   </Field>
                   <Field label='应用版本' required error={errors.appVersion?.message}>
@@ -645,11 +651,21 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
                         <SelectItem value=''>不使用驱动关键字</SelectItem>
                         {driverKeywords.map((kw) => (
                           <SelectItem key={kw.keywords} value={kw.keywords}>
-                            {kw.name}（{kw.system}）
+                            <span className='flex flex-col items-start'>
+                              <span>{kw.name}（{kw.system}）</span>
+                              <span className='text-muted-foreground text-xs'>
+                                应用名 {kw.app_name || '—'} · 型号 {kw.device_model || '—'} · ROM 版本 {kw.rom_version || '—'}
+                              </span>
+                            </span>
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
+                    {selectedDriverKeyword && (
+                      <p className='text-muted-foreground text-xs'>
+                        应用名：{selectedDriverKeyword.app_name || '—'} · 设备型号：{selectedDriverKeyword.device_model || '—'} · ROM 版本：{selectedDriverKeyword.rom_version || '—'}
+                      </p>
+                    )}
                   </Field>
                   {/* 所属实验室（写入侧 lab_id；此前只能靠迁移脚本挂载） */}
                   <Field label='所属实验室'>
@@ -759,7 +775,7 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
                   </Button>
                 </div>
                 <div className='grid grid-cols-2 gap-2.5'>
-                  <Field label='型号' required error={errors.model?.message}>
+                  <Field label='设备型号' required error={errors.model?.message}>
                     <Input {...form.register('model')} className='h-8' />
                   </Field>
                   <Field label='设备类型' required error={errors.deviceType?.message}>

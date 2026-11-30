@@ -68,6 +68,10 @@ class AppDriver(ABC):
     version: str
     platform: DevicePlatform
     display_name: str = ""
+    # 驱动目标设备信息（驱动列表展示：应用名 / 设备型号 / ROM 版本）
+    # app_name（应用包名）由具体驱动在 __init__ 中赋值；以下两项按平台在基类声明
+    device_model: Optional[str] = None
+    rom_version: Optional[str] = None
 
     # 可选：依赖声明，缺失时注册表标记 unavailable
     dependencies: list[str] = []

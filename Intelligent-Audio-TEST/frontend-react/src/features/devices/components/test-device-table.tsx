@@ -1,7 +1,7 @@
 /**
  * 测试设备列表数据表（16_设备域.md §3.4；DataTablePage 对位）。
- * 列：☑选择/ID/设备名称(+描述)/状态(五态+「测试中」占用叠加态)/所属实验室/系统/型号/序列号(+复制)/
- * 连接方式/应用/支持算法(最多2枚+「+N」)/驱动/提示词/最后在线/操作。
+ * 列：☑选择/ID/设备名称(+描述)/状态(五态+「测试中」占用叠加态)/所属实验室/系统/设备型号/ROM 版本/序列号(+复制)/
+ * 连接方式/应用名/支持算法(最多2枚+「+N」)/驱动/提示词/最后在线/操作。
  * INT-487：所属实验室列 Badge secondary「{lab_name}」/未绑定 muted「未绑定」（DTO 未暴露前规范隐藏，
  * mock 先行）；「测试中」占用态=状态位叠加 info 徽章+脉冲动画，不参与五态筛选/统计。
  * 离线行按状态机禁用相关行操作（§3.4.1），被占用设备显「停止测试」。
@@ -216,10 +216,11 @@ export function TestDeviceTable(props: TestDeviceTableProps) {
               <th className='px-3 py-2 text-left font-medium'>状态</th>
               <th className='px-3 py-2 text-left font-medium'>所属实验室</th>
               <th className='px-3 py-2 text-left font-medium'>系统</th>
-              <th className='px-3 py-2 text-left font-medium'>型号</th>
+              <th className='px-3 py-2 text-left font-medium'>设备型号</th>
+              <th className='px-3 py-2 text-left font-medium'>ROM 版本</th>
               <th className='px-3 py-2 text-left font-medium'>序列号</th>
               <th className='px-3 py-2 text-left font-medium'>连接方式</th>
-              <th className='px-3 py-2 text-left font-medium'>应用</th>
+              <th className='px-3 py-2 text-left font-medium'>应用名</th>
               <th className='px-3 py-2 text-left font-medium'>支持算法</th>
               <th className='px-3 py-2 text-left font-medium'>驱动</th>
               {/* INT-1480 P3-2：原 w-[52px] 减去 px-3 后不足三字宽，CJK 逐字断行成竖排 */}
@@ -305,6 +306,9 @@ export function TestDeviceTable(props: TestDeviceTableProps) {
                   </td>
                   <td className='max-w-32 px-3 py-2'>
                     <span className='min-w-0 block truncate'>{row.model ?? '—'}</span>
+                  </td>
+                  <td className='max-w-40 px-3 py-2'>
+                    <span className='min-w-0 block truncate text-xs'>{row.systemVersion ?? '—'}</span>
                   </td>
                   <td className='px-3 py-2'>
                     <span className='inline-flex items-center gap-1'>

@@ -129,6 +129,10 @@ export interface DriverKeywordItem {
   name: string
   keywords: string
   system: string
+  /** 驱动目标设备信息（应用名 / 设备型号 / ROM 版本） */
+  app_name?: string | null
+  device_model?: string | null
+  rom_version?: string | null
 }
 
 export async function fetchDriverKeywords(options: ApiRequestOptions = {}): Promise<DriverKeywordItem[]> {

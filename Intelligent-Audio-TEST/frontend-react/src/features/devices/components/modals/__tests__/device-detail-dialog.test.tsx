@@ -1,6 +1,7 @@
 /**
- * 设备详情弹窗「系统」行归一（INT-2649）：原始小写 harmony 不得外露，
- * 与设备管理列表同源展示「HarmonyOS + 版本号」；无版本号时不产生多余空格。
+ * 设备详情弹窗「系统 / ROM 版本」行归一（INT-2649）：
+ * 原始小写 harmony 不得外露，与设备管理列表同源展示「HarmonyOS」；
+ * ROM 版本独立成行，不再拼在系统名后面。
  */
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -57,21 +58,24 @@ function renderDialog(device: TestDevice) {
   return screen.getByRole('dialog')
 }
 
-describe('DeviceDetailDialog 系统行归一（INT-2649）', () => {
-  it('小写 harmony + 版本号展示为「HarmonyOS 1.0.0」', () => {
+describe('DeviceDetailDialog 系统 / ROM 版本行（INT-2649）', () => {
+  it('小写 harmony 归一为「HarmonyOS」，ROM 版本独立展示', () => {
     const dialog = renderDialog(makeTestDevice({ system: 'harmony', systemVersion: '1.0.0' }))
-    expect(within(dialog).getByText('HarmonyOS 1.0.0')).toBeInTheDocument()
+    expect(within(dialog).getByText('HarmonyOS')).toBeInTheDocument()
+    expect(within(dialog).getByText('ROM 版本')).toBeInTheDocument()
     expect(within(dialog).queryByText(/harmony /)).not.toBeInTheDocument()
   })
 
-  it('无版本号时只展示系统名，无尾随空格', () => {
+  it('无版本号时只展示系统名，ROM 版本为空占位', () => {
     const dialog = renderDialog(makeTestDevice({ system: 'harmony', systemVersion: null }))
     expect(within(dialog).getByText('HarmonyOS')).toBeInTheDocument()
+    expect(within(dialog).getByText('ROM 版本')).toBeInTheDocument()
   })
 
   it('标准值 HarmonyOS 与大小写别名展示一致', () => {
     const dialog = renderDialog(makeTestDevice({ system: 'HarmonyOS', systemVersion: '1.0.0' }))
-    expect(within(dialog).getByText('HarmonyOS 1.0.0')).toBeInTheDocument()
+    expect(within(dialog).getByText('HarmonyOS')).toBeInTheDocument()
+    expect(within(dialog).getByText('ROM 版本')).toBeInTheDocument()
   })
 })
 

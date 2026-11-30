@@ -48,6 +48,8 @@ class HarmonyDriver(HarmonyCollectionMixin, BaseDeviceDriver):
     platform = DevicePlatform.HARMONYOS
     keywords = "harmony.base.v1"
     display_name = "HarmonyOS 基础驱动"
+    device_model = "HarmonyOS 设备"
+    rom_version = "HarmonyOS 全版本"
 
     def __init__(self):
         """初始化HarmonyOS驱动"""

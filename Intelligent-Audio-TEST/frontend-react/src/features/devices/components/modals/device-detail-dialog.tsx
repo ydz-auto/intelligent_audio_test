@@ -67,10 +67,7 @@ export function DeviceDetailDialog(props: DeviceDetailDialogProps) {
   const title =
     kind === 'test' ? '测试设备详情' : kind === 'playback' ? '播放设备详情' : '测试 API 详情'
 
-  // INT-2649：系统展示走归一映射（与设备列表同源，harmony/android → HarmonyOS/Android），拼接版本号
-  const testDeviceSystem = testDevice?.system
-    ? [deviceSystemLabel(testDevice.system), testDevice.systemVersion].filter(Boolean).join(' ')
-    : null
+  // INT-2649：系统展示走归一映射（与设备列表同源，harmony/android → HarmonyOS/Android）
 
   return (
     <Dialog open={state.open} onOpenChange={props.onOpenChange}>
@@ -94,11 +91,12 @@ export function DeviceDetailDialog(props: DeviceDetailDialogProps) {
             <section className='flex flex-col gap-1.5'>
               <h3 className='text-sm font-medium'>基本信息</h3>
               <Row label='名称' value={device.name} />
-              <Row label='型号' value={testDevice?.model ?? playbackDevice?.model ?? apiDevice?.vendor} />
+              <Row label='设备型号' value={testDevice?.model ?? playbackDevice?.model ?? apiDevice?.vendor} />
               {kind !== 'api' && (
                 <Row label='序列号' value={testDevice?.serialNumber ?? playbackDevice?.deviceUniqueId} />
               )}
-              {kind === 'test' && <Row label='系统' value={testDeviceSystem} />}
+              {kind === 'test' && <Row label='系统' value={testDevice?.system ? deviceSystemLabel(testDevice.system) : null} />}
+              {kind === 'test' && <Row label='ROM 版本' value={testDevice?.systemVersion} />}
               {kind === 'api' && <Row label='协议' value={apiDevice?.protocol} />}
               {kind === 'api' && <Row label='环境' value={apiDevice?.environment} />}
               <Row
@@ -134,7 +132,8 @@ export function DeviceDetailDialog(props: DeviceDetailDialogProps) {
                 </section>
                 <section className='flex flex-col gap-1.5'>
                   <h3 className='text-sm font-medium'>应用与算法</h3>
-                  <Row label='应用' value={testDevice.appName ? `${testDevice.appName} · ${testDevice.appVersion ?? ''}` : null} />
+                  <Row label='应用名' value={testDevice.appName} />
+                  <Row label='应用版本' value={testDevice.appVersion} />
                   <Row
                     label='支持算法'
                     value={

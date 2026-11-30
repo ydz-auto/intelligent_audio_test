@@ -7,20 +7,21 @@ import { z } from 'zod'
 
 import { API_PROTOCOLS } from '@/domain/models/apiProtocol'
 
-/** 测试设备表单（§6.2：名称/型号/设备类型/设备系统/系统版本/应用名称/应用版本/连接方式/序列号必填） */
+/** 测试设备表单（§6.2：名称/设备型号/设备类型/设备系统/ROM 版本/应用名/应用版本/连接方式/序列号必填） */
 export const testDeviceFormSchema = z.object({
   name: z.string().min(1, '请填写设备名称'),
   description: z.string().optional(),
   /** 高级设置「备注」（§6.2：与基本信息「描述」拆独立字段，P3-18 返修） */
   remark: z.string().optional(),
-  model: z.string().min(1, '请填写型号'),
+  model: z.string().min(1, '请填写设备型号').max(200, '设备型号不能超过 200 个字符'),
   deviceType: z.string().min(1, '请选择设备类型'),
   system: z.string().min(1, '请选择设备系统'),
-  systemVersion: z.string().min(1, '请填写系统版本'),
+  /** ROM 版本（复用 system_version 列，VARCHAR(128)） */
+  systemVersion: z.string().min(1, '请填写 ROM 版本').max(128, 'ROM 版本不能超过 128 个字符'),
   /** API 级别（Android API级别/HarmonyOS API级别，随设备系统切换，§6.2） */
   apiLevel: z.string().optional(),
-  appName: z.string().min(1, '请填写应用名称'),
-  appVersion: z.string().min(1, '请填写应用版本'),
+  appName: z.string().min(1, '请填写应用名').max(100, '应用名不能超过 100 个字符'),
+  appVersion: z.string().min(1, '请填写应用版本').max(128, '应用版本不能超过 128 个字符'),
   connectionType: z.string().min(1, '请选择连接方式'),
   serialNumber: z.string().min(1, '请填写设备序列号'),
   /** 驱动关键字（V9.7.10 添加测试设备 keywords 选填；选项 GET /test-devices/driver-keywords，INT-721 待 INT-725 接线） */
@@ -42,7 +43,7 @@ export type TestDeviceForm = z.infer<typeof testDeviceFormSchema>
 export const playbackDeviceFormSchema = z.object({
   name: z.string().min(1, '请填写设备名称'),
   description: z.string().optional(),
-  model: z.string().min(1, '请填写型号'),
+  model: z.string().min(1, '请填写设备型号').max(200, '设备型号不能超过 200 个字符'),
   deviceType: z.string().min(1, '请选择设备类型'),
   deviceUniqueId: z.string().min(1, '请填写系统唯一标识'),
   channelIndex: z.string().optional(),
