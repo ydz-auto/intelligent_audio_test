@@ -5,10 +5,13 @@
  * 分类删除前拦截：分类下含维度时删除钮禁用 + Tooltip；组内嵌同款维度表格。
  * 空分类（维度已删光）仍渲染分组卡，否则「删除分类」入口随之消失、分类永远删不掉
  * （INT-1550）；可删除判定用该分类不受筛选影响的维度总数，避免筛选后误判为空分类。
+ * 组头「涉及算法」由组内维度关联算法派生（只读并集，分类本身不落算法字段——
+ * 维度可多算法关联，分类级单值会与之冲突）。
  */
 import { ChevronDown, Folder, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -99,6 +102,16 @@ export function GroupedDimensionList({
           group.items.every((item) => selectedIds.has(item.id))
         const canDeleteCategory =
           !!group.category && group.totalCount === 0
+        // 涉及算法：组内（当前筛选口径）维度关联算法的去重并集，仅展示不落库
+        const groupAlgorithmTypes = Array.from(
+          new Set(
+            group.items.flatMap((item) =>
+              (item.associatedAlgorithms ?? []).map((algo) => algo.algorithmType)
+            )
+          )
+        )
+        const groupAlgorithmLabel = (algorithmType: string) =>
+          algorithmLabels?.[algorithmType] ?? algorithmType
 
         return (
           <div
@@ -155,6 +168,28 @@ export function GroupedDimensionList({
                   </span>
                 )}
               </button>
+              {groupAlgorithmTypes.length > 0 && (
+                <span
+                  className='text-muted-foreground hidden shrink-0 items-center gap-1 text-xs md:inline-flex'
+                  title={`涉及算法：${groupAlgorithmTypes.map(groupAlgorithmLabel).join('、')}`}
+                >
+                  <span>算法</span>
+                  {groupAlgorithmTypes.slice(0, 2).map((algorithmType) => (
+                    <Badge
+                      key={algorithmType}
+                      variant='secondary'
+                      className='rounded-md px-1.5 font-normal'
+                    >
+                      {groupAlgorithmLabel(algorithmType)}
+                    </Badge>
+                  ))}
+                  {groupAlgorithmTypes.length > 2 && (
+                    <span className='tabular-nums'>
+                      +{groupAlgorithmTypes.length - 2}
+                    </span>
+                  )}
+                </span>
+              )}
               <div className='flex shrink-0 items-center gap-1'>
                 <Tooltip>
                   <TooltipTrigger
