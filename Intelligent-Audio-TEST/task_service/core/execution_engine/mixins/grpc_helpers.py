@@ -99,7 +99,8 @@ def _register_task_events_via_grpc(task_id, stop_event, pause_event):
         logger.debug("gRPC 注册任务事件失败 task_id=%s", task_id, exc_info=True)
 
 
-def _execute_e2e_case_via_grpc(task_id, tc_rel_id, device_id=None, device_ids=None):
+def _execute_e2e_case_via_grpc(task_id, tc_rel_id, device_id=None, device_ids=None,
+                               test_case_id=None):
     """通过 gRPC 调用 e2e_test_service 的 ExecutionService.StartE2ETask
 
     原 `self.e2e_executor.execute_e2e_case(task_id, tc_rel_id)` 已替换为跨服务
@@ -141,4 +142,23 @@ def _execute_e2e_case_via_grpc(task_id, tc_rel_id, device_id=None, device_ids=No
         _logging.getLogger('task_service').exception(
             f"[_execute_e2e_case_via_grpc] gRPC调用StartE2ETask异常: task_id={task_id}, tc_rel_id={tc_rel_id}, error={e}"
         )
+        # 派发失败必须留下用例级业务日志：用例详情「执行日志」按 task_id+test_case_id
+        # 过滤，这里不写则失败原因只剩应用日志，面板显示「暂无日志信息」。
+        try:
+            from shared.utils.log_handler import log_and_emit
+            log_and_emit(
+                level='ERROR',
+                module='E2EDispatch',
+                content=(f"调用 e2e_test_service 执行用例失败（服务不可达/超时/异常）: "
+                         f"tc_rel_id={tc_rel_id}, device_id={device_id}, error={e}"),
+                category='execution',
+                source='task_service',
+                task_id=str(task_id),
+                device_id=device_id,
+                test_case_id=test_case_id,
+            )
+        except Exception:
+            _logging.getLogger('task_service').debug(
+                "写用例级派发失败日志失败 task_id=%s tc_rel_id=%s", task_id, tc_rel_id,
+                exc_info=True)
         return False

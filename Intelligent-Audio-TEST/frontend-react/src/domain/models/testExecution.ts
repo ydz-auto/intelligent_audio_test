@@ -292,6 +292,8 @@ export interface CaseExecutionDetail {
   name: string
   executionStatus: string
   evaluationStatus: string
+  /** 执行失败原因（detail.error_message；无结果行时展示在弹窗内） */
+  errorMessage: string | null
   /** 执行耗时（秒；后端缺省 null → 头部不渲染「耗时」，旧 Vue 同口径） */
   duration: number | null
   score: number | null

@@ -30,7 +30,8 @@ def _engine(device_id=5, tc_rel_id=101):
     engine._resolve_physical_lock_key = lambda task_id, device_id: str(device_id)
     engine.refresh_task_counts_atomic = MagicMock()
     engine.tc_rel = SimpleNamespace(
-        id=tc_rel_id, device_id=device_id, execution_status='queued',
+        id=tc_rel_id, device_id=device_id, test_case_id='tc-1',
+        execution_status='queued',
         evaluation_status='pending', error_message=None,
         started_at=None, completed_at=None,
     )

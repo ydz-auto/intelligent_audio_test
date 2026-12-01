@@ -74,7 +74,8 @@ class TestGroupDispatchLocks:
 
         eng._dispatch_e2e_group(7, SimpleNamespace(id=7), rows, session)
 
-        eng._execute_e2e_case.assert_called_once_with(7, 101, device_ids=[1, 2])
+        eng._execute_e2e_case.assert_called_once_with(
+            7, 101, device_ids=[1, 2], test_case_id='c1')
         # 锁键排序后逐把加锁（多组交叉不死锁）
         assert [c.args[0] for c in eng._acquire_physical_lock_by_sn.call_args_list] == \
             ['sn-1', 'sn-2']

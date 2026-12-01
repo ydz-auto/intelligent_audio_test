@@ -263,13 +263,17 @@ class E2EAsyncDispatchMixin:
                       content=self._e2e_dispatch_log_text(row_ids, device_ids),
                       task_id=task_id)
             error = None
+            row_test_case_id = getattr(
+                db_session.get(TaskCase, row_ids[0]), 'test_case_id', None)
             try:
-                success = self._execute_e2e_rows(task_id, row_ids, device_ids)
+                success = self._execute_e2e_rows(task_id, row_ids, device_ids,
+                                                 test_case_id=row_test_case_id)
             except Exception as e:
                 # 执行异常不能留下未收敛的 running 行（否则主循环等到挂起仲裁）
                 self._log(level='ERROR',
                           content=f"E2E 用例执行异常: {e}",
-                          task_id=task_id)
+                          task_id=task_id,
+                          test_case_id=row_test_case_id)
                 success, error = False, e
             self._converge_e2e_rows(task_id, row_ids, success, db_session, error=error)
             return success
@@ -285,13 +289,15 @@ class E2EAsyncDispatchMixin:
                     f"（一次播放驱动组内全部设备）")
         return f"用例派发: 路由行 {row_ids} 设备 {device_ids}"
 
-    def _execute_e2e_rows(self, task_id, row_ids, device_ids):
+    def _execute_e2e_rows(self, task_id, row_ids, device_ids, test_case_id=None):
         """一次 StartE2ETask 驱动组内全部设备（单设备走 device_id 兼容路径）"""
         if len(device_ids) > 1:
-            return self._execute_e2e_case(task_id, row_ids[0], device_ids=device_ids)
+            return self._execute_e2e_case(task_id, row_ids[0], device_ids=device_ids,
+                                          test_case_id=test_case_id)
         return self._execute_e2e_case(
             task_id, row_ids[0],
-            device_id=device_ids[0] if device_ids else None)
+            device_id=device_ids[0] if device_ids else None,
+            test_case_id=test_case_id)
 
     def _converge_e2e_rows(self, task_id, row_ids, success, session, error=None):
         """逐行收敛执行状态（以落库值为准，执行器写入的终态不被覆盖）。"""

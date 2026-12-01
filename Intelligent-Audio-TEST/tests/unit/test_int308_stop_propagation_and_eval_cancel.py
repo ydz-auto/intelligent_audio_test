@@ -1046,7 +1046,7 @@ class TestDispatchE2EFailureTerminalPreservation:
 
         eng._acquire_physical_device_lock = MagicMock(side_effect=_acquire)
 
-        def _execute(task_id_, tc_rel_id_, device_id=None):
+        def _execute(task_id_, tc_rel_id_, device_id=None, test_case_id=None):
             if during_execution is not None:
                 during_execution()
             return False

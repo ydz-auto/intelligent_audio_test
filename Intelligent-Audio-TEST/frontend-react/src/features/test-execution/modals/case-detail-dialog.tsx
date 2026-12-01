@@ -507,6 +507,15 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
           </Alert>
         ) : (
           <div className='max-h-[min(72dvh,720px)] space-y-6 overflow-y-auto pr-1'>
+            {/* 执行失败原因：派发阶段失败（gRPC 不可达/设备占用等）没有执行结果与日志，
+                原因只能取 detail.error_message，否则只能看到空的执行日志 */}
+            {detail.executionStatus === 'failed' && detail.errorMessage && (
+              <Alert variant='destructive'>
+                <AlertDescription className='text-sm'>
+                  失败原因：{detail.errorMessage}
+                </AlertDescription>
+              </Alert>
+            )}
             {/* ①执行结果与指标（区头右侧 = 复核入口，10 §5.2 注记 3） */}
             <section>
               <div className='mb-2 flex items-center justify-between gap-2'>
@@ -746,7 +755,11 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
               >
                 {logEntries.length === 0 ? (
                   <p className='text-muted-foreground'>
-                    {logsQuery.isLoading ? '日志加载中…' : '暂无日志信息'}
+                    {logsQuery.isLoading
+                      ? '日志加载中…'
+                      : logsQuery.isError
+                        ? '日志加载失败，请稍后重试'
+                        : '暂无日志信息'}
                   </p>
                 ) : (
                   <>

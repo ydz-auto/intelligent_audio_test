@@ -128,7 +128,8 @@ class CaseExecutionMixin:
                 local_db_session.close()
             return False
 
-    def _execute_e2e_case(self, task_id, tc_rel_id, device_id=None, device_ids=None):
+    def _execute_e2e_case(self, task_id, tc_rel_id, device_id=None, device_ids=None,
+                          test_case_id=None):
         """执行端到端测试用例
 
         通过 gRPC 调用 e2e_test_service 的 ExecutionService.StartE2ETask，
@@ -146,4 +147,5 @@ class CaseExecutionMixin:
         """
         return _execute_e2e_case_via_grpc(
             task_id, tc_rel_id, device_id=device_id, device_ids=device_ids,
+            test_case_id=test_case_id,
         )

@@ -239,6 +239,8 @@ export interface CaseDetailDto {
   name?: string
   execution_status: string
   evaluation_status: string
+  /** 用例级失败原因（网关 detail 下发；执行失败且无结果行时唯一可读的原因） */
+  error_message?: string | null
   duration: number | null
   score: number | null
   algorithm_type: string | null

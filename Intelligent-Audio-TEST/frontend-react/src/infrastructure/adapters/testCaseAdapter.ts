@@ -469,6 +469,7 @@ export function caseDetailFromDto(
     name: dto.case_name ?? dto.name ?? '',
     executionStatus: dto.execution_status,
     evaluationStatus: dto.evaluation_status,
+    errorMessage: dto.error_message ?? null,
     // INT-1066 返工 P3：后端 duration 为 null 时保持 null（头部不渲染「耗时」，旧 Vue 同口径）
     duration: dto.duration ?? null,
     score: dto.score,

@@ -147,7 +147,8 @@ def _engine(device_id=5, tc_rel_id=101):
     engine.refresh_task_counts_atomic = MagicMock()
     engine.utc_plus_8 = timezone(timedelta(hours=8))
     engine.tc_rel = SimpleNamespace(
-        id=tc_rel_id, device_id=device_id, execution_status='queued',
+        id=tc_rel_id, device_id=device_id, test_case_id='tc-1',
+        execution_status='queued',
         evaluation_status='pending', error_message=None,
         started_at=None, completed_at=None,
     )
@@ -242,7 +243,8 @@ class TestDeviceCheckFailedEvaluationConvergence:
         engine._emit_progress = MagicMock()
         engine._count_cases_by_status = MagicMock(return_value=0)
         engine.refresh_task_counts_atomic = MagicMock()
-        tc_rel = SimpleNamespace(id=201, execution_status='pending', evaluation_status='pending',
+        tc_rel = SimpleNamespace(id=201, device_id=5, execution_status='pending',
+                                 evaluation_status='pending',
                                  status='pending', completed_at=None, duration=None,
                                  error_message=None, test_case_id='tc-1')
         task = SimpleNamespace(id=9, completed_cases=0, failed_cases=0)

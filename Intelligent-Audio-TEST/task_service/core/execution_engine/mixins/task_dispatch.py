@@ -276,6 +276,16 @@ class TaskDispatchMixin:
         tc_rel.error_message = error_msg
         session.commit()
 
+        # 设备检查失败同样要写用例级业务日志（否则详情面板看不到失败原因）
+        self._log(
+            level='ERROR',
+            content=(f"用例 {tc_rel.test_case_id} 设备检查失败"
+                     f"（设备 {tc_rel.device_id or '—'}）: {error_msg}"),
+            task_id=task_id,
+            test_case_id=tc_rel.test_case_id,
+            device_id=tc_rel.device_id,
+        )
+
         # 用例级统计（一个用例 × 多 API 只计一次），口径集中在 task_case_stats
         self.refresh_task_counts_atomic(task_id)
         session.refresh(task)
@@ -547,11 +557,13 @@ class TaskDispatchMixin:
             self._handle_physical_lock_busy(task_id, tc_rel)
             return
 
-        # 先取设备号：执行期间用例行可能被删（INT-305），finally 日志不再触实例属性
+        # 先取设备号/用例ID：执行期间用例行可能被删（INT-305），finally 日志不再触实例属性
         e2e_device_id = tc_rel.device_id
+        e2e_test_case_id = tc_rel.test_case_id
         try:
             # 按路由行设备执行：e2e 只准备/驱动该设备，多设备记录各自串行/并行
-            success = self._execute_e2e_case(task_id, tc_rel.id, device_id=e2e_device_id)
+            success = self._execute_e2e_case(task_id, tc_rel.id, device_id=e2e_device_id,
+                                             test_case_id=e2e_test_case_id)
             # INT-308 复验打回：同步执行期间执行器可经 gRPC 写入 TaskCase 终态
             # （停止分支 execution_status=stopped / error_message='任务被手动停止'），
             # 而 tc_rel 仍持有派发/抢锁时的 identity map 快照——session.get 命中
@@ -672,8 +684,9 @@ class TaskDispatchMixin:
         error_msg = f'物理设备 {tc_rel.device_id} 正被其他任务/用例占用'
         self._log(level='WARNING',
                   content=f"物理设备 {tc_rel.device_id} 正被其他任务/用例占用，"
-                          f"用例 {tc_rel.id} 派发失败",
-                  task_id=task_id, device_id=tc_rel.device_id)
+                          f"用例 {tc_rel.test_case_id} 派发失败",
+                  task_id=task_id, device_id=tc_rel.device_id,
+                  test_case_id=tc_rel.test_case_id)
         from task_service.infrastructure.persistence.models import Task, TaskCase
         from shared.models.database import create_db_session
         session = create_db_session()
@@ -738,4 +751,15 @@ class TaskDispatchMixin:
             tc_rel.completed_at = utcnow()
             tc_rel.error_message = tc_rel.error_message or 'E2E用例执行失败（gRPC返回失败或异常）'
         if tc_rel.execution_status == ExecutionStatus.FAILED:
+            # 用例级失败落业务日志（带 test_case_id）：用例详情「执行日志」只按
+            # task_id+test_case_id 过滤，缺这行则失败用例面板恒为「暂无日志信息」。
+            reason = tc_rel.error_message or 'E2E用例执行失败（gRPC返回失败或异常）'
+            self._log(
+                level='ERROR',
+                content=(f"用例 {tc_rel.test_case_id} 执行失败"
+                         f"（设备 {tc_rel.device_id or '—'}）: {reason}"),
+                task_id=task_id,
+                test_case_id=tc_rel.test_case_id,
+                device_id=tc_rel.device_id,
+            )
             self._emit_alert(task_id, f"用例执行失败: {tc_rel.test_case_id}")

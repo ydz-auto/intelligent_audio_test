@@ -159,7 +159,8 @@ class TestRunExecutionStage:
         success = eng._run_e2e_execution(7, [101, 102], [1, 2], session=session)
 
         assert success is True
-        eng._execute_e2e_case.assert_called_once_with(7, 101, device_ids=[1, 2])
+        eng._execute_e2e_case.assert_called_once_with(
+            7, 101, device_ids=[1, 2], test_case_id='c1')
         assert [c.args[0] for c in eng._acquire_physical_lock_by_sn.call_args_list] == \
             ['sn-1', 'sn-2']
         for lock in locks:
@@ -173,7 +174,8 @@ class TestRunExecutionStage:
 
         eng._run_e2e_execution(7, [101], [5], session=session)
 
-        eng._execute_e2e_case.assert_called_once_with(7, 101, device_id=5)
+        eng._execute_e2e_case.assert_called_once_with(
+            7, 101, device_id=5, test_case_id='c1')
 
     def test_lock_busy_releases_held_and_fails_rows(self):
         """任一 SN 锁被占用 → 已持有的锁全部释放，逐行按占用收敛，不执行。"""
