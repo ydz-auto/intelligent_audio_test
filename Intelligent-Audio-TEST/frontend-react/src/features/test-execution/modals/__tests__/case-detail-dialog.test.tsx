@@ -5,7 +5,7 @@
  * 无执行结果/非终态/无权限 → 入口隐藏。
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -777,5 +777,65 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     // ②音频时间轴分段 title=`<文件名> · 点击播放输入音频`。分别按各自形态断言，不用全局宽匹配。
     expect(screen.getByTitle(/JG0006_输入\.wav · 点击播放输入音频/)).toBeInTheDocument()
     expect(screen.getByTitle('JG0006_输入.wav')).toBeInTheDocument()
+  })
+
+  // ---- 执行日志：滚动自动翻页（触底加载更多，无手动按钮） ----
+  it('执行日志滚动到底自动请求下一页并累积展示（无「加载更多日志」按钮）', async () => {
+    fetchLogsMock.mockImplementation((_taskId: number, _caseId: string, page: number) =>
+      Promise.resolve(
+        page === 1
+          ? {
+              items: [{ id: 1, timestamp: 't1', level: 'info', message: '第一页日志' }],
+              total: 2,
+              page: 1,
+            }
+          : {
+              items: [{ id: 2, timestamp: 't2', level: 'info', message: '第二页日志' }],
+              total: 2,
+              page: 2,
+            }
+      )
+    )
+    fetchTaskMock.mockResolvedValue(taskTerminal)
+    renderDialog()
+    expect(await screen.findByText('第一页日志')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '加载更多日志' })).not.toBeInTheDocument()
+    expect(screen.getByText('显示 1 / 共 2 条')).toBeInTheDocument()
+    const container = screen
+      .getByText('执行日志')
+      .closest('section')!
+      .querySelector('div[class*="max-h-"]') as HTMLDivElement
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 500 })
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 400 })
+    container.scrollTop = 100
+    fireEvent.scroll(container)
+    expect(await screen.findByText('第二页日志')).toBeInTheDocument()
+    expect(fetchLogsMock).toHaveBeenCalledWith(417, 'case-1', 2)
+    expect(screen.getByText('显示 2 / 共 2 条')).toBeInTheDocument()
+  })
+
+  it('切换用例后日志分页重置到第 1 页，不残留上一个用例的条目', async () => {
+    fetchLogsMock.mockImplementation((_taskId: number, caseId: string) =>
+      Promise.resolve(
+        caseId === 'case-1'
+          ? {
+              items: [{ id: 1, timestamp: 't1', level: 'info', message: '用例一日志' }],
+              total: 1,
+              page: 1,
+            }
+          : {
+              items: [{ id: 9, timestamp: 't9', level: 'info', message: '用例二日志' }],
+              total: 1,
+              page: 1,
+            }
+      )
+    )
+    fetchTaskMock.mockResolvedValue(taskTerminal)
+    const { rerenderCase } = renderDialog('case-1')
+    expect(await screen.findByText('用例一日志')).toBeInTheDocument()
+    rerenderCase('case-2')
+    expect(await screen.findByText('用例二日志')).toBeInTheDocument()
+    expect(screen.queryByText('用例一日志')).not.toBeInTheDocument()
+    expect(fetchLogsMock).toHaveBeenCalledWith(417, 'case-2', 1)
   })
 })
