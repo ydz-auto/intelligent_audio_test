@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
 """宿主服务（e2e_test_service / audio_agent / device_service）启停与环境口径。
 
-单一来源原则：
-- **端口/基础设施**：以 ``docker compose config`` 的解析结果为准（compose 与脚本用同一份
-  env 文件），不再在启动脚本里各抄一份宿主端口——历史上 15432/15435/5432 三份口径
-  漂移，导致宿主 audio_service 连到测试库、音频列表“消失”。
-- **DB/Redis/OSS 地址**：由上面解析出的宿主端口拼装，宿主服务永远连 Docker 栈暴露的
-  入口（主库 intelligent_audio_test），不读仓库根 .env 里给 pytest 用的测试库地址。
+单一来源原则（按部署形态分两种）：
+- **开发站（有 Docker）**：宿主端口以 ``docker compose config`` 的解析结果为准（compose
+  与脚本用同一份 env 文件），不再在启动脚本里各抄一份宿主端口——历史上
+  15432/15435/5432 三份口径漂移，导致宿主 audio_service 连到测试库、音频列表“消失”。
+- **执行机（无 Docker）**：本机只跑硬件面三件套，数据面在服务器。Docker CLI 不存在时
+  完全跳过 compose 解析，端口/地址一律取 ``logs/host_services/remote.env``（正向隧道
+  5433/6379/530xx + COS 直连），不再依赖任何 docker 命令。
+- **DB/Redis/OSS 地址**：开发站由 compose 解析出的宿主端口拼装；执行机由 remote.env
+  覆盖（连隧道入口，主库 intelligent_audio_test），不读仓库根 .env 里给 pytest 用的
+  测试库地址。
 - **宿主服务自身端口**：e2e 5002/50051、audio_agent 50052 / device 50053
   （shared/config/service_ports.py 注册值）。
 
@@ -16,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -63,6 +68,12 @@ RUNNER = _PYW if Path(_PYW).is_file() else PY
 PROJECT = os.environ.get('COMPOSE_PROJECT_NAME', 'intelligent-audio-test')
 COMPOSE_FILE = REPO / 'docker' / 'docker-compose.yml'
 LOG_DIR = REPO / 'logs' / 'host_services'
+# 执行机形态标记：remote.env 只存在于“数据面在服务器”的部署（官方覆盖机制），
+# 存在即视为执行机——本机不跑任何容器，也不需要 Docker。此时整体跳过 compose
+# 解析，端口/地址只认 remote.env；开发站没有该文件，仍以 compose 为准。
+REMOTE_ENV = LOG_DIR / 'remote.env'
+EXECUTOR_MODE = REMOTE_ENV.is_file()
+HAS_DOCKER = (not EXECUTOR_MODE) and shutil.which('docker') is not None
 AUDIO_DIR = REPO / 'scripts' / 'host_audio_service'
 SHIM_DIR = REPO / 'tests' / 'fixtures' / 'pyaudio_shim'
 
@@ -142,12 +153,22 @@ DEVICE_STOP_TIMEOUT = 15.0
 # ---------------------------------------------------------------- 环境口径
 
 def published_ports() -> dict[int, int]:
-    """容器内端口 → 宿主发布端口（直接问 compose，唯一口径）。"""
+    """容器内端口 → 宿主发布端口（开发站问 compose，唯一口径）。
+
+    执行机（无 Docker CLI）直接返回空 dict：不执行任何 docker 命令，
+    端口/地址由 ``host_env()`` 末尾的 ``remote.env`` 覆盖提供。
+    """
+    if not HAS_DOCKER:
+        return {}
     cmd = ['docker', 'compose', '-p', PROJECT, '-f', str(COMPOSE_FILE),
            'config', '--format', 'json']
-    result = subprocess.run(cmd, cwd=str(REPO), capture_output=True,
-                            text=True, encoding='utf-8', errors='replace',
-                            creationflags=_NO_WINDOW)
+    try:
+        result = subprocess.run(cmd, cwd=str(REPO), capture_output=True,
+                                text=True, encoding='utf-8', errors='replace',
+                                creationflags=_NO_WINDOW)
+    except OSError:
+        # docker 装在但当前用户不可执行（如执行机残留 CLI）：按无 Docker 处理
+        return {}
     if result.returncode != 0:
         raise RuntimeError(f'解析 compose 配置失败: {(result.stderr or "").strip()}')
     config = json.loads(result.stdout)
@@ -201,9 +222,8 @@ def host_env() -> dict:
     # 容器经 host.docker.internal 访问宿主服务，必须绑全部网卡
     env['SERVICE_HOST'] = '0.0.0.0'
     # 生产形态：本机只跑硬件服务，数据面（DB/Redis/对象存储）在服务器
-    remote_env = REPO / 'logs' / 'host_services' / 'remote.env'
-    if remote_env.is_file():
-        for line in remote_env.read_text(encoding='utf-8').splitlines():
+    if REMOTE_ENV.is_file():
+        for line in REMOTE_ENV.read_text(encoding='utf-8').splitlines():
             line = line.strip()
             if not line or line.startswith('#') or '=' not in line:
                 continue

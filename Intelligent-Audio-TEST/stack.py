@@ -105,10 +105,13 @@ def cmd_up(args) -> int:
         os.environ['POSTGRES_DB'] = ISOLATED_TEST_DB_NAME
         _print(f'[stack] 整栈数据源 = {ISOLATED_TEST_DB_NAME}（隔离测试库）')
     if not args.no_docker:
-        extra = ['--build'] if args.build else []
-        rc = _docker(['up', *extra])
-        if rc != 0:
-            return rc
+        if not control.HAS_DOCKER:
+            _print('[skip] 未检测到 docker CLI（执行机形态），跳过 compose，仅起宿主服务')
+        else:
+            extra = ['--build'] if args.build else []
+            rc = _docker(['up', *extra])
+            if rc != 0:
+                return rc
     if args.no_host:
         return 0
     ok, msg = control.start_device()
@@ -138,14 +141,17 @@ def cmd_down(args) -> int:
         _print(msg)
         rc |= 0 if ok else 1
     if not args.no_docker:
-        if args.volumes and not args.yes:
-            _print('[abort] down -v 会删除 postgres/redis/rustfs 数据卷（不可恢复），'
-                   '确认请加 --yes')
-            return 2
-        extra = ['--volumes'] if args.volumes else []
-        if args.volumes:
-            extra.append('--yes')
-        rc |= _docker(['down', *extra])
+        if not control.HAS_DOCKER:
+            _print('[skip] 未检测到 docker CLI（执行机形态），跳过 compose，仅停宿主服务/隧道')
+        else:
+            if args.volumes and not args.yes:
+                _print('[abort] down -v 会删除 postgres/redis/rustfs 数据卷（不可恢复），'
+                       '确认请加 --yes')
+                return 2
+            extra = ['--volumes'] if args.volumes else []
+            if args.volumes:
+                extra.append('--yes')
+            rc |= _docker(['down', *extra])
     if args.tunnel:
         # 最后停隧道：宿主服务已停，不会再有连库/连 gRPC 的请求
         rc |= _tunnel('stop')
@@ -172,13 +178,16 @@ def cmd_restart(args) -> int:
         if not ok:
             return 1
     if target == 'all':
-        rc = _docker(['down'])
-        if rc != 0:
-            return rc
-        return cmd_up(argparse.Namespace(
-            no_docker=False, no_host=False, build=False, test_db=args.test_db,
-            audio_mode=args.audio_mode, check_timeout=args.check_timeout,
-            tunnel=False))
+        if not control.HAS_DOCKER:
+            _print('[skip] 执行机形态（无 Docker），跳过 compose，仅重启宿主服务')
+        else:
+            rc = _docker(['down'])
+            if rc != 0:
+                return rc
+            return cmd_up(argparse.Namespace(
+                no_docker=False, no_host=False, build=False, test_db=args.test_db,
+                audio_mode=args.audio_mode, check_timeout=args.check_timeout,
+                tunnel=False))
     if target in ('host', 'all', 'device'):
         ok, msg = control.start_device()
         _print(msg)
@@ -201,7 +210,12 @@ def cmd_restart(args) -> int:
 # ---------------------------------------------------------------- status / health
 
 def cmd_status(args) -> int:
-    rc = _docker(['ps'])
+    if control.HAS_DOCKER:
+        rc = _docker(['ps'])
+    else:
+        rc = 0
+        _print('[skip] 执行机形态（remote.env 存在，数据面在服务器），'
+               '跳过容器状态，只显示宿主服务与隧道')
     _print('\n宿主服务:')
     for name, port, pid in control.status():
         state = f'UP pid={pid}' if pid else 'DOWN'
@@ -237,6 +251,21 @@ def cmd_health(args) -> int:
         return 1
 
     checks: list[tuple[str, int, bool]] = []
+    if not ports:
+        # 执行机形态（无 Docker）：探测 remote.env 给出的数据面 gRPC（经正向隧道）
+        env = control.host_env()
+        _print('[info] 执行机形态：跳过 compose 端口解析，探测 remote.env 数据面隧道')
+        for label, key in (
+            ('task_service gRPC', 'TASK_SERVICE_GRPC_PORT'),
+            ('algorithm_service gRPC', 'ALGORITHM_SERVICE_GRPC_PORT'),
+            ('report_service gRPC', 'REPORT_SERVICE_GRPC_PORT'),
+            ('auth_service gRPC', 'AUTH_SERVICE_GRPC_PORT'),
+            ('evaluation_service gRPC', 'EVALUATION_SERVICE_GRPC_PORT'),
+            ('audio_service(数据面) gRPC', 'AUDIO_SERVICE_GRPC_PORT'),
+        ):
+            raw = env.get(key)
+            if raw:
+                checks.append((label, int(raw), _tcp_health(int(raw))))
     for container_port, name in HTTP_PROBES.items():
         if container_port in ports:
             checks.append((name, ports[container_port], _http_health(ports[container_port])))
@@ -301,10 +330,17 @@ def cmd_logs(args) -> int:
     extra = ['--tail', str(args.tail)]
     if args.follow:
         extra.append('-f')
+    if not control.HAS_DOCKER:
+        _print('[fail] 执行机形态不跑容器，只能查看宿主日志（e2e/audio/device）')
+        return 1
     return _docker(['logs', *extra, *args.services])
 
 
 def cmd_build(args) -> int:
+    if not control.HAS_DOCKER:
+        _print('[fail] 执行机形态无 Docker，镜像构建请在开发站/服务器执行'
+               '（python docker/build_stack.py <service>）')
+        return 1
     return subprocess.run([sys.executable, str(BUILD_STACK), *args.services],
                           cwd=str(REPO)).returncode
 

@@ -8,8 +8,12 @@ audio 拆分后宿主侧固定跑**硬件面** `audio_agent`（`AUDIO_ROLE=agent
 **启停统一走仓库根 `stack.py`，本目录不再提供 `.cmd` 启动器**：
 
 ```bat
-:: 启动（Docker 栈 + 宿主机 device/audio_agent）
+:: 开发站（Docker 栈 + 宿主机 device/audio_agent）
 python stack.py up
+
+:: 执行机（数据面在服务器，无 Docker）：remote.env 存在时自动跳过 compose，
+:: --no-docker 可省略；首次先起隧道
+python stack.py up --tunnel --no-docker
 
 :: Windows 音频栈楔死时用影子 pyaudio（文件级功能可用，硬件放音不可用）
 python stack.py up --no-docker --audio-mode shim
@@ -25,9 +29,12 @@ python stack.py down
 python stack.py logs audio -f
 ```
 
-环境口径（e2e/device 的 DB/Redis；audio_agent 的数据面地址与下载网关）由
-`scripts/host_services/control.py` 从 `docker compose config` 与
-`logs/host_services/remote.env` 解析后注入。启动 audio 时会裁掉
+环境口径由 `scripts/host_services/control.py` 注入：
+- **开发站**：宿主端口取 `docker compose config` 的发布映射；
+- **执行机**（`logs/host_services/remote.env` 存在）：完全不调用 docker，端口/地址
+  全部取 `remote.env`（隧道 5433/6379/530xx、COS 直连、网关下载 53000）。
+
+启动 audio 时会裁掉
 `DATABASE_URL`/`POSTGRES_*`/`OSS_*`：agent 不连库也不直连对象存储，元数据与
 播放历史走数据面 gRPC（`ResolveAudioByName` / `RecordPlaybackHistory`），音频
 字节经 `STORAGE_SERVER_FETCH_URL` 网关下载并落本地缓存。
