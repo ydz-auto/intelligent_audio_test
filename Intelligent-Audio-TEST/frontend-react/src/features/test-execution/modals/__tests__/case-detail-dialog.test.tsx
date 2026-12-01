@@ -779,8 +779,8 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     expect(screen.getByTitle('JG0006_输入.wav')).toBeInTheDocument()
   })
 
-  // ---- 执行日志：滚动自动翻页（触底加载更多，无手动按钮） ----
-  it('执行日志滚动到底自动请求下一页并累积展示（无「加载更多日志」按钮）', async () => {
+  // ---- 执行日志：滚动自动翻页（触顶加载更早，无手动按钮） ----
+  it('执行日志滚动到顶自动请求更早一页并 prepend（无「加载更多日志」按钮）', async () => {
     fetchLogsMock.mockImplementation((_taskId: number, _caseId: string, page: number) =>
       Promise.resolve(
         page === 1
@@ -807,11 +807,14 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
       .querySelector('div[class*="max-h-"]') as HTMLDivElement
     Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 500 })
     Object.defineProperty(container, 'clientHeight', { configurable: true, value: 400 })
-    container.scrollTop = 100
+    container.scrollTop = 0
     fireEvent.scroll(container)
     expect(await screen.findByText('第二页日志')).toBeInTheDocument()
     expect(fetchLogsMock).toHaveBeenCalledWith(417, 'case-1', 2)
     expect(screen.getByText('显示 2 / 共 2 条')).toBeInTheDocument()
+    // 更早的页 prepend 在上方，展示序为旧→新
+    const text = container.textContent ?? ''
+    expect(text.indexOf('第二页日志')).toBeLessThan(text.indexOf('第一页日志'))
   })
 
   it('切换用例后日志分页重置到第 1 页，不残留上一个用例的条目', async () => {

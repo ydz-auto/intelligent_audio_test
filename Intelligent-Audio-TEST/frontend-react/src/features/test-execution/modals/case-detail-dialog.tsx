@@ -7,7 +7,7 @@
  * 结果音频（`result_audios`，按设备分组、**不随轮次 Tab 过滤**，10 §5.2 ① INT-1723 ⑤）+
  * 执行结果音频字段（`algorithm_results` 的 audio_file 项，按当前 Tab 轮次过滤，V9.7.10 结果字段口径）；
  * 试听→INT-356 弹窗复用；换用例时轮次 Tab 复位到第一个有数据的 Tab。
- * 分节②执行日志——等宽容器 + 分页 100 条/页，向下滚动到底自动加载更多（累积分页，按用例重置）。
+ * 分节②执行日志——等宽容器 + 分页 100 条/页，展示序旧→新，向上滚动触顶自动加载更早日志（累积分页，按用例重置）。
  * 数据源 GET /tasks/{taskId}/cases/{caseId}/detail + /results + GET /logs?task_id&test_case_id。
  * 复核入口（INT-1055/INT-1066，10 §5.2 注记 3）：分节①区头右侧「人工复核」/「AI 复核」两钮
  * （终态任务 + fetchCaseResults 有执行结果时显；无执行结果不开放）——人工复核 → 19 §3.2 弹窗
@@ -196,7 +196,8 @@ function ApiCaseResultSummary({
 }
 
 export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDetailDialogProps) {
-  // 日志分页视图：按用例 key 绑定，滚动到底累积加载（换用例自动重置到第 1 页）
+  // 日志分页视图：按用例 key 绑定，向上滚动触顶累积加载更早日志（换用例自动重置到第 1 页）
+  // 展示序为旧→新（后端返回新→老，每页反转后 prepend 到头部），最新日志在底部
   const logsKey = `${taskId}:${caseId}`
   const [logView, setLogView] = useState<{ key: string; page: number; items: CaseLogEntry[] }>({
     key: '',
@@ -205,8 +206,11 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
   })
   const logPage = logView.key === logsKey ? logView.page : 1
   const logEntries = logView.key === logsKey ? logView.items : []
-  /** 触底翻页并发闸（logsQuery.isFetching 下一帧才生效） */
+  /** 触顶翻页并发闸（logsQuery.isFetching 下一帧才生效） */
   const logLoadingRef = useRef(false)
+  const logScrollRef = useRef<HTMLDivElement>(null)
+  /** 加载更早页前的滚动快照，prepend 后按高度差补偿保持视口 */
+  const logPrependRef = useRef<{ top: number; height: number } | null>(null)
   // 轮次 Tab 选中态绑定 caseId：换用例即失配 → 复位到第一个有数据的 Tab（P3，V9.7.10 :1317-1328）
   const [tabChoice, setTabChoice] = useState<{ caseId: string; tabKey: string } | null>(null)
   /** 目标（被测设备/API）切换：ALL_TARGETS = 全部对比（现状）；其余只作用该目标 */
@@ -236,31 +240,47 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
     enabled: open,
     staleTime: 15_000,
   })
-  // 日志分页到达：按页累积去重（换用例先清空基线），保留已加载的更多页
+  // 日志分页到达：每页反转成旧→新后 prepend（更早的页在上方），按 id 去重；
+  // 换用例先清空基线。首屏/换用例滚到底部展示最新，prepend 时补偿高度保持视口。
   useEffect(() => {
     const data = logsQuery.data
     if (!data) return
+    const prepend = logPrependRef.current
     setLogView((prev) => {
       const base = prev.key === logsKey ? prev.items : []
       const seen = new Set(base.map((item) => item.id))
-      const fresh = data.items.filter((item) => !seen.has(item.id))
+      const older = data.items.filter((item) => !seen.has(item.id)).reverse()
       return {
         key: logsKey,
         page: data.page,
-        items: fresh.length === 0 ? base : [...base, ...fresh],
+        items: older.length === 0 ? base : [...older, ...base],
       }
     })
+    if (prepend) {
+      logPrependRef.current = null
+      requestAnimationFrame(() => {
+        const el = logScrollRef.current
+        if (el) el.scrollTop = prepend.top + (el.scrollHeight - prepend.height)
+      })
+    } else if (data.page === 1) {
+      requestAnimationFrame(() => {
+        const el = logScrollRef.current
+        if (el) el.scrollTop = el.scrollHeight
+      })
+    }
   }, [logsQuery.data, logsKey])
   // 请求落定（成功或失败）即释放并发闸
   useEffect(() => {
     if (!logsQuery.isFetching) logLoadingRef.current = false
   }, [logsQuery.isFetching])
 
-  /** 触底加载下一页日志（并发闸 + 已加载齐 total 即止） */
+  /** 触顶加载更早日志（并发闸 + 已加载齐 total 即止；page+1=更老） */
   const loadMoreLogs = () => {
     if (logLoadingRef.current) return
     const total = logsQuery.data?.total ?? 0
     if (logEntries.length >= total) return
+    const el = logScrollRef.current
+    logPrependRef.current = el ? { top: el.scrollTop, height: el.scrollHeight } : null
     logLoadingRef.current = true
     setLogView((prev) => {
       const base = prev.key === logsKey ? prev : { key: logsKey, page: 1, items: [] }
@@ -737,7 +757,7 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
               )}
             </section>
 
-            {/* ②执行日志（分页 100 条/页，滚动到底自动加载更多） */}
+            {/* ②执行日志（分页 100 条/页，向上滚动触顶自动加载更早日志；展示序旧→新） */}
             <section>
               <div className='mb-2 flex items-center justify-between'>
                 <h4 className='flex items-center gap-1.5 text-sm font-semibold'>
@@ -746,13 +766,17 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
                 </h4>
               </div>
               <div
+                ref={logScrollRef}
                 className='bg-muted/30 max-h-[400px] overflow-y-auto rounded-lg p-4 font-mono text-xs leading-6'
                 onScroll={(e) => {
                   const el = e.currentTarget
-                  // 滚动到底（24px 容差）即自动加载下一页
-                  if (el.scrollHeight - el.scrollTop - el.clientHeight <= 24) loadMoreLogs()
+                  // 滚动到顶（24px 容差）即自动加载更早的一页
+                  if (el.scrollTop <= 24) loadMoreLogs()
                 }}
               >
+                {logsQuery.isFetching && logEntries.length > 0 && (
+                  <p className='text-muted-foreground pb-1 text-center'>正在加载更早日志…</p>
+                )}
                 {logEntries.length === 0 ? (
                   <p className='text-muted-foreground'>
                     {logsQuery.isLoading
@@ -790,9 +814,6 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
                         </span>
                       </div>
                     ))}
-                    {logsQuery.isFetching && (
-                      <p className='text-muted-foreground text-center'>正在加载更多日志…</p>
-                    )}
                   </>
                 )}
               </div>
