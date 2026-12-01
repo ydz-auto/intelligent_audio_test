@@ -1,10 +1,10 @@
 /**
  * 音频列表筛选工具栏（§5.1 DataTableToolbar 形态）：
  * 搜索（debounce 500ms）+ 格式/音频类型/采样率/时长/可见性 facet chips + 标签 facet（多选
- * + OR/AND 模式）+ 全局算法联动 chip + 重置。对位 newAPI faceted-filter 单选语义。
+ * + OR/AND 模式 + 搜索 + 按分类分组）+ 全局算法联动 chip + 重置。对位 newAPI faceted-filter 单选语义。
  */
 import { Check, ChevronDown, FilterX, Search } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,11 +25,14 @@ import {
   TAG_MODE_OPTIONS,
   VISIBILITY_OPTIONS,
 } from '@/features/audio-import/constants'
+import type { TagCategoryGroup } from '@/domain/models/testTag'
 import type { AudioListFilters, TagMode } from '@/features/audio-import/types'
 
 export interface AudioFilterToolbarProps {
   filters: AudioListFilters
   tags: string[]
+  /** 标签分类分组（GET /tags/by-category；无 tag:read 权限时为空，全部落「未分类」） */
+  tagGroups: TagCategoryGroup[]
   onChange: (next: AudioListFilters) => void
   onReset: () => void
   isFiltered: boolean
@@ -94,23 +97,63 @@ function SingleFacet({
   )
 }
 
-/** 标签 facet（§5.3.2：多选 + OR/AND 模式切换，useTagFilter 平移） */
+/** 标签 facet（§5.3.2：多选 + OR/AND 模式切换；Command 搜索 + 按分类分组，INT-487 口径） */
 function TagFacet({
   value,
   tagMode,
   tags,
+  tagGroups,
   onChange,
   onModeChange,
 }: {
   value: string[]
   tagMode: TagMode
   tags: string[]
+  tagGroups: TagCategoryGroup[]
   onChange: (value: string[]) => void
   onModeChange: (mode: TagMode) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+
+  /** 标签名 → 分类名（GET /tags/by-category；未命中即「未分类」） */
+  const categoryByTag = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const group of tagGroups) {
+      if (!group.category) continue
+      for (const tag of group.tags) map.set(tag.name, group.category.name)
+    }
+    return map
+  }, [tagGroups])
+
+  /** Command 搜索过滤 + 按分类分组（未分类兜底，组头排序同标签管理页） */
+  const grouped = useMemo(() => {
+    const keyword = query.trim().toLowerCase()
+    const source = keyword
+      ? tags.filter(
+          (tag) =>
+            tag.toLowerCase().includes(keyword) ||
+            (categoryByTag.get(tag) ?? '').toLowerCase().includes(keyword)
+        )
+      : tags
+    const map = new Map<string, string[]>()
+    for (const tag of source) {
+      const key = categoryByTag.get(tag) ?? '未分类'
+      map.set(key, [...(map.get(key) ?? []), tag])
+    }
+    return [...map.entries()].sort(([a], [b]) =>
+      a === '未分类' ? 1 : b === '未分类' ? -1 : a.localeCompare(b, 'zh-CN')
+    )
+  }, [tags, query, categoryByTag])
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setQuery('')
+      }}
+    >
       <PopoverTrigger
         render={
           <Button
@@ -153,28 +196,54 @@ function TagFacet({
           </p>
         ) : (
           <>
-            <div className='max-h-60 overflow-y-auto'>
-              {tags.map((tag) => {
-                const checked = value.includes(tag)
-                return (
-                  <label
-                    key={tag}
-                    className='hover:bg-accent flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors'
-                  >
-                    <Checkbox
-                      checked={checked}
-                      onCheckedChange={() =>
-                        onChange(
-                          checked
-                            ? value.filter((v) => v !== tag)
-                            : [...value, tag]
-                        )
-                      }
-                    />
-                    <span className='min-w-0 flex-1 truncate'>{tag}</span>
-                  </label>
-                )
-              })}
+            <div className='relative mb-1'>
+              <Search
+                aria-hidden='true'
+                className='text-muted-foreground absolute start-2 top-1/2 size-3.5 -translate-y-1/2'
+              />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder='搜索标签...'
+                aria-label='搜索标签'
+                className='h-8 ps-7'
+              />
+            </div>
+            <div className='flex max-h-60 flex-col gap-1 overflow-y-auto'>
+              {grouped.length === 0 ? (
+                <p className='text-muted-foreground px-3 py-4 text-center text-sm'>
+                  没有找到匹配的标签
+                </p>
+              ) : (
+                grouped.map(([categoryName, items]) => (
+                  <div key={categoryName}>
+                    <p className='text-muted-foreground px-2 pt-1 pb-0.5 text-xs font-medium'>
+                      {categoryName}
+                    </p>
+                    {items.map((tag) => {
+                      const checked = value.includes(tag)
+                      return (
+                        <label
+                          key={tag}
+                          className='hover:bg-accent flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors'
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={() =>
+                              onChange(
+                                checked
+                                  ? value.filter((v) => v !== tag)
+                                  : [...value, tag]
+                              )
+                            }
+                          />
+                          <span className='min-w-0 flex-1 truncate'>{tag}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                ))
+              )}
             </div>
             <div className='border-t pt-1'>
               <button
@@ -273,6 +342,7 @@ export function AudioFilterToolbar(props: AudioFilterToolbarProps) {
           value={props.filters.tags}
           tagMode={props.filters.tagMode}
           tags={props.tags}
+          tagGroups={props.tagGroups}
           onChange={(tagNames) => update({ tags: tagNames })}
           onModeChange={(mode) => update({ tagMode: mode })}
         />

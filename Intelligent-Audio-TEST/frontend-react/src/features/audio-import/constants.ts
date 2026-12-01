@@ -38,10 +38,10 @@ export const DURATION_OPTIONS = [
   { value: 'long', label: '长（>5分钟）' },
 ] as const
 
-/** 标签 facet 模式（§5.3.2 多选 + OR/AND 切换） */
+/** 标签 facet 模式（§5.3.2 多选 + OR/AND 切换）：包含任一 = 命中任一所选标签；包含全部 = 须含全部所选标签 */
 export const TAG_MODE_OPTIONS = [
-  { value: 'or', label: '任一（OR）' },
-  { value: 'and', label: '全部（AND）' },
+  { value: 'or', label: '包含任一（OR）' },
+  { value: 'and', label: '包含全部（AND）' },
 ] as const
 
 /**

@@ -29,6 +29,7 @@ import { downloadAudio, type AudioListResult } from '@/infrastructure/api/audios
 import {
   useAudioList,
   useAudioMutations,
+  useAudioTagGroups,
   useAudioTags,
   useFolderTree,
 } from '@/application/audio/useAudioList'
@@ -115,10 +116,13 @@ export function AudioImportPage() {
     allRows: view === 'folder' || (filters.tags.length > 0 && filters.tagMode === 'or'),
   })
   const tagsQuery = useAudioTags()
+  // 标签 facet 分类分组（需 tag:read；无权限时跳过请求，全部落「未分类」）
+  const tagGroupsQuery = useAudioTagGroups(hasPermission('tag:read'))
   const folderTreeQuery = useFolderTree(view === 'folder')
   const { remove, batch, invalidate } = useAudioMutations()
 
   const tags = tagsQuery.data ?? []
+  const tagGroups = tagGroupsQuery.data ?? []
   const folderTree = folderTreeQuery.data ?? []
 
   /* ───────── 服务端分页 / OR 标签客户端过滤 / 排序 ───────── */
@@ -453,6 +457,7 @@ export function AudioImportPage() {
             <AudioFilterToolbar
               filters={filters}
               tags={tags}
+              tagGroups={tagGroups}
               onChange={(next) => {
                 setFilters(next)
                 setPage(1)

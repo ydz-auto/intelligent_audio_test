@@ -21,6 +21,7 @@ import {
   type AudioBatchAction,
   type BatchAnnotationItem,
 } from '@/infrastructure/api/audios-api'
+import { fetchTagsByCategory } from '@/infrastructure/api/tags-api'
 import type { AudioAsset, AudioConvertOptions } from '@/domain/models/audio'
 
 /** 全量行单次拉取上限（仅用于需要跨页完整行集的场景：OR 标签客户端过滤 / 文件夹视图 / 批量标注文件名匹配） */
@@ -92,6 +93,17 @@ export function useAudioTags() {
     queryKey: ['audio-tags'],
     queryFn: fetchAudioTags,
     staleTime: 5 * 60_000,
+  })
+}
+
+/** 标签分类分组（GET /tags/by-category；仅用于标签 facet 的分组展示，需 tag:read 权限，
+ * 无权限时不请求、全部标签落「未分类」） */
+export function useAudioTagGroups(enabled = true) {
+  return useQuery({
+    queryKey: ['tags', 'by-category'],
+    queryFn: fetchTagsByCategory,
+    staleTime: 5 * 60_000,
+    enabled,
   })
 }
 
