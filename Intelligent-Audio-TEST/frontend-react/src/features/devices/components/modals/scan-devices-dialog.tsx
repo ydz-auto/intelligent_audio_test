@@ -5,7 +5,7 @@
  * 测试设备（ADB/HDC 扫描）：系统图标 + name + 「{system} - {serial}」+ ip + 连接方式 +
  * 「添加」primary 钮（防重 3s）；播放设备（系统音频通道）：通道索引/采样率 + 添加；
  * API 服务：后端恒空 → 页签显空态「API 暂不支持自动扫描，请手动添加」（§11-11）。
- * 扫描结果行一律显示「添加」（后端 is_registered 恒 false，不按 serial 去重，可重复登记）；
+ * 扫描结果行一律显示「添加」（已登记设备仅加「已添加」标识，仍可重复添加/选择，不按 serial 去重）；
  * 底部「开始扫描/扫描中...」；
  * 空态「未扫描到任何设备，请确保 ADB 设备已连接」；mock 兜底加 muted 提示「当前为模拟数据」。
  * 点「添加」→ 关扫描窗 + 开新增抽屉并预填扫描行字段（§6.1 注 / P2-13 返修）。
@@ -379,20 +379,19 @@ export function ScanDevicesDialog(props: ScanDevicesDialogProps) {
                         {row.ip ? ` · ${row.ip}` : ''}
                       </span>
                     </span>
-                    {registered && !fillMode ? (
+                    {registered && !fillMode && (
                       <Badge variant='secondary' className='rounded-md px-1.5 font-normal'>
                         已添加
                       </Badge>
-                    ) : (
-                      <Button
-                        size='sm'
-                        className='h-7 gap-1 px-2.5 text-xs'
-                        disabled={adding.has(index)}
-                        onClick={() => handleAdd(index)}
-                      >
-                        {adding.has(index) ? (fillMode ? '已选择…' : '已添加…') : fillMode ? '选择' : '添加'}
-                      </Button>
                     )}
+                    <Button
+                      size='sm'
+                      className='h-7 gap-1 px-2.5 text-xs'
+                      disabled={adding.has(index)}
+                      onClick={() => handleAdd(index)}
+                    >
+                      {adding.has(index) ? (fillMode ? '已选择…' : '已添加…') : fillMode ? '选择' : '添加'}
+                    </Button>
                   </div>
                 )
               })}
