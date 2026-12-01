@@ -8,7 +8,7 @@
  * 不再由「当前已加载用例页」决定，其余分组与未分组卡始终可见、可展开浏览/勾选。
  * 审计返修：组头全选传 group 分组名（P1）、生效筛选合并全局算法进组内懒加载/组头全选（P2）、
  * 未分组哨兵筛选由虚拟组承接（P3）、收藏视图组头全选降级为已加载用例（P3）。
- * 列表级：排序（按用例数量/分组名称/创建时间 × 升降序）+ 分组分页（每页 5 组 + 加载更多）。
+ * 列表级：排序（按用例数量/分组名称/创建时间 × 升降序）+ 分组分页（每页 5 组，滚到底部自动加载）。
  * 「未分组」虚拟组（INT-249：计数=可见数据集中 groupId 为空的用例数；/groups 已含「未分组」
  * 条目时不重复渲染；收藏/回收站态不挂载）。
  * 展开态持久化：本会话内存；默认收起（INT-1027 走查裁定：进入页面/筛选变化后分组默认 collapsed，
@@ -18,7 +18,7 @@
  * 列表头给出命中总量/命中分组数汇总（见 application/testcases/use-case-group-hits.ts）。
  */
 import { ArrowUpDown, ChevronDown, Clock3, FolderOpen, SearchX, Tags, Trash2 } from 'lucide-react'
-import { useCallback, useMemo, useState, useEffect } from 'react'
+import { useCallback, useMemo, useRef, useState, useEffect } from 'react'
 import { useIsFetching } from '@tanstack/react-query'
 
 import { useCaseGroupHits } from '@/application/testcases/use-case-group-hits'
@@ -584,6 +584,22 @@ export function GroupedCaseList({
   }, [visibleGroups, sortKey, sortOrder, hitCounts])
 
   const paginatedGroups = sortedGroups.slice(0, groupPage * GROUP_LIST_PAGE)
+  const hasMoreGroups = sortedGroups.length > groupPage * GROUP_LIST_PAGE
+  /** 分组分页哨兵：滚到底部自动续页（IntersectionObserver 兼容 window 与内层滚动容器） */
+  const loadMoreGroupsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!hasMoreGroups) return
+    const sentinel = loadMoreGroupsRef.current
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setGroupPage((p) => p + 1)
+      },
+      { rootMargin: '200px' }
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMoreGroups, groupPage])
 
   const toggleGroupExpanded = (id: string) => {
     setExpanded((prev) => {
@@ -865,19 +881,15 @@ export function GroupedCaseList({
         />
       )}
 
-      {/* 分组分页（加载更多） */}
-      {sortedGroups.length > groupPage * GROUP_LIST_PAGE && (
-        <div className='py-1 text-center'>
-          <button
-            type='button'
-            className='text-muted-foreground hover:text-foreground text-xs transition-colors'
-            onClick={() => setGroupPage((p) => p + 1)}
-          >
-            已显示 {paginatedGroups.length} / {sortedGroups.length} 个分组 · 加载更多
-          </button>
+      {/* 分组分页：滚到底部自动加载更多（哨兵进入视口即续页） */}
+      {hasMoreGroups && (
+        <div ref={loadMoreGroupsRef} className='py-1 text-center'>
+          <span className='text-muted-foreground text-xs'>
+            已显示 {paginatedGroups.length} / {sortedGroups.length} 个分组
+          </span>
         </div>
       )}
-      {sortedGroups.length <= groupPage * GROUP_LIST_PAGE && sortedGroups.length > 0 && (
+      {!hasMoreGroups && sortedGroups.length > 0 && (
         <p className='text-muted-foreground py-1 text-center text-xs'>
           已加载全部 {sortedGroups.length} 个分组
         </p>
