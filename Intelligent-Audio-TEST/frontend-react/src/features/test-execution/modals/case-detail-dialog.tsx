@@ -7,7 +7,7 @@
  * 结果音频（`result_audios`，按设备分组、**不随轮次 Tab 过滤**，10 §5.2 ① INT-1723 ⑤）+
  * 执行结果音频字段（`algorithm_results` 的 audio_file 项，按当前 Tab 轮次过滤，V9.7.10 结果字段口径）；
  * 试听→INT-356 弹窗复用；换用例时轮次 Tab 复位到第一个有数据的 Tab。
- * 分节②执行日志——「加载更多日志」+ 等宽容器 + 分页 100 条/页。
+ * 分节②执行日志——等宽容器 + 分页 100 条/页，向下滚动到底自动加载更多（累积分页，按用例重置）。
  * 数据源 GET /tasks/{taskId}/cases/{caseId}/detail + /results + GET /logs?task_id&test_case_id。
  * 复核入口（INT-1055/INT-1066，10 §5.2 注记 3）：分节①区头右侧「人工复核」/「AI 复核」两钮
  * （终态任务 + fetchCaseResults 有执行结果时显；无执行结果不开放）——人工复核 → 19 §3.2 弹窗
@@ -15,7 +15,7 @@
  * 接线：任务详情路由页（09 §4.4 onCaseSelect）与测试执行步骤四共用本组件。
  */
 import { Clipboard, ClipboardCheck, ListChecks, Play, ScrollText, Sparkles } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
@@ -69,7 +69,13 @@ interface CaseDetailDialogProps {
   caseId: string
 }
 
-const LOG_PER_PAGE = 100
+/** 执行日志条目（GET /logs items；分页累积展示） */
+type CaseLogEntry = {
+  id: number
+  timestamp: string
+  level: 'info' | 'warn' | 'error'
+  message: string
+}
 
 /**
  * 执行结果音频字段（algorithm_results 的 audio_file 项）按当前 Tab 过滤——
@@ -190,7 +196,17 @@ function ApiCaseResultSummary({
 }
 
 export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDetailDialogProps) {
-  const [page, setPage] = useState(1)
+  // 日志分页视图：按用例 key 绑定，滚动到底累积加载（换用例自动重置到第 1 页）
+  const logsKey = `${taskId}:${caseId}`
+  const [logView, setLogView] = useState<{ key: string; page: number; items: CaseLogEntry[] }>({
+    key: '',
+    page: 1,
+    items: [],
+  })
+  const logPage = logView.key === logsKey ? logView.page : 1
+  const logEntries = logView.key === logsKey ? logView.items : []
+  /** 触底翻页并发闸（logsQuery.isFetching 下一帧才生效） */
+  const logLoadingRef = useRef(false)
   // 轮次 Tab 选中态绑定 caseId：换用例即失配 → 复位到第一个有数据的 Tab（P3，V9.7.10 :1317-1328）
   const [tabChoice, setTabChoice] = useState<{ caseId: string; tabKey: string } | null>(null)
   /** 目标（被测设备/API）切换：ALL_TARGETS = 全部对比（现状）；其余只作用该目标 */
@@ -215,11 +231,42 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
     staleTime: 30_000,
   })
   const logsQuery = useQuery({
-    queryKey: ['test-execution', 'case-logs', taskId, caseId, page],
-    queryFn: () => fetchCaseLogs(taskId, caseId, page),
+    queryKey: ['test-execution', 'case-logs', taskId, caseId, logPage],
+    queryFn: () => fetchCaseLogs(taskId, caseId, logPage),
     enabled: open,
     staleTime: 15_000,
   })
+  // 日志分页到达：按页累积去重（换用例先清空基线），保留已加载的更多页
+  useEffect(() => {
+    const data = logsQuery.data
+    if (!data) return
+    setLogView((prev) => {
+      const base = prev.key === logsKey ? prev.items : []
+      const seen = new Set(base.map((item) => item.id))
+      const fresh = data.items.filter((item) => !seen.has(item.id))
+      return {
+        key: logsKey,
+        page: data.page,
+        items: fresh.length === 0 ? base : [...base, ...fresh],
+      }
+    })
+  }, [logsQuery.data, logsKey])
+  // 请求落定（成功或失败）即释放并发闸
+  useEffect(() => {
+    if (!logsQuery.isFetching) logLoadingRef.current = false
+  }, [logsQuery.isFetching])
+
+  /** 触底加载下一页日志（并发闸 + 已加载齐 total 即止） */
+  const loadMoreLogs = () => {
+    if (logLoadingRef.current) return
+    const total = logsQuery.data?.total ?? 0
+    if (logEntries.length >= total) return
+    logLoadingRef.current = true
+    setLogView((prev) => {
+      const base = prev.key === logsKey ? prev : { key: logsKey, page: 1, items: [] }
+      return { ...base, page: base.page + 1 }
+    })
+  }
   // INT-1064 复核入口准入（10 §5.2：终态任务 + 有执行结果 + task.result.ai_review）
   const taskQuery = useQuery({
     queryKey: ['tasks', 'detail', taskId],
@@ -247,7 +294,6 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
       resultAudioFields: detail.resultAudioFields.filter((f) => match(f.deviceName)),
     }
   })()
-  const logs = logsQuery.data
   // INT-1688：执行结果行随详情一并取回（/results），不再单独查询
   const caseResults: CaseResultForReview[] = detail?.results ?? []
   /** 目标切换后的结果行（全部对比时与 caseResults 相同） */
@@ -682,30 +728,29 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
               )}
             </section>
 
-            {/* ②执行日志（分页 100 条/页） */}
+            {/* ②执行日志（分页 100 条/页，滚动到底自动加载更多） */}
             <section>
               <div className='mb-2 flex items-center justify-between'>
                 <h4 className='flex items-center gap-1.5 text-sm font-semibold'>
                   <ScrollText aria-hidden='true' className='text-muted-foreground size-4' />
                   执行日志
                 </h4>
-                {logs && (
-                  <Button
-                    variant='ghost'
-                    size='sm'
-                    className='text-muted-foreground h-6 text-xs'
-                    onClick={() => setPage((p) => p + 1)}
-                  >
-                    加载更多日志
-                  </Button>
-                )}
               </div>
-              <div className='bg-muted/30 max-h-[400px] overflow-y-auto rounded-lg p-4 font-mono text-xs leading-6'>
-                {!logs ? (
-                  <p className='text-muted-foreground'>暂无日志信息</p>
+              <div
+                className='bg-muted/30 max-h-[400px] overflow-y-auto rounded-lg p-4 font-mono text-xs leading-6'
+                onScroll={(e) => {
+                  const el = e.currentTarget
+                  // 滚动到底（24px 容差）即自动加载下一页
+                  if (el.scrollHeight - el.scrollTop - el.clientHeight <= 24) loadMoreLogs()
+                }}
+              >
+                {logEntries.length === 0 ? (
+                  <p className='text-muted-foreground'>
+                    {logsQuery.isLoading ? '日志加载中…' : '暂无日志信息'}
+                  </p>
                 ) : (
                   <>
-                    {logs.items.map((entry) => (
+                    {logEntries.map((entry) => (
                       <div key={entry.id} className='flex items-baseline gap-2'>
                         <span className='text-muted-foreground min-w-[150px] shrink-0 whitespace-nowrap'>
                           {entry.timestamp}
@@ -732,12 +777,15 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
                         </span>
                       </div>
                     ))}
+                    {logsQuery.isFetching && (
+                      <p className='text-muted-foreground text-center'>正在加载更多日志…</p>
+                    )}
                   </>
                 )}
               </div>
-              {logs && (
+              {logsQuery.data && (
                 <p className='text-muted-foreground mt-1.5 text-end text-xs'>
-                  显示 {Math.min(page * LOG_PER_PAGE, logs.total)} / 共 {logs.total} 条
+                  显示 {logEntries.length} / 共 {logsQuery.data.total} 条
                 </p>
               )}
             </section>

@@ -2,13 +2,13 @@
  * 实时日志卡（09_任务域.md §4.6，Card）。
  * 容器 `rounded-lg bg-muted/30 p-4 font-mono text-xs leading-6`（代码语义底，双主题同构）；
  * 行 = 时间戳（min-w-[150px]）+ 级别色点 + 内容；级别配色 info=foreground/warn=warning/error=destructive。
- * 虚拟滚动 max-h-[400px]；「滚动到底部」「加载更早日志」「暂无日志」。
+ * 虚拟滚动 max-h-[400px]；「滚动到底部」、向上滚动触顶自动加载更早日志、「暂无日志」。
  * execution 模式（10_测试执行.md §3.7 差异注入）：①级别过滤（全部/INFO/WARN/ERROR）
  * ②关键词搜索（高亮匹配行）③导出完整日志 + Realtime frame 增量内容条（websocket_api 设备时）。
  *
  * INT-1288 接线：日志按旧→新展示（后端 /logs?task_id= 新→老，展示层反转），自动滚到底
- * 显示最新；「加载更早日志」（page+1=更老，去重 prepend）与「导出完整日志」（经
- * exportTaskLogs → POST /logs/export 真实请求，Blob 空时客户端兜底）由空 stub 接真实。
+ * 显示最新；向上滚动触顶自动加载更早日志（page+1=更老，去重 prepend），与「导出完整日志」
+ * （经 exportTaskLogs → POST /logs/export 真实请求，Blob 空时客户端兜底）均由空 stub 接真实。
  */
 import { ArrowDownToLine, FileDown, ScrollText, Search } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -89,6 +89,8 @@ export function RealtimeLogs({
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(0)
   const [loadingMore, setLoadingMore] = useState(false)
+  /** 同帧多次 scroll 事件的并发闸（loadingMore 状态是下一帧才生效） */
+  const loadingMoreRef = useRef(false)
   const [exporting, setExporting] = useState(false)
   const hasMore = logs.length < total
 
@@ -152,7 +154,8 @@ export function RealtimeLogs({
 
   /** 加载更早日志（page+1=更老；去重 prepend 到头部；prepend 高度补偿保持视口内容稳定） */
   const loadEarlier = async () => {
-    if (loadingMore || !hasMore) return
+    if (loadingMoreRef.current || !hasMore) return
+    loadingMoreRef.current = true
     setLoadingMore(true)
     const container = scrollRef.current
     const prevTop = container?.scrollTop ?? 0
@@ -173,6 +176,7 @@ export function RealtimeLogs({
     } catch {
       toast.error('加载更早日志失败，请稍后重试')
     } finally {
+      loadingMoreRef.current = false
       setLoadingMore(false)
     }
   }
@@ -314,23 +318,10 @@ export function RealtimeLogs({
           </div>
         )}
 
-        {/* 触顶「加载更早日志」（page+1=更老，去重 prepend；无更多/加载中禁用） */}
-        {logs.length > 0 && (
-          <div className='mb-1.5 flex items-center justify-center gap-2'>
-            <Button
-              variant='ghost'
-              size='sm'
-              className='text-muted-foreground h-6 text-xs'
-              onClick={() => void loadEarlier()}
-              disabled={!hasMore || loadingMore}
-            >
-              {loadingMore ? '加载中…' : '加载更早日志'}
-            </Button>
-            {total > logs.length && (
-              <span className='text-muted-foreground text-xs tabular-nums'>
-                已加载 {logs.length} / 共 {total} 条
-              </span>
-            )}
+        {/* 触顶自动加载更早日志（向上滚动即翻页；加载中给出行内提示） */}
+        {loadingMore && (
+          <div className='text-muted-foreground mb-1.5 text-center text-xs'>
+            正在加载更早日志…
           </div>
         )}
 
@@ -338,7 +329,10 @@ export function RealtimeLogs({
           ref={scrollRef}
           className='bg-muted/30 max-h-[400px] overflow-y-auto rounded-lg p-4 font-mono text-xs leading-6'
           onScroll={(e) => {
-            setManual(e.currentTarget.scrollTop < e.currentTarget.scrollHeight - 400)
+            const el = e.currentTarget
+            setManual(el.scrollTop < el.scrollHeight - 400)
+            // 向上滚动触顶即自动加载更早日志（loadEarlier 内部按 hasMore/并发闸兜底）
+            if (el.scrollTop <= 24) void loadEarlier()
           }}
         >
           {filteredLogs.length === 0 ? (
