@@ -41,9 +41,23 @@ class AudioRelationMixin:
         return tag_acl_repository.get_all_tag_name_to_id_map()
 
     def get_all_tag_names(self) -> List[str]:
-        """查询所有不重复的标签名"""
-        from audio_service.infrastructure.acl.tag_acl_repository import tag_acl_repository
-        return tag_acl_repository.get_all_tag_names()
+        """查询音频实际使用的标签名（仅 audio_tags 中已关联的标签）
+
+        历史上直接返回标签体系全量名称，导致音频筛选下拉出现大量无音频的
+        标签，勾选后列表必然为空。改为按 audio_tags 去重后解析 ID → 名。
+        """
+        session = get_db_session()
+        rows = (
+            session.query(AudioTag.tag_id)
+            .filter(AudioTag.tag_id.isnot(None))
+            .distinct()
+            .all()
+        )
+        tag_ids = [row[0] for row in rows]
+        if not tag_ids:
+            return []
+        tag_id_to_name = self._get_tag_id_to_name_map(tag_ids)
+        return sorted(name for name in tag_id_to_name.values() if name)
 
     def get_or_create_tag(self, tag_name: str):
         """查找或创建标签，返回含 id 和 name 的对象（供 add_audio_tag 使用 tag.id）
