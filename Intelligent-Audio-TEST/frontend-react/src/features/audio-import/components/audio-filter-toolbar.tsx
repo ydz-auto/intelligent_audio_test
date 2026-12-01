@@ -1,14 +1,13 @@
 /**
  * 音频列表筛选工具栏（§5.1 DataTableToolbar 形态）：
  * 搜索（debounce 500ms）+ 格式/音频类型/采样率/时长/可见性 facet chips + 标签 facet（多选
- * + OR/AND 模式 + 搜索 + 按分类分组）+ 全局算法联动 chip + 重置。对位 newAPI faceted-filter 单选语义。
+ * + 每标签独立 AND/OR 模式 + 搜索 + 按分类分组）+ 全局算法联动 chip + 重置。对位 newAPI faceted-filter 单选语义。
  */
 import { Check, ChevronDown, FilterX, Search } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import {
   Popover,
@@ -22,7 +21,6 @@ import {
   DURATION_OPTIONS,
   FORMAT_OPTIONS,
   SAMPLE_RATE_OPTIONS,
-  TAG_MODE_OPTIONS,
   VISIBILITY_OPTIONS,
 } from '@/features/audio-import/constants'
 import type { TagCategoryGroup } from '@/domain/models/testTag'
@@ -97,21 +95,19 @@ function SingleFacet({
   )
 }
 
-/** 标签 facet（§5.3.2：多选 + OR/AND 模式切换；Command 搜索 + 按分类分组，INT-487 口径） */
+/** 标签 facet（§5.3.2 多选；V9.7.10 口径：每个标签独立 AND/OR 模式 + Command 搜索 + 按分类分组）。 */
 function TagFacet({
   value,
-  tagMode,
+  tagModes,
   tags,
   tagGroups,
   onChange,
-  onModeChange,
 }: {
   value: string[]
-  tagMode: TagMode
+  tagModes: Record<string, TagMode>
   tags: string[]
   tagGroups: TagCategoryGroup[]
-  onChange: (value: string[]) => void
-  onModeChange: (mode: TagMode) => void
+  onChange: (value: string[], tagModes: Record<string, TagMode>) => void
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -146,6 +142,27 @@ function TagFacet({
     )
   }, [tags, query, categoryByTag])
 
+  /** 点击标签三态循环（V9.7.10）：未选 → AND → OR → 移除 */
+  const cycleTag = (tag: string) => {
+    const mode = tagModes[tag]
+    if (!mode) {
+      onChange([...value, tag], { ...tagModes, [tag]: 'and' })
+      return
+    }
+    if (mode === 'and') {
+      onChange(value, { ...tagModes, [tag]: 'or' })
+      return
+    }
+    const nextModes = { ...tagModes }
+    delete nextModes[tag]
+    onChange(
+      value.filter((item) => item !== tag),
+      nextModes
+    )
+  }
+
+  const clear = () => onChange([], {})
+
   return (
     <Popover
       open={open}
@@ -175,21 +192,6 @@ function TagFacet({
         />
       </PopoverTrigger>
       <PopoverContent align='start' className='max-w-72 min-w-56 p-1.5'>
-        <div className='border-border/60 mb-1 flex items-center gap-1 border-b pb-1.5'>
-          {TAG_MODE_OPTIONS.map((option) => (
-            <button
-              key={option.value}
-              type='button'
-              onClick={() => onModeChange(option.value as TagMode)}
-              className={cn(
-                'hover:bg-accent rounded-md px-2 py-1 text-xs font-medium transition-colors',
-                tagMode === option.value && 'bg-accent text-foreground'
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
         {tags.length === 0 ? (
           <p className='text-muted-foreground px-3 py-4 text-center text-sm'>
             暂无标签
@@ -221,24 +223,54 @@ function TagFacet({
                       {categoryName}
                     </p>
                     {items.map((tag) => {
-                      const checked = value.includes(tag)
+                      const mode = tagModes[tag]
                       return (
-                        <label
+                        <div
                           key={tag}
-                          className='hover:bg-accent flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors'
+                          className='hover:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5 transition-colors'
                         >
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={() =>
-                              onChange(
-                                checked
-                                  ? value.filter((v) => v !== tag)
-                                  : [...value, tag]
-                              )
-                            }
-                          />
-                          <span className='min-w-0 flex-1 truncate'>{tag}</span>
-                        </label>
+                          <button
+                            type='button'
+                            aria-pressed={Boolean(mode)}
+                            aria-label={tag}
+                            onClick={() => cycleTag(tag)}
+                            className='flex min-w-0 flex-1 items-center gap-2 text-start text-sm'
+                          >
+                            <span
+                              aria-hidden='true'
+                              className={cn(
+                                'flex size-4 shrink-0 items-center justify-center rounded-sm border',
+                                mode && 'border-primary bg-primary text-primary-foreground'
+                              )}
+                            >
+                              {mode && <Check className='size-3.5' />}
+                            </span>
+                            <span className='min-w-0 flex-1 truncate'>{tag}</span>
+                          </button>
+                          {mode && (
+                            <button
+                              type='button'
+                              title='点击切换满足任一（OR）/ 满足所有（AND）'
+                              aria-label={`${tag} 匹配模式：${
+                                mode === 'or' ? '满足任一标签' : '满足所有标签'
+                              }，点击切换`}
+                              onClick={() =>
+                                onChange(value, {
+                                  ...tagModes,
+                                  [tag]: mode === 'or' ? 'and' : 'or',
+                                })
+                              }
+                              className={cn(
+                                'shrink-0 rounded-sm px-1 py-0.5 text-[10px] font-semibold transition-colors',
+                                mode === 'or'
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                  : 'bg-primary/15 text-primary'
+                              )}
+                            >
+                              {mode === 'or' ? 'OR' : 'AND'}
+                            </button>
+                          )}
+                        </div>
                       )
                     })}
                   </div>
@@ -249,7 +281,7 @@ function TagFacet({
               <button
                 type='button'
                 className='text-muted-foreground hover:text-foreground text-xs font-medium transition-colors'
-                onClick={() => onChange([])}
+                onClick={clear}
               >
                 清空选择
               </button>
@@ -340,11 +372,10 @@ export function AudioFilterToolbar(props: AudioFilterToolbarProps) {
         />
         <TagFacet
           value={props.filters.tags}
-          tagMode={props.filters.tagMode}
+          tagModes={props.filters.tagModes}
           tags={props.tags}
           tagGroups={props.tagGroups}
-          onChange={(tagNames) => update({ tags: tagNames })}
-          onModeChange={(mode) => update({ tagMode: mode })}
+          onChange={(tagNames, tagModes) => update({ tags: tagNames, tagModes })}
         />
 
         {props.isFiltered && (

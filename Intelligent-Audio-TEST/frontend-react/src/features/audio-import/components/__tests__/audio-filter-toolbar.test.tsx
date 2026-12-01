@@ -1,6 +1,8 @@
 /**
- * 音频筛选工具栏 · 标签 facet 测试：搜索过滤、按分类分组（未分类兜底）、多选回调。
+ * 音频筛选工具栏 · 标签 facet 测试：搜索过滤、按分类分组（未分类兜底）、
+ * 每标签独立 AND/OR 模式（点击三态循环 + 徽标切换）。
  */
+import { useState } from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -16,7 +18,7 @@ const FILTERS: AudioListFilters = {
   sampleRate: null,
   duration: null,
   tags: [],
-  tagMode: 'or',
+  tagModes: {},
   visibility: null,
 }
 
@@ -83,6 +85,29 @@ async function openTagFacet() {
   await userEvent.click(screen.getByRole('button', { name: /标签/ }))
 }
 
+/** 受控包装：onChange 回写 filters，便于验证点击三态循环的连续交互 */
+function renderStateful(initial: Partial<AudioListFilters> = {}) {
+  const onChange = vi.fn()
+  function Harness() {
+    const [filters, setFilters] = useState<AudioListFilters>({ ...FILTERS, ...initial })
+    return (
+      <AudioFilterToolbar
+        filters={filters}
+        tags={TAGS}
+        tagGroups={TAG_GROUPS}
+        onChange={(next) => {
+          onChange(next)
+          setFilters(next)
+        }}
+        onReset={vi.fn()}
+        isFiltered={false}
+      />
+    )
+  }
+  render(<Harness />)
+  return { onChange }
+}
+
 describe('AudioFilterToolbar 标签 facet', () => {
   it('按分类分组展示，未命中分类的标签落「未分类」', async () => {
     renderToolbar()
@@ -125,14 +150,77 @@ describe('AudioFilterToolbar 标签 facet', () => {
     expect(screen.getByText('没有找到匹配的标签')).toBeInTheDocument()
   })
 
-  it('勾选标签追加到 filters.tags', async () => {
-    const { onChange } = renderToolbar({ filters: { tags: ['孤立标签'] } })
+  it('点击未选标签加入筛选，默认「满足所有（AND）」并显示徽标', async () => {
+    const { onChange } = renderStateful()
     await openTagFacet()
 
-    await userEvent.click(screen.getByRole('checkbox', { name: '情绪-高兴' }))
+    await userEvent.click(screen.getByRole('button', { name: '情绪-高兴' }))
 
-    expect(onChange).toHaveBeenCalledWith(
-      expect.objectContaining({ tags: ['孤立标签', '情绪-高兴'] })
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tags: ['情绪-高兴'],
+        tagModes: { '情绪-高兴': 'and' },
+      })
+    )
+    expect(screen.getByText('AND')).toBeInTheDocument()
+  })
+
+  it('已选标签点击循环：AND → OR → 移除（每标签独立模式）', async () => {
+    const { onChange } = renderStateful()
+    await openTagFacet()
+    const row = () => screen.getByRole('button', { name: '情绪-高兴' })
+
+    await userEvent.click(row())
+    await userEvent.click(row())
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tags: ['情绪-高兴'],
+        tagModes: { '情绪-高兴': 'or' },
+      })
+    )
+    expect(screen.getByText('OR')).toBeInTheDocument()
+
+    await userEvent.click(row())
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tags: [], tagModes: {} })
+    )
+    expect(screen.queryByText('OR')).not.toBeInTheDocument()
+    expect(screen.queryByText('AND')).not.toBeInTheDocument()
+  })
+
+  it('点击 AND/OR 徽标可单独切换该标签模式', async () => {
+    const { onChange } = renderStateful({
+      tags: ['情绪-高兴', '孤立标签'],
+      tagModes: { '情绪-高兴': 'and', '孤立标签': 'or' },
+    })
+    await openTagFacet()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /情绪-高兴 匹配模式/ })
+    )
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tags: ['情绪-高兴', '孤立标签'],
+        tagModes: { '情绪-高兴': 'or', '孤立标签': 'or' },
+      })
+    )
+  })
+
+  it('保留其他已选标签（多选追加，不改动原有模式）', async () => {
+    const { onChange } = renderStateful({
+      tags: ['孤立标签'],
+      tagModes: { '孤立标签': 'or' },
+    })
+    await openTagFacet()
+
+    await userEvent.click(screen.getByRole('button', { name: '情绪-高兴' }))
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tags: ['孤立标签', '情绪-高兴'],
+        tagModes: { '孤立标签': 'or', '情绪-高兴': 'and' },
+      })
     )
   })
 })

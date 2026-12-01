@@ -38,12 +38,6 @@ export const DURATION_OPTIONS = [
   { value: 'long', label: '长（>5分钟）' },
 ] as const
 
-/** 标签 facet 模式（§5.3.2 多选 + OR/AND 切换）：包含任一 = 命中任一所选标签；包含全部 = 须含全部所选标签 */
-export const TAG_MODE_OPTIONS = [
-  { value: 'or', label: '包含任一（OR）' },
-  { value: 'and', label: '包含全部（AND）' },
-] as const
-
 /**
  * 可见性 facet 选项（数据可见性设计文档 §八「全部/共享/私有」筛选 chips）。
  * 「全部」= 不传服务端参数（null），由 SingleFacet 的「全部」文案表达。

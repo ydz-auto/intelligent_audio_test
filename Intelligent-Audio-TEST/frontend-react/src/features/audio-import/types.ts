@@ -19,7 +19,8 @@ export interface AudioListFilters {
   sampleRate: string | null
   duration: 'short' | 'medium' | 'long' | null
   tags: string[]
-  tagMode: TagMode
+  /** 每个已选标签独立的匹配模式（V9.7.10 口径：未设默认 AND；OR = 命中任一） */
+  tagModes: Record<string, TagMode>
   /** 可见性筛选（服务端参数下发，不做前端过滤；null = 全部） */
   visibility: AudioVisibility | null
 }

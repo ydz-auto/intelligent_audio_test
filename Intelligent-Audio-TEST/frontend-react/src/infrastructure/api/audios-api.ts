@@ -85,8 +85,8 @@ export interface FetchAudiosParams {
   /** 采样率（Hz，如 48000）；本层按后端口径转 kHz 数值（sample_rate=48） */
   sampleRate?: number
   duration?: 'short' | 'medium' | 'long'
-  /** 标签过滤（后端仅 AND 语义；OR 模式由页面客户端过滤，不传本参数） */
-  tags?: string[]
+  /** 标签过滤（每标签独立模式：字符串 = AND，{name, mode:'or'} = 满足任一；后端服务端过滤） */
+  tags?: Array<string | { name: string; mode: 'or' | 'and' }>
   /** 可见性（INT-2043 服务端筛选：shared/private；不传 = 全部，含 admin 全量） */
   visibility?: 'shared' | 'private'
 }
@@ -95,8 +95,8 @@ export interface FetchAudiosParams {
  * 音频列表（POST /audios；INT-1216 服务端分页）。
  * V9.7.10 AudioImportLogic 同款：POST body 传 page/per_page + 过滤条件，切页才请求；
  * 响应信封内 data = { items, total, page, per_page, pages, stats }。
- * 用 POST 而非 GET：GET /audios 的 tags 参数后端按单值解析会 422（实测），
- * 且 OR 标签语义后端不表达——AND 标签与 scalar facet 一并服务端过滤。
+ * 用 POST 而非 GET：GET /audios 的 tags 参数后端按单值解析会 422（实测）；
+ * POST body 的 tags 支持 [{name, mode:'or'|'and'}] 混合模式，与 scalar facet 一并服务端过滤。
  */
 export async function fetchAudios(
   params: FetchAudiosParams = {}

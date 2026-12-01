@@ -68,7 +68,7 @@ const DEFAULT_FILTERS: AudioListFilters = {
   sampleRate: null,
   duration: null,
   tags: [],
-  tagMode: 'or',
+  tagModes: {},
   visibility: null,
 }
 
@@ -110,10 +110,10 @@ export function AudioImportPage() {
     sampleRate: filters.sampleRate,
     duration: filters.duration,
     tags: filters.tags,
-    tagMode: filters.tagMode,
+    tagModes: filters.tagModes,
     visibility: filters.visibility,
-    // 标签 OR 模式与文件夹视图需要跨页完整行集（后端不表达 OR / 列表接口无 folder 过滤）
-    allRows: view === 'folder' || (filters.tags.length > 0 && filters.tagMode === 'or'),
+    // 文件夹视图需要跨页完整行集（列表接口无 folder 过滤）
+    allRows: view === 'folder',
   })
   const tagsQuery = useAudioTags()
   // 标签 facet 分类分组（需 tag:read；无权限时跳过请求，全部落「未分类」）
@@ -125,12 +125,10 @@ export function AudioImportPage() {
   const tagGroups = tagGroupsQuery.data ?? []
   const folderTree = folderTreeQuery.data ?? []
 
-  /* ───────── 服务端分页 / OR 标签客户端过滤 / 排序 ───────── */
+  /* ───────── 服务端分页 / 排序 ───────── */
 
-  // 后端仅 AND 标签语义（GET tags 参数 422 / POST 仅 AND）；OR 标签置 allRows 拉全量行客户端过滤
-  const tagsClientSide =
-    filters.tags.length > 0 && filters.tagMode === 'or'
-  const needAllRows = view === 'folder' || tagsClientSide
+  // 标签按「每标签独立 OR/AND」下发，服务端过滤；文件夹视图需全量行
+  const needAllRows = view === 'folder'
 
   // 列表失败时保留上一次成功加载的行（INT-1583：翻页/筛选失败不清空已有数据）
   // React Query 的 placeholderData 只覆盖 pending 态，查询失败后 data 变 undefined，
@@ -139,12 +137,8 @@ export function AudioImportPage() {
   if (audiosQuery.data) lastGoodList.current = audiosQuery.data
   const listData = audiosQuery.data ?? lastGoodList.current ?? undefined
 
-  // 服务端已做 scalar facet（+ AND 标签）过滤；OR 标签在此按全量行客户端过滤
-  const displayRows = tagsClientSide
-    ? (listData?.items ?? []).filter((row) =>
-        filters.tags.some((tag) => row.tags.includes(tag))
-      )
-    : (listData?.items ?? [])
+  // 服务端已做 scalar facet 与标签（每标签独立 OR/AND）过滤
+  const displayRows = listData?.items ?? []
 
   // 排序：服务端分页按后端 created_at desc（列表排序钮隐藏）；allRows 模式才可客户端排序
   const sorted = useMemo(() => {
@@ -158,9 +152,7 @@ export function AudioImportPage() {
     return rows
   }, [displayRows, needAllRows, sortOrder])
 
-  const displayTotal = tagsClientSide
-    ? sorted.length
-    : (listData?.total ?? sorted.length)
+  const displayTotal = listData?.total ?? sorted.length
   const pageCount = Math.max(1, Math.ceil(displayTotal / pageSize))
   const safePage = Math.min(page, pageCount)
 
@@ -187,13 +179,13 @@ export function AudioImportPage() {
     if (page > 0 && pageCount > 0 && page > pageCount) setPage(pageCount)
   }, [audiosQuery.isSuccess, page, pageCount])
 
-  // 列表视图行：服务端分页时即当前页；OR 标签客户端过滤时按本地分页切片
+  // 列表视图行：服务端分页时即当前页；文件夹视图（全量行）按本地分页切片
   const listRows = useMemo(
     () =>
-      tagsClientSide
+      needAllRows
         ? sorted.slice((safePage - 1) * pageSize, safePage * pageSize)
         : sorted,
-    [tagsClientSide, sorted, safePage, pageSize]
+    [needAllRows, sorted, safePage, pageSize]
   )
 
   const isFiltered =

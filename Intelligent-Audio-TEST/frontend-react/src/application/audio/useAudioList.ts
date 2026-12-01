@@ -3,8 +3,8 @@
  * queryKey 前缀 ['audios'] / ['audio-tags'] / ['audio-folder-tree']；
  * 增删改/批量/URL导入后 invalidate 自动刷新列表与统计。
  * INT-645 已切真实后端（audios-api 经 client.ts）。INT-1216：列表改服务端分页——
- * 页面按 page/perPage + scalar facet 服务端过滤；标签 OR 模式后端不表达
- * （GET tags 参数 422 / POST 仅 AND），OR 时置 allRows 拉全量行客户端过滤。
+ * 页面按 page/perPage + scalar facet 服务端过滤；标签按「每标签独立 OR/AND」
+ * 组装为 [{name, mode}] 下发，由后端 AND 全命中 + OR 任一 + 交集过滤。
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -36,10 +36,11 @@ export interface AudioListQueryOptions {
   sampleRate?: string | null
   duration?: 'short' | 'medium' | 'long' | null
   tags?: string[]
-  tagMode?: 'or' | 'and'
+  /** 每个标签独立的匹配模式（V9.7.10 口径）：'or' = 满足任一；未设/and = 满足所有 */
+  tagModes?: Record<string, 'or' | 'and'>
   /** 可见性筛选（shared/private；null = 全部，INT-2197 服务端参数） */
   visibility?: 'shared' | 'private' | null
-  /** 跨页完整行集（OR 标签客户端过滤 / 文件夹视图 / 批量标注匹配）；置 true 时按 page=1&per_page=全部 拉取 */
+  /** 跨页完整行集（文件夹视图 / 批量标注匹配）；置 true 时按 page=1&per_page=全部 拉取 */
   allRows?: boolean
   /** 查询启用（批量标注弹窗懒加载，避免页面常驻时多拉一份全量） */
   enabled?: boolean
@@ -48,9 +49,13 @@ export interface AudioListQueryOptions {
 /** 音频列表（含 data.stats；列表/统计/批量浮条共用；INT-1216 服务端分页） */
 export function useAudioList(options: AudioListQueryOptions = {}) {
   const allRows = options.allRows ?? false
-  const tags = options.tags && options.tags.length > 0 ? options.tags : undefined
-  // 后端仅 AND 标签语义；OR 标签由页面客户端过滤（allRows 全量行）
-  const tagsServerSide = Boolean(tags) && options.tagMode === 'and'
+  // V9.7.10 口径：每个标签自带模式，后端按 AND 全命中 + OR 任一 + 交集过滤（服务端）
+  const tags =
+    options.tags && options.tags.length > 0
+      ? options.tags.map((name) =>
+          options.tagModes?.[name] === 'or' ? { name, mode: 'or' as const } : name
+        )
+      : undefined
   const page = allRows ? 1 : (options.page ?? 1)
   const perPage = allRows ? FETCH_ALL_PER_PAGE : (options.perPage ?? 20)
 
@@ -65,7 +70,7 @@ export function useAudioList(options: AudioListQueryOptions = {}) {
         audioType: options.audioType ?? undefined,
         sampleRate: options.sampleRate ? Number(options.sampleRate) : undefined,
         duration: options.duration ?? undefined,
-        tags: tagsServerSide ? tags : undefined,
+        tags,
         visibility: options.visibility ?? undefined,
       },
     ],
@@ -78,7 +83,7 @@ export function useAudioList(options: AudioListQueryOptions = {}) {
         audioType: options.audioType ?? undefined,
         sampleRate: options.sampleRate ? Number(options.sampleRate) : undefined,
         duration: options.duration ?? undefined,
-        tags: tagsServerSide ? tags : undefined,
+        tags,
         visibility: options.visibility ?? undefined,
       }),
     enabled: options.enabled,
