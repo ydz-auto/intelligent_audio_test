@@ -25,6 +25,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -74,6 +75,40 @@ LOG_DIR = REPO / 'logs' / 'host_services'
 REMOTE_ENV = LOG_DIR / 'remote.env'
 EXECUTOR_MODE = REMOTE_ENV.is_file()
 HAS_DOCKER = (not EXECUTOR_MODE) and shutil.which('docker') is not None
+
+
+def _read_remote_env() -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not REMOTE_ENV.is_file():
+        return values
+    for line in REMOTE_ENV.read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+REMOTE_VALUES = _read_remote_env()
+# 执行机数据面连接形态（两种部署都支持）：
+#   tunnel（默认）：本机 SSH 正向隧道，端点 127.0.0.1:5433/6379/530xx；
+#   direct：执行机直连服务器，端点 IAT_SERVER_HOST:<remote.env 里的端口>。
+# 取值优先级：进程环境 > remote.env > 默认 tunnel。
+CONNECT_MODE = (os.environ.get('IAT_CONNECT_MODE')
+                or REMOTE_VALUES.get('IAT_CONNECT_MODE') or 'tunnel').strip().lower()
+SERVER_HOST = (os.environ.get('IAT_SERVER_HOST')
+               or REMOTE_VALUES.get('IAT_SERVER_HOST') or '').strip()
+
+
+def data_host() -> str:
+    """数据面主机：隧道路径固定 127.0.0.1；直连取 IAT_SERVER_HOST（必填）。"""
+    if CONNECT_MODE == 'direct':
+        if not SERVER_HOST:
+            raise RuntimeError(
+                'IAT_CONNECT_MODE=direct 需在 remote.env 配置 IAT_SERVER_HOST（服务器地址）')
+        return SERVER_HOST
+    return '127.0.0.1'
 AUDIO_DIR = REPO / 'scripts' / 'host_audio_service'
 SHIM_DIR = REPO / 'tests' / 'fixtures' / 'pyaudio_shim'
 
@@ -222,15 +257,51 @@ def host_env() -> dict:
     # 容器经 host.docker.internal 访问宿主服务，必须绑全部网卡
     env['SERVICE_HOST'] = '0.0.0.0'
     # 生产形态：本机只跑硬件服务，数据面（DB/Redis/对象存储）在服务器
-    if REMOTE_ENV.is_file():
-        for line in REMOTE_ENV.read_text(encoding='utf-8').splitlines():
-            line = line.strip()
-            if not line or line.startswith('#') or '=' not in line:
-                continue
-            key, value = line.split('=', 1)
-            env[key.strip()] = value.strip()
+    env.update(REMOTE_VALUES)
+    _apply_connect_mode(env)
     env['PYTHONUTF8'] = env.get('PYTHONUTF8', '1')
     return env
+
+
+# 直连形态需要改写的“数据面在服务器”的端点；本机硬件面（audio_agent/device）
+# 与 e2e 自身端口保持 127.0.0.1，不参与改写。
+_REMOTE_HOST_VARS = (
+    'TASK_SERVICE_HOST', 'ALGORITHM_SERVICE_HOST', 'REPORT_SERVICE_HOST',
+    'AUTH_SERVICE_HOST', 'EVALUATION_SERVICE_HOST', 'TRANSFER_AGENT_HOST',
+    'API_TEST_SERVICE_HOST', 'AUDIO_SERVICE_HOST',
+)
+_REMOTE_URL_VARS = ('DATABASE_URL', 'REDIS_URL', 'STORAGE_SERVER_FETCH_URL')
+
+
+def _swap_host(url: str, host: str) -> str:
+    """URL 里的 127.0.0.1/localhost 换成指定主机（保留端口/凭据/路径）。"""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.hostname not in ('127.0.0.1', 'localhost'):
+        return url
+    auth = ''
+    if '@' in parsed.netloc:
+        auth = parsed.netloc.rsplit('@', 1)[0] + '@'
+    port = f':{parsed.port}' if parsed.port else ''
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, f'{auth}{host}{port}', parsed.path, parsed.query,
+         parsed.fragment))
+
+
+def _apply_connect_mode(env: dict) -> None:
+    """直连形态把数据面端点里的回环地址换成服务器地址；隧道形态原样使用。
+
+    端口不做换算——remote.env 里写的就是该执行机实际可达的端口
+    （隧道执行机写 530xx，直连执行机写服务器发布端口），由部署时确定。
+    """
+    if CONNECT_MODE != 'direct':
+        return
+    host = data_host()
+    for key in _REMOTE_HOST_VARS:
+        if env.get(key, '').strip() in ('127.0.0.1', 'localhost'):
+            env[key] = host
+    for key in _REMOTE_URL_VARS:
+        if env.get(key):
+            env[key] = _swap_host(env[key], host)
 
 
 # ---------------------------------------------------------------- 端口探测

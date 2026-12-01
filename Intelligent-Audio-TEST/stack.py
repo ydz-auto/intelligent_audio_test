@@ -86,6 +86,10 @@ def _tunnel(action: str) -> int:
 
 
 def cmd_tunnel(args) -> int:
+    if control.CONNECT_MODE == 'direct':
+        _print('[skip] 直连形态：数据面直连服务器，无 SSH 隧道（'
+               f'端点 {control.data_host()}，见 remote.env）')
+        return 0
     if args.action == 'restart':
         _tunnel('stop')
         return _tunnel('start')
@@ -97,16 +101,19 @@ def cmd_tunnel(args) -> int:
 def cmd_up(args) -> int:
     if args.tunnel:
         # 数据面在服务器：先通隧道，宿主三件套起来才能连上 PG/Redis/gRPC
-        rc = _tunnel('start')
-        if rc != 0:
-            return rc
+        if control.CONNECT_MODE == 'direct':
+            _print('[skip] 直连形态：数据面直连服务器，无需 SSH 隧道')
+        else:
+            rc = _tunnel('start')
+            if rc != 0:
+                return rc
     if args.test_db:
         # 整栈切隔离测试库（pytest 实机链路/验收口径）：compose 用它拼各服务 DATABASE_URL
         os.environ['POSTGRES_DB'] = ISOLATED_TEST_DB_NAME
         _print(f'[stack] 整栈数据源 = {ISOLATED_TEST_DB_NAME}（隔离测试库）')
     if not args.no_docker:
         if not control.HAS_DOCKER:
-            _print('[skip] 未检测到 docker CLI（执行机形态），跳过 compose，仅起宿主服务')
+            _print('[skip] 执行机形态（remote.env 存在），跳过 compose，仅起宿主服务')
         else:
             extra = ['--build'] if args.build else []
             rc = _docker(['up', *extra])
@@ -142,7 +149,7 @@ def cmd_down(args) -> int:
         rc |= 0 if ok else 1
     if not args.no_docker:
         if not control.HAS_DOCKER:
-            _print('[skip] 未检测到 docker CLI（执行机形态），跳过 compose，仅停宿主服务/隧道')
+            _print('[skip] 执行机形态（remote.env 存在），跳过 compose，仅停宿主服务')
         else:
             if args.volumes and not args.yes:
                 _print('[abort] down -v 会删除 postgres/redis/rustfs 数据卷（不可恢复），'
@@ -154,7 +161,10 @@ def cmd_down(args) -> int:
             rc |= _docker(['down', *extra])
     if args.tunnel:
         # 最后停隧道：宿主服务已停，不会再有连库/连 gRPC 的请求
-        rc |= _tunnel('stop')
+        if control.CONNECT_MODE == 'direct':
+            _print('[skip] 直连形态：无隧道可停')
+        else:
+            rc |= _tunnel('stop')
     return rc
 
 
@@ -220,8 +230,18 @@ def cmd_status(args) -> int:
     for name, port, pid in control.status():
         state = f'UP pid={pid}' if pid else 'DOWN'
         _print(f'  {name:<16} :{port}  {state}')
-    _print('\nSSH 隧道:')
-    rc |= _tunnel('status')
+    if control.CONNECT_MODE == 'direct':
+        _print('\n数据面:')
+        try:
+            host = control.data_host()
+        except RuntimeError as exc:
+            _print(f'  [fail] {exc}')
+            return 1
+        _print(f'  直连 {host}（端口见 remote.env，不依赖 SSH 隧道）')
+    else:
+        _print('\nSSH 隧道:')
+        rc |= _tunnel('status')
+    return rc
     return rc
 
 
@@ -233,11 +253,11 @@ def _http_health(port: int) -> bool:
         return False
 
 
-def _tcp_health(port: int) -> bool:
+def _tcp_health(port: int, host: str = '127.0.0.1') -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(2)
         try:
-            sock.connect(('127.0.0.1', port))
+            sock.connect((host, port))
             return True
         except OSError:
             return False
@@ -252,9 +272,15 @@ def cmd_health(args) -> int:
 
     checks: list[tuple[str, int, bool]] = []
     if not ports:
-        # 执行机形态（无 Docker）：探测 remote.env 给出的数据面 gRPC（经正向隧道）
+        # 执行机形态：数据面在服务器，端点取 remote.env（隧道 127.0.0.1 / 直连服务器地址）
         env = control.host_env()
-        _print('[info] 执行机形态：跳过 compose 端口解析，探测 remote.env 数据面隧道')
+        try:
+            host = control.data_host()
+        except RuntimeError as exc:
+            _print(f'[fail] {exc}')
+            return 1
+        mode = '直连' if control.CONNECT_MODE == 'direct' else '隧道'
+        _print(f'[info] 执行机形态（{mode}）：探测 {host} 数据面')
         for label, key in (
             ('task_service gRPC', 'TASK_SERVICE_GRPC_PORT'),
             ('algorithm_service gRPC', 'ALGORITHM_SERVICE_GRPC_PORT'),
@@ -265,7 +291,7 @@ def cmd_health(args) -> int:
         ):
             raw = env.get(key)
             if raw:
-                checks.append((label, int(raw), _tcp_health(int(raw))))
+                checks.append((label, int(raw), _tcp_health(int(raw), host)))
     for container_port, name in HTTP_PROBES.items():
         if container_port in ports:
             checks.append((name, ports[container_port], _http_health(ports[container_port])))
