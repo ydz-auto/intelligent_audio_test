@@ -47,6 +47,9 @@ from api_test_service.infrastructure.adapters.realtime.any.v1 import (  # noqa: 
 from api_test_service.infrastructure.adapters.realtime.openai.v1 import (  # noqa: F401
     OpenAIRealtimeAdapter,
 )
+from api_test_service.infrastructure.adapters.realtime.doubao_seed.v1 import (  # noqa: F401
+    DoubaoSeedRealtimeAdapter,
+)
 from api_test_service.infrastructure.adapters.websocket.any.v1 import (  # noqa: F401
     WebSocketAdapter,
 )

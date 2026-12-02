@@ -79,6 +79,8 @@ _FLAT_KEY_DIMENSIONS = {
     VendorAdapterType.MOCK: (None, AdapterVendor.MOCK),
     VendorAdapterType.OPENAI: (AdapterProtocol.REALTIME, AdapterVendor.OPENAI),
     VendorAdapterType.OPENAI_REALTIME: (AdapterProtocol.REALTIME, AdapterVendor.OPENAI),
+    VendorAdapterType.DOUBAO_SEED: (AdapterProtocol.REALTIME, AdapterVendor.DOUBAO_SEED),
+    VendorAdapterType.DOUBAO_SEED_REALTIME: (AdapterProtocol.REALTIME, AdapterVendor.DOUBAO_SEED),
 }
 
 # adapter_class 显式通道（INT-1169/1176，决策 a：保留列 + 内嵌映射 + 显式校验）。
