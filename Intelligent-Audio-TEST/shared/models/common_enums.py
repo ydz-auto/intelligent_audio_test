@@ -329,6 +329,7 @@ class AdapterVendor(str, Enum):
     API_DRIVER = 'api_driver'
     MOCK = 'mock'
     OPENAI = 'openai'
+    DOUBAO_SEED = 'doubao_seed'
     ANY = 'any'
 
 
@@ -344,6 +345,8 @@ class VendorAdapterType(str, Enum):
     MOCK = 'mock'                    # mock 厂商适配器（扩展性验证 / 测试替身）
     OPENAI = 'openai'                # OpenAI 品牌扁平 key（首期 websocket_api 路径 → (REALTIME, OPENAI)）
     OPENAI_REALTIME = 'openai_realtime'  # OpenAI Realtime 组合扁平 key → (REALTIME, OPENAI)
+    DOUBAO_SEED = 'doubao_seed'      # 豆包 Seed Realtime 扁平 key → (REALTIME, DOUBAO_SEED)
+    DOUBAO_SEED_REALTIME = 'doubao_seed_realtime'  # 豆包 Seed Realtime 组合扁平 key → (REALTIME, DOUBAO_SEED)
 
 
 class RealtimeChannel(str, Enum):
