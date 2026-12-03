@@ -13,7 +13,7 @@ LLM_MAX_RETRIES = 3
 LLM_RETRY_BASE_DELAY = 2  # 秒
 LLM_DEFAULT_TEMPERATURE = 0.1
 LLM_DEFAULT_MAX_TOKENS = 4096
-LLM_DEFAULT_MODEL = 'gpt-4o'          # 未配置 default_model 时的兜底模型名
+LLM_DEFAULT_MODEL = 'gpt-6.1-sol'      # 未配置 default_model 时的兜底模型名
 LLM_JUDGE_MAX_TOKENS = 1024           # llm_judge 评分输出较小，用更小的 max_tokens
 LLM_HTTP_CONNECT_TIMEOUT = 10.0       # httpx 连接超时（秒），读/写/池用 LLM_DEFAULT_TIMEOUT
 

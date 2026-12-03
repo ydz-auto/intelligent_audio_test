@@ -51,7 +51,7 @@ export function EvalLlmPage({ defaultValues }: EvalLlmPageProps) {
             <Label htmlFor='eval-llm-api-base'>API Base</Label>
             <Input
               id='eval-llm-api-base'
-              placeholder='https://az.gptplus5.com/v1（留空=env 配置）'
+              placeholder='https://yibuapi.com/v1（留空=env 配置）'
               value={draft.apiBase}
               onChange={(event) => setField('apiBase', event.target.value)}
             />

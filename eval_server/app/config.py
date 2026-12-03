@@ -154,8 +154,8 @@ class Config:
     # LLM Judge 配置（OpenAI 兼容代理）；api_key 等密钥由 .env 覆盖，不进 config.yaml
     LLM_JUDGE = {
         'api_key': _env('LLM_JUDGE_API_KEY', _lj.get('api_key', '')),
-        'api_base_url': _env('LLM_JUDGE_API_BASE', _lj.get('api_base_url', 'https://az.gptplus5.com/v1')),
-        'default_model': _env('LLM_JUDGE_DEFAULT_MODEL', _lj.get('default_model', 'gpt-4o-mini')),
+        'api_base_url': _env('LLM_JUDGE_API_BASE', _lj.get('api_base_url', 'https://yibuapi.com/v1')),
+        'default_model': _env('LLM_JUDGE_DEFAULT_MODEL', _lj.get('default_model', 'gpt-6.1-sol')),
         'dimension_models': {
             dim: _env(f'LLM_JUDGE_MODEL_{dim.upper()}', (_lj.get('dimension_models') or {}).get(dim, ''))
             for dim in (

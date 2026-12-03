@@ -247,7 +247,7 @@ def build_content(prompt: str, file_paths: Optional[List[str]] = None,
                   model: str = '') -> list:
     """构建 user message content，自动区分音频/视频。音频在前、视频在后、文本最后。
 
-    Qwen omni 系模型（如 qwen3.5-omni-plus）经中转代理要求音频 data 为
+    Qwen omni 系模型（如 qwen3.8-omni-flash）经中转代理要求音频 data 为
     ``data:audio/{fmt};base64,...`` 形式（纯 base64 / image_url 会 400），
     其余模型沿用 OpenAI input_audio 纯 base64 格式。
     """
