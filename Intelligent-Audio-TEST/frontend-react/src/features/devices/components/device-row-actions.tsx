@@ -186,16 +186,14 @@ export function DeviceRowActions(props: DeviceRowActionsProps) {
         )}
 
         {isApi && canHealth && (
-          <DropdownMenuItem
-            disabled={isOffline}
-            title={isOffline ? offlineTooltip : undefined}
-            onClick={props.onHealth}
-          >
+          /* 健康检查是恢复在线状态的手段，离线时必须仍可点击（否则状态被锁死） */
+          <DropdownMenuItem onClick={props.onHealth}>
             健康检查
           </DropdownMenuItem>
         )}
         {isApi && canControl && (
-          <DropdownMenuItem disabled={isOffline} title={isOffline ? offlineTooltip : undefined} onClick={props.onStopTest}>
+          /* 停止测试作用于本地任务，不依赖上游在线状态 */
+          <DropdownMenuItem onClick={props.onStopTest}>
             停止测试
           </DropdownMenuItem>
         )}

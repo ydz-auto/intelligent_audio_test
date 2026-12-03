@@ -376,6 +376,9 @@ class _HealthRepo:
     def get_api(self, api_id):
         return self.api
 
+    def get_api_endpoints(self, api_id):
+        return list(getattr(self.api, 'api_endpoints', None) or [])
+
     def update_api(self, api_id, fields):
         self.updated.update(fields)
         self.api = SimpleNamespace(**{**vars(self.api), **fields})
@@ -451,6 +454,66 @@ class TestTestConnectionByProtocol:
         assert captured['url'] == 'ws://api.example.com/ws'
         assert captured['timeout'] == 12
         assert captured.get('closed') is True
+
+    def test_websocket_probe_injects_bearer_from_endpoint_pool(self, monkeypatch):
+        """鉴权 WS 网关：健康检查须带端点密钥池的 Bearer，否则 401 误判离线。"""
+        import websocket as ws_client
+        captured = {}
+
+        class _FakeWS:
+            def settimeout(self, t):
+                pass
+
+            def connect(self, url, **kwargs):
+                captured['url'] = url
+                captured['header'] = kwargs.get('header')
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(ws_client, 'WebSocket', _FakeWS)
+        api = _fake_api(
+            {},
+            protocol='websocket',
+            endpoints=[{'endpoint': 'wss://gw.example.com/v1/realtime',
+                        'max_timeout': 12,
+                        'api_keys': ['sk-probe']}],
+        )
+        _health_setup(monkeypatch, api)
+
+        res = APICrudService.test_connection(7)
+
+        assert res['data']['endpoints_status'] == 'True'
+        assert captured['header'] == ['Authorization: Bearer sk-probe']
+
+    def test_websocket_probe_keeps_explicit_authorization(self, monkeypatch):
+        """显式 Authorization（meta.ws_headers）优先于端点密钥池。"""
+        import websocket as ws_client
+        captured = {}
+
+        class _FakeWS:
+            def settimeout(self, t):
+                pass
+
+            def connect(self, url, **kwargs):
+                captured['header'] = kwargs.get('header')
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(ws_client, 'WebSocket', _FakeWS)
+        api = _fake_api(
+            {'ws_headers': {'Authorization': 'Bearer fixed-header'}},
+            protocol='websocket',
+            endpoints=[{'endpoint': 'wss://gw.example.com/v1/realtime',
+                        'max_timeout': 12,
+                        'api_keys': ['sk-probe']}],
+        )
+        _health_setup(monkeypatch, api)
+
+        APICrudService.test_connection(7)
+
+        assert captured['header'] == ['Authorization: Bearer fixed-header']
 
     def test_sse_does_not_append_health(self, monkeypatch):
         """现状错误场景①：SSE 端点被拼 /health 去测不存在的路径。"""

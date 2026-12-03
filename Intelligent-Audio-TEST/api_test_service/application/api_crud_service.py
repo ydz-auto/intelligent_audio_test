@@ -1013,6 +1013,71 @@ class APICrudService:
                 logger.debug("关闭 gRPC 探测 channel 失败", exc_info=True)
 
     @classmethod
+    def _first_pool_key(cls, endpoint) -> str:
+        """端点级密钥池（api_keys）首个非空 key。"""
+        keys = endpoint.get('api_keys') if isinstance(endpoint, dict) else None
+        if not isinstance(keys, list):
+            return ''
+        for key in keys:
+            value = str(key).strip() if key is not None else ''
+            if value:
+                return value
+        return ''
+
+    @classmethod
+    def _first_endpoint_api_key(cls, api_id: int, test_url: str) -> str:
+        """取当前 WS 端点密钥池首个 key。
+
+        读侧 `_api_to_dict` 已剥离完整 api_keys，故这里经仓储读存储原始端点
+        （INT-1230 D2' 同口径），按 URL 匹配，匹配不到回落首个 ws 端点。
+        """
+        getter = getattr(api_test_repository, 'get_api_endpoints', None)
+        if not callable(getter):
+            return ''
+        try:
+            raw_endpoints = getter(api_id) or []
+        except Exception:  # noqa: BLE001 - 读不到密钥池不阻塞探测
+            logger.debug("健康检查读取端点密钥池失败", exc_info=True)
+            return ''
+        if not isinstance(raw_endpoints, list):
+            return ''
+        target = str(test_url or '').strip()
+        fallback = None
+        for ep in raw_endpoints:
+            if not isinstance(ep, dict):
+                continue
+            url = str(ep.get('endpoint') or '').strip()
+            if fallback is None and url.startswith(('ws://', 'wss://')):
+                fallback = ep
+            if target and url == target:
+                return cls._first_pool_key(ep)
+        return cls._first_pool_key(fallback or {})
+
+    @classmethod
+    def _ws_probe_headers(cls, api_id: int, info: dict, test_url: str) -> list:
+        """WS 健康检查握手头：与运行时同口径（meta.ws_headers + Bearer）。
+
+        运行时握手头见 RealtimeAdapterBase._resolve_ws_headers：显式
+        Authorization 优先，否则按当前端点密钥池注入 `Bearer <key>`。健康检查
+        此前不带任何鉴权头，鉴权网关一律 401 → API 被误判离线（且离线后前端
+        禁用健康检查，无法自愈）。
+        """
+        meta = info.get('meta') if isinstance(info.get('meta'), dict) else {}
+        headers = {}
+        ws_headers = meta.get('ws_headers')
+        if isinstance(ws_headers, dict):
+            headers = {str(k): str(v) for k, v in ws_headers.items()
+                       if v is not None}
+        if not any(k.lower() == 'authorization' for k in headers):
+            api_key = cls._first_endpoint_api_key(api_id, test_url)
+            if not api_key:
+                meta_key = meta.get('api_key')
+                api_key = str(meta_key).strip() if meta_key else ''
+            if api_key:
+                headers['Authorization'] = f'Bearer {api_key}'
+        return [f'{k}: {v}' for k, v in headers.items()]
+
+    @classmethod
     def test_connection(cls, api_id: int) -> dict:
         """测试 API 连接（按 apis.protocol 分流健康检查）
 
@@ -1100,7 +1165,13 @@ class APICrudService:
                                 probe_protocol is None and scheme in ['ws', 'wss']):
                             ws = websocket.WebSocket()
                             ws.settimeout(endpoint.get('max_timeout', 30))
-                            ws.connect(test_url, **ws_proxy_kwargs)
+                            probe_headers = cls._ws_probe_headers(
+                                info['id'], info, test_url)
+                            ws.connect(
+                                test_url,
+                                **({'header': probe_headers} if probe_headers else {}),
+                                **ws_proxy_kwargs,
+                            )
                             endpoint_duration = (time.time() - start_time) * 1000
                             ws.close()
                             endpoints_status = True
