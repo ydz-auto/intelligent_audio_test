@@ -29,6 +29,7 @@ from shared.models.common_enums import (
     AdapterProtocol,
     AdapterVendor,
     RealtimeFrameType,
+    RealtimeRoundMode,
     VendorAdapterType,
 )
 from api_test_service.infrastructure.adapters import vendor_adapter_registry
@@ -261,6 +262,81 @@ class TestEventAliasNormalization:
         client = self._client()
         normalized = client._parse_event({'type': 'response.created', 'ts': 1.0})
         assert normalized['type'] == 'response.created'
+
+
+class TestResolveRoundMode:
+    """打断轮识别与 e2e 豆包/小艺同口径（显式 is_interruption 优先 + timing 词表）"""
+
+    def _adapter(self):
+        return DoubaoSeedRealtimeAdapter(_make_api_config('ws://127.0.0.1:1'),
+                                         case_config={})
+
+    def test_structural_snake_is_interruption(self):
+        adapter = self._adapter()
+        assert adapter.resolve_round_mode(
+            {'is_interruption': True}) is RealtimeRoundMode.INTERRUPTION
+        assert adapter.resolve_round_mode(
+            {'is_interruption': '0'}) is RealtimeRoundMode.NORMAL
+
+    def test_structural_camel_isInterruption(self):
+        adapter = self._adapter()
+        assert adapter.resolve_round_mode(
+            {'isInterruption': 'true'}) is RealtimeRoundMode.INTERRUPTION
+        assert adapter.resolve_round_mode(
+            {'isInterruption': 0}) is RealtimeRoundMode.NORMAL
+
+    def test_case_param_is_interruption_list_form(self):
+        adapter = self._adapter()
+        rounds = {'algorithm_params': [
+            {'field_code': 'is_interruption', 'field_value': '1'},
+            {'field_code': 'timing', 'field_value': 'response'},
+        ]}
+        assert adapter.resolve_round_mode(
+            rounds) is RealtimeRoundMode.INTERRUPTION
+
+    def test_case_param_is_interruption_dict_form(self):
+        adapter = self._adapter()
+        assert adapter.resolve_round_mode(
+            {'algorithm_params': {'is_interruption': 'true'}}
+        ) is RealtimeRoundMode.INTERRUPTION
+
+    def test_explicit_false_wins_over_timing(self):
+        # e2e 口径：显式 is_interruption 假值即非打断轮，不再看 timing
+        adapter = self._adapter()
+        rounds = {'is_interruption': 'false',
+                  'algorithm_params': [
+                      {'field_code': 'timing', 'field_value': 'response'}]}
+        assert adapter.resolve_round_mode(rounds) is RealtimeRoundMode.NORMAL
+
+    def test_timing_word_list_interruption_values(self):
+        adapter = self._adapter()
+        for timing in ('response', 'Response', '回复过程中', ' 回复过程中 '):
+            rounds = {'algorithm_params': [
+                {'field_code': 'timing', 'field_value': timing}]}
+            assert adapter.resolve_round_mode(
+                rounds) is RealtimeRoundMode.INTERRUPTION, timing
+
+    def test_timing_word_list_non_interruption_values(self):
+        adapter = self._adapter()
+        for timing in ('silence', '静默', '', '  '):
+            rounds = {'algorithm_params': [
+                {'field_code': 'timing', 'field_value': timing}]}
+            assert adapter.resolve_round_mode(
+                rounds) is RealtimeRoundMode.NORMAL, timing
+
+    def test_timing_unknown_value_falls_back_non_interruption(self):
+        # e2e 口径：未知 timing 记 WARNING 按非打断处理，不抛错
+        adapter = self._adapter()
+        rounds = {'algorithm_params': [
+            {'field_code': 'timing', 'field_value': 'whenever'}]}
+        assert adapter.resolve_round_mode(rounds) is RealtimeRoundMode.NORMAL
+
+    def test_plain_round_stays_normal(self):
+        adapter = self._adapter()
+        assert adapter.resolve_round_mode(
+            {'round_number': 1, 'audios': []}) is RealtimeRoundMode.NORMAL
+        assert adapter.resolve_round_mode({}) is RealtimeRoundMode.NORMAL
+        assert adapter.resolve_round_mode(None) is RealtimeRoundMode.NORMAL
 
 
 class TestSessionConfirm:

@@ -212,6 +212,47 @@ class TestResolveInterruptCfg:
             {}, SimpleNamespace(meta={}), {}, 'interruption_delay_ms', 1000) == 999
 
 
+class TestResolveRoundAiStartTimeout:
+    """打断轮等待 AI 开始回复超时：轮级用例参数优先（e2e 豆包/小艺同口径）
+
+    e2e 侧打断轮经 kwargs 读 ai_start_timeout（结构字段蛇/驼 +
+    algorithm_params 用例参数）；API 侧此前只读全局配置。
+    """
+
+    @staticmethod
+    def _executor():
+        return object.__new__(RealtimeSessionExecutor)
+
+    def test_default_without_round_params(self):
+        ex = self._executor()
+        assert ex._resolve_round_ai_start_timeout({}, 25) == 25.0
+        assert ex._resolve_round_ai_start_timeout(None, 25) == 25.0
+
+    def test_structural_snake_and_camel(self):
+        ex = self._executor()
+        assert ex._resolve_round_ai_start_timeout(
+            {'ai_start_timeout': 8}, 25) == 8.0
+        assert ex._resolve_round_ai_start_timeout(
+            {'aiStartTimeout': '10'}, 25) == 10.0
+
+    def test_case_param_list_and_dict_form(self):
+        ex = self._executor()
+        rounds = {'algorithm_params': [
+            {'field_code': 'is_interruption', 'field_value': True},
+            {'field_code': 'ai_start_timeout', 'field_value': 12},
+        ]}
+        assert ex._resolve_round_ai_start_timeout(rounds, 25) == 12.0
+        assert ex._resolve_round_ai_start_timeout(
+            {'algorithm_params': {'ai_start_timeout': 6}}, 25) == 6.0
+
+    def test_invalid_value_falls_back_default(self, caplog):
+        ex = self._executor()
+        with caplog.at_level('WARNING'):
+            assert ex._resolve_round_ai_start_timeout(
+                {'ai_start_timeout': 'abc'}, 25) == 25.0
+        assert any('ai_start_timeout' in r.message for r in caplog.records)
+
+
 # ──────────────────────────── output_duration：按已返回长度触发 ────────────────────────────
 
 class TestOutputDurationInterrupt:

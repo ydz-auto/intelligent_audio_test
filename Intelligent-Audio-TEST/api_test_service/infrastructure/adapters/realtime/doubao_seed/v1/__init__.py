@@ -25,6 +25,7 @@ SeedRealtimeWSClient；生命周期 / 密钥池轮换 / 代理 / 同形方法面
 from __future__ import annotations
 
 import base64
+import logging
 import threading
 import time
 from typing import Optional
@@ -33,6 +34,7 @@ from shared.models.common_enums import (
     AdapterProtocol,
     AdapterVendor,
     RealtimeFrameType,
+    RealtimeRoundMode,
     VendorAdapterType,
 )
 from shared.utils.config_manager import config_manager
@@ -44,6 +46,8 @@ from api_test_service.infrastructure.adapters.realtime.transport.v1 import (
     RealtimeWSClient,
 )
 from api_test_service.infrastructure.adapters.registry import register_vendor_adapter
+
+logger = logging.getLogger(__name__)
 
 
 class SeedRealtimeWSClient(RealtimeWSClient):
@@ -213,6 +217,14 @@ class DoubaoSeedRealtimeAdapter(RealtimeAdapterBase):
 
     分发配置：apis.meta.vendor_adapter='doubao_seed'（或 'doubao_seed_realtime'，
     用例级 vendor_adapter 同键覆盖）。
+
+    打断轮识别与 e2e 豆包/小艺驱动同口径（resolve_round_mode 覆写，INT-1299
+    厂商方言覆写点）：打断用例包导入的轮次仅含 round_number+audios，打断语义
+    参数（is_interruption / timing）全部落在 algorithm_params 用例参数列——
+    基类只认轮次结构字段 is_interruption（蛇形），会把这些用例当正常轮执行
+    （打断音频等 AI 说完才推，非 barge-in）。覆写后显式 is_interruption 优先
+    （结构字段蛇/驼 + 用例参数），缺省才由 timing 词表推导，与 device_service
+    豆包/小艺驱动 + 拒识轮 RejectTimingMixin 一份口径。
     """
 
     protocol = AdapterProtocol.REALTIME
@@ -221,6 +233,66 @@ class DoubaoSeedRealtimeAdapter(RealtimeAdapterBase):
     display_name = '豆包 Seed Realtime 适配器'
 
     _transport_vendor = 'doubao_seed'
+
+    # timing 词表（e2e reject_timing.py INT-2363 定稿口径；strip 后比较，
+    # 英文小写归一）：打断型 response / 回复过程中；非打断型 silence / 静默 / 空
+    _INTERRUPTION_TIMING_VALUES = ('response', '回复过程中')
+    _NON_INTERRUPTION_TIMING_VALUES = ('silence', '静默', '')
+
+    @staticmethod
+    def _normalize_round_params(round_config) -> dict:
+        """轮次用例参数归一：algorithm_params（[{field_code, field_value}] 列表 /
+        dict）→ {field_code: field_value}。
+
+        与 e2e rounds_loop 的 normalize_algorithm_params 同语义（按轮合并进
+        round_config['algorithm_params'] 的用例参数列，见
+        api_executor._load_case_config）；dict 形态（旧数据）原样透传。
+        """
+        params = None
+        if isinstance(round_config, dict):
+            params = round_config.get('algorithm_params')
+        if isinstance(params, dict):
+            return params
+        if isinstance(params, list):
+            return {
+                item['field_code']: item.get('field_value')
+                for item in params
+                if isinstance(item, dict) and item.get('field_code')
+            }
+        return {}
+
+    def resolve_round_mode(self, round_config) -> RealtimeRoundMode:
+        """打断轮识别（e2e 豆包/小艺同口径，INT-1299 厂商方言覆写点）。
+
+        1. 显式 is_interruption 优先：用例参数（algorithm_params）→ 轮次结构
+           字段蛇形/驼形（与 e2e _EXEC_CONTROL_FIELD_ALIASES 双形兼容一致），
+           显式假值（'0'/'false'）即非打断轮，不再看 timing；
+        2. 缺省才由 timing 词表推导：response / 回复过程中 → 打断轮；
+           silence / 静默 / 空 → 非打断；未知值记 WARNING 按非打断处理，不抛错。
+        其余回退基类默认（is_interruption 蛇形结构字段 + _as_bool 类型兼容）。
+        """
+        rc = round_config if isinstance(round_config, dict) else {}
+        params = self._normalize_round_params(rc)
+        explicit = params.get('is_interruption')
+        if explicit is None:
+            explicit = rc.get('is_interruption')
+        if explicit is None:
+            explicit = rc.get('isInterruption')
+        if explicit is not None:
+            return (RealtimeRoundMode.INTERRUPTION if self._as_bool(explicit)
+                    else RealtimeRoundMode.NORMAL)
+        timing = params.get('timing')
+        if timing is None:
+            timing = rc.get('timing')
+        if timing is not None:
+            key = str(timing).strip().lower()
+            if key in self._INTERRUPTION_TIMING_VALUES:
+                return RealtimeRoundMode.INTERRUPTION
+            if key in self._NON_INTERRUPTION_TIMING_VALUES:
+                return RealtimeRoundMode.NORMAL
+            logger.warning('打断轮 timing 取值未知(%r)，按非打断轮处理（e2e 同口径）',
+                           timing)
+        return super().resolve_round_mode(round_config)
 
     def _build_client(self) -> SeedRealtimeWSClient:
         url = self.endpoint or self._resolve_ws_url(self.api_config)

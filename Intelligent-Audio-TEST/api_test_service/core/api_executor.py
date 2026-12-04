@@ -3,6 +3,7 @@
 import logging
 
 from shared.utils.dto_utils import dto_to_dict
+from shared.utils.testcase_helpers import get_algo_params_list_from_columns
 from shared.utils.status_constants import ExecutionStatus, EvaluationStatus, TaskCaseStatus
 from shared.utils.query_utils import now_cst
 from shared.models.common_enums import DeviceType, ExecutionLane, APIProtocol, lane_of
@@ -420,6 +421,7 @@ class APIExecutor(BaseExecutor):
                     api_config, api_specific_config, audio,
                     total_audio_duration, case_config, case_algorithm_params,
                     device_type=data.get('device_type'),
+                    algorithm_params_col=data.get('algorithm_params_col'),
                 )
             except Exception as e:
                 import traceback
@@ -459,7 +461,7 @@ class APIExecutor(BaseExecutor):
     def _run_single_api(self, task_id, tc_rel_id, test_case_id, case_name, algorithm_type,
                         api_config, api_specific_config, audio,
                         total_audio_duration, case_config, case_algorithm_params,
-                        device_type=None):
+                        device_type=None, algorithm_params_col=None):
         """执行单个 API 的完整流程：健康检查 -> 创建任务 -> 等待 -> 结果 -> 评估"""
         api_paths, select_base_url, release_base_url = self._task_runner.setup_endpoints(
             task_id, tc_rel_id, case_name, api_config
@@ -555,7 +557,7 @@ class APIExecutor(BaseExecutor):
                 algorithm_type=algorithm_type,
                 device_type=device_type or DeviceType.HTTP_API.value,
                 case_algorithm_params=case_algorithm_params,
-                algorithm_params_col=data.get('algorithm_params_col'),
+                algorithm_params_col=algorithm_params_col,
             )
             self._log(level='INFO', category='evaluation',
                       content=f"API {api_config.id} 用例 {case_name} 采集完成，已提交评估队列",
@@ -663,6 +665,19 @@ class APIExecutor(BaseExecutor):
                 return {}
             case_config = case_data.get('config', {}) or {}
             rounds = case_config.get('rounds', [])
+            # 用例参数按轮合并进 rounds（e2e shared._db_mixin._validate_and_get_data
+            # 同口径）：打断轮语义参数（is_interruption / timing）等存在
+            # algorithm_params 独立列（按轮分组），打断用例包导入的轮次仅含
+            # round_number+audios——此前 API 路径未合并，适配器 resolve_round_mode
+            # 与会话/流式执行道的轮次上下文均读不到（打断轮被当正常轮执行）。
+            algorithm_params_col = case_data.get('algorithm_params')
+            for round_item in rounds:
+                if not isinstance(round_item, dict):
+                    continue
+                round_params = get_algo_params_list_from_columns(
+                    algorithm_params_col, round_item.get('round_number', 1))
+                if round_params:
+                    round_item['algorithm_params'] = round_params
             if rounds and isinstance(rounds[0], dict):
                 first_round = rounds[0]
                 ap_dict = first_round.get('algorithm_params', {})

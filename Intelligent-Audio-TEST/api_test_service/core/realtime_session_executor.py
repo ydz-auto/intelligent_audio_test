@@ -151,6 +151,35 @@ class RealtimeSessionExecutor:
             value = self._cfg(key, default)
         return default if value is None else value
 
+    def _resolve_round_ai_start_timeout(self, round_config, default) -> float:
+        """打断轮等待 AI 开始回复超时：轮级用例参数优先（e2e 豆包/小艺同口径）。
+
+        e2e 侧打断轮经 kwargs 读 ai_start_timeout（轮次结构字段蛇/驼 +
+        algorithm_params 用例参数，_EXEC_CONTROL_FIELD_ALIASES 双形兼容）；
+        API 侧此前只读全局配置，用例配置的逐轮超时不生效。缺省回退全局
+        默认（零回归）；非法取值记 WARNING 回退默认，不抛错。
+        """
+        rc = round_config if isinstance(round_config, dict) else {}
+        value = rc.get('ai_start_timeout')
+        if value is None:
+            value = rc.get('aiStartTimeout')
+        if value is None:
+            params = rc.get('algorithm_params')
+            if isinstance(params, dict):
+                value = params.get('ai_start_timeout')
+            elif isinstance(params, list):
+                value = next((item.get('field_value') for item in params
+                              if isinstance(item, dict)
+                              and item.get('field_code') == 'ai_start_timeout'), None)
+        if value is None:
+            return float(default)
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            logger.warning('打断轮 ai_start_timeout 取值非法(%r)，回退默认 %s',
+                          value, default)
+            return float(default)
+
     def _stop_check(self, task_id):
         """INT-308 停止检测回调工厂（INT-316 向后兼容）：执行器带 ControlMixin
         （生产 APIExecutor）才有 _is_task_stopped；鸭子类型替身缺失时不启用
@@ -461,7 +490,10 @@ class RealtimeSessionExecutor:
         """
         start_time = time.time()
         chunk_ms = int(self._cfg('chunk_duration_ms', 100))
-        ai_start_timeout = float(self._cfg('ai_start_timeout_seconds', 25))
+        # 等待 AI 开始回复超时：轮级用例参数优先（e2e 豆包/小艺同口径，
+        # 见 _resolve_round_ai_start_timeout），缺省回退全局配置
+        ai_start_timeout = self._resolve_round_ai_start_timeout(
+            round_config, float(self._cfg('ai_start_timeout_seconds', 25)))
         ai_complete_timeout = float(self._cfg('ai_complete_timeout_seconds', 60))
         barge_in_window = float(self._cfg('barge_in_window_seconds', 5))
         # INT-2080 打断点模式化：interrupt_mode ∈ {fixed_delay（现状默认，零回归）,
