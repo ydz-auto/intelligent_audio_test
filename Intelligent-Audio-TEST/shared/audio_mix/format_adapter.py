@@ -23,6 +23,8 @@ from typing import Optional, Tuple
 
 import numpy as np
 
+from . import ffmpeg_decoder as _decoder
+
 
 class BitDepth(enum.Enum):
     """位深枚举：(名称, 每样本字节数, 满量程)"""
@@ -30,6 +32,9 @@ class BitDepth(enum.Enum):
     S16 = ('s16', 2, 32768)
     S24 = ('s24', 3, 8388608)
     S32 = ('s32', 4, 2147483648)
+    # IEEE float32 源（WAV IEEE_FLOAT / EXTENSIBLE 子格式 3）：仅作源格式，
+    # 混音目标仍由 API 配置决定（现有配置只有 s16/s24/s32）。
+    F32 = ('f32', 4, 1.0)
 
     def __init__(self, name_str, bytes_per_sample, full_scale):
         self.name_str = name_str
@@ -81,7 +86,10 @@ def parse_target_format(fmt: Optional[dict]) -> AudioFormat:
         for key in ('sample_rate', 'bit_depth', 'channels', 'container'):
             if fmt.get(key) is not None:
                 merged[key] = fmt[key]
-    BitDepth.from_str(merged['bit_depth'])   # 位深枚举化：非法值立即拒绝，不静默兜底
+    bd = BitDepth.from_str(merged['bit_depth'])   # 位深枚举化：非法值立即拒绝，不静默兜底
+    if bd is BitDepth.F32:
+        # f32 仅作源格式（ffmpeg 解码输出），混音目标仍限定 s16/s24/s32
+        raise ValueError(f"不支持的目标位深: {merged['bit_depth']}（可选 s16/s24/s32）")
     return AudioFormat(
         sample_rate=int(merged['sample_rate']),
         bit_depth=str(merged['bit_depth']),
@@ -113,32 +121,101 @@ def detect_source_format(pcm: bytes, audio_meta: Optional[dict] = None) -> Audio
 def unwrap_source_pcm(pcm: bytes, audio_meta: Optional[dict] = None) -> Tuple[bytes, AudioFormat]:
     """源载入统一入口：WAV 容器剥离头部取数据段，裸 PCM 原样返回。
 
-    容器头部字节不得进入样本解析——44B RIFF 头按 int16 解析混入 22 个垃圾
-    样本并使时间轴整体偏移；24bit 因 44%3=2 持续 1 字节错位致数据段全样本
-    损毁。WAV 源格式以头部声明为准（库内无 bit_depth 列，元数据不可信）；
-    非 WAV 源按 元数据 > 库内默认 探测。返回 (数据段 PCM, 源格式)。
+    容器源优先交 ffmpeg 解码（任意编码 → float32 裸 PCM，保留源采样率/声道），
+    规避 wave 不认 WAVE_FORMAT_EXTENSIBLE、以及 mp3/aac 等压缩源无法解析的问题；
+    ffmpeg 不可用或解码失败时回退内置 RIFF 解析。裸 PCM 没有文件头，只能按
+    元数据 > 库内默认 探测。返回 (数据段 PCM, 源格式)。
     """
-    wav_fmt = _parse_wav_header(pcm)
-    if wav_fmt is None:
-        return pcm, detect_source_format(pcm, audio_meta)
-    with wave.open(io.BytesIO(pcm), 'rb') as w:
-        return w.readframes(w.getnframes()), wav_fmt
+    meta = audio_meta or {}
+    if _decoder.is_container_payload(pcm):
+        decoded = _decoder.decode_to_float32(
+            pcm, suffix='.' + str(meta.get('format') or 'bin'))
+        if decoded is not None:
+            data, sample_rate, channels = decoded
+            return data, AudioFormat(sample_rate=sample_rate, bit_depth='f32', channels=channels)
+        parsed = _parse_wav(pcm)
+        if parsed is not None:
+            return parsed
+    return pcm, detect_source_format(pcm, meta)
 
 
 def _parse_wav_header(pcm: bytes) -> Optional[AudioFormat]:
+    parsed = _parse_wav(pcm)
+    return parsed[1] if parsed is not None else None
+
+
+def _parse_wav(pcm: bytes) -> Optional[Tuple[bytes, AudioFormat]]:
+    """解析 RIFF/WAVE，返回 (数据段 PCM, 源格式)；非 WAV 返回 None。
+
+    手写 chunk 遍历为主路径：Python wave 模块不认 WAVE_FORMAT_EXTENSIBLE
+    (0xFFFE)——ffmpeg 产出的 32bit WAV 普遍是 EXTENSIBLE，wave 直接抛
+    unknown format，一旦落兜底就会被按库内元数据 s16 误解析（时长×2、全噪声）。
+    """
+    walked = _walk_riff_chunks(pcm)
+    if walked is not None:
+        fmt_chunk, data = walked
+        fmt = _fmt_chunk_to_format(fmt_chunk)
+        if fmt is not None and data is not None:
+            return data, fmt
+    # 兜底：非常规布局交给 wave 模块（仅支持 WAVE_FORMAT_PCM）
     try:
         with wave.open(io.BytesIO(pcm), 'rb') as w:
             sampwidth = w.getsampwidth()
             if sampwidth not in (1, 2, 3, 4):
                 return None
-            bit_depth = {1: 's16', 2: 's16', 3: 's24', 4: 's32'}[sampwidth]
-            return AudioFormat(
+            return w.readframes(w.getnframes()), AudioFormat(
                 sample_rate=w.getframerate(),
-                bit_depth=bit_depth,
+                bit_depth={1: 's16', 2: 's16', 3: 's24', 4: 's32'}[sampwidth],
                 channels=w.getnchannels(),
             )
-    except (wave.Error, EOFError):
+    except (wave.Error, EOFError, RuntimeError):
         return None
+
+
+def _walk_riff_chunks(pcm: bytes) -> Optional[Tuple[bytes, bytes]]:
+    """遍历 RIFF 块，返回 (fmt 块内容, data 块内容)；非 RIFF/WAVE 或缺失返回 None。"""
+    if len(pcm) < 12 or pcm[:4] != b'RIFF' or pcm[8:12] != b'WAVE':
+        return None
+    fmt_chunk: Optional[bytes] = None
+    data_chunk: Optional[bytes] = None
+    pos = 12
+    end = len(pcm)
+    while pos + 8 <= end:
+        cid = pcm[pos:pos + 4]
+        size = int.from_bytes(pcm[pos + 4:pos + 8], 'little')
+        body = pos + 8
+        if cid == b'fmt ':
+            fmt_chunk = pcm[body:body + size]
+        elif cid == b'data':
+            # data 长度声明可能超出实际缓存（截断读取），按可用部分返回
+            data_chunk = pcm[body:body + size] if body + size <= end else pcm[body:]
+            break
+        pos = body + size + (size & 1)   # 块按偶数字节对齐
+    if fmt_chunk is None:
+        return None
+    return fmt_chunk, data_chunk
+
+
+def _fmt_chunk_to_format(fmt_chunk: bytes) -> Optional[AudioFormat]:
+    """fmt 块 → AudioFormat；支持 PCM(1) 与 IEEE float(3)，含 EXTENSIBLE(0xFFFE) 子格式。"""
+    if len(fmt_chunk) < 16:
+        return None
+    tag = int.from_bytes(fmt_chunk[0:2], 'little')
+    channels = int.from_bytes(fmt_chunk[2:4], 'little')
+    sample_rate = int.from_bytes(fmt_chunk[4:8], 'little')
+    bits = int.from_bytes(fmt_chunk[14:16], 'little')
+    is_float = tag == 3
+    if tag == 0xFFFE and len(fmt_chunk) >= 26:
+        # cbSize(16) + validBits(18) + channelMask(20) + SubFormat GUID(24)
+        is_float = int.from_bytes(fmt_chunk[24:26], 'little') == 3
+    if channels <= 0 or sample_rate <= 0:
+        return None
+    if is_float:
+        return AudioFormat(sample_rate, 'f32', channels) if bits == 32 else None
+    bit_depth = {16: 's16', 24: 's24', 32: 's32'}.get(bits)
+    if bit_depth is None:
+        return None
+    return AudioFormat(sample_rate, bit_depth, channels)
 
 
 class AudioFormatAdapter:
@@ -156,6 +233,9 @@ class AudioFormatAdapter:
         8bit：WAV 约定无符号，中心 128。
         """
         bd = BitDepth.from_str(bit_depth)
+        if bd is BitDepth.F32:
+            usable = pcm[: len(pcm) // 4 * 4]
+            return np.frombuffer(usable, dtype='<f4').astype(np.float32)
         if bd is BitDepth.S16:
             usable = pcm[: len(pcm) // 2 * 2]
             return np.frombuffer(usable, dtype='<i2').astype(np.float32) / 32768.0
@@ -203,6 +283,8 @@ class AudioFormatAdapter:
     def quantize(samples: np.ndarray, bit_depth: str) -> bytes:
         """float32 [-1, 1] → 目标位深 PCM bytes（防削波裁剪到满量程）"""
         bd = BitDepth.from_str(bit_depth)
+        if bd is BitDepth.F32:
+            return np.clip(samples, -1.0, 1.0).astype('<f4').tobytes()
         clipped = np.clip(samples, -1.0, 1.0 - 1.0 / bd.full_scale)
         scaled = clipped * bd.full_scale
         if bd is BitDepth.S16:

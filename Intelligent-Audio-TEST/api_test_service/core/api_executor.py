@@ -41,6 +41,84 @@ _audio_acl = AudioConfigAclRepositoryImpl()
 _algo_acl = AlgorithmQueryAclRepositoryImpl()
 
 
+def _param_items(params):
+    """逐轮参数归一为 [{field_code, field_value}]（兼容扁平 dict / 扁平 list）。"""
+    if isinstance(params, dict):
+        return [{'field_code': k, 'field_value': v} for k, v in params.items()]
+    items = []
+    for item in (params or []):
+        if not isinstance(item, dict):
+            continue
+        if item.get('field_code'):
+            items.append({'field_code': item['field_code'],
+                          'field_value': item.get('field_value')})
+        else:
+            items.extend({'field_code': k, 'field_value': v} for k, v in item.items())
+    return items
+
+
+def _round_num_key(value):
+    try:
+        return str(int(value))
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def merge_round_algorithm_params(case_config, raw_params):
+    """把 test_cases.algorithm_params 列按轮合并进 config.rounds[]。
+
+    用例编辑页把逐轮参数（is_reject / timing / is_interruption …）存在
+    test_cases.algorithm_params 独立列（[{round_number, params:[{field_code,
+    field_value}]}]），而执行链只读 config.rounds[].algorithm_params。此处按
+    round_number 合并，并把字段平铺到轮次顶层（resolve_round_mode /
+    _resolve_interrupt_cfg / 渲染服务按平铺键取值）。
+    """
+    cfg = dict(case_config or {})
+    rounds = cfg.get('rounds')
+    if not isinstance(rounds, list) or not rounds:
+        return cfg
+
+    by_round = {}
+    if isinstance(raw_params, list):
+        for idx, item in enumerate(raw_params):
+            if not isinstance(item, dict):
+                continue
+            by_round[_round_num_key(item.get('round_number', idx + 1))] = \
+                _param_items(item.get('params', item))
+    elif isinstance(raw_params, dict):
+        by_round['1'] = _param_items(raw_params)
+
+    merged = []
+    for idx, rd in enumerate(rounds):
+        if not isinstance(rd, dict):
+            merged.append(rd)
+            continue
+        rd = dict(rd)
+        params = _param_items(rd.get('algorithm_params')) or \
+            by_round.get(_round_num_key(rd.get('round_number', idx + 1)), [])
+        if params:
+            rd['algorithm_params'] = params
+            for item in params:
+                code = item.get('field_code')
+                if code and rd.get(code) is None:
+                    rd[code] = item.get('field_value')
+        # timing 是用例口径的播放时机（拒识）：response=上一轮回复过程中播放
+        timing = str(rd.get('timing') or '').strip().lower()
+        if timing and rd.get('is_interruption') is None:
+            rd['is_interruption'] = timing in ('response', '回复过程中',
+                                               'during_response', 'replying')
+        merged.append(rd)
+    cfg['rounds'] = merged
+
+    first = merged[0] if isinstance(merged[0], dict) else {}
+    first_items = first.get('algorithm_params') or []
+    if first_items and not cfg.get('algorithm_params'):
+        cfg['algorithm_params'] = {item['field_code']: item.get('field_value')
+                                   for item in first_items if item.get('field_code')}
+    return cfg
+
+
+
 class APIExecutor(BaseExecutor):
     def __init__(self, execution_engine):
         super().__init__(execution_engine)
@@ -663,7 +741,8 @@ class APIExecutor(BaseExecutor):
             case_data = dto_to_dict(_testcase_acl.get_test_case_detail(test_case_id)) or {}
             if not case_data:
                 return {}
-            case_config = case_data.get('config', {}) or {}
+            case_config = merge_round_algorithm_params(
+                case_data.get('config', {}) or {}, case_data.get('algorithm_params'))
             rounds = case_config.get('rounds', [])
             if rounds and isinstance(rounds[0], dict):
                 first_round = rounds[0]
@@ -739,7 +818,8 @@ class APIExecutor(BaseExecutor):
                 DeviceType.HTTP_API.value, DeviceType.WEBSOCKET_API.value) else None)
         processed_api_configs = self._process_api_configs(api_configs)
 
-        case_config = case.get('config', {}) or {}
+        case_config = merge_round_algorithm_params(
+            case.get('config', {}) or {}, case.get('algorithm_params'))
         algorithm_type = self._get_algorithm_type(case, case_config)
 
         if not processed_api_configs:
@@ -760,15 +840,17 @@ class APIExecutor(BaseExecutor):
         if error_msg:
             return False, None
 
-        # 重新加载 case_config 以获取 algorithm_params
+        # 逐轮参数已在上面按轮合并（config.rounds[].algorithm_params 统一为
+        # [{field_code, field_value}] 列表）
         case_config2 = case_config
         algorithm_params = {}
         algorithm_params_col = None
         rounds = case_config2.get('rounds', [])
         if rounds and isinstance(rounds[0], dict):
-            ap_dict = rounds[0].get('algorithm_params', {})
-            if ap_dict and isinstance(ap_dict, dict):
-                algorithm_params = ap_dict
+            first_params = rounds[0].get('algorithm_params') or []
+            algorithm_params = {item['field_code']: item.get('field_value')
+                                for item in first_params
+                                if isinstance(item, dict) and item.get('field_code')}
             # 按轮分组列：供评估侧 _build_rounds_list 按轮取 is_reject/timing/type
             col = []
             for _i, _rd in enumerate(rounds):

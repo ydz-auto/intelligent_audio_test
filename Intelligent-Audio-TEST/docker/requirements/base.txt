@@ -5,7 +5,7 @@
 # 升级依赖时必须同步改这里，并在发版前跑一次回归。
 #
 # 不装（只属于宿主侧 audio_service / device_service，或仅测试用）：
-#   librosa / soundfile / scipy / scikit-learn / numba / llvmlite / pyaudio
+#   librosa / soundfile / scikit-learn / numba / llvmlite / pyaudio
 #   adbutils / uiautomator2 / playwright / pymodbus / pyserial / wda
 #   pytest / pytest-xdist
 # 新增服务代码若 import 了上述包，必须同步在本基座补上并重新锁定版本。
@@ -55,8 +55,11 @@ python-socks==3.2.1
 numpy==2.4.6
 pandas==3.1.1
 openpyxl==3.1.5
+# 进程内混音重采样依赖（shared/audio_mix/format_adapter.py 的 resample_poly）；
+# 原先只在宿主侧 audio_service 使用，合入 api_test_service 后容器必须自带。
+scipy==1.17.1
 
-# ===== Audio（pydub 仅保留 Python API；容器内无 ffmpeg 二进制调用）=====
+# ===== Audio（pydub 仅保留 Python API；解码统一走基座内 ffmpeg 二进制）=====
 # 依据：全仓 pydub 用法只有 api_gateway/application/services/audio/audio_common.py 的
 # convert_to_wav，且该方法无任何调用方；音频转码由服务器 audio_service 完成。
 pydub==0.25.1

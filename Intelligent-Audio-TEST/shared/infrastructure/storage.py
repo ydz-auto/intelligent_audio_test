@@ -348,14 +348,20 @@ class Storage:
 
     def save_bytes(self, data: bytes, category: str, key: str,
                    content_type: Optional[str] = None,
-                   allow_fallback: bool = True) -> str:
+                   allow_fallback: bool = True,
+                   dual: Optional[bool] = None) -> str:
         """保存字节数据到存储，返回带 scheme 前缀的 path。
 
         allow_fallback=False → OSS 不可用 / 上传失败抛 StorageUnavailableError，
         不写本地降级目录、不返回 local://
+
+        dual=None 按 RESULT_DUAL_WRITE_CATEGORIES 判定；显式 True/False 则强制
+        该次写入是否做「本地冷存 + OSS 热存」双写（用于少量不在类别清单、但
+        明确要求冷存的产物，如会话时间轴音频）。
         """
-        dual = allow_fallback and self._is_dual_write(category)
-        if dual:
+        dual_write = (self._is_dual_write(category) if dual is None
+                      else bool(dual))
+        if allow_fallback and dual_write:
             self._write_cold_bytes(data, category, key)
         try:
             if self._use_oss():

@@ -1,0 +1,79 @@
+# api_test_service 执行机（本地 Windows + Docker Desktop）部署
+#
+# 背景：api_test_service 不再跑在腾讯云服务器上（服务器小盘无法承受 docker load），
+# 改为在执行机本地容器运行。数据面经本机 SSH 隧道（ssh_tunnels.ps1）访问：
+#   host.docker.internal:5433 -> 服务器 PostgreSQL
+#   host.docker.internal:6379 -> 服务器 Redis
+#   host.docker.internal:530xx -> 服务器各服务 gRPC
+# 服务器侧通过反向隧道 10.0.0.9:51071 -> 本机 127.0.0.1:51071 访问本实例。
+#
+# 启动（仓库根目录）：
+#   docker compose --env-file logs/host_services/remote.env \
+#     -f docker/docker-compose.executor.yml up -d
+#
+# OSS 凭据/桶/前缀取自 logs/host_services/remote.env（与执行机宿主服务共用一套 COS）。
+services:
+  api_test_service:
+    image: intelligent-audio-test-api_test_service:local
+    container_name: iat-api-test-service
+    restart: unless-stopped
+    ports:
+      # 本机调试 + 反向隧道入口，只绑 127.0.0.1
+      - "127.0.0.1:5003:5003"
+      - "127.0.0.1:51071:51071"
+    volumes:
+      # 执行产物本地冷存（时间轴音频、结果 JSON）落到宿主目录，
+      # 容器重建/升级不丢冷存副本。
+      - ../storage_local:/app/storage_local
+    environment:
+      - DATABASE_URL=postgresql://intelligent_audio_test:intelligent_audio_test666@host.docker.internal:5433/intelligent_audio_test
+      - REDIS_URL=redis://host.docker.internal:6379
+      # 对象存储：与服务器同一套腾讯云 COS（公网直连，不走隧道）
+      - STORAGE_BACKEND=cos
+      - OSS_ENDPOINT=https://cos.ap-shanghai.myqcloud.com
+      - OSS_PUBLIC_ENDPOINT=https://cos.ap-shanghai.myqcloud.com
+      - OSS_REGION=ap-shanghai
+      - OSS_ADDRESSING_STYLE=virtual
+      - OSS_ACCESS_KEY=${OSS_ACCESS_KEY}
+      - OSS_SECRET_KEY=${OSS_SECRET_KEY}
+      - OSS_BUCKET_NAME=${OSS_BUCKET_NAME}
+      - OSS_KEY_PREFIX=${OSS_KEY_PREFIX}
+      - AWS_REQUEST_CHECKSUM_CALCULATION=when_required
+      - AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
+      - STORAGE_FALLBACK_ENABLED=false
+      - SERVICE_HOST=api_test_service
+      - SERVICE_NAME=api_test_service
+      - PORT=5003
+      - GRPC_PORT=51071
+      # 服务注册表里的对外地址：服务器容器按 10.0.0.9:51071（反向隧道）寻址本实例
+      - API_TEST_ADVERTISE_HOST=10.0.0.9
+      # 服务器侧数据面 gRPC（经本机 SSH 隧道）
+      - TASK_SERVICE_HOST=host.docker.internal
+      - TASK_SERVICE_GRPC_PORT=53061
+      - AUDIO_SERVICE_HOST=host.docker.internal
+      - AUDIO_SERVICE_GRPC_PORT=53052
+      - EVALUATION_SERVICE_HOST=host.docker.internal
+      - EVALUATION_SERVICE_GRPC_PORT=53091
+      - ALGORITHM_SERVICE_HOST=host.docker.internal
+      - ALGORITHM_SERVICE_GRPC_PORT=53067
+      - REPORT_SERVICE_HOST=host.docker.internal
+      - REPORT_SERVICE_GRPC_PORT=53068
+      - AUTH_SERVICE_HOST=host.docker.internal
+      - AUTH_SERVICE_GRPC_PORT=53069
+      # 执行机宿主硬件面
+      - AUDIO_AGENT_HOST=host.docker.internal
+      - AUDIO_AGENT_GRPC_PORT=50052
+      - DEVICE_SERVICE_HOST=host.docker.internal
+      - DEVICE_SERVICE_GRPC_PORT=50053
+      - LOG_ARCHIVE_THRESHOLD=300000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5003/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"

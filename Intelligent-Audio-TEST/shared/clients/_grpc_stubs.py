@@ -42,13 +42,39 @@ def get_e2e_execution_service_stub():
 _AUDIO_AGENT_ADDR_TTL_SECONDS = 10.0
 _audio_agent_addr_cache = {}  # lab_name -> (expire_monotonic, addr)
 
+# AUDIO_AGENT_HOST 为回环地址说明当前进程就跑在执行机上，应直连本地 agent；
+# 注册表里的广播地址（如 10.0.0.9）只对服务器容器可达。
+_LOCAL_AGENT_HOSTS = ('127.0.0.1', 'localhost', '::1', '[::1]')
+
+
+def _is_local_agent_addr(addr: str) -> bool:
+    return addr.rsplit(':', 1)[0].strip('[]') in _LOCAL_AGENT_HOSTS
+
+
+def _pick_fresh_instance(registry, service_name: str, lab_name: str = None):
+    """按心跳挑选存活实例。
+
+    注册表不主动清理已下线实例（僵尸条目会一直留在 set 里），
+    这里必须过滤心跳超过 TTL 的条目，否则会连到已释放的端口。
+    """
+    instances = registry.discover(service_name, lab_name=lab_name)
+    now = time.time()
+    for inst in instances:
+        try:
+            if now - float(inst.get('last_heartbeat') or 0) <= registry.ttl:
+                return inst
+        except (TypeError, ValueError):
+            continue
+    return None
+
 
 def resolve_audio_agent_addr(lab_name: str = None) -> str:
     """解析执行机 audio_agent 地址（多 lab 路由）。
 
-    优先 Redis 注册表 `audio_agent` 实例（按 lab_name 过滤），未命中回退
-    AUDIO_AGENT_HOST:AUDIO_AGENT_GRPC_PORT。结果按 lab 短缓存 10s（§7.5），
-    实例下线靠心跳过期，避免每次播放都查注册中心。
+    当前进程就在执行机上（AUDIO_AGENT_HOST 为回环地址）时直接用静态地址，
+    避免命中注册表里给服务器容器用的广播地址；否则优先 Redis 注册表中
+    心跳未过期的 `audio_agent` 实例（按 lab_name 过滤），未命中回退
+    AUDIO_AGENT_HOST:AUDIO_AGENT_GRPC_PORT。结果按 lab 短缓存 10s（§7.5）。
     """
     key = lab_name or ''
     now = time.monotonic()
@@ -57,15 +83,16 @@ def resolve_audio_agent_addr(lab_name: str = None) -> str:
         return cached[1]
 
     addr = AUDIO_AGENT_GRPC_ADDR
-    try:
-        from shared.utils.service_registry import RedisServiceRegistry
-        registry = RedisServiceRegistry()
-        inst = (registry.get_one('audio_agent', lab_name=lab_name) if lab_name else None) \
-            or registry.get_one('audio_agent')
-        if inst and inst.get('host') and inst.get('grpc_port'):
-            addr = f"{inst['host']}:{inst['grpc_port']}"
-    except Exception:
-        logger.debug("audio_agent 注册表解析失败，回退静态地址", exc_info=True)
+    if not _is_local_agent_addr(addr):
+        try:
+            from shared.utils.service_registry import RedisServiceRegistry
+            registry = RedisServiceRegistry()
+            inst = (_pick_fresh_instance(registry, 'audio_agent', lab_name) if lab_name else None) \
+                or _pick_fresh_instance(registry, 'audio_agent')
+            if inst and inst.get('host') and inst.get('grpc_port'):
+                addr = f"{inst['host']}:{inst['grpc_port']}"
+        except Exception:
+            logger.debug("audio_agent 注册表解析失败，回退静态地址", exc_info=True)
 
     _audio_agent_addr_cache[key] = (now + _AUDIO_AGENT_ADDR_TTL_SECONDS, addr)
     return addr

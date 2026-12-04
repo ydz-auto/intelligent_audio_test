@@ -107,6 +107,8 @@ class RealtimeWSClient:
         # 帧级中间状态（逐帧实时记录）
         self._frames: List[RealtimeFrame] = []
         self._ai_audio_chunks: List[bytes] = []
+        # (接收时间戳, 字节数)：AI 音频逐帧到达时间，用于会话级时间轴对齐
+        self._ai_audio_marks: List[tuple] = []
         self._ai_text_chunks: List[str] = []
         self._raw_event_log: List[dict] = []
 
@@ -241,12 +243,24 @@ class RealtimeWSClient:
         """
         self._frames = []
         self._ai_audio_chunks = []
+        self._ai_audio_marks = []
         self._ai_text_chunks = []
         self._raw_event_log = []
         self._first_frame_ts = None
         self._commit_ts = None
         self._latency_ms = None
         self._ai_complete = False
+        self.barge_in_detected = False
+        self.barge_in_latency_ms = None
+        self._speech_started_ts = None
+
+    def reset_barge_in_baseline(self):
+        """只重置打断基线（保留仍跨轮流式到达的回复音频/帧累计）。
+
+        timing=response 场景上一轮"不等回复完"就进入下一轮，不能整轮 reset；
+        但上一轮遗留的 speech_started / response_cancelled 若不清，下一轮
+        mark_commit 之后消费到这些迟到事件会误判打断且 barge_in_latency_ms 为负。
+        """
         self.barge_in_detected = False
         self.barge_in_latency_ms = None
         self._speech_started_ts = None
@@ -342,12 +356,19 @@ class RealtimeWSClient:
             try:
                 raw = self._ws.recv()
             except Exception as e:
-                if self._connected:
-                    self._event_queue.put({
-                        'type': RealtimeFrameType.CONNECTION_CLOSED.value,
-                        'error': str(e),
-                        'ts': time.time(),
-                    })
+                if not self._connected:
+                    break
+                if self._is_recv_idle(e):
+                    # 读超时 ≠ 断连：厂商只发业务事件、不发心跳，回复结束后
+                    # 连接会长时间静默。若把 socket timeout 当 CONNECTION_CLOSED，
+                    # 上一次回复结束约 10s 后连接即被误判断开（wait_ai_complete
+                    # 直接失败，后续轮次也无法复用连接）。
+                    continue
+                self._event_queue.put({
+                    'type': RealtimeFrameType.CONNECTION_CLOSED.value,
+                    'error': str(e),
+                    'ts': time.time(),
+                })
                 break
             if raw is None or raw == '':
                 continue
@@ -361,6 +382,15 @@ class RealtimeWSClient:
                 continue
             event['ts'] = time.time()
             self._event_queue.put(event)
+
+    @staticmethod
+    def _is_recv_idle(exc: Exception) -> bool:
+        """recv 抛的是 socket 读超时（连接仍在线）而非对端关闭/协议错误。"""
+        try:
+            import websocket  # websocket-client
+        except Exception:
+            return False
+        return isinstance(exc, websocket.WebSocketTimeoutException)
 
     def _parse_event(self, event: dict) -> dict:
         """厂商事件 → 归一化事件（防腐层）：记录原始事件 + 帧记录 + 状态副作用"""
@@ -380,6 +410,7 @@ class RealtimeWSClient:
             except Exception:
                 pcm = b''
             self._ai_audio_chunks.append(pcm)
+            self._ai_audio_marks.append((ts, len(pcm)))
             self._mark_first_frame(ts)
             payload = {'size': len(pcm)}
         elif ntype == RealtimeFrameType.AI_TEXT_DELTA.value:
@@ -389,12 +420,17 @@ class RealtimeWSClient:
         elif ntype == RealtimeFrameType.AI_AUDIO_DONE.value:
             self._ai_complete = True
         elif ntype == RealtimeFrameType.USER_SPEECH_STARTED.value:
-            self.barge_in_detected = True
-            self._speech_started_ts = ts
-            if self._commit_ts is not None:
-                self.barge_in_latency_ms = int((ts - self._commit_ts) * 1000)
+            # 跨轮迟到事件（上一轮回复事件在下一轮 mark_commit 后才被消费）不参与
+            # 本轮打断判定：其 ts 早于本轮 commit 基线，计入会得出负的打断时延。
+            stale = self._commit_ts is not None and ts < self._commit_ts
+            if not stale:
+                self.barge_in_detected = True
+                self._speech_started_ts = ts
+                if self._commit_ts is not None:
+                    self.barge_in_latency_ms = int((ts - self._commit_ts) * 1000)
         elif ntype == RealtimeFrameType.RESPONSE_CANCELLED.value:
-            self.barge_in_detected = True
+            if self._commit_ts is None or ts >= self._commit_ts:
+                self.barge_in_detected = True
         elif ntype == RealtimeFrameType.ERROR.value:
             payload = {'message': event.get('error', {}).get('message', str(event.get('error', '')))}
 
@@ -436,6 +472,11 @@ class RealtimeWSClient:
             'barge_in_detected': self.barge_in_detected,
             'barge_in_latency_ms': self.barge_in_latency_ms,
         }
+
+    @property
+    def ai_audio_marks(self) -> List[tuple]:
+        """本轮 AI 音频帧到达时间戳与字节数 [(ts, size), ...]（时间轴对齐用）"""
+        return list(self._ai_audio_marks)
 
     @property
     def frame_results(self) -> List[dict]:

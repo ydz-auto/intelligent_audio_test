@@ -75,11 +75,15 @@ services:
       <<: *backend-env
       # INT-2456：总开关以 .env 为准，不在覆盖层写死关闭
       AGENT_ENABLED: ${AGENT_ENABLED:-false}
+      # api_test_service 已迁到执行机（10.0.0.9，经 SSH 反向隧道 51071 接入）
+      API_TEST_SERVICE_HOST: ${API_TEST_SERVICE_HOST:-10.0.0.9}
     volumes: *local-volume
 
   task_service:
     environment:
       <<: *backend-env
+      # api_test_service 已迁到执行机（10.0.0.9，经 SSH 反向隧道 51071 接入）
+      API_TEST_SERVICE_HOST: ${API_TEST_SERVICE_HOST:-10.0.0.9}
     volumes: *local-volume
 
   evaluation_service:
@@ -106,6 +110,10 @@ services:
       - audio_uploads:/app/storage/audios
 
   api_test_service:
+    # api_test_service 不再部署在服务器（本地盘无法承受镜像 load/运行），
+    # 迁到执行机（Windows + Docker Desktop），经反向隧道 10.0.0.9:51071 接入。
+    # 加 profile 后默认 `up -d` 不会启动；确需临时在服务器跑再显式 --profile。
+    profiles: ["server-api-test"]
     environment:
       <<: *backend-env
     volumes: *local-volume
@@ -113,6 +121,8 @@ services:
   report_service:
     environment:
       <<: *backend-env
+      # api_test_service 已迁到执行机（10.0.0.9，经 SSH 反向隧道 51071 接入）
+      API_TEST_SERVICE_HOST: ${API_TEST_SERVICE_HOST:-10.0.0.9}
     volumes: *local-volume
 
   algorithm_service:

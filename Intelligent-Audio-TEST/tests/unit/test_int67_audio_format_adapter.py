@@ -17,6 +17,7 @@ import wave
 import numpy as np
 import pytest
 
+ from shared.audio_mix import ffmpeg_decoder
 from shared.audio_mix.format_adapter import (
     AudioFormat,
     AudioFormatAdapter,
@@ -25,6 +26,12 @@ from shared.audio_mix.format_adapter import (
     parse_target_format,
     unwrap_source_pcm,
 )
+
+
+@pytest.fixture
+def no_ffmpeg(monkeypatch):
+    """关闭 ffmpeg 解码，专门验证内置 RIFF 解析兜底路径"""
+    monkeypatch.setattr(ffmpeg_decoder, 'available', lambda: False)
 
 
 def _s16_bytes(samples):
@@ -206,14 +213,14 @@ class TestUnwrapSourcePcm:
             w.writeframes(frames)
         return buf.getvalue()
 
-    def test_wav_payload_stripped_to_data_segment(self):
+    def test_wav_payload_stripped_to_data_segment(self, no_ffmpeg):
         frames = _s16_bytes([0.5, -0.5, 0.25, -0.25, 0.125, -0.125, 0.0625, -0.0625])
         wav = self._wav_bytes(16000, 1, 2, frames)
         payload, fmt = unwrap_source_pcm(wav, {'sample_rate': 9999, 'channels': 9})
         assert payload == frames                  # 头部剥离，仅剩数据段
         assert (fmt.sample_rate, fmt.channels, fmt.bit_depth) == (16000, 1, 's16')
 
-    def test_wav_24bit_data_segment_frame_aligned(self):
+    def test_wav_24bit_data_segment_frame_aligned(self, no_ffmpeg):
         """24bit WAV：数据段 3 字节对齐（头部 44%3=2 错位不再发生）"""
         frames = _s24_bytes([0, 1, -1, 2, -2, 3, -3, 4, 5, -5, 6, -6])
         wav = self._wav_bytes(44100, 2, 3, frames)

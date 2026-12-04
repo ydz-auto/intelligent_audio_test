@@ -14,10 +14,11 @@ SeedRealtimeWSClient；生命周期 / 密钥池轮换 / 代理 / 同形方法面
    commit 后即停发音频，故传输层内置静音保活线程：会话确认后启动，
    真实推流期间自动让位（按 chunk 间隔判定），close 时停止。
 4. 完成边界：网关 response.done（携带 usage）晚于 response.output_audio.done
-   约 1s（本地多轮实证）。若沿用基类「audio.done 即完成」，上一轮迟到的
-   response.done 会把下一轮误判完成，轮次级联错位并触发网关断连。故
-   output_audio.done 不做别名（透传记录），完成判定只由 response.done 驱动，
-   轮次边界与网关响应生命周期对齐，usage 归属正确轮次。
+   约 1s（本地多轮实证）；线上网关实测只下发 output_audio.done、不下发
+   response.done。故完成判定双通道：response.done 直接认；output_audio.done
+   带守卫认（本轮已 commit 且本轮已有 AI 输出、事件不早于本轮 commit 基线），
+   既避免「上一轮迟到完成事件把下一轮误判完成」，也不会在只发
+   output_audio.done 的网关上永远等不到完成。
 
 别名改写必须发生在基类 _parse_event 之前——音频累计、首帧延迟、barge-in
 状态副作用都在基类归一化内，适配器层 recv 改名会丢失音频采集。
@@ -133,12 +134,30 @@ class SeedRealtimeWSClient(RealtimeWSClient):
     }
 
     def _parse_event(self, event: dict) -> dict:
-        if event.get('type') == 'response.done':
+        etype = event.get('type', '')
+        if etype == 'response.done':
             self._capture_usage(event)
+        elif etype == 'response.output_audio.done' and self._is_round_output_done(event):
+            # 线上网关不下发 response.done：带守卫把 output_audio.done 认作本轮完成
+            event = dict(event, type='response.audio.done')
         alias = self._SEED_EVENT_ALIASES.get(event.get('type', ''))
         if alias is not None:
             event = dict(event, type=alias)
         return super()._parse_event(event)
+
+    def _is_round_output_done(self, event: dict) -> bool:
+        """output_audio.done 完成判定守卫（迟到事件 / 本轮尚无输出都不认）。
+
+        仅当本轮已 commit 且本轮已收到 AI 输出（音频或文本）时才算完成：
+        上一轮迟到的 done（早于本轮 commit 基线，或本轮尚无任何输出）不得
+        把下一轮误判完成——这是原「只认 response.done」要规避的轮次错位。
+        """
+        ts = event.get('ts')
+        if self._commit_ts is None:
+            return False
+        if ts is not None and ts < self._commit_ts:
+            return False
+        return bool(self._ai_audio_chunks or self._ai_text_chunks)
 
     def _capture_usage(self, event: dict) -> None:
         """response.done 用量采集：duration_details 毫秒累加 + 原始 usage 留档。

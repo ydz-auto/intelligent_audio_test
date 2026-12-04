@@ -283,6 +283,13 @@ class RealtimeAdapterBase(ApiVendorAdapter):
         return self._client.frame_results if self._client else []
 
     @property
+    def ai_audio_marks(self) -> List[tuple]:
+        """本轮 AI 音频帧到达时间戳 [(ts, size), ...]（透传传输层，时间轴对齐用）"""
+        if self._client is None:
+            return []
+        return list(getattr(self._client, 'ai_audio_marks', []) or [])
+
+    @property
     def connected(self) -> bool:
         return self._client is not None and self._client.connected
 

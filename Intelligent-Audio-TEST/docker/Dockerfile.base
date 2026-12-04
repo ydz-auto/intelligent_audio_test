@@ -33,11 +33,12 @@ RUN set -eux; \
     done; \
     apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
-        gcc libc6-dev libffi-dev \
+        gcc libc6-dev libffi-dev ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" -r requirements.txt \
     && apt-get purge -y --auto-remove gcc libc6-dev libffi-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# 基座不含 ffmpeg / adb / 声卡库：容器内后端不做音频解码与设备直连（仅宿主侧
-# audio_service / device_service 使用）。若某服务确需，请在该服务 Dockerfile 单独加 apt 层。
+# ffmpeg 常驻：混音源载入用 ffmpeg/ffprobe 解码任意容器/编码（含 ffmpeg 自己产出的
+# WAVE_FORMAT_EXTENSIBLE 32bit WAV、float32、mp3/aac 等），结果再交 numpy/scipy 做
+# 重采样与 SPL 校准。adpcm/设备直连仍不在容器内。

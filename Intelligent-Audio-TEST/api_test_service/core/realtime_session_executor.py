@@ -21,6 +21,7 @@ RMS→SPL 映射），与 E2E/API 结果对称可比。
 
 评估异步：summary 落库后提交 evaluation_service 评估队列，不阻塞会话收尾。
 """
+import base64
 import io
 import json
 import logging
@@ -79,6 +80,17 @@ def _render_placeholders(value, context):
         for key, item in (context or {}).items():
             value = value.replace('{{' + str(key) + '}}', str(item))
     return value
+
+
+def _as_bool(value) -> bool:
+    """布尔兼容解析（bool / int / 'true'|'1' 三形态），与传输层同口径。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in ('true', '1', 'yes', 'y', '是')
+    return False
 
 
 def audio_bytes_to_ms(audio_bytes: int, sample_rate: int,
@@ -212,7 +224,6 @@ class RealtimeSessionExecutor:
 
         client = None
         session_id = f"rt-{task_id}-{api_id}"
-        dst_sample_rate = resolve_audio_sample_rate(api_config, direction='input')
         try:
             url = self._resolve_ws_url(api_config)
             headers = self._resolve_ws_headers(
@@ -237,8 +248,16 @@ class RealtimeSessionExecutor:
             round_results = []
             all_success = True
             session_ai_audio = bytearray()
+            # 会话级时间轴素材：每轮用户输入/AI 音频的发送与到达时间戳
+            timeline_rounds = []
             # INT-305：用例被移除（执行中删除）→ 本用例静默收敛
             _is_case_removed = getattr(self._executor, '_is_case_removed', None)
+            # 逐轮播放计划：timing=silence 等上一轮回复完再播；timing=response
+            # 在上一轮回复过程中播（上一轮不等回复完，由本轮打断分支接管）
+            round_plans = [self._round_play_plan(round_config)
+                           if isinstance(round_config, dict) else {}
+                           for round_config in rounds]
+            pending_reply = False
             for round_idx, round_config in enumerate(rounds):
                 if not isinstance(round_config, dict):
                     continue
@@ -250,13 +269,26 @@ class RealtimeSessionExecutor:
                 round_number = round_config.get('round_number', round_idx + 1)
                 self._executor.execution_engine.update_case_round_progress(
                     task_id, tc_rel_id, round_idx, len(rounds))
-                # 轮次边界重置（连接跨轮保持，状态按轮归零，会话级音频由本执行器拼接）
-                client.reset_round_state()
+                # 轮次边界重置（连接跨轮保持，状态按轮归零，会话级音频由本执行器拼接）。
+                # timing=response 时上一轮的回复仍在流中，此处不得清零（否则本轮
+                # 既等不到已在播的回复，也丢失「打断前已播」音频）。
+                plan = round_plans[round_idx]
+                if not pending_reply:
+                    client.reset_round_state()
+                else:
+                    # 只清打断基线：上一轮回复音频/帧仍需保留；迟到的
+                    # speech_started 参与本轮判定会算出差值为负的打断时延
+                    reset_barge = getattr(client, 'reset_barge_in_baseline', None)
+                    if reset_barge is not None:
+                        reset_barge()
+                next_plan = round_plans[round_idx + 1] \
+                    if round_idx + 1 < len(round_plans) else {}
                 try:
                     result = self._execute_round(
                         client, api_config, round_config, round_number,
                         len(rounds), task_id, case_config,
-                        algorithm_type=algorithm_type)
+                        algorithm_type=algorithm_type, plan=plan,
+                        defer_reply=bool(next_plan.get('play_during_reply')))
                 except Exception as e:
                     import traceback
                     self._log(level='ERROR',
@@ -265,9 +297,16 @@ class RealtimeSessionExecutor:
                               task_id=task_id, api_id=api_id)
                     result = {'round_number': round_number, 'success': False,
                               'error': str(e)}
+                pending_reply = bool(result.get('reply_deferred'))
                 result.setdefault('round_number', round_number)
+                timeline = result.pop('_timeline', None)
+                if timeline:
+                    timeline_rounds.append(timeline)
                 round_output = client.output
-                session_ai_audio += round_output['audio']
+                # 回复被顺延到下一轮（timing=response）时音频累计不清零，这段
+                # 音频由下一轮统一收割，此处不重复累加，避免会话音频双计
+                if not result.get('reply_deferred'):
+                    session_ai_audio += round_output['audio']
                 result['frame_count'] = len(round_output['frame_results'])
                 round_results.append(result)
                 if not result.get('success'):
@@ -275,11 +314,45 @@ class RealtimeSessionExecutor:
 
             aggregated = self._aggregate(round_results, bytes(session_ai_audio),
                                          api_config)
+            # 结果音频 WAV 头必须按「回传格式（output）」写：表单下行 input 与回传
+            # output 采样率可不同（本例 16k 上行 / 24k 回传），沿用 input 会导致
+            # 播放变速变调，与 API 配置里的输出格式不一致。
             aggregated['ai_wav'] = self._save_ai_audio(
                 bytes(session_ai_audio), task_id, api_id,
-                sample_rate=dst_sample_rate)
+                sample_rate=resolve_audio_sample_rate(api_config, direction='output'))
             # AI 输出音频归档路径并入 algorithm_result，随结果落库与评估入参下发
             aggregated['algorithm_result']['ai_wav'] = aggregated['ai_wav']
+            # API 测试无设备录音，执行详情页的音频播放只认 audio_file 输出字段，
+            # 而 API 输出声明里的音频键名是 response_audio（ai_wav 仅内部归档），
+            # 故同值再写一份 response_audio，详情快照才会带出可播放项。
+            aggregated['response_audio'] = aggregated['ai_wav']
+            aggregated['algorithm_result']['response_audio'] = aggregated['ai_wav']
+            # 会话级时间轴音频：用户输入与 AI 回传分别按真实发送/到达时刻对齐
+            # （轮间静默保留），便于直接测量回复时延
+            timeline = self._save_timeline_audios(
+                timeline_rounds, task_id, api_id, api_config)
+            if timeline:
+                aggregated['timeline'] = timeline
+                aggregated['algorithm_result']['timeline'] = timeline
+                # turn_eval 多轮整体评估的入参口径（strategy.calculate）：
+                # 以「末轮 rounds[-1] 的 user_wav + ai_wav」作为会话累积录音，
+                # 与合并后的全部 played_audios 做一次对齐 + ASR 后切轮。
+                # 逐轮音频只覆盖单轮、与累积时间轴不对齐，会触发
+                # "Reply predates this user turn"；故末轮回填会话级时间轴双轨
+                # （同一 t0、保留轮间静默）。
+                session_user_wav = timeline.get('user_input_wav') or ''
+                session_ai_wav = timeline.get('ai_output_wav') or ''
+                if session_user_wav:
+                    aggregated['algorithm_result']['user_wav'] = session_user_wav
+                if session_ai_wav:
+                    aggregated['algorithm_result']['ai_wav'] = session_ai_wav
+                if round_results:
+                    last_output = round_results[-1].get('output')
+                    if isinstance(last_output, dict):
+                        if session_user_wav:
+                            last_output['user_wav'] = session_user_wav
+                        if session_ai_wav:
+                            last_output['ai_wav'] = session_ai_wav
             result_id = self._executor._result_processor.create_multi_round_test_result(
                 task_id=task_id, test_case_id=test_case_id, api_config_id=api_id,
                 algorithm_type=algorithm_type, aggregated=aggregated,
@@ -369,23 +442,58 @@ class RealtimeSessionExecutor:
         )
 
     # ── 轮次执行 ──
+    @staticmethod
+    def _round_play_plan(round_config) -> dict:
+        """轮次播放计划：timing → 播放时机，is_reject → 是否要求模型回复。
+
+        逐轮参数可能平铺在 round_config，也可能只在 algorithm_params 列表里
+        （test_cases.algorithm_params 列经 api_executor 合并后的形态均兼容）。
+        """
+        rd = round_config or {}
+        params = {}
+        for item in (rd.get('algorithm_params') or []):
+            if isinstance(item, dict) and item.get('field_code'):
+                params.setdefault(item['field_code'], item.get('field_value'))
+
+        def _param(key, default=None):
+            if rd.get(key) is not None:
+                return rd.get(key)
+            return params.get(key, default)
+
+        timing = str(_param('timing') or '').strip().lower()
+        is_reject = _as_bool(_param('is_reject'))
+        play_during_reply = _as_bool(_param('play_during_reply')) or \
+            timing in ('response', '回复过程中', 'during_response', 'replying')
+        return {
+            'timing': timing,
+            'play_during_reply': play_during_reply,
+            # timing=silence：等上一轮回复完再播；timing=response：上一轮回复中播
+            'wait_prev_reply': not play_during_reply,
+            # 拒识轮不要求模型回复：沉默/停止由 reject_judge 判定，执行层不算失败
+            'expect_reply': not is_reject,
+        }
+
     def _execute_round(self, client, api_config, round_config, round_number,
                        total_rounds, task_id, case_config,
-                       algorithm_type=None) -> dict:
+                       algorithm_type=None, plan=None, defer_reply=False) -> dict:
         # INT-1299：轮次模式经传输对象 resolve_round_mode 归一化（默认 is_interruption，
-        # 内部 _as_bool 类型兼容；厂商方言字段覆写），executor 不再自行 get 字段
+        # 内部 _as_bool 类型兼容；厂商方言字段覆写），executor 不再自行 get 字段。
+        # timing=response 属用例意图（回复过程中播放），显式覆盖为打断轮。
         mode = client.resolve_round_mode(round_config)
+        if (plan or {}).get('play_during_reply'):
+            mode = RealtimeRoundMode.INTERRUPTION
         if mode == RealtimeRoundMode.INTERRUPTION:
             return self._execute_interruption_round(
                 client, api_config, round_config, round_number, task_id,
-                case_config, algorithm_type=algorithm_type)
+                case_config, algorithm_type=algorithm_type, plan=plan)
         return self._execute_normal_round(
             client, api_config, round_config, round_number, task_id, case_config,
-            algorithm_type=algorithm_type)
+            algorithm_type=algorithm_type, plan=plan, defer_reply=defer_reply)
 
     def _execute_normal_round(self, client, api_config, round_config,
                               round_number, task_id, case_config,
-                              algorithm_type=None) -> dict:
+                              algorithm_type=None, plan=None,
+                              defer_reply=False) -> dict:
         """正常轮：流式推送混音音频（RenderAudioStream 消费链路）→ commit → 等 AI 完整回复
 
         INT-475 节奏：推流中按 RealtimePacingStrategy 插 recv() 检输出事件，
@@ -400,6 +508,9 @@ class RealtimeSessionExecutor:
 
         input_chunk_count = 0
         input_interrupted = False
+        # 时间轴素材：逐 chunk 记录真实发送时刻与实际 PCM，供会话级对齐拼接
+        timeline_marks = []
+        timeline_pcm = bytearray()
         # 混音渲染经 ACL（多源时间轴混音在 audio_service 进程内，08 设计文档 §7.1）；
         # chunk 恒定时长，逐 chunk 推送 + sleep 模拟实时速率
         chunks = self._render_service.stream_round_chunks(
@@ -417,24 +528,48 @@ class RealtimeSessionExecutor:
                 break
             if decision == 'abort':
                 break
+            pcm = base64.b64decode(chunk.data_b64)
             client.send_audio_chunk(chunk.data_b64)
+            timeline_marks.append((time.time(), len(pcm)))
+            timeline_pcm += pcm
             input_chunk_count += 1
             time.sleep(chunk_ms / 1000.0)
 
         client.commit_input()
-        # INT-308 停止传播：等 AI 回复期间检查任务停止，停止时立即中断等待
-        # INT-475 TIMEOUT_FALLBACK：模型无输出时按配置兜底超时不无限等待
-        complete = client.wait_ai_complete(
-            start_timeout=pacing.effective_fallback_end_timeout(ai_start_timeout),
-            end_timeout=pacing.effective_fallback_end_timeout(ai_complete_timeout),
-            stop_check=self._stop_check(task_id))
+        expect_reply = True if plan is None else bool(plan.get('expect_reply', True))
+        if defer_reply:
+            # timing=response：本轮回复不在这里等完，交给下一轮在「回复过程中」
+            # 播放打断音频（下一轮进入打断分支时接管仍在进行的回复）
+            output = client.output
+            success = True
+            error = None
+        elif expect_reply:
+            # INT-308 停止传播：等 AI 回复期间检查任务停止，停止时立即中断等待
+            # INT-475 TIMEOUT_FALLBACK：模型无输出时按配置兜底超时不无限等待
+            complete = client.wait_ai_complete(
+                start_timeout=pacing.effective_fallback_end_timeout(ai_start_timeout),
+                end_timeout=pacing.effective_fallback_end_timeout(ai_complete_timeout),
+                stop_check=self._stop_check(task_id))
+            output = client.output
+            success = bool(complete and output['ai_complete'])
+            error = None if complete else 'AI 回复未在超时内完成'
+        else:
+            # 拒识轮（timing=silence 等）：模型不应回复；给一个有界观察窗口，
+            # 沉默/回复都收音频，行为好坏由 reject_judge 判定，执行层不判失败
+            window = float(self._cfg('reject_reply_window_seconds', 5))
+            client.wait_ai_complete(
+                start_timeout=window, end_timeout=window,
+                stop_check=self._stop_check(task_id))
+            output = client.output
+            success = True
+            error = None
         latency = round(time.time() - start_time, 3)
-        output = client.output
 
         result = {
             'round_number': round_number,
             'mode': RealtimeRoundMode.NORMAL.value,
-            'success': bool(complete and output['ai_complete']),
+            'success': success,
+            'reply_deferred': bool(defer_reply),
             'latency': latency,
             'input_chunk_count': input_chunk_count,
             'input_interrupted': input_interrupted,
@@ -442,18 +577,35 @@ class RealtimeSessionExecutor:
             'answer_text': output['text'],
             'first_frame_latency_ms': output['latency_ms'],
             'frame_count': len(output['frame_results']),
-            'error': None if complete else 'AI 回复未在超时内完成',
+            'error': error,
         }
         # INT-1746：评估入参统一落轮次 output 子字典（不再平铺到轮次顶层）
         result['output'] = self._collect_eval_fields(
             round_config, output, algorithm_type,
             text_output=result.get('answer_text'),
             api_id=getattr(api_config, 'id', None))
+        # 用户通道音频归档：评估 rounds[].user_wav 只认轮次 output，API 场景
+        # 无设备录音，须由执行器把本轮实际推送的上行 PCM 落 wav 后回填。
+        user_wav = self._save_user_audio(
+            bytes(timeline_pcm), task_id, api_config.id,
+            sample_rate=int(resolve_audio_sample_rate(api_config, direction='input')),
+            round_number=round_number)
+        if user_wav:
+            result['output']['user_wav'] = user_wav
+        if timeline_marks:
+            result['_timeline'] = {
+                'round_number': round_number,
+                'input_marks': timeline_marks,
+                'input_pcm': bytes(timeline_pcm),
+                'input_end_ts': timeline_marks[-1][0] + chunk_ms / 1000.0,
+                'ai_marks': getattr(client, 'ai_audio_marks', []),
+                'ai_pcm': bytes(output['audio']),
+            }
         return result
 
     def _execute_interruption_round(self, client, api_config, round_config,
                                     round_number, task_id, case_config,
-                                    algorithm_type=None) -> dict:
+                                    algorithm_type=None, plan=None) -> dict:
         """打断轮（barge-in）：等 AI 开始 → 推打断混音音频 → 检测打断 → 等新回复
 
         INT-475 节奏策略不套打断轮推流阶段：步骤①已确认 AI 在说话，步骤④已有
@@ -480,11 +632,23 @@ class RealtimeSessionExecutor:
         interrupt_after_ms = float(self._resolve_interrupt_cfg(
             round_config, api_config, case_config, 'interrupt_after_ms', 3000))
         pacing = self._resolve_pacing(api_config, case_config)
+        # 拒识轮不要求模型重新回复（沉默/停止由 reject_judge 判定）
+        expect_reply = True if plan is None else bool(plan.get('expect_reply', True))
 
         # ① 等 AI 开始说话（INT-308：等待期间检查任务停止）
-        ai_started = client.wait_ai_speaking(
-            start_timeout=ai_start_timeout,
-            stop_check=self._stop_check(task_id))
+        # timing=response：上一轮未等回复完，进入本轮时回复可能「已在流中」，
+        # 此时不应再等新的 ai_audio_delta（等待的正是已在播的这段回复）
+        _out = client.output
+        already_speaking = bool(_out['audio']) and not _out['ai_complete']
+        if already_speaking:
+            ai_started = True
+        elif _out['ai_complete']:
+            # 上一轮回复已在进入本轮前结束（timing=response 落空），不再空等
+            ai_started = False
+        else:
+            ai_started = client.wait_ai_speaking(
+                start_timeout=ai_start_timeout,
+                stop_check=self._stop_check(task_id))
         before_size = len(client.output['audio'])
         if not ai_started:
             return {'round_number': round_number,
@@ -506,6 +670,9 @@ class RealtimeSessionExecutor:
             interrupt_trigger_ms = interrupt_delay_ms
 
         # ③ 流式推送打断音频（RenderAudioStream 消费链路）+ commit
+        # 时间轴素材：本轮的 AI 音频包含打断前已播 + 打断后新回复，统一按到达时刻对齐
+        timeline_marks = []
+        timeline_pcm = bytearray()
         chunks = self._render_service.stream_round_chunks(
             api_config, round_config, case_config, task_id)
         client.mark_commit()
@@ -519,7 +686,10 @@ class RealtimeSessionExecutor:
                         'error': f'混音渲染失败: {chunk.message}',
                         'latency': round(time.time() - start_time, 3)}
             self._executor._handle_control(task_id)
+            pcm = base64.b64decode(chunk.data_b64)
             client.send_audio_chunk(chunk.data_b64)
+            timeline_marks.append((time.time(), len(pcm)))
+            timeline_pcm += pcm
             time.sleep(chunk_ms / 1000.0)
         client.commit_input()
 
@@ -549,6 +719,13 @@ class RealtimeSessionExecutor:
         after_size = max(len(client.output['audio']) - at_window_end_size, 0)
 
         latency = round(time.time() - start_time, 3)
+        if expect_reply:
+            success = bool(barge_in_detected and renewed)
+            error = None if success else '打断未生效或 AI 未重新回复'
+        else:
+            # 拒识轮：打断音频已推完即执行成功；模型是否停止/沉默由 reject_judge 判
+            success = True
+            error = None
         result = {
             'round_number': round_number,
             'mode': RealtimeRoundMode.INTERRUPTION.value,
@@ -557,7 +734,7 @@ class RealtimeSessionExecutor:
             'interrupt_mode': interrupt_mode,
             'interrupt_trigger_ms': interrupt_trigger_ms,
             'interrupt_after_ms': interrupt_after_ms,
-            'success': bool(barge_in_detected and renewed),
+            'success': success,
             'latency': latency,
             'barge_in_detected': barge_in_detected,
             'barge_in_latency_ms': client.output['barge_in_latency_ms'],
@@ -566,13 +743,30 @@ class RealtimeSessionExecutor:
             'ai_response_after_interrupt_size': after_size,
             'ai_renewed': renewed,
             'answer_text': client.output['text'],
-            'error': None if (barge_in_detected and renewed) else '打断未生效或 AI 未重新回复',
+            'error': error,
         }
         # INT-1746：评估入参统一落轮次 output 子字典（不再平铺到轮次顶层）
         result['output'] = self._collect_eval_fields(
             round_config, client.output, algorithm_type,
             text_output=result.get('answer_text'),
             api_id=getattr(api_config, 'id', None))
+        # 用户通道音频归档：打断轮同样把本轮推入的打断音频落 wav 并回填
+        # rounds[].user_wav，供 turn_eval / interruption 双路 ASR 使用。
+        user_wav = self._save_user_audio(
+            bytes(timeline_pcm), task_id, api_config.id,
+            sample_rate=int(resolve_audio_sample_rate(api_config, direction='input')),
+            round_number=round_number)
+        if user_wav:
+            result['output']['user_wav'] = user_wav
+        if timeline_marks:
+            result['_timeline'] = {
+                'round_number': round_number,
+                'input_marks': timeline_marks,
+                'input_pcm': bytes(timeline_pcm),
+                'input_end_ts': timeline_marks[-1][0] + chunk_ms / 1000.0,
+                'ai_marks': getattr(client, 'ai_audio_marks', []),
+                'ai_pcm': bytes(client.output['audio']),
+            }
         return result
 
     def _wait_output_duration(self, client, interrupt_after_ms, sample_rate,
@@ -760,6 +954,129 @@ class RealtimeSessionExecutor:
         except Exception:
             logger.debug("保存 AI 输出音频失败", exc_info=True)
             return ''
+
+    def _save_user_audio(self, input_pcm: bytes, task_id, api_id,
+                         sample_rate: int = 16000,
+                         round_number=None) -> str:
+        """本轮用户上行 PCM → wav → 存储归档（audios/{task}/realtime），返回路径。
+
+        API 实时场景没有设备录音，AI 侧 ai_wav 由 _save_ai_audio 归档，用户侧
+        若不归档，评估拿到的 rounds[].user_wav 恒为 None，turn_eval 等双路
+        ASR 维度直接缺失用户通道音频。
+        """
+        if not input_pcm:
+            return ''
+        try:
+            from shared.infrastructure.storage import storage
+            key = (f"{task_id}/{api_id}/realtime/user_input_"
+                   f"{round_number if round_number is not None else 0}_"
+                   f"{int(time.time() * 1000)}.wav")
+            return storage.save_bytes(self._wav_bytes(input_pcm, sample_rate),
+                                      'audios', key,
+                                      content_type='audio/wav') or ''
+        except Exception:
+            logger.debug("保存用户输入音频失败", exc_info=True)
+            return ''
+
+    def _save_timeline_audios(self, timelines, task_id, api_id,
+                              api_config) -> dict:
+        """会话级时间轴音频：用户输入 / AI 回传分别按真实发生时刻拼接。
+
+        - 以会话内最早事件为 0 时刻，轮间静默按实际间隔保留；
+        - 用户输入按逐 chunk 发送时刻落位（含轮间等待）；
+        - AI 音频按每轮首帧到达时刻落位后连续播放（播放语义）；
+        - 同时输出每轮 reply_latency_ms（AI 首帧 - 用户输入推完），便于直接
+          测量回复时延。
+        """
+        if not timelines:
+            return {}
+        try:
+            in_rate = int(resolve_audio_sample_rate(api_config, direction='input'))
+            out_rate = int(resolve_audio_sample_rate(api_config, direction='output'))
+            all_stamps = [m[0] for t in timelines for m in (t.get('input_marks') or [])]
+            all_stamps += [m[0] for t in timelines for m in (t.get('ai_marks') or [])]
+            if not all_stamps:
+                return {}
+            t0 = min(all_stamps)
+
+            def _offset(ts, rate):
+                return max(0, int(round((ts - t0) * rate)))
+
+            user_end = max(
+                (_offset(t['input_marks'][0][0], in_rate) * 2 + len(t['input_pcm'])
+                 for t in timelines if t.get('input_marks')), default=0)
+            ai_end = max(
+                (_offset(t['ai_marks'][0][0], out_rate) * 2 + len(t['ai_pcm'])
+                 for t in timelines if t.get('ai_marks') and t.get('ai_pcm')),
+                default=0)
+
+            # 两条时间轴音频补齐到同一时长：user 轨按实际输入结束会早于 AI 轨结束，
+            # 短的一条补静音（按各自采样率换算帧数），保证双轨播放/波形长度一致。
+            target_sec = max(user_end / 2 / in_rate, ai_end / 2 / out_rate)
+            user_buf = bytearray(int(round(target_sec * in_rate)) * 2)
+            ai_buf = bytearray(int(round(target_sec * out_rate)) * 2)
+            rounds_meta = []
+            for t in timelines:
+                marks = t.get('input_marks') or []
+                if marks:
+                    start = _offset(marks[0][0], in_rate) * 2
+                    user_buf[start:start + len(t['input_pcm'])] = t['input_pcm']
+                ai_marks = t.get('ai_marks') or []
+                ai_pcm = t.get('ai_pcm') or b''
+                meta = {
+                    'round_number': t.get('round_number'),
+                    'input_start_ms': round((marks[0][0] - t0) * 1000) if marks else None,
+                    'input_end_ms': (round((t['input_end_ts'] - t0) * 1000)
+                                     if t.get('input_end_ts') else None),
+                    'ai_start_ms': (round((ai_marks[0][0] - t0) * 1000)
+                                    if ai_marks else None),
+                    'ai_end_ms': (round((ai_marks[0][0] - t0) * 1000
+                                        + len(ai_pcm) / 2 / out_rate * 1000)
+                                  if (ai_marks and ai_pcm) else None),
+                }
+                if meta['ai_start_ms'] is not None and meta['input_end_ms'] is not None:
+                    meta['reply_latency_ms'] = meta['ai_start_ms'] - meta['input_end_ms']
+                rounds_meta.append(meta)
+                if ai_marks and ai_pcm:
+                    start = _offset(ai_marks[0][0], out_rate) * 2
+                    ai_buf[start:start + len(ai_pcm)] = ai_pcm
+
+            from shared.infrastructure.storage import storage
+            stamp = int(time.time() * 1000)
+            timeline = {
+                'user_input_rate': in_rate,
+                'ai_output_rate': out_rate,
+                't0_epoch': t0,
+                'rounds': rounds_meta,
+            }
+            # 时间轴音频固定双写「本地冷存 + OSS 热存」：波形/回放是执行机高频
+            # 读取的产物，冷存一份可断网复核，OSS 一份供跨节点访问。
+            if any(user_buf):
+                buf = self._wav_bytes(bytes(user_buf), in_rate)
+                key = f"{task_id}/{api_id}/realtime/timeline_user_{stamp}.wav"
+                timeline['user_input_wav'] = storage.save_bytes(
+                    buf, 'audios', key, content_type='audio/wav',
+                    dual=True) or ''
+            if any(ai_buf):
+                buf = self._wav_bytes(bytes(ai_buf), out_rate)
+                key = f"{task_id}/{api_id}/realtime/timeline_ai_{stamp}.wav"
+                timeline['ai_output_wav'] = storage.save_bytes(
+                    buf, 'audios', key, content_type='audio/wav',
+                    dual=True) or ''
+            return timeline
+        except Exception:
+            logger.debug("保存会话时间轴音频失败", exc_info=True)
+            return {}
+
+    @staticmethod
+    def _wav_bytes(pcm: bytes, sample_rate: int) -> bytes:
+        buf = io.BytesIO()
+        with wave.open(buf, 'wb') as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sample_rate)
+            w.writeframes(pcm)
+        return buf.getvalue()
 
     # ── 评估提交（异步入队，不阻塞会话）──
     def _submit_evaluation(self, task_id, result_id, test_case_id, case_config,

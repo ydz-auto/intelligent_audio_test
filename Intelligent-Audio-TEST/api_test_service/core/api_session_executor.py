@@ -712,6 +712,10 @@ class APISessionExecutor:
         algorithm_result['ai_output_rms_dbfs'] = rms_dbfs
         algorithm_result['ai_output_spl_db'] = spl_db
         algorithm_result['ai_wav'] = ai_wav
+        # API 测试无设备录音，详情页音频播放只认 audio_file 输出字段；
+        # API 输出声明里的音频键名是 response_audio，同值再写一份供详情快照带出。
+        aggregated['response_audio'] = ai_wav
+        algorithm_result['response_audio'] = ai_wav
         return aggregated
 
     def _compute_output_spl_evidence(self, round_results, api_config=None,

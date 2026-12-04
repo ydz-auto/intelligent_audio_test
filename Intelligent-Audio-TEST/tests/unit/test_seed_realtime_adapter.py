@@ -15,6 +15,7 @@ import asyncio
 import base64
 import json
 import os
+import queue
 import threading
 import time
 from types import SimpleNamespace
@@ -227,10 +228,42 @@ class TestEventAliasNormalization:
         client._parse_event({'type': 'response.output_text.done', 'ts': 2.0})
         assert client.output['text'] == '你好'
 
-    def test_completion_driven_by_response_done_only(self):
+    def test_output_audio_done_completes_after_round_output(self):
+        """线上网关只发 output_audio.done：本轮已有输出且已 commit → 认完成。"""
         client = self._client()
-        client._parse_event({'type': 'response.output_audio.done', 'ts': 1.0})
+        client.mark_commit()
+        payload = base64.b64encode(b'\x01\x02').decode('ascii')
+        client._parse_event({'type': 'response.output_audio.delta',
+                             'delta': payload, 'ts': time.time() + 0.001})
+        normalized = client._parse_event(
+            {'type': 'response.output_audio.done', 'ts': time.time() + 0.002})
+        assert normalized['type'] == RealtimeFrameType.AI_AUDIO_DONE.value
+        assert client.output['ai_complete'] is True
+
+    def test_output_audio_done_guard_ignores_stale_and_empty(self):
+        """迟到 done 不认：未 commit / 本轮无输出 / 早于 commit 基线。"""
+        client = self._client()
+        stale = {'type': 'response.output_audio.done', 'ts': 1.0}
+        assert client._parse_event(stale)['type'] == 'response.output_audio.done'
         assert client.output['ai_complete'] is False
+        # 已 commit 但本轮还没有任何 AI 输出
+        client.mark_commit()
+        commit_ts = client._commit_ts
+        assert client._parse_event(
+            {'type': 'response.output_audio.done', 'ts': commit_ts + 0.001}
+        )['type'] == 'response.output_audio.done'
+        assert client.output['ai_complete'] is False
+        # 本轮有输出，但 done 早于 commit 基线（上一轮迟到事件）
+        client._parse_event({'type': 'response.output_audio.delta',
+                             'delta': base64.b64encode(b'\x01').decode('ascii'),
+                             'ts': commit_ts + 0.002})
+        assert client._parse_event(
+            {'type': 'response.output_audio.done', 'ts': commit_ts - 0.5}
+        )['type'] == 'response.output_audio.done'
+        assert client.output['ai_complete'] is False
+
+    def test_response_done_still_completes_and_captures_usage(self):
+        client = self._client()
         client._parse_event({
             'type': 'response.done', 'ts': 2.0,
             'response': {'usage': {'duration_details': {'audio_duration_ms': 1000}}}})
@@ -247,7 +280,8 @@ class TestEventAliasNormalization:
         client = self._client()
         client.mark_commit()
         normalized = client._parse_event(
-            {'type': 'conversation.item.input_audio_transcription.started', 'ts': 9.0})
+            {'type': 'conversation.item.input_audio_transcription.started',
+             'ts': client._commit_ts + 0.5})
         assert normalized['type'] == RealtimeFrameType.USER_SPEECH_STARTED.value
         assert client.barge_in_detected is True
 
@@ -261,6 +295,40 @@ class TestEventAliasNormalization:
         client = self._client()
         normalized = client._parse_event({'type': 'response.created', 'ts': 1.0})
         assert normalized['type'] == 'response.created'
+
+
+class TestRecvIdle:
+    def test_socket_timeout_keeps_connection_alive(self):
+        """socket 读超时（空闲）不产生 connection_closed；对端关闭才产生。"""
+        import websocket
+
+        class FakeWS:
+            def __init__(self):
+                self.calls = 0
+
+            def recv(self):
+                self.calls += 1
+                if self.calls <= 2:
+                    raise websocket.WebSocketTimeoutException('idle')
+                if self.calls == 3:
+                    return json.dumps({'type': 'session.updated'})
+                raise websocket.WebSocketConnectionClosedException('closed')
+
+        client = SeedRealtimeWSClient('ws://127.0.0.1:1')
+        client._ws = FakeWS()
+        client._connected = True
+        thread = threading.Thread(target=client._recv_loop, daemon=True)
+        thread.start()
+        thread.join(timeout=3)
+        assert not thread.is_alive()
+        events = []
+        while True:
+            try:
+                events.append(client._event_queue.get_nowait()['type'])
+            except queue.Empty:
+                break
+        assert events == ['session.updated',
+                          RealtimeFrameType.CONNECTION_CLOSED.value]
 
 
 class TestSessionConfirm:

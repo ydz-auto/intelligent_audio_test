@@ -11,6 +11,7 @@
 #   10.0.0.9:50051 -> 127.0.0.1:50051  e2e gRPC
 #   10.0.0.9:50052 -> 127.0.0.1:50052  audio_agent (executor hardware: playback/preview/SPL)
 #   10.0.0.9:50053 -> 127.0.0.1:50053  device
+#   10.0.0.9:51071 -> 127.0.0.1:51071  api_test_service (executor-local container, gRPC)
 #
 # NOTE: keep this file ASCII-only (Windows PowerShell 5.1 reads .ps1 as ANSI).
 #
@@ -38,7 +39,8 @@ $Forwards = @(
 $Reverses = @(
     '-R', "${ReverseBind}:50051:127.0.0.1:50051",
     '-R', "${ReverseBind}:50052:127.0.0.1:50052",
-    '-R', "${ReverseBind}:50053:127.0.0.1:50053"
+    '-R', "${ReverseBind}:50053:127.0.0.1:50053",
+    '-R', "${ReverseBind}:51071:127.0.0.1:51071"
 )
 
 $ProbePorts = @(5433, 6379, 53061, 53052, 53000)
@@ -47,7 +49,7 @@ $ProbePorts = @(5433, 6379, 53061, 53052, 53000)
 # reverse binds but have no child process (dead client / half-open session).
 # Sessions with a child (interactive shells) are skipped.
 $RemoteCleanup = @'
-for port in 50051 50052 50053; do
+for port in 50051 50052 50053 51071; do
   for pid in $( { sudo -n ss -ltnp 2>/dev/null || ss -ltnp 2>/dev/null; } | grep -E "10\.0\.0\.9:${port}\b" | grep -o "pid=[0-9]*" | cut -d= -f2 | sort -u ); do
     if [ -n "$(pgrep -P "$pid" 2>/dev/null)" ]; then
       echo "skip pid=$pid (:${port}, has child)"
@@ -81,7 +83,7 @@ function Start-Tunnel {
         Write-Host '[tunnel] ssh process alive but probe ports closed (server-side deps?), skip stale cleanup'
     } else {
         Write-Host '[tunnel] clearing stale server-side reverse binds 10.0.0.9:50051-53'
-        $RemoteCleanup | ssh -o BatchMode=yes -o ConnectTimeout=10 "${SshUser}@${SshHost}" 'bash -s' 2>&1 |
+        $RemoteCleanup | ssh -o BatchMode=yes -o ConnectTimeout=10 "${SshUser}@${SshHost}" 'tr -d "\r" | bash -s' 2>&1 |
             ForEach-Object { Write-Host "  [clean] $_" }
     }
     $sshArgs = @('-N', '-T',
