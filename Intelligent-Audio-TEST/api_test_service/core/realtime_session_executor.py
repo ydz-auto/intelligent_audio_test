@@ -246,6 +246,8 @@ class RealtimeSessionExecutor:
                 raise ConnectionError("Realtime 会话配置未确认（session.updated 超时）")
 
             round_results = []
+            # 逐轮明细 + 原始帧：只供本地冷存 detail 文件，不写入 algorithm_result
+            round_details = []
             all_success = True
             session_ai_audio = bytearray()
             # 会话级时间轴素材：每轮用户输入/AI 音频的发送与到达时间戳
@@ -309,6 +311,11 @@ class RealtimeSessionExecutor:
                     session_ai_audio += round_output['audio']
                 result['frame_count'] = len(round_output['frame_results'])
                 round_results.append(result)
+                # 逐轮明细快照：round result + 归一化帧 + 厂商原始事件（含音频 base64）
+                detail = dict(result)
+                detail['frames'] = round_output.get('frame_results', [])
+                detail['raw_events'] = client.raw_events()
+                round_details.append(detail)
                 if not result.get('success'):
                     all_success = False
 
@@ -357,7 +364,8 @@ class RealtimeSessionExecutor:
                 task_id=task_id, test_case_id=test_case_id, api_config_id=api_id,
                 algorithm_type=algorithm_type, aggregated=aggregated,
                 success=all_success, tc_rel_id=tc_rel_id,
-                reference_params=(case_config or {}).get('reference_params', {}))
+                reference_params=(case_config or {}).get('reference_params', {}),
+                rounds_detail=round_details)
             aggregated['result_id'] = result_id
 
             # summary 通道推送（会话汇总落库后）
@@ -950,7 +958,7 @@ class RealtimeSessionExecutor:
             from shared.infrastructure.storage import storage
             key = f"{task_id}/{api_id}/realtime/ai_output_{int(time.time() * 1000)}.wav"
             return storage.save_bytes(buf.getvalue(), 'audios', key,
-                                      content_type='audio/wav') or ''
+                                      content_type='audio/wav', dual=True) or ''
         except Exception:
             logger.debug("保存 AI 输出音频失败", exc_info=True)
             return ''
@@ -973,7 +981,7 @@ class RealtimeSessionExecutor:
                    f"{int(time.time() * 1000)}.wav")
             return storage.save_bytes(self._wav_bytes(input_pcm, sample_rate),
                                       'audios', key,
-                                      content_type='audio/wav') or ''
+                                      content_type='audio/wav', dual=True) or ''
         except Exception:
             logger.debug("保存用户输入音频失败", exc_info=True)
             return ''

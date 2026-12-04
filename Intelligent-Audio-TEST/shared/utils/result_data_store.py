@@ -28,6 +28,9 @@ HEAVY_KEYS = ['adjusted_reference_params', 'raw_results', 'alignment_info']
 # 评估参考参数快照文件名（与 result_data.json 同目录，2026-11-28 裁定）
 REFERENCE_PARAMS_FILENAME = 'reference_params.json'
 
+# 逐轮明细 + 原始帧文件名（仅本地冷存，不上传 OSS）
+ROUNDS_DETAIL_FILENAME = 'rounds_detail.json'
+
 _MODULE_NAME = 'result_data_store'
 
 # 存储类别（对应 OSSClient._buckets 中的 key）
@@ -77,6 +80,35 @@ def write_result_data_file(task_id, test_case_id, device_sn, result_data):
         log_not_emit(
             'ERROR', _MODULE_NAME,
             f'write_result_data_file failed: {e}',
+            category='system', task_id=task_id, test_case_id=test_case_id
+        )
+        return ''
+
+
+def write_round_detail_file(task_id, test_case_id, device_sn, payload):
+    """逐轮明细 + 原始帧写入执行机本地冷存（不写 OSS、不写数据库）。
+
+    与 result_data.json 同目录，固定文件名 rounds_detail.json，便于按
+    {task_id}/{test_case_id}/api/ 直接定位。
+
+    Returns:
+        写入成功返回 local:// 路径，失败返回空字符串（不阻断结果落库）。
+    """
+    try:
+        key = _build_result_key(task_id, test_case_id, device_sn,
+                                ROUNDS_DETAIL_FILENAME)
+        data = json.dumps(payload, ensure_ascii=False, indent=2).encode('utf-8')
+        stored_path = storage.save_local_bytes(data, _RESULT_BUCKET, key)
+        log_not_emit(
+            'DEBUG', _MODULE_NAME,
+            f'write_round_detail_file: saved to {stored_path}',
+            category='system', task_id=task_id, test_case_id=test_case_id
+        )
+        return stored_path
+    except Exception as e:
+        log_not_emit(
+            'ERROR', _MODULE_NAME,
+            f'write_round_detail_file failed: {e}',
             category='system', task_id=task_id, test_case_id=test_case_id
         )
         return ''

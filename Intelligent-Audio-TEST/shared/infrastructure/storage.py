@@ -390,6 +390,20 @@ class Storage:
             f.write(data)
         return f'{_SCHEME_LOCAL}{category}/{key}'
 
+    def save_local_bytes(self, data: bytes, category: str, key: str) -> str:
+        """只写执行机本地冷存，不写 OSS，返回 local:// 路径。
+
+        用于体积大、仅用于本机排障的产物（如 Realtime 逐轮明细 + 原始帧）。
+        失败向上抛，由调用方决定是否阻断。
+        """
+        dst = self._cold_path(category, key)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = f'{dst}.tmp-{os.getpid()}'
+        with open(tmp, 'wb') as f:
+            f.write(data)
+        self._atomic_replace(tmp, dst)
+        return f'{_SCHEME_LOCAL}{category}/{key}'
+
     def save_stream(self, stream: BinaryIO, category: str, key: str,
                     content_type: Optional[str] = None,
                     allow_fallback: bool = True) -> str:

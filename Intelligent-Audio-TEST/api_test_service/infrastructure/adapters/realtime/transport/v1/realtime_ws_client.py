@@ -478,6 +478,25 @@ class RealtimeWSClient:
         """本轮 AI 音频帧到达时间戳与字节数 [(ts, size), ...]（时间轴对齐用）"""
         return list(self._ai_audio_marks)
 
+    def raw_events(self) -> List[dict]:
+        """本轮厂商原始事件全量（逐轮明细本地冷存用）。
+
+        文本 base64 音频增量原样保留，二进制帧按 base64 转为字符串。
+        按需调用：output 高频访问，不在此处预先复制。
+        """
+        return [self._json_safe_event(e) for e in self._raw_event_log]
+
+    @staticmethod
+    def _json_safe_event(event: dict) -> dict:
+        """原始事件转 JSON 安全结构：二进制帧的 data 编码为 base64 字符串。"""
+        safe = {}
+        for key, value in event.items():
+            if isinstance(value, (bytes, bytearray)):
+                safe[key] = base64.b64encode(bytes(value)).decode('ascii')
+            else:
+                safe[key] = value
+        return safe
+
     @property
     def frame_results(self) -> List[dict]:
         return [f.to_dict() for f in self._frames]

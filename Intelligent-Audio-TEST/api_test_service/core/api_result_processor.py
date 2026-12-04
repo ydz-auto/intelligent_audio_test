@@ -7,6 +7,7 @@ from shared.utils.dto_utils import dto_to_dict
 from shared.utils.result_data_store import (
     write_result_data_file,
     write_reference_params_file,
+    write_round_detail_file,
     split_result_data,
 )
 from shared.utils.status_constants import (
@@ -246,7 +247,8 @@ class APIResultProcessor:
 
     def create_multi_round_test_result(self, task_id, test_case_id, api_config_id,
                                        algorithm_type, aggregated, success,
-                                       tc_rel_id=None, reference_params=None):
+                                       tc_rel_id=None, reference_params=None,
+                                       rounds_detail=None):
         """为多轮会话创建单条测试结果记录，并回写 TaskCase 终态、通知执行引擎
 
         状态回写由 result_processor 统一负责（RealtimeSessionExecutor._refresh_progress
@@ -272,6 +274,21 @@ class APIResultProcessor:
             response_time = None
 
         result_data_path = write_result_data_file(task_id, test_case_id, 'api', response_data)
+        # Realtime 逐轮明细 + 原始帧：只落执行机本地冷存（不写 OSS），
+        # 体积大（含音频 base64），不进入 result_data / algorithm_result
+        detail_path = ''
+        if rounds_detail is not None:
+            detail_path = write_round_detail_file(
+                task_id, test_case_id, 'api',
+                {
+                    'task_id': str(task_id),
+                    'test_case_id': str(test_case_id),
+                    'api_id': api_config_id,
+                    'algorithm_type': algorithm_type,
+                    'session_summary': aggregated.get('session_summary', {}),
+                    'round_count': aggregated.get('round_count', 0),
+                    'rounds': rounds_detail,
+                })
         self._write_reference_snapshot(
             task_id, test_case_id, api_config_id, algorithm_type,
             reference_params, result_data_path, result_type=RESULT_TYPE_API)
@@ -308,7 +325,8 @@ class APIResultProcessor:
             result_id = _task_data_acl.submit_result(task_id, result_data)
             self._log(level='INFO',
                       content=f"多轮会话测试结果已保存: result_id={result_id}, "
-                              f"rounds={aggregated.get('round_count')}, success={success}",
+                              f"rounds={aggregated.get('round_count')}, success={success}, "
+                              f"rounds_detail={detail_path or '-'}",
                       task_id=task_id, test_case_id=test_case_id, api_id=api_config_id)
         except Exception as e:
             error_msg = f"保存多轮会话测试结果失败: {e}"
