@@ -282,6 +282,10 @@ class RealtimeAdapterBase(ApiVendorAdapter):
     def frame_results(self) -> List[dict]:
         return self._client.frame_results if self._client else []
 
+    def raw_events(self) -> List[dict]:
+        """本轮厂商原始事件全量（透传传输层，供执行器写本地冷存明细）。"""
+        return self._client.raw_events() if self._client else []
+
     @property
     def ai_audio_marks(self) -> List[tuple]:
         """本轮 AI 音频帧到达时间戳 [(ts, size), ...]（透传传输层，时间轴对齐用）"""
