@@ -31,7 +31,8 @@ from shared.config.eval_settings import (
     EVAL_OPTION_KEYS,
     EVAL_SECRET_KEYS,
     EvalOptionKey,
-    llm_model_key,
+    llm_audio_model_key,
+    llm_text_model_key,
 )
 from shared.utils.redis_pubsub import EventBus, EventChannel, EventType
 
@@ -168,15 +169,22 @@ class SystemOptionService:
         - 密钥解密失败只跳过该键并记 WARNING，不影响其余配置下发。
         """
         stored = cls._repo.get_all()
-        model_keys = {llm_model_key(dim) for dim in EVAL_LLM_DIMENSIONS}
+        text_model_keys = {llm_text_model_key(dim) for dim in EVAL_LLM_DIMENSIONS}
+        audio_model_keys = {llm_audio_model_key(dim) for dim in EVAL_LLM_DIMENSIONS}
+        model_keys = text_model_keys | audio_model_keys
         options = {
             key: value for key, value in stored.items()
             if key in EVAL_OPTION_KEYS and key not in model_keys
         }
-        dimension_models = {
-            dim: stored[llm_model_key(dim)]
+        dimension_text_models = {
+            dim: stored[llm_text_model_key(dim)]
             for dim in EVAL_LLM_DIMENSIONS
-            if stored.get(llm_model_key(dim))
+            if stored.get(llm_text_model_key(dim))
+        }
+        dimension_audio_models = {
+            dim: stored[llm_audio_model_key(dim)]
+            for dim in EVAL_LLM_DIMENSIONS
+            if stored.get(llm_audio_model_key(dim))
         }
         secrets: Dict[str, str] = {}
         for key in EVAL_SECRET_KEYS:
@@ -191,7 +199,8 @@ class SystemOptionService:
         return {
             'options': options,
             'secrets': secrets,
-            'dimensionModels': dimension_models,
+            'dimensionTextModels': dimension_text_models,
+            'dimensionAudioModels': dimension_audio_models,
             'defaults': dict(EVAL_OPTION_DEFAULTS),
             'keys': {
                 name: key.value for name, key in (

@@ -13,7 +13,11 @@ import os
 import pytest
 
 from api_gateway.infrastructure import eval_secret_cipher
-from shared.config.eval_settings import EvalOptionKey, llm_model_key
+from shared.config.eval_settings import (
+    EvalOptionKey,
+    llm_audio_model_key,
+    llm_text_model_key,
+)
 
 SECRET_KEY = 'eval.llm.api_key'
 
@@ -57,7 +61,8 @@ class TestRuntimeConfig:
         monkeypatch.setattr(module.SystemOptionService, '_repo', _FakeOptionRepo({
             EvalOptionKey.LLM_API_BASE.value: 'https://llm.example/v1',
             EvalOptionKey.LLM_DEFAULT_MODEL.value: 'gpt-test',
-            llm_model_key('reject_judge'): 'gpt-audio',
+            llm_text_model_key('reject_judge'): 'gpt-text',
+            llm_audio_model_key('reject_judge'): 'gpt-audio',
             EvalOptionKey.ASR_URL.value: 'http://asr.local:10095',
             'site.name': '忽略非评估键',
         }))
@@ -69,8 +74,10 @@ class TestRuntimeConfig:
 
         assert cfg['options'][EvalOptionKey.LLM_API_BASE.value] == 'https://llm.example/v1'
         assert 'site.name' not in cfg['options']
-        assert llm_model_key('reject_judge') not in cfg['options']
-        assert cfg['dimensionModels']['reject_judge'] == 'gpt-audio'
+        assert llm_text_model_key('reject_judge') not in cfg['options']
+        assert llm_audio_model_key('reject_judge') not in cfg['options']
+        assert cfg['dimensionTextModels']['reject_judge'] == 'gpt-text'
+        assert cfg['dimensionAudioModels']['reject_judge'] == 'gpt-audio'
         assert cfg['secrets'][SECRET_KEY] == 'sk-live-9999'
 
     def test_upsert_secret_fails_closed_without_master_key(self, monkeypatch):

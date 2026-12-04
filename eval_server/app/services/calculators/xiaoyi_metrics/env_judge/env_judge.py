@@ -406,7 +406,7 @@ def evaluate_env_judge(
 
     llm_config = get_llm_config()
     if not model:
-        model = resolve_model(dimension='env_judge')
+        model = resolve_model(dimension='env_judge', has_audio=True)
     if not max_tokens:
         max_tokens = llm_config.get('max_tokens', LLM_DEFAULT_MAX_TOKENS)
     if temperature is None:

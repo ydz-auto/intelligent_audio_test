@@ -22,9 +22,14 @@ export const EVAL_LLM_DIMENSIONS = [
   { id: 'env_judge', label: '环境理解' },
 ] as const
 
-/** 维度专用模型的选项键（一维一键） */
-export function evalDimensionModelKey(dimension: string): string {
-  return `eval.llm.model.${dimension}`
+/** 维度专用文本模型的选项键（一维一键） */
+export function evalDimensionTextModelKey(dimension: string): string {
+  return `eval.llm.text_model.${dimension}`
+}
+
+/** 维度专用音频（多模态）模型的选项键（一维一键） */
+export function evalDimensionAudioModelKey(dimension: string): string {
+  return `eval.llm.audio_model.${dimension}`
 }
 
 export type EvalLlmSettings = {
@@ -34,7 +39,8 @@ export type EvalLlmSettings = {
   temperature: number
   timeout: number
   audioCompress: string
-  dimensionModels: Record<string, string>
+  dimensionTextModels: Record<string, string>
+  dimensionAudioModels: Record<string, string>
 }
 
 export type EvalAsrSettings = {
@@ -58,7 +64,9 @@ export const EVAL_LLM_OPTION_KEYS: Record<keyof EvalLlmSettings, string> = {
   temperature: 'eval.llm.temperature',
   timeout: 'eval.llm.timeout',
   audioCompress: 'eval.llm.audio_compress',
-  dimensionModels: 'eval.llm.dimension_models',
+  // 虚拟键：仅用于表单脏字段标识，实际提交时拆成一维一键
+  dimensionTextModels: 'eval.llm.text_model',
+  dimensionAudioModels: 'eval.llm.audio_model',
 }
 
 export const EVAL_ASR_OPTION_KEYS: Record<keyof EvalAsrSettings, string> = {
@@ -83,13 +91,19 @@ export const EVAL_SECRET_KEYS = {
 } as const
 
 export function resolveEvalLlmSettings(options: SystemOptions): EvalLlmSettings {
-  const dimensionModels: Record<string, string> = {}
+  const dimensionTextModels: Record<string, string> = {}
+  const dimensionAudioModels: Record<string, string> = {}
   for (const dimension of EVAL_LLM_DIMENSIONS) {
-    const value = parseString(
-      options[evalDimensionModelKey(dimension.id)],
+    const textModel = parseString(
+      options[evalDimensionTextModelKey(dimension.id)],
       ''
     )
-    if (value) dimensionModels[dimension.id] = value
+    if (textModel) dimensionTextModels[dimension.id] = textModel
+    const audioModel = parseString(
+      options[evalDimensionAudioModelKey(dimension.id)],
+      ''
+    )
+    if (audioModel) dimensionAudioModels[dimension.id] = audioModel
   }
   return {
     apiBase: parseString(options[EVAL_LLM_OPTION_KEYS.apiBase], ''),
@@ -98,7 +112,8 @@ export function resolveEvalLlmSettings(options: SystemOptions): EvalLlmSettings 
     temperature: parseNumber(options[EVAL_LLM_OPTION_KEYS.temperature], -1),
     timeout: parseNumber(options[EVAL_LLM_OPTION_KEYS.timeout], 0),
     audioCompress: parseString(options[EVAL_LLM_OPTION_KEYS.audioCompress], ''),
-    dimensionModels,
+    dimensionTextModels,
+    dimensionAudioModels,
   }
 }
 

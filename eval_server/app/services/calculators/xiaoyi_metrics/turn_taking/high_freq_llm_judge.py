@@ -416,9 +416,6 @@ def evaluate_high_freq_llm(
             'message': str,
         }
     """
-    if not model:
-        model = resolve_model(dimension='high_freq_llm_judge')
-
     # ── 模式分支：query + ASR 分轮（纯文本） vs ai_wav 音频文件 ──
     valid_rounds: List[Dict[str, Any]] = []
     n_rounds_input = 0
@@ -443,6 +440,11 @@ def evaluate_high_freq_llm(
         valid_rounds = [rd for rd in (rounds or []) if isinstance(rd, dict)]
         n_rounds_input = len(valid_rounds)
         prompt = _build_prompt(valid_rounds, scenario_type, scenario_rules)
+
+    # 模型选择依赖是否携带音频：query 模式纯文本，旧模式传 ai_wav
+    if not model:
+        model = resolve_model(dimension='high_freq_llm_judge',
+                              has_audio=bool(file_paths))
 
     result: Dict[str, Any] = {
         'enabled': True,

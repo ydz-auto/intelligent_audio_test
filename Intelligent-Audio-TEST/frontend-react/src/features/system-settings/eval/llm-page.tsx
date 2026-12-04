@@ -1,6 +1,6 @@
 /**
  * 评估服务 · LLM 裁判分区（interfaces 层）。
- * 普通项走 KV；API Key 走密钥接口（只回掩码）。分维度模型一维一键。
+ * 普通项走 KV；API Key 走密钥接口（只回掩码）。分维度模型一维两键（文本/音频）。
  */
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -8,7 +8,8 @@ import {
   EVAL_LLM_DIMENSIONS,
   EVAL_LLM_OPTION_KEYS,
   EVAL_SECRET_KEYS,
-  evalDimensionModelKey,
+  evalDimensionAudioModelKey,
+  evalDimensionTextModelKey,
   type EvalLlmSettings,
 } from '@/domain/models/evalSettings'
 
@@ -27,18 +28,30 @@ export function EvalLlmPage({ defaultValues }: EvalLlmPageProps) {
       optionKey={(field) => EVAL_LLM_OPTION_KEYS[field]}
       secretKeys={[EVAL_SECRET_KEYS.llmApiKey]}
       collectChanges={(draft, dirtyFields) => {
+        const virtualKeys = [
+          EVAL_LLM_OPTION_KEYS.dimensionTextModels,
+          EVAL_LLM_OPTION_KEYS.dimensionAudioModels,
+        ]
         const changes = dirtyFields
-          .filter((field) => field.key !== EVAL_LLM_OPTION_KEYS.dimensionModels)
+          .filter((field) => !virtualKeys.includes(field.key))
           .map((field) => ({ key: field.key, value: field.value }))
-        if (
-          dirtyFields.some(
-            (field) => field.key === EVAL_LLM_OPTION_KEYS.dimensionModels
-          )
-        ) {
-          for (const dimension of EVAL_LLM_DIMENSIONS) {
+        const textDirty = dirtyFields.some(
+          (field) => field.key === EVAL_LLM_OPTION_KEYS.dimensionTextModels
+        )
+        const audioDirty = dirtyFields.some(
+          (field) => field.key === EVAL_LLM_OPTION_KEYS.dimensionAudioModels
+        )
+        for (const dimension of EVAL_LLM_DIMENSIONS) {
+          if (textDirty) {
             changes.push({
-              key: evalDimensionModelKey(dimension.id),
-              value: draft.dimensionModels[dimension.id] ?? '',
+              key: evalDimensionTextModelKey(dimension.id),
+              value: draft.dimensionTextModels[dimension.id] ?? '',
+            })
+          }
+          if (audioDirty) {
+            changes.push({
+              key: evalDimensionAudioModelKey(dimension.id),
+              value: draft.dimensionAudioModels[dimension.id] ?? '',
             })
           }
         }
@@ -126,23 +139,47 @@ export function EvalLlmPage({ defaultValues }: EvalLlmPageProps) {
             />
           </SettingsFormGridItem>
           <SettingsFormGridItem span='full' className='grid gap-2'>
-            <Label>分维度模型（留空=默认模型）</Label>
-            <div className='grid gap-2 sm:grid-cols-2'>
+            <Label>
+              分维度模型（文本留空=gpt-6.1-sol；音频留空=qwen3.8-omni-flash）
+            </Label>
+            <div className='grid gap-2'>
               {EVAL_LLM_DIMENSIONS.map((dimension) => (
-                <div key={dimension.id} className='grid gap-1'>
-                  <span className='text-muted-foreground text-xs'>
-                    {dimension.label}
-                  </span>
-                  <Input
-                    aria-label={`${dimension.label} 模型`}
-                    value={draft.dimensionModels[dimension.id] ?? ''}
-                    onChange={(event) =>
-                      setField('dimensionModels', {
-                        ...draft.dimensionModels,
-                        [dimension.id]: event.target.value,
-                      })
-                    }
-                  />
+                <div
+                  key={dimension.id}
+                  className='grid gap-2 sm:grid-cols-2'
+                >
+                  <div className='grid gap-1'>
+                    <span className='text-muted-foreground text-xs'>
+                      {dimension.label} · 文本模型
+                    </span>
+                    <Input
+                      aria-label={`${dimension.label} 文本模型`}
+                      placeholder='留空=gpt-6.1-sol'
+                      value={draft.dimensionTextModels[dimension.id] ?? ''}
+                      onChange={(event) =>
+                        setField('dimensionTextModels', {
+                          ...draft.dimensionTextModels,
+                          [dimension.id]: event.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className='grid gap-1'>
+                    <span className='text-muted-foreground text-xs'>
+                      {dimension.label} · 音频模型
+                    </span>
+                    <Input
+                      aria-label={`${dimension.label} 音频模型`}
+                      placeholder='留空=qwen3.8-omni-flash'
+                      value={draft.dimensionAudioModels[dimension.id] ?? ''}
+                      onChange={(event) =>
+                        setField('dimensionAudioModels', {
+                          ...draft.dimensionAudioModels,
+                          [dimension.id]: event.target.value,
+                        })
+                      }
+                    />
+                  </div>
                 </div>
               ))}
             </div>
