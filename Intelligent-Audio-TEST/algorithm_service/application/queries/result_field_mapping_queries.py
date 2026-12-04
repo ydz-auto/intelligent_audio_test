@@ -4,6 +4,8 @@
 CQRS 读侧 - 迁移自 shared/algorithm/algorithm_result_field_mapper.py
 """
 
+import os
+import time
 from typing import Dict, List, Any, Optional
 
 from shared.models.common_enums import DeviceType
@@ -28,6 +30,11 @@ class ResultFieldMappingQueryHandler:
     # INT-1757（C6b）：键改 (algorithm_type, api_id)。只按 algorithm_type 存会让第二家
     # 同算法类型的 API 直接命中第一家的输出声明缓存（串味）。
     _output_field_cache: Dict[tuple, List[Dict[str, Any]]] = {}
+    # 写入时间戳（TTL 兜底）：配置写入走 gRPC 写路径时已主动 clear_cache()，
+    # 但直连 DB 改配置/多实例场景拿不到通知，靠 TTL 保证有限时间内自动刷新。
+    _output_field_cache_ts: Dict[tuple, float] = {}
+    _CACHE_TTL_SECONDS = float(
+        os.environ.get('ALGO_OUTPUT_FIELD_CACHE_TTL_SECONDS', '60'))
     _TRANSFORM_TO_PARAM_TYPE = {
         'rttm_to_obj': 'rttm',
         'stm_to_obj': 'stm',
@@ -72,7 +79,11 @@ class ResultFieldMappingQueryHandler:
             return []
         cache_key = (algorithm_type, api_id)
         if cache_key in cls._output_field_cache:
-            return cls._output_field_cache[cache_key]
+            cached_at = cls._output_field_cache_ts.get(cache_key, 0)
+            if time.time() - cached_at < cls._CACHE_TTL_SECONDS:
+                return cls._output_field_cache[cache_key]
+            cls._output_field_cache.pop(cache_key, None)
+            cls._output_field_cache_ts.pop(cache_key, None)
 
         try:
             api_declared = cls._output_declarations(algorithm_type, 'api', api_id)
@@ -140,6 +151,7 @@ class ResultFieldMappingQueryHandler:
                 })
 
             cls._output_field_cache[cache_key] = fields
+            cls._output_field_cache_ts[cache_key] = time.time()
             return fields
 
         except Exception as e:
@@ -375,3 +387,4 @@ class ResultFieldMappingQueryHandler:
     @classmethod
     def clear_cache(cls) -> None:
         cls._output_field_cache.clear()
+        cls._output_field_cache_ts.clear()

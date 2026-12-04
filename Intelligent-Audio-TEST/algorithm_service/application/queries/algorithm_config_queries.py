@@ -79,7 +79,13 @@ class AlgorithmConfigQueryHandler:
     @staticmethod
     def reload_config() -> bool:
         cache = get_config_cache()
-        return cache.reload()
+        reloaded = cache.reload()
+        # 输出字段声明缓存独立于 L1 快照，重载配置时一并清空，避免新配置不生效。
+        from algorithm_service.application.queries.result_field_mapping_queries import (
+            ResultFieldMappingQueryHandler,
+        )
+        ResultFieldMappingQueryHandler.clear_cache()
+        return reloaded
 
     @staticmethod
     def get_last_reload_time() -> Optional[str]:

@@ -147,5 +147,11 @@ class _ParamBaseMixin:
             from algorithm_service.infrastructure.persistence.config_cache import get_config_cache
             get_config_cache().invalidate(
                 algorithm_types=algorithm_types, dimension_ids=dimension_ids)
+            # 输出字段声明缓存（get_output_fields）不随 L1 快照自动失效，
+            # 写配置后必须一起清掉，否则新配置要等重启/过期才生效。
+            from algorithm_service.application.queries.result_field_mapping_queries import (
+                ResultFieldMappingQueryHandler,
+            )
+            ResultFieldMappingQueryHandler.clear_cache()
         except Exception:
             logger.exception("刷新缓存失败（_invalidate_cache）")

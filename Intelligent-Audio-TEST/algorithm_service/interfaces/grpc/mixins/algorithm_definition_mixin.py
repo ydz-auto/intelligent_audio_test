@@ -164,11 +164,15 @@ class _AlgorithmDefinitionMixin(_ParamBaseMixin):
             return _failure(str(e))
 
     def ReloadAlgorithmConfig(self, request, context=None):
-        """重新加载算法配置（热更新）。"""
+        """重新加载算法配置（热更新，含输出字段声明缓存）。"""
         try:
             from algorithm_service.infrastructure.persistence.config_cache import get_config_cache
+            from algorithm_service.application.queries.result_field_mapping_queries import (
+                ResultFieldMappingQueryHandler,
+            )
             cache = get_config_cache()
             reloaded = cache.reload()
+            ResultFieldMappingQueryHandler.clear_cache()
             return _success({
                 "success": True,
                 "message": f"Config reloaded: {reloaded}",
