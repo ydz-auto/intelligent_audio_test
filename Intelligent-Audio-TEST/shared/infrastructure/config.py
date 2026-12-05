@@ -245,6 +245,11 @@ class BaseConfig:
     OSS_ADMIN_CONNECT_TIMEOUT_SECONDS: int = _get_int('OSS_ADMIN_CONNECT_TIMEOUT_SECONDS', 3)
     OSS_ADMIN_MAX_ATTEMPTS: int = _get_int('OSS_ADMIN_MAX_ATTEMPTS', 2)
 
+    # 下载代理（仅本地迁移部署使用）：服务在本地、COS 在腾讯云时，
+    # download_* 经云端 CONNECT 代理出口，复用云服务器到 COS 的内网下行；
+    # upload_* 与管理操作仍直连。空串 = 不启用，原部署零行为变化。
+    OSS_DOWNLOAD_PROXY_URL: str = _get_env('OSS_DOWNLOAD_PROXY_URL', '')
+
     # 单桶模式：所有数据存同一桶，用 OSS_BUCKET_NAME + OSS_KEY_PREFIX 区分。
     # 配置了 OSS_BUCKET_NAME 后，下面各 category 的桶名被忽略，key 统一加前缀：
     #   {OSS_KEY_PREFIX}/{category}/{原key}

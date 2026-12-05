@@ -1,0 +1,23 @@
+# 本机音频持久缓存叠加层（仅 LOCAL-DOCKER 迁移部署使用）
+#
+# 不叠加时行为与原方案完全一致：音频只落 COS，容器内 /app/storage/static 保持原样。
+# 叠加后：
+#   - 宿主 AUDIO_CACHE_HOST_DIR（默认 D:/00_static/static）挂到 /app/storage/static；
+#   - 上传成品双写一份到宿主 audios/ 下（与历史音频同目录布局）；
+#   - 读取 oss:// 音频时优先命中本地缓存，未命中再回源 COS 并落盘。
+#
+# 用法（在现有命令后追加一个 -f）：
+#   docker compose -p intelligent-audio-test --env-file docker/.env \
+#     -f docker/docker-compose.yml -f docker/docker-compose.prod.yml \
+#     -f docker/docker-compose.audio-cache.yml up -d --no-deps audio_service
+services:
+  audio_service:
+    volumes:
+      - ${AUDIO_CACHE_HOST_DIR:-D:/00_static/static}:/app/storage/static
+    environment:
+      # 冷存根与本地缓存根都指向挂载目录，保证上传双写与读取缓存同一路径
+      RESULT_LOCAL_ROOT: /app/storage/static
+      RESULT_DUAL_WRITE_ENABLED: "true"
+      RESULT_DUAL_WRITE_CATEGORIES: "case_result,ref_params,audios"
+      STORAGE_LOCAL_CACHE_ENABLED: "true"
+      STORAGE_LOCAL_CACHE_WRITE: "true"

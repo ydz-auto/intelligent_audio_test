@@ -482,6 +482,22 @@ class Storage:
             f.write(data)
         os.replace(tmp, path)
 
+    def _write_local_cache_from_file(self, local_path: str, category: str,
+                                     key: str) -> None:
+        """把已下载到本地临时文件的副本写入持久缓存（开关同 _write_local_cache）。"""
+        enabled = (os.environ.get('STORAGE_LOCAL_CACHE_WRITE') or '').strip().lower()
+        if enabled not in ('1', 'true', 'yes', 'on'):
+            return
+        path = self._cache_path(category, key)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f'{path}.tmp-{os.getpid()}'
+            shutil.copy2(local_path, tmp)
+            os.replace(tmp, path)
+        except Exception as e:
+            _warn_oss_throttled(
+                f'local cache write failed: {e}', category=category)
+
     def _fetch_bytes_via_server(self, category: str, key: str) -> Optional[bytes]:
         """经服务器网关取音频字节（COS 由服务器读取，本机只走 Tailscale）。
 
@@ -572,7 +588,9 @@ class Storage:
             raise StorageUnavailableError(
                 f'执行机禁止直连 OSS 回落（须配置 STORAGE_SERVER_FETCH_URL 经服务器取流）: {path}')
         try:
-            return self._oss.download_file(category, key, local_path)
+            result = self._oss.download_file(category, key, local_path)
+            self._write_local_cache_from_file(result, category, key)
+            return result
         except Exception as e:
             _warn_oss_throttled(
                 f'load_file OSS failed, try local: {e}',
@@ -648,7 +666,9 @@ class Storage:
             raise StorageUnavailableError(
                 f'执行机禁止直连 OSS 回落（须配置 STORAGE_SERVER_FETCH_URL 经服务器取流）: {path}')
         try:
-            return self._oss.download_bytes(category, key)
+            data = self._oss.download_bytes(category, key)
+            self._write_local_cache(category, key, data)
+            return data
         except Exception as e:
             _warn_oss_throttled(
                 f'load_bytes OSS failed, try local: {e}',
@@ -927,13 +947,20 @@ class Storage:
         相对地址：内嵌短效签名 token（`<audio>` 无法带 Authorization 头），
         浏览器直接挂到 `<audio src>` 原生流式播放（边下边播，不整包取 blob）；
         音频由服务器从桶内网读取后转发，计服务器出流量、不计桶公网下行。
+
+        配置 ``MEDIA_STREAM_PUBLIC_BASE``（如 https://media2.xiaoe.site）时改为
+        云端只读流代理的绝对地址，播放不再经隧道回本机网关；留空保持相对地址。
         """
         from shared.infrastructure.media_token import sign_media_token
 
-        return '/api/v1/audios/download?' + urllib.parse.urlencode({
+        query = urllib.parse.urlencode({
             'path': file_path,
             'token': sign_media_token(file_path),
         })
+        base = (os.environ.get('MEDIA_STREAM_PUBLIC_BASE') or '').strip().rstrip('/')
+        if base:
+            return f'{base}/media?{query}'
+        return '/api/v1/audios/download?' + query
 
     @staticmethod
     def build_key(task_id, case_id, device_sn, filename) -> str:

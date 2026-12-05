@@ -24,6 +24,9 @@ x-backend-env: &backend-env
   OSS_KEY_PREFIX: ${OSS_KEY_PREFIX:-}
   # cos → virtual（COS 的 S3 接口只接受 virtual-hosted），rustfs → path
   OSS_ADDRESSING_STYLE: ${OSS_ADDRESSING_STYLE:-}
+  # 下载代理（仅本地迁移部署）：下载经云端 CONNECT 代理走 COS 内网；
+  # 留空 = 下载直连，原部署行为不变。
+  OSS_DOWNLOAD_PROXY_URL: ${OSS_DOWNLOAD_PROXY_URL:-}
   # COS 不接受 aws-chunked 尾随校验：关闭默认 CRC32 上传/响应校验，
   # 否则 multipart UploadPart 会报 MissingContentLength / 403
   AWS_REQUEST_CHECKSUM_CALCULATION: ${AWS_REQUEST_CHECKSUM_CALCULATION:-when_required}
@@ -33,6 +36,9 @@ x-backend-env: &backend-env
   STORAGE_LOCAL_ROOT: ${STORAGE_LOCAL_ROOT:-/app/storage/local}
   # 浏览器播放取流：true = 网关代理（服务器出流量），false = COS 预签名直连桶
   AUDIO_STREAM_VIA_GATEWAY: ${AUDIO_STREAM_VIA_GATEWAY:-false}
+  # 播放 URL 的云端只读流代理基址（如 https://media2.xiaoe.site）。
+  # 留空 = 保持相对 /api/v1/audios/download（原部署行为不变）。
+  MEDIA_STREAM_PUBLIC_BASE: ${MEDIA_STREAM_PUBLIC_BASE:-}
   # 文件下载（导出 ZIP / 用例日志）：true = 网关流式直出，false = 预签名直连桶
   FILE_DOWNLOAD_VIA_GATEWAY: ${FILE_DOWNLOAD_VIA_GATEWAY:-false}
   # 评估服务系统设置：密钥主密钥 + 服务间运行时配置通道
@@ -89,8 +95,8 @@ services:
   evaluation_service:
     environment:
       <<: *backend-env
-      EVAL_SERVER_URL: http://eval_server:8888
-      EVAL_FALLBACK_URLS: http://eval_server:8888
+      EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://eval_server:8888}
+      EVAL_FALLBACK_URLS: ${EVAL_FALLBACK_URLS:-http://eval_server:8888}
     volumes: *local-volume
 
   # 生产不部署 e2e：e2e 常驻在执行机（EXECUTOR_HOST:50051），

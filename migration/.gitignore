@@ -1,0 +1,5 @@
+# 迁移/云侧操作本地产物（含凭据、数据转储、日志），禁止入库
+cloud.env
+final.dump
+aws-config/
+*.log

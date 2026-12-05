@@ -64,6 +64,54 @@ python docker/run_stack.py down -v --yes
 变量覆盖（`*_PORT`，见 `.env.compose.example`）——切换窗口期与宿主旧栈并存
 验证时，用端口覆盖拉第二套栈即可。
 
+## 当前方案：本机主栈 + 云端薄壳
+
+本机（当前开发机）用 `docker/.env`（不入库）覆盖端口与外部依赖，业务栈需叠加
+`docker-compose.prod.yml`（统一注入对象存储/执行机等 `x-backend-env`）与
+`docker-compose.audio-cache.yml`（挂载宿主音频持久缓存）：
+
+| 项 | 本机值 |
+|---|---|
+| 网关 / 前端 | `5700` / `8080` |
+| PG / Redis 宿主端口 | `5433` / `6379` |
+| audio_service 发布端口 | `53052`（默认 50054，避开宿主 agent 50052） |
+| api_test 宿主 gRPC | `51071` |
+| `EVAL_SERVER_URL` | `http://host.docker.internal:18888`（隧道 → 云端 eval_server） |
+| `OSS_DOWNLOAD_PROXY_URL` | `http://host.docker.internal:18889`（仅下载走代理） |
+| `MEDIA_STREAM_PUBLIC_BASE` | `https://media2.xiaoe.site`（播放走云端 `/media` 流代理） |
+| `EXECUTOR_HOST` / `API_TEST_ADVERTISE_HOST` / `API_TEST_SERVICE_HOST` | `host.docker.internal` |
+
+启动顺序与发布细节见 [部署指南 §4.1](部署指南.md#41-当前方案本地生产形态本机长期驻留)。
+
+- 隧道：`ssh_tunnels_local.ps1` 建立正向 `18888/18889` 与云端反向
+  `172.18.0.1:5700/6379`；原方案的 `ssh_tunnels.ps1` 等脚本保持不动。
+- 云端薄壳只跑 `frontend`（nginx 反代 `http://172.18.0.1:5700`）与 `eval_server`
+  （`REDIS_URL=redis://172.18.0.1:6379/0`、`PLATFORM_INTERNAL_URL=http://172.18.0.1:5700`），
+  后两者由 `docker-compose.localmigrate.yml` 覆盖，重建时必须带上该文件。
+- COS 下载：云端 systemd `iat-cos-proxy`（`127.0.0.1:18889`）仅放行
+  `*.myqcloud.com:443`；本机容器经 `host.docker.internal:18889` 复用 COS 内网。
+  上传/HEAD/管理操作仍直连；`OSS_DOWNLOAD_PROXY_URL` 为空时客户端复用主客户端，
+  原方案行为不变。
+- 音频播放：`MEDIA_STREAM_PUBLIC_BASE` 非空时播放 URL 为
+  `https://media2.xiaoe.site/media?path=…&token=…`，浏览器 → 云端 Caddy →
+  systemd `iat-cos-stream-proxy`（`127.0.0.1:18990`）→ COS 内网，支持 Range/206，
+  不经本机隧道；留空回退相对 `/api/v1/audios/download`。
+- 本地音频持久缓存：`docker-compose.audio-cache.yml` 把
+  `${AUDIO_CACHE_HOST_DIR:-D:/00_static/static}` 挂到 `/app/storage/static`，
+  开启读取优先命中与上传双写；recreate 时必须带该 overlay，否则缓存挂载丢失。
+- 增量重建（仓库根，`-f docker/docker-compose.yml` 会自动读取 `docker/.env`）：
+
+  ```powershell
+  python docker/build_stack.py <SERVICE>...
+  docker compose -p intelligent-audio-test -f docker/docker-compose.yml `
+    -f docker/docker-compose.prod.yml -f docker/docker-compose.audio-cache.yml `
+    up -d --no-deps --no-build <SERVICE>
+  ```
+
+- 两套方案不能同机同时跑（`5433/6379` 冲突）；原方案依赖的脚本与默认值
+  （executor `API_TEST_ADVERTISE_HOST=10.0.0.9`、`OSS_DOWNLOAD_PROXY_URL` 默认空）
+  不得修改。
+
 ## 运行时纪律（成员裁定口径）
 
 - agent 运行时只做 `docker compose up/down` 与健康探测（或等价的

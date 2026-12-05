@@ -721,6 +721,8 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 下载代理（仅本地迁移部署）：留空 = 直连，原部署行为不变
+      - OSS_DOWNLOAD_PROXY_URL=${OSS_DOWNLOAD_PROXY_URL:-}
       - SERVICE_HOST=agent_service
       - SERVICE_NAME=agent_service
       - PORT=5011
