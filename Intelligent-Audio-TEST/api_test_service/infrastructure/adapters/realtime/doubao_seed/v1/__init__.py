@@ -206,6 +206,7 @@ class SeedRealtimeWSClient(RealtimeWSClient):
         确认成功后启动静音保活（全双工上行，服务端 VAD 依赖尾随静音）。
         """
         config = session_config or {}
+        self.last_error = None
         self._send_json(first_frame if isinstance(first_frame, dict) else {
             'type': 'session.update',
             'session': config,
@@ -218,8 +219,12 @@ class SeedRealtimeWSClient(RealtimeWSClient):
                                      RealtimeFrameType.SESSION_UPDATED.value):
                 confirmed = True
                 break
-            if event.get('type') in (RealtimeFrameType.ERROR.value,
-                                     RealtimeFrameType.CONNECTION_CLOSED.value):
+            if event.get('type') == RealtimeFrameType.ERROR.value:
+                self._record_confirm_error(event)
+                return False
+            if event.get('type') == RealtimeFrameType.CONNECTION_CLOSED.value:
+                if not self.last_error:
+                    self._record_confirm_error(event)
                 return False
         if confirmed:
             self._start_keepalive(self._extract_input_rate(first_frame, config))

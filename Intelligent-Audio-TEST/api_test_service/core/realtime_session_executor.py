@@ -93,6 +93,15 @@ def _as_bool(value) -> bool:
     return False
 
 
+def _is_quota_exceeded(detail) -> bool:
+    """厂商实时会话并发配额错误判定（火山 45000292 / 通用 quota、concurrency 文案）。
+
+    仅配额类错误允许退避重试；鉴权、协议错误重试无意义，立即失败。
+    """
+    text = str(detail or '').lower()
+    return any(k in text for k in ('45000292', 'quota', 'concurrency'))
+
+
 def audio_bytes_to_ms(audio_bytes: int, sample_rate: int,
                      bytes_per_sample: int = 2) -> float:
     """PCM 音频字节数 → 毫秒（s16 单声道：每样本 2 字节，与 session 契约一致）。
@@ -230,20 +239,11 @@ class RealtimeSessionExecutor:
                 api_config,
                 case_api_key=self._case_level_key(
                     data.get('api_specific_config'), case_config))
-            client = self._resolve_realtime_transport(
-                api_config, case_config, data.get('api_specific_config'),
-                url, headers, chunk_ms, task_id, test_case_id, session_id,
-                # INT-839：被测 API 网络代理（websocket-client 代理参数注入，
-                # 适配器路径与 RealtimeWSClient 默认路径同口径透传）
-                proxy_type=getattr(api_config, 'proxy_type', None),
-                proxy_url=getattr(api_config, 'proxy_url', None))
-            if not client.connect():
-                raise ConnectionError(f"Realtime WS 连接失败: {url}")
-
             session_cfg = self._build_session_config(api_config, session_config)
             first_frame = self._build_first_frame(api_config, session_cfg)
-            if not client.pre_process(session_cfg, first_frame=first_frame):
-                raise ConnectionError("Realtime 会话配置未确认（session.updated 超时）")
+            client = self._open_session_with_quota_retry(
+                task_id, test_case_id, session_id, data, case_config, api_config,
+                url, headers, chunk_ms, session_cfg, first_frame)
 
             round_results = []
             # 逐轮明细 + 原始帧：只供本地冷存 detail 文件，不写入 algorithm_result
@@ -290,7 +290,8 @@ class RealtimeSessionExecutor:
                         client, api_config, round_config, round_number,
                         len(rounds), task_id, case_config,
                         algorithm_type=algorithm_type, plan=plan,
-                        defer_reply=bool(next_plan.get('play_during_reply')))
+                        defer_reply=bool(next_plan.get('play_during_reply')),
+                        prev_reply_pending=pending_reply)
                 except Exception as e:
                     import traceback
                     self._log(level='ERROR',
@@ -341,12 +342,12 @@ class RealtimeSessionExecutor:
             if timeline:
                 aggregated['timeline'] = timeline
                 aggregated['algorithm_result']['timeline'] = timeline
-                # turn_eval 多轮整体评估的入参口径（strategy.calculate）：
-                # 以「末轮 rounds[-1] 的 user_wav + ai_wav」作为会话累积录音，
+                # turn_eval 多轮整体评估的入参口径（full_timeline_judge.evaluate）：
+                # 只取「末轮 rounds[-1] 的 user_wav + ai_wav」作为会话累积录音，
                 # 与合并后的全部 played_audios 做一次对齐 + ASR 后切轮。
-                # 逐轮音频只覆盖单轮、与累积时间轴不对齐，会触发
-                # "Reply predates this user turn"；故末轮回填会话级时间轴双轨
-                # （同一 t0、保留轮间静默）。
+                # 非末轮已在 _execute_round 内按轮归档独立 ai_wav；末轮仍回填
+                # 会话级时间轴双轨（同一 t0、保留轮间静默），否则末轮只含单轮
+                # 音频、与累积用户轨不一致，会触发 "Reply predates this user turn"。
                 session_user_wav = timeline.get('user_input_wav') or ''
                 session_ai_wav = timeline.get('ai_output_wav') or ''
                 if session_user_wav:
@@ -402,6 +403,47 @@ class RealtimeSessionExecutor:
             if client is not None:
                 client.close()
             self._session_registry.release(task_id)
+
+    def _open_session_with_quota_retry(self, task_id, test_case_id, session_id,
+                                       data, case_config, api_config, url,
+                                       headers, chunk_ms, session_cfg,
+                                       first_frame):
+        """建连并完成首帧确认；厂商并发配额不足时指数退避重试。
+
+        厂商实时会话并发配额是外部资源，被占满时（45000292 / quota exceeded）
+        用指数退避重试，配额释放后自动续上；鉴权、协议类错误重试无意义，
+        立即失败。返回已确认的 client（失败抛 ConnectionError）。
+        """
+        max_attempts = max(1, int(
+            self._cfg('handshake_retry_max_attempts', 4)))
+        base_delay = float(self._cfg('handshake_retry_base_seconds', 5))
+        max_delay = float(self._cfg('handshake_retry_max_seconds', 60))
+        for attempt in range(1, max_attempts + 1):
+            client = self._resolve_realtime_transport(
+                api_config, case_config, data.get('api_specific_config'),
+                url, headers, chunk_ms, task_id, test_case_id, session_id,
+                # INT-839：被测 API 网络代理（websocket-client 代理参数注入，
+                # 适配器路径与 RealtimeWSClient 默认路径同口径透传）
+                proxy_type=getattr(api_config, 'proxy_type', None),
+                proxy_url=getattr(api_config, 'proxy_url', None))
+            if not client.connect():
+                raise ConnectionError(f"Realtime WS 连接失败: {url}")
+            if client.pre_process(session_cfg, first_frame=first_frame):
+                return client
+            detail = getattr(client, 'last_error', None)
+            client.close()
+            if attempt >= max_attempts or not _is_quota_exceeded(detail):
+                raise ConnectionError(
+                    "Realtime 会话配置未确认（session.updated 超时）"
+                    + (f": {detail}" if detail else ""))
+            delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
+            self._log(
+                level='WARNING',
+                content=f"厂商实时会话并发配额不足，{delay:.0f}s 后重试"
+                        f"（第 {attempt}/{max_attempts} 次）: {detail}",
+                task_id=task_id, api_id=api_config.id)
+            time.sleep(delay)
+        raise ConnectionError("Realtime 会话配置未确认（session.updated 超时）")
 
     def _resolve_realtime_transport(self, api_config, case_config, api_specific_config,
                                     url, headers, chunk_ms, task_id, test_case_id,
@@ -483,13 +525,26 @@ class RealtimeSessionExecutor:
 
     def _execute_round(self, client, api_config, round_config, round_number,
                        total_rounds, task_id, case_config,
-                       algorithm_type=None, plan=None, defer_reply=False) -> dict:
+                       algorithm_type=None, plan=None, defer_reply=False,
+                       prev_reply_pending=False) -> dict:
+        """轮次分发：正常轮 / 打断轮。
+
+        is_interruption 是用例标注口径（「本轮不等待模型完成，实际打断轮是下一轮」，
+        见 seed_interruption_v2），不能单独作为「本轮即打断轮」的执行依据——首轮
+        命中会去等一段并不存在的 AI 回复，25s 后误报「AI 未开始说话，无法打断」。
+        真正的打断轮只由两种意图触发：本轮在上一轮回复过程中播放（timing=response
+        → play_during_reply），或上一轮回复确实仍在流中（prev_reply_pending）且
+        传输层按厂商方言判定为打断轮。
+        """
         # INT-1299：轮次模式经传输对象 resolve_round_mode 归一化（默认 is_interruption，
         # 内部 _as_bool 类型兼容；厂商方言字段覆写），executor 不再自行 get 字段。
-        # timing=response 属用例意图（回复过程中播放），显式覆盖为打断轮。
         mode = client.resolve_round_mode(round_config)
-        if (plan or {}).get('play_during_reply'):
+        play_during_reply = bool((plan or {}).get('play_during_reply'))
+        if play_during_reply or (
+                prev_reply_pending and mode == RealtimeRoundMode.INTERRUPTION):
             mode = RealtimeRoundMode.INTERRUPTION
+        else:
+            mode = RealtimeRoundMode.NORMAL
         if mode == RealtimeRoundMode.INTERRUPTION:
             return self._execute_interruption_round(
                 client, api_config, round_config, round_number, task_id,
@@ -600,6 +655,17 @@ class RealtimeSessionExecutor:
             round_number=round_number)
         if user_wav:
             result['output']['user_wav'] = user_wav
+        # AI 通道音频归档：评估 rounds[].ai_wav 只认轮次 output，缺省会被回退成
+        # 会话级累积 AI 轨（含其他轮回复），导致逐轮判定串轮。
+        # 回复顺延到下一轮（timing=response）时本轮流里的音频属于上一轮回复，
+        # 由下一轮统一收割，本轮不归档，避免把上一轮音频记到本轮名下。
+        if not defer_reply:
+            ai_wav = self._save_ai_audio(
+                bytes(output['audio']), task_id, api_config.id,
+                sample_rate=int(resolve_audio_sample_rate(api_config, direction='output')),
+                round_number=round_number)
+            if ai_wav:
+                result['output']['ai_wav'] = ai_wav
         if timeline_marks:
             result['_timeline'] = {
                 'round_number': round_number,
@@ -766,6 +832,14 @@ class RealtimeSessionExecutor:
             round_number=round_number)
         if user_wav:
             result['output']['user_wav'] = user_wav
+        # AI 通道音频归档：打断轮同样回填本轮 AI 音频，避免评估侧回退到会话级
+        # 累积 AI 轨（含其他轮回复）。
+        ai_wav = self._save_ai_audio(
+            bytes(client.output['audio']), task_id, api_config.id,
+            sample_rate=int(resolve_audio_sample_rate(api_config, direction='output')),
+            round_number=round_number)
+        if ai_wav:
+            result['output']['ai_wav'] = ai_wav
         if timeline_marks:
             result['_timeline'] = {
                 'round_number': round_number,
@@ -944,8 +1018,13 @@ class RealtimeSessionExecutor:
         }
 
     def _save_ai_audio(self, output_audio: bytes, task_id, api_id,
-                       sample_rate: int = 24000) -> str:
-        """AI 输出 PCM → wav → 存储归档（audios/{task}/realtime），返回存储路径"""
+                       sample_rate: int = 24000,
+                       round_number=None) -> str:
+        """AI 输出 PCM → wav → 存储归档（audios/{task}/realtime），返回存储路径
+
+        round_number 有值时归档为该轮独立 AI 音频，供评估 rounds[].ai_wav 使用；
+        缺省保持原会话级命名（ai_output_{ts}.wav）。
+        """
         if not output_audio:
             return ''
         try:
@@ -956,7 +1035,9 @@ class RealtimeSessionExecutor:
                 w.setframerate(sample_rate)
                 w.writeframes(output_audio)
             from shared.infrastructure.storage import storage
-            key = f"{task_id}/{api_id}/realtime/ai_output_{int(time.time() * 1000)}.wav"
+            name = (f"ai_output_{round_number}_" if round_number is not None
+                    else "ai_output_")
+            key = f"{task_id}/{api_id}/realtime/{name}{int(time.time() * 1000)}.wav"
             return storage.save_bytes(buf.getvalue(), 'audios', key,
                                       content_type='audio/wav', dual=True) or ''
         except Exception:

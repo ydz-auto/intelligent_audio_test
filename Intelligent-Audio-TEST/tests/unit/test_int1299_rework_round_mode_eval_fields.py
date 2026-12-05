@@ -129,13 +129,29 @@ class TestExecutorRoundModeDelegation:
             lambda *a, **k: calls.append('normal') or {'mode': 'normal'}
         return ex, calls
 
-    def test_dispatches_by_client_mode(self):
+    def test_play_during_reply_dispatches_interruption(self):
+        """timing=response（回复过程中播放）才是打断轮的执行意图。"""
         ex, calls = self._dispatch_executor()
         client = RealtimeWSClient('ws://mock')
-        ex._execute_round(client, None, {'is_interruption': True}, 1, 1, 1, {})
+        ex._execute_round(client, None, {'is_interruption': '0'}, 2, 2, 1, {},
+                          plan={'play_during_reply': True})
         assert calls == ['interruption']
-        calls.clear()
-        ex._execute_round(client, None, {'is_interruption': False}, 1, 1, 1, {})
+
+    def test_pending_reply_with_marker_dispatches_interruption(self):
+        """上一轮回复仍在流中 + 厂商轮次模式判定为打断 → 打断轮。"""
+        ex, calls = self._dispatch_executor()
+        client = RealtimeWSClient('ws://mock')
+        ex._execute_round(client, None, {'is_interruption': True}, 2, 2, 1, {},
+                          prev_reply_pending=True)
+        assert calls == ['interruption']
+
+    def test_first_round_marker_without_pending_dispatches_normal(self):
+        """回归：is_interruption 是「本轮回复会被下一轮打断」的标注，首轮没有
+        可打断的回复时应走普通轮（否则死等 AI 开口并误报无法打断）。"""
+        ex, calls = self._dispatch_executor()
+        client = RealtimeWSClient('ws://mock')
+        ex._execute_round(client, None, {'is_interruption': True}, 1, 2, 1, {},
+                          plan={'timing': 'silence'})
         assert calls == ['normal']
 
     def test_falsy_strings_do_not_misjudge_interruption(self):
@@ -143,11 +159,13 @@ class TestExecutorRoundModeDelegation:
         client = RealtimeWSClient('ws://mock')
         for falsy in ('0', 'false', 'False', 0, False, None, ''):
             calls.clear()
-            ex._execute_round(client, None, {'is_interruption': falsy}, 1, 1, 1, {})
+            ex._execute_round(client, None, {'is_interruption': falsy}, 1, 1, 1, {},
+                              prev_reply_pending=True)
             assert calls == ['normal'], falsy
         for truthy in ('1', 'true', 1, True, '是'):
             calls.clear()
-            ex._execute_round(client, None, {'is_interruption': truthy}, 1, 1, 1, {})
+            ex._execute_round(client, None, {'is_interruption': truthy}, 2, 2, 1, {},
+                              prev_reply_pending=True)
             assert calls == ['interruption'], truthy
 
 

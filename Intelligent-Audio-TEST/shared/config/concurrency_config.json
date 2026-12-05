@@ -83,7 +83,10 @@
     "turn_end_wait_timeout_s": 60,
     "pacing_fallback_timeout_s": 30,
     "interrupt_mode": "fixed_delay",
-    "interrupt_after_ms": 3000
+    "interrupt_after_ms": 3000,
+    "handshake_retry_max_attempts": 4,
+    "handshake_retry_base_seconds": 5,
+    "handshake_retry_max_seconds": 60
   },
   "audio_render": {
     "chunk_duration_ms": 100,

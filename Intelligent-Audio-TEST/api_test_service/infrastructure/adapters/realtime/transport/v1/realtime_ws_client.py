@@ -103,6 +103,8 @@ class RealtimeWSClient:
         # 供适配器按 401/403/429 判定密钥池轮换）
         self._handshake_error_status: Optional[int] = None
         self._handshake_error = ''
+        # 首帧确认阶段厂商返回的错误（如并发配额超限），供 executor 透出真实原因
+        self.last_error: Optional[str] = None
 
         # 帧级中间状态（逐帧实时记录）
         self._frames: List[RealtimeFrame] = []
@@ -184,6 +186,7 @@ class RealtimeWSClient:
         不同协议（如仅建连 payload）可各不相同。
         """
         config = session_config or {}
+        self.last_error = None
         self._send_json(first_frame if isinstance(first_frame, dict) else {
             'type': 'session.update',
             'session': config,
@@ -194,10 +197,24 @@ class RealtimeWSClient:
             if event.get('type') == RealtimeFrameType.SESSION_UPDATED.value:
                 return True
             if event.get('type') == RealtimeFrameType.ERROR.value:
+                self._record_confirm_error(event)
                 return False
             if event.get('type') == RealtimeFrameType.CONNECTION_CLOSED.value:
+                if not self.last_error:
+                    self._record_confirm_error(event)
                 return False
         return False
+
+    def _record_confirm_error(self, event: dict) -> None:
+        """记录首帧确认阶段的厂商错误（例如并发配额超限）。
+
+        executor 据此把真实原因拼进异常信息，避免一律显示「session.updated 超时」。
+        """
+        payload = event.get('payload') or {}
+        message = payload.get('message') or event.get('error') or '未知错误'
+        code = payload.get('code')
+        self.last_error = f"{code} {message}" if code else str(message)
+        logger.error("Realtime 会话首帧确认失败: %s", self.last_error)
 
     def send_audio_chunk(self, pcm_b64: str):
         """推送一个 base64 PCM chunk。
@@ -432,7 +449,13 @@ class RealtimeWSClient:
             if self._commit_ts is None or ts >= self._commit_ts:
                 self.barge_in_detected = True
         elif ntype == RealtimeFrameType.ERROR.value:
-            payload = {'message': event.get('error', {}).get('message', str(event.get('error', '')))}
+            err = event.get('error') or {}
+            if isinstance(err, dict):
+                payload = {'message': err.get('message', str(err))}
+                if err.get('code'):
+                    payload['code'] = err.get('code')
+            else:
+                payload = {'message': str(err)}
 
         frame = RealtimeFrame(ts=ts, ftype=ntype, payload=payload)
         self._frames.append(frame)
