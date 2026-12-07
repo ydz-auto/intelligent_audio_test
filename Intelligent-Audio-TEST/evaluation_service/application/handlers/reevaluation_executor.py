@@ -227,21 +227,47 @@ class ReevaluationExecutor:
                          f"收敛未重评用例评估状态失败: task_id={task_id}, err={e}",
                          task_id=task_id)
 
-    def _check_queue(self):
-        """检查重新评估队列，启动下一个任务"""
-        with self.reevaluation_lock:
-            if self.is_reevaluating or not self.reevaluation_queue:
-                return
+    def _is_task_stopped(self, task_id):
+        """读取任务状态判断是否已停止（查询失败按未停止处理，不阻断重评）。"""
+        try:
+            task = task_acl_repository.get_task_by_id(task_id)
+            return bool(task and task.status == TaskStatus.STOPPED)
+        except Exception as e:
+            log_and_emit('WARNING', 'reevaluator',
+                         f"读取任务状态失败，按未停止处理: task_id={task_id}, err={e}",
+                         task_id=task_id)
+            return False
 
-            task_info = self.reevaluation_queue.pop(0)
-            self.is_reevaluating = True
-            self.running_task_id = task_info['task_id']
-            self._submitting_tasks.add(task_info['task_id'])
-            task_id = task_info['task_id']
+    def _check_queue(self):
+        """检查重新评估队列，启动下一个任务（已停止的排队项直接丢弃）"""
+        while True:
+            with self.reevaluation_lock:
+                if self.is_reevaluating or not self.reevaluation_queue:
+                    return
+
+                task_info = self.reevaluation_queue.pop(0)
+                self.is_reevaluating = True
+                self.running_task_id = task_info['task_id']
+                self._submitting_tasks.add(task_info['task_id'])
+                task_id = task_info['task_id']
+
+            # 排队期间任务已被停止：丢弃该项，释放槽位后继续检查下一项
+            if self._is_task_stopped(task_id):
+                with self.reevaluation_lock:
+                    self._submitting_tasks.discard(task_id)
+                    if self.running_task_id == task_id:
+                        self.is_reevaluating = False
+                        self.running_task_id = None
+                log_and_emit('INFO', 'reevaluator',
+                             f"任务已停止，跳过并移除重新评估排队项: task_id={task_id}",
+                             task_id=task_id)
+                continue
+
             reextract_device_output = task_info['reextract_device_output']
             reevaluate_type = task_info['reevaluate_type']
             # INT-302：范围选择随队列项透传（旧队列项无此键，回退整任务语义）
             reeval_options = task_info.get('options') or {}
+            break
 
         # P1.4: 通过 gRPC 更新 Task 状态为 reevaluating
         task_acl_repository.update_task_status(task_id, TaskStatus.REEVALUATING)
@@ -272,7 +298,14 @@ class ReevaluationExecutor:
         submitted_count = 0
 
         try:
-            # 0. 解除重评范围内用例的残留取消标记：上一轮「停止任务 / 删除用例」
+            # 0. 任务已停止则不再继续（停止后排队项/在途线程可能延迟拉起）
+            if self._is_task_stopped(task_id):
+                log_and_emit('INFO', 'reevaluator',
+                             f"任务已停止，取消本次重新评估: task_id={task_id}",
+                             task_id=task_id)
+                return
+
+            # 0.1 解除重评范围内用例的残留取消标记：上一轮「停止任务 / 删除用例」
             #    写入的 case 标记只用于核销旧在途评估，若不清除，本次重评提交会在
             #    task_dispatcher 被静默跳过 → 任务永久停在 reevaluating
             self._clear_case_cancel_markers(task_id, scope_case_ids)
@@ -325,6 +358,13 @@ class ReevaluationExecutor:
             # 将不满足重新评估条件的用例的评估状态标记为已完成，避免状态不一致
             reevaluated_case_ids = {c['test_case_id'] for c in cases_to_reevaluate}
             self._finalize_unselected_case_statuses(task_id, reevaluated_case_ids)
+
+            # 收集阶段可能耗时，停止发生在收集期间时不再提交新的评估
+            if self._is_task_stopped(task_id):
+                log_and_emit('INFO', 'reevaluator',
+                             f"任务已停止，放弃提交重新评估: task_id={task_id}",
+                             task_id=task_id)
+                return
 
             # 3. 提交用例进行重新评估（INT-302：dimension_ids 随用例提交下传评估入口）
             submitted_count = self._submit_cases_for_reevaluation(
@@ -1273,6 +1313,19 @@ class ReevaluationExecutor:
                 self.is_reevaluating = False
                 self.running_task_id = None
 
+        # 任务已被停止：禁止把 stopped 覆盖回 running/failed（停止是终态，优先于
+        # 重评提交结果），并释放本任务占用的重评槽位
+        if self._is_task_stopped(task_id):
+            with self.reevaluation_lock:
+                if self.running_task_id == task_id:
+                    self.is_reevaluating = False
+                    self.running_task_id = None
+            log_and_emit('INFO', 'reevaluator',
+                         f"任务已停止，跳过重新评估状态回写: task_id={task_id}",
+                         task_id=task_id)
+            self._check_queue()
+            return
+
         from evaluation_service.infrastructure.evaluation_mixin import update_task_status_with_retry
 
         if success and submitted_cases == 0:
@@ -1363,6 +1416,18 @@ class ReevaluationExecutor:
         task = task_acl_repository.get_task_by_id(task_id)
         if not task:
             return False
+        # 任务已停止：停止优先于重评收敛，释放槽位但不得改写任务终态
+        if task.status == TaskStatus.STOPPED:
+            with self.reevaluation_lock:
+                self._submitting_tasks.discard(task_id)
+                if self.running_task_id == task_id:
+                    self.is_reevaluating = False
+                    self.running_task_id = None
+            log_and_emit('INFO', 'reevaluator',
+                         f"任务已停止，释放重新评估队列: task_id={task_id}",
+                         task_id=task_id)
+            self._check_queue()
+            return False
         if task.status not in (TaskStatus.RUNNING, TaskStatus.FAILED,
                                TaskStatus.REEVALUATING, TaskStatus.REEVALUATE_QUEUED):
             return False
@@ -1404,3 +1469,36 @@ class ReevaluationExecutor:
                 self.running_task_id = None
         self._check_queue()
         return True
+
+    def on_task_stopped(self, task_id):
+        """任务停止联动清理重新评估状态（幂等）。
+
+        停止可能发生在两个阶段：
+        - 排队中（reevaluate_queued）：移除队列项，避免停止后又被拉起；
+        - 重评中（reevaluating）：释放全局重评槽位（is_reevaluating/running_task_id），
+          否则后续任何任务的重评都会永久排队。
+        """
+        try:
+            task_id = to_int_id('task_id', task_id)
+        except Exception as e:
+            log_and_emit('WARNING', 'reevaluator',
+                         f"释放重新评估队列失败: 非法 task_id={task_id}, err={e}")
+            return
+        with self.reevaluation_lock:
+            before = len(self.reevaluation_queue)
+            self.reevaluation_queue = [
+                item for item in self.reevaluation_queue if item['task_id'] != task_id
+            ]
+            removed = before - len(self.reevaluation_queue)
+            released = self.running_task_id == task_id
+            if released:
+                self.is_reevaluating = False
+                self.running_task_id = None
+            self._submitting_tasks.discard(task_id)
+        if removed or released:
+            log_and_emit('INFO', 'reevaluator',
+                         f"任务停止，已释放重新评估队列: task_id={task_id}, "
+                         f"移除排队项={removed}, 释放运行槽位={released}",
+                         task_id=task_id)
+        if released:
+            self._check_queue()

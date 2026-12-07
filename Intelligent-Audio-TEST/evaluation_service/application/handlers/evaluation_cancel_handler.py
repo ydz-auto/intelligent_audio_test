@@ -80,10 +80,17 @@ def cancel_case_evaluations(task_id, test_case_ids, reason='case_deleted'):
     """
     task_id = int(task_id)
     test_case_ids = [str(c) for c in (test_case_ids or [])]
+    reason = EvaluationCancelReason.normalize(reason)
+
+    # 任务停止联动释放重新评估队列：停止发生在 reevaluate_queued/reevaluating 时
+    # 用例多为执行完成态，task_service 采集不到在途评估 id（甚至列表为空），
+    # 必须在空列表早退前先通知重评执行器，避免其继续拉起已停止的任务。
+    if reason == EvaluationCancelReason.TASK_STOPPED:
+        _release_reevaluation(task_id)
+
     if not test_case_ids:
         return {'results': [], 'cancelled_inflight': 0, 'subservice_notified': 0}
 
-    reason = EvaluationCancelReason.normalize(reason)
     trust_requester = EvaluationCancelReason.is_command_semantic(reason)
 
     # 1. 读取各用例当前评估状态（gRPC 调 task_service，不直接跨库）
@@ -169,6 +176,17 @@ def clear_case_evaluation_cancel(task_id, test_case_ids):
     logger.info("评估取消标记已解除 task_id=%s, cases=%s, 内存清除=%s",
                 task_id, cases, cleared)
     return {'cleared': cleared}
+
+
+def _release_reevaluation(task_id):
+    """停止任务时释放重新评估执行器的排队项/运行槽位（异常不阻断停止主链）。"""
+    try:
+        from evaluation_service.application.handlers.reevaluation_executor import (
+            ReevaluationExecutor,
+        )
+        ReevaluationExecutor.get_instance().on_task_stopped(task_id)
+    except Exception as e:
+        logger.warning("释放重新评估队列失败 task_id=%s: %s", task_id, e)
 
 
 def _notify_subservices_cancel(old_tasks, task_id):

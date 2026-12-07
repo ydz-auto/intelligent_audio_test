@@ -62,6 +62,15 @@ class TaskCaseStatsMixin:
             if task is None:
                 return None
             old_status = task.status
+            # 停止是终态：评估侧迟到的 running/completed/failed 回写不得覆盖 stopped
+            # （重评排队/重评中停止后，残留线程仍可能回写状态）
+            if old_status == SharedTaskStatus.STOPPED and status != SharedTaskStatus.STOPPED:
+                return {
+                    'task_id': task.id,
+                    'old_status': old_status,
+                    'new_status': old_status,
+                    'ignored': True,
+                }
             task.status = status
             # 重新评估完成时自动更新计数和时间戳
             if old_status == SharedTaskStatus.REEVALUATING and status in (SharedTaskStatus.COMPLETED, SharedTaskStatus.FAILED):

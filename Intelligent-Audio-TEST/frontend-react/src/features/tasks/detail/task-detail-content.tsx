@@ -199,6 +199,8 @@ export function TaskDetailContent({
   const isTerminal = ['completed', 'failed', 'stopped', 'merged', 'skipped'].includes(
     detail.executionStatus ?? ''
   )
+  // API-only 任务执行快、评估长尾：执行已终态但评估仍在进行时仍需可停止
+  const isEvaluating = detail.evaluationStatus === 'evaluating'
   const pending = actions.control.isPending || actions.stop.isPending
 
   return (
@@ -287,8 +289,7 @@ export function TaskDetailContent({
                 </Button>
               )}
             {hasPermission('task:execute') &&
-              !isTerminal &&
-              detail.executionStatus !== 'pending' && (
+              ((!isTerminal && detail.executionStatus !== 'pending') || isEvaluating) && (
                 <Button
                   size='sm'
                   variant='destructive'
@@ -311,7 +312,7 @@ export function TaskDetailContent({
                   重新执行
                 </Button>
               )}
-            {hasPermission('evaluation:execute') && isTerminal && (
+            {hasPermission('evaluation:execute') && isTerminal && !isEvaluating && (
               <Button
                 size='sm'
                 variant='outline'

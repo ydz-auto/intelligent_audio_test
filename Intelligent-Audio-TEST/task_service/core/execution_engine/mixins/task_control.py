@@ -350,11 +350,17 @@ class TaskControlMixin:
                 if task.status != TaskStatus.PAUSED:
                     return False, "只有已暂停的任务才能恢复"
             elif action == 'stop':
-                if task.status not in [TaskStatus.RUNNING, TaskStatus.PAUSED, TaskStatus.QUEUED, TaskStatus.EVALUATING]:
-                    return False, "只有执行中、已暂停、排队中或评估中的任务才能停止"
+                if task.status not in [TaskStatus.RUNNING, TaskStatus.PAUSED, TaskStatus.QUEUED,
+                                       TaskStatus.EVALUATING, TaskStatus.REEVALUATE_QUEUED,
+                                       TaskStatus.REEVALUATING]:
+                    return False, "只有执行中、已暂停、排队中或评估中（含重新评估）的任务才能停止"
 
             # 对于停止操作，即使任务不在workers中，也应该执行
             if action == 'stop':
+                # 评估过渡态（评估中/重评排队/重评中）：此类任务用例多为执行完成态，
+                # 采集不到在途评估 id，仍需通知评估侧释放重新评估队列
+                eval_transition = task.status in (
+                    TaskStatus.EVALUATING, TaskStatus.REEVALUATE_QUEUED, TaskStatus.REEVALUATING)
                 # 更新任务状态为stopped
                 task.status = TaskStatus.STOPPED
                 task.completed_at = utcnow()
@@ -368,17 +374,23 @@ class TaskControlMixin:
                 ).all()
                 # INT-308：状态翻转前采集评估中（pending/queued/running/calculating）
                 # 的用例 ID——下方循环会把内存对象的 evaluation_status 置 STOPPED，
-                # 翻转后无法再区分哪些用例此前已提交评估
+                # 翻转后无法再区分哪些用例此前已提交评估。
+                # 不按执行状态过滤：重新评估时用例执行均已终态，评估仍在途，
+                # 若只采集未执行完成用例会漏掉这些在途评估（停止后仍出结果）。
+                eval_inflight_rows = local_db_session.query(TaskCase.test_case_id).filter(
+                    TaskCase.task_id == task_id,
+                    task_case_not_removed(TaskCase),
+                    TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES),
+                ).all()
                 eval_inflight_ids = [
-                    str(tc.test_case_id) for tc in cases
-                    if (tc.evaluation_status or '') in ACTIVE_EVALUATION_STATUSES
+                    str(cid) for (cid,) in eval_inflight_rows if cid is not None
                 ]
                 # INT-308 审计#1：联动取消评估必须在状态翻转 commit 之前发起——
                 # evaluation_service 的 CancelEvaluation 在命令语义（task_stopped）
                 # 下信任请求方直接摘除（不回读状态判定），但 adhoc 语义与未来
                 # 调用方可能依赖回读状态；commit 前发起保证任何回读路径看到的
                 # 都是翻转前的活跃状态，两层修复互为纵深
-                if eval_inflight_ids:
+                if eval_inflight_ids or eval_transition:
                     try:
                         from shared.clients.grpc_clients import cancel_case_evaluations
                         cancel_result = cancel_case_evaluations(

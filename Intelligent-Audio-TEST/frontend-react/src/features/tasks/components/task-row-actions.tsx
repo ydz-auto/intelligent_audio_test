@@ -105,6 +105,8 @@ function buildDailyItems(
     })
   }
   if (has('task:execute')) {
+    // API-only 任务执行终态但评估仍在进行时也需要「停止」
+    const isEvaluating = task.evaluationStatus === 'evaluating'
     if (ACTIVE_STATES.has(task.executionStatus ?? '')) {
       if (task.executionStatus === 'running' || task.executionStatus === 'paused') {
         items.push({
@@ -113,14 +115,14 @@ function buildDailyItems(
           onSelect: task.executionStatus === 'running' ? actions.onPause : actions.onResume,
         })
       }
-      if (task.executionStatus === 'running' || task.executionStatus === 'paused' || task.executionStatus === 'queued') {
-        items.push({
-          key: 'stop',
-          label: '停止',
-          destructive: true,
-          onSelect: actions.onStop,
-        })
-      }
+    }
+    if (ACTIVE_STATES.has(task.executionStatus ?? '') || isEvaluating) {
+      items.push({
+        key: 'stop',
+        label: '停止',
+        destructive: true,
+        onSelect: actions.onStop,
+      })
     }
     if (
       task.executionStatus === 'pending' ||
@@ -135,7 +137,11 @@ function buildDailyItems(
       })
     }
   }
-  if (has('evaluation:execute') && TERMINAL_STATES.has(task.executionStatus ?? '')) {
+  if (
+    has('evaluation:execute') &&
+    TERMINAL_STATES.has(task.executionStatus ?? '') &&
+    task.evaluationStatus !== 'evaluating'
+  ) {
     items.push({
       key: 'reevaluate',
       label: '重新评估',
