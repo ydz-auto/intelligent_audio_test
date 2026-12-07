@@ -518,7 +518,14 @@ class RealtimeWSClient:
                 self._latency_ms = int((ts - self._commit_ts) * 1000)
 
     def mark_commit(self):
-        self._commit_ts = time.time()
+        """记录轮内提交基线（仅首次生效）。
+
+        打断轮会先 mark_commit（推打断音频前）再 commit_input（推流结束），
+        若允许覆盖，基线会晚于厂商 response.cancelled 的到达时刻，导致
+        合法打断信号被 _parse_event 的迟到过滤误判丢弃。
+        """
+        if self._commit_ts is None:
+            self._commit_ts = time.time()
 
     # ── 输出聚合（executor 唯一取数入口，按需实时聚合）──
     @property
