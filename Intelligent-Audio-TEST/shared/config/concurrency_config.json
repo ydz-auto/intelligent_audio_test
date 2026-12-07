@@ -39,7 +39,7 @@
     "device_service_workers": 10,
     "audio_service_workers": 20,
     "e2e_test_service_workers": 5,
-    "api_test_service_workers": 8
+    "api_test_service_workers": 20
   },
   "db": {
     "device_service_pool_size": 10

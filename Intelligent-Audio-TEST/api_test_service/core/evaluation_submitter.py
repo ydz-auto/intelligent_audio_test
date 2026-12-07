@@ -9,23 +9,61 @@
 
 INT-1790（A2）把原方法提库：按轮次切（WS）与按事件切（SSE）两条流式策略共用
 同一实现，避免两份入参口径漂移。
+
+性能：`extract_case_all_params` + `submit_evaluate_case` 是跨服务同步调用
+（实测单次 EvaluateCase 约 2.2s），直接在会话收尾线程里执行会占死执行槽位。
+现改为模块级小线程池异步提交，积压超过上限时反压调用线程，避免无界排队。
 """
+import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore
+
 from shared.utils.dto_utils import dto_to_dict
 from api_test_service.infrastructure.acl import (
     AlgorithmQueryAclRepositoryImpl,
     EvaluationAclRepositoryImpl,
 )
 
+logger = logging.getLogger(__name__)
+
 # 跨服务出站 gRPC 经 ACL 仓储（返回 DTO），不返回 raw dict
 _evaluation_acl = EvaluationAclRepositoryImpl()
 _algo_acl = AlgorithmQueryAclRepositoryImpl()
 
+_EVAL_SUBMIT_WORKERS = max(int(os.environ.get('EVAL_SUBMIT_WORKERS', '8')), 1)
+_EVAL_SUBMIT_MAX_PENDING = max(int(os.environ.get('EVAL_SUBMIT_MAX_PENDING', '2000')), 1)
+_eval_submit_pool = ThreadPoolExecutor(
+    max_workers=_EVAL_SUBMIT_WORKERS, thread_name_prefix='eval-submit')
+_eval_submit_slots = BoundedSemaphore(_EVAL_SUBMIT_MAX_PENDING)
 
-def submit_case_evaluation(*, task_id, result_id, test_case_id,
-                           algorithm_result, case_algorithm_params=None,
-                           algorithm_params_col=None,
-                           reference_params=None, algorithm_type=None,
-                           device_type=None, api_id=None, log=None, acl=None):
+
+def submit_case_evaluation(**kwargs):
+    """异步提交评估：立即返回，实际入队由独立线程池完成
+
+    ``EVAL_SUBMIT_WORKERS`` 控制并发提交数（默认 8）；积压超过
+    ``EVAL_SUBMIT_MAX_PENDING``（默认 2000）时阻塞调用线程形成反压。
+    """
+    _eval_submit_slots.acquire()
+    _eval_submit_pool.submit(_run_submit_case_evaluation, dict(kwargs))
+
+
+def _run_submit_case_evaluation(kwargs):
+    try:
+        _submit_case_evaluation_sync(**kwargs)
+    except Exception:
+        logger.warning(
+            "提交评估失败：task_id=%s result_id=%s",
+            kwargs.get('task_id'), kwargs.get('result_id'), exc_info=True)
+    finally:
+        _eval_submit_slots.release()
+
+
+def _submit_case_evaluation_sync(*, task_id, result_id, test_case_id,
+                                 algorithm_result, case_algorithm_params=None,
+                                 algorithm_params_col=None,
+                                 reference_params=None, algorithm_type=None,
+                                 device_type=None, api_id=None, log=None, acl=None):
     """按用例把结果提交评估队列（result_id 且全轮成功时由执行器调用）
 
     ``device_type``：用例级执行路由（physical / http_api / websocket_api），

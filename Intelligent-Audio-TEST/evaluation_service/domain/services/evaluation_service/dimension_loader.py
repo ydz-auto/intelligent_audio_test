@@ -2,6 +2,31 @@
 
 P0 DDD 改造：移除模块级 infrastructure/acl import，改用方法内延迟导入。
 """
+import os
+import threading
+import time
+
+# 维度参数按 dimension_id 进程内缓存：每条用例评估都会重复拉相同维度参数
+# （实测 2 分钟 162 次 GetDimensionParams），TTL 内复用可显著降低 gRPC/DB 开销。
+# 维度参数变更频率低，默认 300s，可用 DIM_PARAMS_CACHE_TTL 调整，设 0 关闭缓存。
+_DIM_PARAMS_TTL_SECONDS = int(os.environ.get('DIM_PARAMS_CACHE_TTL', '300'))
+_dim_params_cache = {}
+_dim_params_cache_lock = threading.Lock()
+
+
+def _get_dim_params_cached(task_acl_repo, dim_id):
+    """带 TTL 的维度参数读取（线程安全，缓存只读复用）"""
+    if _DIM_PARAMS_TTL_SECONDS <= 0:
+        return task_acl_repo.get_dimension_params(dim_id)
+    now = time.monotonic()
+    with _dim_params_cache_lock:
+        hit = _dim_params_cache.get(dim_id)
+        if hit is not None and now - hit[0] < _DIM_PARAMS_TTL_SECONDS:
+            return hit[1]
+    params = task_acl_repo.get_dimension_params(dim_id)
+    with _dim_params_cache_lock:
+        _dim_params_cache[dim_id] = (now, params)
+    return params
 
 
 class DimensionLoaderMixin:
@@ -61,7 +86,7 @@ class DimensionLoaderMixin:
         input_param_map = {}
         for agg in dimension_aggregates:
             dim_id = agg.id
-            params = self._task_acl_repo.get_dimension_params(dim_id)
+            params = _get_dim_params_cached(self._task_acl_repo, dim_id)
             for p in params:
                 direction = p.param_direction
                 if direction == 'output':

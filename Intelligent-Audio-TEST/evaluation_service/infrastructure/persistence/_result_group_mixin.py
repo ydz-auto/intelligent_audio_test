@@ -13,6 +13,9 @@ INT-1809（C2）：原始报文改「组级一次上传 + uri-only 落库」—�
 INT-1889 预存缺陷（本卡不动）：``algorithm_type`` 恒空导致输出声明退化为算法级。
 """
 import json
+import os
+import threading
+import time
 
 from shared.infrastructure.raw_payload_store import (
     KIND_REQUEST,
@@ -24,6 +27,26 @@ from shared.utils.status_constants import ExecutionStatus
 from shared.utils.json_utils import deserialize_algorithm_result
 from shared.models.common_enums import DeviceType
 from evaluation_service.infrastructure.acl import task_acl_repository
+
+# 报告快照构建时按 dim_id 逐维查算法参数，同一次快照内会重复；加进程内 TTL 缓存
+_AUX_PARAMS_TTL_SECONDS = int(os.environ.get('AUX_PARAMS_CACHE_TTL', '300'))
+_aux_params_cache = {}
+_aux_params_cache_lock = threading.Lock()
+
+
+def _get_aux_params_cached(repo, dim_id):
+    """带 TTL 的算法维度参数读取（线程安全，缓存只读复用）"""
+    if _AUX_PARAMS_TTL_SECONDS <= 0:
+        return repo.get_dimension_params(dim_id)
+    now = time.monotonic()
+    with _aux_params_cache_lock:
+        hit = _aux_params_cache.get(dim_id)
+        if hit is not None and now - hit[0] < _AUX_PARAMS_TTL_SECONDS:
+            return hit[1]
+    params = repo.get_dimension_params(dim_id)
+    with _aux_params_cache_lock:
+        _aux_params_cache[dim_id] = (now, params)
+    return params
 
 
 class GroupResultMixin:
@@ -440,7 +463,7 @@ class GroupResultMixin:
             from evaluation_service.infrastructure.acl.algorithm_acl_repository import AlgorithmRepository
             _algo_repo = AlgorithmRepository()
             for dim_id in all_dim_ids:
-                params = _algo_repo.get_dimension_params(dim_id)
+                params = _get_aux_params_cached(_algo_repo, dim_id)
                 if not params:
                     continue
                 for p in params:

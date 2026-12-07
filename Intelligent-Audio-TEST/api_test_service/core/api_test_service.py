@@ -83,8 +83,12 @@ class APITestService:
             bind_ttl_seconds=int(config_manager.get_value(
                 'realtime_session', 'bind_ttl_seconds', 3600)))
         # 固定线程池：所有 API 任务共享，避免频繁创建/销毁
-        # 1U4G 服务器建议 8 个线程（详见线程预算分析）
-        self._task_pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix='api_test_')
+        # 并发数走 execution_engine.api_task_max_workers（默认 20，见 concurrency_config.json）；
+        # realtime 会话会整场占用线程，过小会让后续任务（如 516）一直排队拿不到执行槽
+        task_workers = int(config_manager.get_value(
+            'execution_engine', 'api_task_max_workers', 20))
+        self._task_pool = ThreadPoolExecutor(
+            max_workers=max(task_workers, 1), thread_name_prefix='api_test_')
         self._initialized = True
 
     @property

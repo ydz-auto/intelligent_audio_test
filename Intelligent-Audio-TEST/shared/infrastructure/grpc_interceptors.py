@@ -17,7 +17,9 @@ import grpc
 _logger = logging.getLogger(__name__)
 
 # 是否打印请求/响应 payload，通过环境变量 LOG_GRPC_PAYLOAD 控制
-_LOG_PAYLOAD = os.environ.get('LOG_GRPC_PAYLOAD', 'true').lower() in ('true', '1', 'yes')
+# 默认关闭：payload 需 MessageToDict + json.dumps 全量序列化，高频轮询接口
+# （如 ListTasks 单次 110KB）会吃掉大量 CPU；排障时设 LOG_GRPC_PAYLOAD=true 打开
+_LOG_PAYLOAD = os.environ.get('LOG_GRPC_PAYLOAD', 'false').lower() in ('true', '1', 'yes')
 
 # payload 最大长度（字符），超出截断
 _MAX_PAYLOAD_LEN = int(os.environ.get('LOG_GRPC_MAX_PAYLOAD', 2000))
