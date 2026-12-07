@@ -4,6 +4,7 @@
 每个服务只创建一个共享 channel，所有 stub 复用同一 channel，
 客户端拦截器自动附加到每个 channel。
 """
+import json
 import threading
 
 import grpc
@@ -55,6 +56,16 @@ def _channel_options() -> list:
         ('grpc.max_receive_message_length', max_bytes),
         ('grpc.max_send_message_length', max_bytes),
     ]
+
+
+# 多副本服务轮询选项：compose 服务名经 Docker DNS 解析出多个 A 记录时，
+# gRPC 默认 pick_first 会把整条连接钉在第一个副本（实测 api_test_service-2
+# 长期 0.47% CPU 只跑健康检查）。指定 round_robin 后按 RPC 分摊到各副本。
+_ROUND_ROBIN_OPTIONS = [
+    ('grpc.service_config', json.dumps({
+        'loadBalancingConfig': [{'round_robin': {}}],
+    })),
+]
 
 
 # ==================== channel 复用工厂 ====================
@@ -111,8 +122,9 @@ def _get_task_channel():
 
 @lru_cache(maxsize=1)
 def _get_api_test_channel():
-    """api_test_service 共享 channel"""
-    chan = grpc.insecure_channel(API_TEST_GRPC_ADDR, options=_channel_options())
+    """api_test_service 共享 channel（多副本按 RPC 轮询）"""
+    chan = grpc.insecure_channel(
+        API_TEST_GRPC_ADDR, options=_channel_options() + _ROUND_ROBIN_OPTIONS)
     return grpc.intercept_channel(chan, *_CLIENT_INTERCEPTORS)
 
 
