@@ -12,3 +12,10 @@ MIN_CONTENT_MATCH_PAIRS = 2
 CONTENT_ALIGNMENT_SKIP_PENALTY = -0.1
 CONTENT_ALIGNMENT_CONFIDENCE_THRESHOLD = 0.5
 CONTENT_OUTLIER_OFFSET_THRESHOLD = 2.0
+
+# 渐进漂移建模：按参考时间分箱构建 offset(t) 曲线
+# 设备/播放时钟随音频时长渐进漂移，单一常量偏移会随播放时长累积误差；
+# 按参考时间分箱拟合 offset(t)，片段按自身参考时间插值取偏移。
+DRIFT_BIN_SECONDS = 30.0
+# 至少需要覆盖 2 个时间箱才认为存在可建模的渐进漂移，否则退化为常量偏移
+MIN_DRIFT_BINS = 2

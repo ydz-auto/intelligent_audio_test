@@ -65,12 +65,20 @@ class StrategyMixin:
         alignment_info['method'] = 'content_alignment'
         alignment_info['offset'] = content_offset
 
-        if abs(content_offset) < 0.001:
+        # 渐进漂移曲线：按参考时间分箱的 offset(t)，优先于单一常量偏移
+        drift_curve = content_details.get('drift_curve')
+        if drift_curve:
+            alignment_info['method'] = 'content_alignment_drift'
+            alignment_info['drift_curve_bins'] = len(drift_curve.get('global') or []) \
+                + sum(len(c) for c in (drift_curve.get('by_play_order') or {}).values())
+
+        if abs(content_offset) < 0.001 and not drift_curve:
             alignment_info['method'] = 'content_alignment_no_adjustment'
             return {'adjusted_params': reference_params, 'alignment_info': alignment_info}
 
         adjusted = self._rttm_utils._apply_effective_offset(
-            reference_params, content_offset, playback_time_offsets)
+            reference_params, content_offset, playback_time_offsets,
+            drift_curve=drift_curve)
         return {'adjusted_params': adjusted, 'alignment_info': alignment_info}
 
     def _try_max_overlap(self, device_segments, ref_segments, reference_params, alignment_info,

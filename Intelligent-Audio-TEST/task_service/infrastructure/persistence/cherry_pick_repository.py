@@ -453,7 +453,7 @@ class CherryPickRepository:
             Task.deleted == False,  # noqa: E712
             Task.status.in_([status] if status else statuses),
             TestResult.excluded == 0,
-            TestResult.deleted == 0,
+            TestResult.deleted.is_(False),
             visible_condition(Task.created_by_user_id, Task.visibility, user_id, is_admin),
         ]
         if keyword:
@@ -582,7 +582,7 @@ class CherryPickRepository:
 
         filters = [
             TestResult.excluded == 0,
-            TestResult.deleted == 0,
+            TestResult.deleted.is_(False),
             # §10：仅终态任务可挑选
             Task.status.in_([s.value for s in PickableTaskStatus]),
             Task.deleted == False,  # noqa: E712

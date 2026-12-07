@@ -264,10 +264,12 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
         """调用API创建任务"""
         if files or self._has_oss_pass_through_value(form_fields):
             create_response = self.create_task_upload(
-                selected_url, form_fields, files, timeout=request_timeout, task_id=task_id)
+                selected_url, form_fields, files, timeout=request_timeout,
+                task_id=task_id, test_case_id=test_case_id)
         else:
             create_response = self.create_task(
-                selected_url, create_task_payload, timeout=request_timeout, task_id=task_id)
+                selected_url, create_task_payload, timeout=request_timeout,
+                task_id=task_id, test_case_id=test_case_id)
         return create_response
 
     def _process_async_result(self, create_response, selected_url, task_id, test_case_id, api_id, dim_names=None):

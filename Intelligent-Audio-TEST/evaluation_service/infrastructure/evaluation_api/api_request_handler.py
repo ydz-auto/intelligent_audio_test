@@ -359,7 +359,7 @@ class ApiRequestHandler(EvaluationLoggerMixin):
 
         return resp_data
 
-    def create_task(self, url, payload, timeout=None, task_id=None):
+    def create_task(self, url, payload, timeout=None, task_id=None, test_case_id=None):
         """
         创建WER/SER计算任务
         """
@@ -369,6 +369,8 @@ class ApiRequestHandler(EvaluationLoggerMixin):
         create_task_url = f"{url}/api/create_task"
         if task_id:
             payload = {**payload, 'task_id': task_id}
+        if test_case_id:
+            payload = {**payload, 'test_case_id': test_case_id}
         return self.make_api_request(create_task_url, 'POST', headers, payload, timeout)
 
     def _extract_files_from_payload(self, payload, audio_field_names=None):
@@ -705,7 +707,7 @@ class ApiRequestHandler(EvaluationLoggerMixin):
                            value, exc_info=True)
             return None, False
 
-    def create_task_upload(self, url, form_fields, files, timeout=None, task_id=None):
+    def create_task_upload(self, url, form_fields, files, timeout=None, task_id=None, test_case_id=None):
         """
         通过 multipart/form-data 创建评估任务（支持文件上传）
         """
@@ -715,6 +717,11 @@ class ApiRequestHandler(EvaluationLoggerMixin):
 
         if task_id:
             form_fields['task_id'] = task_id
+        # INT-308 补全：eval_server 依赖 test_case_id 将音频隔离到
+        # uploads/<task_id>/<test_case_id>/，缺失时会落入共享目录并被其他任务的
+        # 清理逻辑误删（多维度并发评估丢音频的根因）。
+        if test_case_id:
+            form_fields['test_case_id'] = test_case_id
 
         multipart_files = {}
         for field_name, (filename, file_bytes, content_type) in files.items():

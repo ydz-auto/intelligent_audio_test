@@ -15,6 +15,9 @@ from e2e_test_service.infrastructure.acl import (
 )
 from shared.utils.dto_utils import dto_to_dict
 from shared.models.common_enums import DeviceType
+from e2e_test_service.application.services.e2e_collector import (
+    select_device_adjusted_ref_params,
+)
 
 
 class FinalizationMixin:
@@ -54,6 +57,10 @@ class FinalizationMixin:
             device_success = bool(execution_success and device_results)
             row_id = tc_rel_ids.get(device_key, tc_rel_id)
             is_last_device = device_index == len(device_keys) - 1
+            # 多设备：按 device_id 取本设备的对齐参考参数（不能共用别台设备的
+            # 偏移）；历史 result_type 分组/单设备明细由 helper 兼容。
+            device_adjusted_ref_params = select_device_adjusted_ref_params(
+                last_adjusted_ref_params, device_key)
 
             # 多轮 + 多轮评估维度且驱动覆写 get_final_results 时，按 (device_sn, 'final')
             # 独立取最终聚合结果；命中则替代逐轮结果构建最终 algo_result（不改动原始逐轮数据）
@@ -80,8 +87,8 @@ class FinalizationMixin:
                 'total_rounds': len(device_results),
                 'raw_results_list': copy.deepcopy(device_results),
             }
-            if last_adjusted_ref_params:
-                result_data_to_save['adjusted_reference_params'] = last_adjusted_ref_params
+            if device_adjusted_ref_params:
+                result_data_to_save['adjusted_reference_params'] = device_adjusted_ref_params
             device_sn = (device_results[0].get('device_sn', '') if device_results
                          else (device_info or {}).get('device_sn', ''))
             # 同一轮同时含实时/非实时结果时不合并类型：优先实时，缺省取最后一条
@@ -114,7 +121,7 @@ class FinalizationMixin:
                         'algorithm_type': algorithm_type,
                         'source': 'e2e_executor',
                         'original_reference_params': case_reference_params,
-                        'adjusted_reference_params': last_adjusted_ref_params,
+                        'adjusted_reference_params': device_adjusted_ref_params,
                         'effective_rounds': None,
                         'captured_at': datetime.now(timezone.utc).isoformat(),
                     },
@@ -190,8 +197,10 @@ class FinalizationMixin:
                     self._evaluate_result(
                         task_id=task_id, result_id=result_id, test_case_id=test_case_id,
                         algo_result=final_algo_result, case_config=case_config or {},
-                        # 对齐后参考优先用于评估（无对齐结果时回落原始参考）
-                        case_reference_params=last_adjusted_ref_params or case_reference_params,
+                        # 原始参考作基线，对齐后参考由 adjusted_reference_params 显式下传，
+                        # 由 base_executor 归一化后优先用于整体评估
+                        case_reference_params=case_reference_params,
+                        adjusted_reference_params=device_adjusted_ref_params,
                         algorithm_type=algorithm_type, device_type=DeviceType.PHYSICAL.value,
                         case_algorithm_params=data.get('case_algorithm_params'),
                         algorithm_params_col=data.get('algorithm_params_col'),
@@ -214,7 +223,7 @@ class FinalizationMixin:
                 case_algorithm_params=data.get('case_algorithm_params'),
                 algorithm_params_col=data.get('algorithm_params_col'),
                 algorithm_type=algorithm_type,
-                adjusted_case_reference_params=last_adjusted_ref_params,
+                adjusted_case_reference_params=device_adjusted_ref_params,
                 precreated_result_id=result_id,
                 precomputed_execution_success=device_success,
                 publish_event=is_last_device,

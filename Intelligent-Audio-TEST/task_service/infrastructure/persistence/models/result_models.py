@@ -12,7 +12,7 @@ shared 只保留 TestResult 的 re-export（TestResultDimension 从 evaluation_s
 """
 from shared.models.database import Base, utcnow
 from sqlalchemy import (
-    func, Column, Integer, BigInteger, String, Text, DateTime, JSON,
+    func, Column, Integer, BigInteger, String, Text, DateTime, JSON, Boolean,
 )
 
 
@@ -43,8 +43,8 @@ class TestResult(Base):
     excluded = Column(Integer, nullable=False, default=0, server_default='0', comment='结果排除标记 (0=正常 1=被删用例排除，报告/聚合剔除)')
     excluded_by_user_id = Column(BigInteger, nullable=True, comment='标记排除的操作人（INT-305，JWT 透传）')
     excluded_at = Column(DateTime, nullable=True, comment='排除标记时间')
-    # 用例库软删除联动标记（0=正常 1=所属用例已软删；候选/容器/报告统一剔除）
-    deleted = Column(Integer, nullable=False, default=0, server_default='0', comment='用例软删除联动标记 (0=正常 1=所属用例已软删除)')
+    # 用例库软删除联动标记（false=正常 true=所属用例已软删；候选/容器/报告统一剔除）
+    deleted = Column(Boolean, nullable=False, default=False, server_default='false', comment='用例软删除联动标记 (false=正常 true=所属用例已软删除)')
     # INT-340：人工复核标记（0=未复核 1=已复核；复核动作/备注/原值留痕在 test_result_reviews 表逐条追加）
     reviewed = Column(Integer, nullable=False, default=0, server_default='0', comment='人工复核标记 (0=未复核 1=已复核)')
     reviewed_by_user_id = Column(BigInteger, nullable=True, comment='最近一次复核操作人（JWT 透传）')

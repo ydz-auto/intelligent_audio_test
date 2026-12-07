@@ -564,10 +564,10 @@ class TestCaseGroupMixin:
                         'deleted_by_user_id': operator_id,
                         'updated_at': now,
                     }, synchronize_session=False)
-                    # 用例软删联动：级联软删用例的历史结果统一打 deleted=1
+                    # 用例软删联动：级联软删用例的历史结果统一打 deleted=true
                     session.query(TestResult).filter(
                         TestResult.test_case_id.in_(visible_ids)).update(
-                        {'deleted': 1}, synchronize_session=False)
+                        {'deleted': True}, synchronize_session=False)
 
             session.commit()
             return {

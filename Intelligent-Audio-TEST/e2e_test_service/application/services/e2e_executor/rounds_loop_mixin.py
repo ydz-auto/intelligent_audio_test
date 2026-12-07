@@ -14,6 +14,9 @@ from e2e_test_service.infrastructure.acl.playback_acl_repository_impl import (
 from shared.utils.dto_utils import dto_to_dict
 from shared.utils.status_constants import ExecutionStatus
 from shared.models.common_enums import DeviceType
+from e2e_test_service.application.services.e2e_collector import (
+    select_device_adjusted_ref_params,
+)
 
 
 class RoundsLoopMixin:
@@ -305,6 +308,12 @@ class RoundsLoopMixin:
                 rounds_data_by_device.get(device_key, []),
                 round_algo_params,
                 log_case_result=(device_index == 0),
+                # 对齐后的参考参数随本轮评估下传（base_executor 优先使用）；
+                # 多设备按 device_id 取本设备分组，不能共用别台设备的偏移
+                adjusted_reference_params=(
+                    primary.get('adjusted_reference_params')
+                    or select_device_adjusted_ref_params(
+                        adjusted_case_ref_params, device_key)),
             )
 
         self._device_manager.teardown_env_devices_for_round(env_states, task_id)
@@ -364,7 +373,8 @@ class RoundsLoopMixin:
                                      algorithm_type, test_case_id, rounds,
                                      result_id, case_reference_params,
                                      round_idx, primary, tagged_results, rounds_data,
-                                     round_algo_params=None, log_case_result=True):
+                                     round_algo_params=None, log_case_result=True,
+                                     adjusted_reference_params=None):
         """构建本轮 round_data，增量更新 TestResult，提交单轮评估，返回 round_data
 
         Args:
@@ -444,7 +454,8 @@ class RoundsLoopMixin:
                     case_algorithm_params=data.get('case_algorithm_params'),
                     algorithm_params_col=data.get('algorithm_params_col'),
                     round_number=round_idx,
-                    reference_params_col=data.get('reference_params_col')
+                    reference_params_col=data.get('reference_params_col'),
+                    adjusted_reference_params=adjusted_reference_params,
                 )
             except EvaluationSubmitError as e:
                 self._record_eval_submit_failure(

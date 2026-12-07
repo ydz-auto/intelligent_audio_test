@@ -364,6 +364,66 @@ class TaskLifecycleMixin:
         finally:
             session.close()
 
+    def bulk_reset_task_cases_for_retry(self, task_id: int, task_case_ids: list,
+                                        reset_execution: bool) -> None:
+        """批量重置重执行用例状态（单条 UPDATE，替代逐条 merge+commit）。
+
+        reset_execution=True：执行未完成用例，执行/评估都回 PENDING 并清计时；
+        False：执行已完成用例，仅评估回 PENDING（保留执行结果供重评）。
+        """
+        if not task_case_ids:
+            return
+        session = get_db_session()
+        try:
+            values = {
+                TaskCase.evaluation_status: EvaluationStatus.PENDING,
+                TaskCase.error_message: None,
+            }
+            if reset_execution:
+                values.update({
+                    TaskCase.execution_status: ExecutionStatus.PENDING,
+                    TaskCase.started_at: None,
+                    TaskCase.completed_at: None,
+                    TaskCase.duration: None,
+                })
+            values[TaskCase.status] = derive_task_case_status(
+                ExecutionStatus.PENDING if reset_execution else ExecutionStatus.COMPLETED,
+                EvaluationStatus.PENDING,
+            )
+            session.query(TaskCase).filter(
+                TaskCase.task_id == task_id,
+                TaskCase.id.in_(list(task_case_ids)),
+            ).update(values, synchronize_session=False)
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def bulk_mark_evaluation_failed(self, task_id: int, failures: list) -> None:
+        """批量落库重评触发失败的用例状态：[(task_case_id, error_message), ...]。"""
+        if not failures:
+            return
+        session = get_db_session()
+        try:
+            for tc_id, message in failures:
+                session.query(TaskCase).filter(
+                    TaskCase.task_id == task_id,
+                    TaskCase.id == tc_id,
+                ).update({
+                    TaskCase.evaluation_status: EvaluationStatus.FAILED,
+                    TaskCase.status: derive_task_case_status(
+                        ExecutionStatus.COMPLETED, EvaluationStatus.FAILED),
+                    TaskCase.error_message: message,
+                }, synchronize_session=False)
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
     def recount_task_cases(self, task_id: int) -> None:
         """重新统计任务的总/完成/失败**用例数**。
 

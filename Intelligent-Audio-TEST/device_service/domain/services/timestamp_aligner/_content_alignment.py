@@ -9,6 +9,8 @@ from .constants import (
     MIN_CONTENT_MATCH_PAIRS,
     CONTENT_ALIGNMENT_SKIP_PENALTY,
     CONTENT_OUTLIER_OFFSET_THRESHOLD,
+    DRIFT_BIN_SECONDS,
+    MIN_DRIFT_BINS,
 )
 
 
@@ -114,7 +116,8 @@ class ContentAlignmentMixin:
             return None, 0.0, details
 
         # 计算偏移量和置信度
-        return self._compute_offset_and_confidence(matched_pairs, skipped_device, skipped_ref, N)
+        return self._compute_offset_and_confidence(
+            matched_pairs, skipped_device, skipped_ref, N, ref_segments)
 
     def _build_dp_alignment(self, d_texts, r_texts, device_segments, ref_segments, N, M):
         """构建 DP 对齐表"""
@@ -187,7 +190,63 @@ class ContentAlignmentMixin:
         matched_pairs.reverse()
         return matched_pairs, skipped_device, skipped_ref
 
-    def _compute_offset_and_confidence(self, matched_pairs, skipped_device, skipped_ref, N):
+    def _build_drift_curve(self, matched_pairs, ref_segments, bin_seconds=DRIFT_BIN_SECONDS):
+        """按参考时间分箱拟合 offset(t) 渐进漂移曲线
+
+        设备/播放时钟相对参考时钟存在渐进漂移，单一常量偏移会随音频时长累积误差。
+        以参考片段起始时间分箱，每箱取匹配对偏移中位数作为该时间段的偏移锚点；
+        同时按 play_order 分别分箱（多音频各轨独立漂移）。
+
+        Returns:
+            dict | None: {'global': [{'t','offset','count'}...],
+                          'by_play_order': {play_order: [{'t','offset','count'}...]}}
+            覆盖时间箱不足 MIN_DRIFT_BINS 时返回 None（退化为常量偏移）。
+        """
+        if not matched_pairs:
+            return None
+
+        def _bin(pairs):
+            buckets = {}
+            for pair in pairs:
+                ref_idx = pair[1]
+                if ref_idx is None or ref_idx >= len(ref_segments):
+                    continue
+                t = ref_segments[ref_idx].get('start')
+                if t is None:
+                    continue
+                key = int(float(t) // bin_seconds)
+                buckets.setdefault(key, []).append((float(t), pair[3]))
+            curve = []
+            for items in buckets.values():
+                curve.append({
+                    't': statistics.median([x[0] for x in items]),
+                    'offset': statistics.median([x[1] for x in items]),
+                    'count': len(items),
+                })
+            curve.sort(key=lambda p: p['t'])
+            return curve
+
+        global_curve = _bin(matched_pairs)
+        po_groups = {}
+        for pair in matched_pairs:
+            ref_idx = pair[1]
+            if ref_idx is None or ref_idx >= len(ref_segments):
+                continue
+            po = ref_segments[ref_idx].get('play_order')
+            if po is not None:
+                po_groups.setdefault(po, []).append(pair)
+        by_play_order = {}
+        for po, pairs in po_groups.items():
+            curve = _bin(pairs)
+            if len(curve) >= MIN_DRIFT_BINS:
+                by_play_order[po] = curve
+
+        if len(global_curve) < MIN_DRIFT_BINS and not by_play_order:
+            return None
+        return {'global': global_curve, 'by_play_order': by_play_order}
+
+    def _compute_offset_and_confidence(self, matched_pairs, skipped_device, skipped_ref, N,
+                                       ref_segments=None):
         """从匹配对计算偏移量和置信度"""
         offsets = [p[3] for p in matched_pairs]
         median_offset = statistics.median(offsets)
@@ -220,5 +279,8 @@ class ContentAlignmentMixin:
             'matched_pairs': filtered_pairs,
             'skipped_device': skipped_device,
             'skipped_ref': skipped_ref,
+            # 渐进漂移曲线用未按全局中位数剔除的匹配对建模：
+            # 长时间播放的尾部漂移会偏离全局中位数，若先剔除会丢失漂移信息
+            'drift_curve': self._build_drift_curve(matched_pairs, ref_segments),
         }
         return final_offset, confidence, details

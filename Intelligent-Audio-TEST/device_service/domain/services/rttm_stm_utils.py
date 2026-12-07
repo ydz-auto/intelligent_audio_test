@@ -207,12 +207,16 @@ class RttmStmUtils:
                 valid_segments = []
                 for seg in segments:
                     if isinstance(seg, dict) and 'start' in seg and 'end' in seg:
-                        valid_segments.append({
+                        item = {
                             'start': float(seg['start']),
                             'end': float(seg['end']),
                             'speaker': seg.get('speaker', ''),
                             'text': seg.get('text', '')
-                        })
+                        }
+                        # 保留 play_order：多音频渐进漂移按音频轨道分箱建模需要
+                        if seg.get('play_order') is not None:
+                            item['play_order'] = seg.get('play_order')
+                        valid_segments.append(item)
                 if valid_segments:
                     valid_segments.sort(key=lambda x: x['start'])
                     return valid_segments
@@ -271,15 +275,26 @@ class RttmStmUtils:
                 break
         return orders
 
-    def _apply_effective_offset(self, reference_params, effective_offset, playback_time_offsets=None):
-        """应用对齐偏移：多音频时按 play_order 做差异化偏移
+    def _apply_effective_offset(self, reference_params, effective_offset, playback_time_offsets=None,
+                                drift_curve=None):
+        """应用对齐偏移：优先按 offset(t) 渐进漂移曲线，多音频再按轨道差异修正
 
         effective_offset 是“全局”对齐量（已包含首个参考音频的播放偏差），
         因此其它音频只需叠加其相对首个音频的偏差：
             seg_offset[po] = effective_offset + (offset[po] - offset[base_po])
+
+        drift_curve 非空时改用按参考时间分箱的 offset(t) 曲线：每个片段按其
+        自身参考时间插值取偏移，建模设备/播放时钟的渐进漂移，避免常量偏移
+        在长音频上累积误差。
         """
         if not reference_params:
             return reference_params
+
+        if drift_curve:
+            adjusted = self._apply_drift_curve(
+                reference_params, drift_curve, effective_offset, playback_time_offsets)
+            if adjusted is not None:
+                return adjusted
 
         offset_dict = self._build_play_order_offsets(playback_time_offsets)
         ref_orders = self._reference_play_orders(reference_params)
@@ -299,6 +314,192 @@ class RttmStmUtils:
                      category='engine')
         return self._apply_play_order_offsets(
             reference_params, delta_dict, default_offset=effective_offset)
+
+    @staticmethod
+    def _interpolate_curve(curve, t):
+        """在 offset(t) 曲线上按参考时间线性插值（端点裁剪）"""
+        if not curve:
+            return None
+        if len(curve) == 1:
+            return float(curve[0]['offset'])
+        if t <= curve[0]['t']:
+            return float(curve[0]['offset'])
+        if t >= curve[-1]['t']:
+            return float(curve[-1]['offset'])
+        for i in range(1, len(curve)):
+            if t <= curve[i]['t']:
+                t0, o0 = float(curve[i - 1]['t']), float(curve[i - 1]['offset'])
+                t1, o1 = float(curve[i]['t']), float(curve[i]['offset'])
+                if t1 == t0:
+                    return o1
+                ratio = (t - t0) / (t1 - t0)
+                return o0 + (o1 - o0) * ratio
+        return float(curve[-1]['offset'])
+
+    def _apply_drift_curve(self, reference_params, drift_curve, effective_offset,
+                           playback_time_offsets=None):
+        """按 offset(t) 曲线逐片段调整参考时间戳
+
+        每个片段以自身参考起始时间在曲线上插值取偏移；多音频时优先用该
+        play_order 的独立曲线，缺失时退回全局曲线并叠加轨道相对播放偏差。
+        """
+        global_curve = drift_curve.get('global') or []
+        by_play_order = drift_curve.get('by_play_order') or {}
+        if not global_curve and not by_play_order:
+            return None
+
+        offset_dict = self._build_play_order_offsets(playback_time_offsets)
+        ref_orders = self._reference_play_orders(reference_params)
+        matched = [po for po in ref_orders if po in offset_dict]
+        base_po = matched[0] if matched else None
+        base_offset = offset_dict.get(base_po, 0.0) if base_po is not None else 0.0
+        multi_track = len(offset_dict) > 1
+
+        def resolve_offset(t, play_order):
+            curve = by_play_order.get(play_order) if play_order is not None else None
+            if curve:
+                return self._interpolate_curve(curve, t)
+            if global_curve:
+                off = self._interpolate_curve(global_curve, t)
+                if (multi_track and play_order is not None and play_order != base_po
+                        and play_order in offset_dict):
+                    off += offset_dict[play_order] - base_offset
+                return off
+            return None
+
+        adjusted_params = []
+        for param in reference_params:
+            if not isinstance(param, dict):
+                adjusted_params.append(param)
+                continue
+
+            new_param = param.copy()
+            value = param.get('value')
+            if not isinstance(value, dict):
+                adjusted_params.append(new_param)
+                continue
+
+            adjusted_value = value.copy()
+
+            segments = value.get('segments')
+            if not (isinstance(segments, list) and segments):
+                segments = value.get('json')
+                if isinstance(segments, str):
+                    try:
+                        segments = json.loads(segments)
+                    except Exception:
+                        segments = None
+
+            original_segments = segments if isinstance(segments, list) else []
+
+            if isinstance(segments, list) and segments:
+                adjusted_segments = []
+                for seg in segments:
+                    if not isinstance(seg, dict):
+                        adjusted_segments.append(seg)
+                        continue
+                    new_seg = seg.copy()
+                    start_t = new_seg.get('start')
+                    seg_offset = None
+                    if start_t is not None:
+                        try:
+                            seg_offset = resolve_offset(
+                                float(start_t), new_seg.get('play_order'))
+                        except (TypeError, ValueError):
+                            seg_offset = None
+                    if seg_offset is None:
+                        seg_offset = effective_offset
+                    if 'start' in new_seg:
+                        new_seg['start'] = new_seg['start'] + seg_offset
+                    if 'end' in new_seg:
+                        new_seg['end'] = new_seg['end'] + seg_offset
+                    adjusted_segments.append(new_seg)
+                if 'segments' in value:
+                    adjusted_value['segments'] = adjusted_segments
+                if 'json' in value:
+                    adjusted_value['json'] = adjusted_segments
+
+            format_type = param.get('type') or value.get('format')
+            if value.get('text') and format_type in ('rttm', 'stm'):
+                adjusted_value['text'] = self._adjust_rttm_stm_text_by_curve(
+                    value['text'], original_segments, resolve_offset, effective_offset)
+
+            new_param['value'] = adjusted_value
+            adjusted_params.append(new_param)
+
+        po_bins = {po: len(c) for po, c in by_play_order.items()}
+        log_not_emit('INFO', 'device_collector',
+                     f'[_apply_drift_curve] drift bins: global={len(global_curve)}, '
+                     f'by_play_order={po_bins}',
+                     category='engine')
+        return adjusted_params
+
+    def _adjust_rttm_stm_text_by_curve(self, text_content, original_segments,
+                                       resolve_offset, default_offset=0.0):
+        """按 offset(t) 曲线调整 RTTM/STM 文本时间戳
+
+        通过原始片段 start → play_order 映射定位文本行所属音频，再按该行
+        参考起始时间在曲线上插值取偏移，保证 text 与 segments 双表示一致。
+        """
+        if not text_content:
+            return text_content
+
+        order_points = []
+        for seg in original_segments or []:
+            if not isinstance(seg, dict) or 'start' not in seg:
+                continue
+            try:
+                order_points.append((float(seg['start']), seg.get('play_order')))
+            except (TypeError, ValueError):
+                continue
+
+        def get_offset(start_time):
+            best_diff = None
+            best_play_order = None
+            for orig_start, play_order in order_points:
+                diff = abs(orig_start - start_time)
+                if best_diff is None or diff < best_diff:
+                    best_diff = diff
+                    best_play_order = play_order
+            play_order = best_play_order if (best_diff is not None and best_diff <= 0.05) else None
+            offset = resolve_offset(start_time, play_order)
+            return default_offset if offset is None else offset
+
+        lines = text_content.split('\n')
+        adjusted_lines = []
+        for line in lines:
+            parts = line.split()
+            if not parts:
+                adjusted_lines.append(line)
+                continue
+
+            format_type = None
+            if parts[0] == 'SPEAKER':
+                format_type = 'rttm'
+            elif len(parts) >= 5 and parts[0] != 'SPEAKER' and not line.startswith('SPK-'):
+                format_type = 'stm'
+
+            if format_type == 'rttm' and len(parts) >= 5:
+                try:
+                    start_time = float(parts[3])
+                    parts[3] = f"{start_time + get_offset(start_time):.2f}"
+                    adjusted_lines.append(' '.join(parts))
+                except (ValueError, IndexError):
+                    adjusted_lines.append(line)
+            elif format_type == 'stm' and len(parts) >= 5:
+                try:
+                    start_time = float(parts[3])
+                    end_time = float(parts[4])
+                    seg_offset = get_offset(start_time)
+                    parts[3] = f"{start_time + seg_offset:.2f}"
+                    parts[4] = f"{end_time + seg_offset:.2f}"
+                    adjusted_lines.append(' '.join(parts))
+                except (ValueError, IndexError):
+                    adjusted_lines.append(line)
+            else:
+                adjusted_lines.append(line)
+
+        return '\n'.join(adjusted_lines)
 
     def _apply_fallback_offset(self, reference_params, playback_time_offsets):
         """当无法从设备结果提取时间戳时，回退使用 playback_time_offsets

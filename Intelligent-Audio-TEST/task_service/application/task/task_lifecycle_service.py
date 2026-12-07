@@ -166,15 +166,10 @@ class TaskLifecycleService:
                 task_repository.cleanup_case_results(
                     task_id, [tc.test_case_id for tc in retry_cases], preserve_test_result=False
                 )
-                for tc in retry_cases:
-                    tc.execution_status = ExecutionStatus.PENDING
-                    tc.evaluation_status = EvaluationStatus.PENDING
-                    tc.status = derive_task_case_status(tc.execution_status, tc.evaluation_status)
-                    tc.started_at = None
-                    tc.completed_at = None
-                    tc.duration = None
-                    tc.error_message = None
-                    task_repository.commit_task_case(tc)
+                # 单条批量 UPDATE，避免逐用例 merge+commit 的 N 次数据库往返
+                task_repository.bulk_reset_task_cases_for_retry(
+                    task_id, [tc.id for tc in retry_cases], reset_execution=True
+                )
                 completed_cases = []
             else:
                 completed_cases = [tc for tc in retry_cases if tc.execution_status == ExecutionStatus.COMPLETED]
@@ -191,21 +186,13 @@ class TaskLifecycleService:
                         task_id, [tc.test_case_id for tc in incomplete_cases], preserve_test_result=False
                     )
 
-                # 重置 TaskCase 状态（内存修改，稍后提交）
-                for tc in completed_cases:
-                    tc.evaluation_status = EvaluationStatus.PENDING
-                    tc.status = derive_task_case_status(tc.execution_status, tc.evaluation_status)
-                    tc.error_message = None
-                    task_repository.commit_task_case(tc)
-                for tc in incomplete_cases:
-                    tc.execution_status = ExecutionStatus.PENDING
-                    tc.evaluation_status = EvaluationStatus.PENDING
-                    tc.status = derive_task_case_status(tc.execution_status, tc.evaluation_status)
-                    tc.started_at = None
-                    tc.completed_at = None
-                    tc.duration = None
-                    tc.error_message = None
-                    task_repository.commit_task_case(tc)
+                # 批量重置 TaskCase 状态（各一条 UPDATE）
+                task_repository.bulk_reset_task_cases_for_retry(
+                    task_id, [tc.id for tc in completed_cases], reset_execution=False
+                )
+                task_repository.bulk_reset_task_cases_for_retry(
+                    task_id, [tc.id for tc in incomplete_cases], reset_execution=True
+                )
 
             # 重新统计并重置任务状态
             task_repository.recount_task_cases(task_id)
@@ -610,86 +597,117 @@ class TaskLifecycleService:
             return {'success': False, 'message': str(e), 'data': {'code': 403}, 'code': 403}
         return None
 
+    # 重评触发并发度上限：单次 Reevaluate RPC 约 2-5s，串行会让用例数线性放大
+    # 「提交中」等待时间；并发提交（仅入队，不等待评估结果）即可显著缩短。
+    _RETRY_REEVALUATE_WORKERS = 4
+
     def _trigger_reevaluate(self, task_id, completed_cases):
         """触发已执行完成用例的重新评估。
 
         注意：此方法内部涉及跨域查询 TestCase / TestResult，后续 gRPC 改造。
+        每个用例独立触发（含数据装载 + gRPC 提交），用线程池并发执行；
+        失败状态收集后一次性批量落库，避免逐条 commit。
         """
+        if not completed_cases:
+            return
+        try:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+
+            failures = []
+            workers = min(self._RETRY_REEVALUATE_WORKERS, len(completed_cases))
+            with ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix='retry-reeval'
+            ) as pool:
+                future_map = {
+                    pool.submit(self._trigger_reevaluate_case, task_id, tc): tc
+                    for tc in completed_cases
+                }
+                for future in as_completed(future_map):
+                    tc = future_map[future]
+                    try:
+                        message = future.result()
+                    except Exception as e:  # 理论上 helper 已兜底
+                        message = f'重新评估触发失败: {str(e)}'
+                    if message:
+                        failures.append((tc.id, message))
+
+            task_repository.bulk_mark_evaluation_failed(task_id, failures)
+        except Exception as e:
+            logger.error(f"_trigger_reevaluate 执行失败: {e}", exc_info=True)
+
+    def _trigger_reevaluate_case(self, task_id, tc):
+        """单个用例的重评触发；成功返回 None，失败返回错误文案。"""
+        test_case_id = tc.test_case_id
         try:
             from task_service.infrastructure.acl.evaluation_acl_repository import evaluation_acl_repository
             from shared.models.common_enums import DeviceType
             _eval_repo = evaluation_acl_repository
 
-            for tc in completed_cases:
-                test_case_id = tc.test_case_id
-                try:
-                    # 评估口径由用例级执行路由 device_type 直接承载
-                    device_type = tc.device_type or DeviceType.PHYSICAL.value
+            # 评估口径由用例级执行路由 device_type 直接承载
+            device_type = tc.device_type or DeviceType.PHYSICAL.value
 
-                    # 跨域查询 TestResult（后续 gRPC 改造）
-                    result = task_repository.get_test_result_for_reevaluate(task_id, test_case_id)
+            # 跨域查询 TestResult（后续 gRPC 改造）
+            result = task_repository.get_test_result_for_reevaluate(task_id, test_case_id)
 
-                    if not result:
-                        tc.evaluation_status = EvaluationStatus.FAILED
-                        tc.error_message = '未找到执行结果，无法重新评估'
-                        task_repository.commit_task_case(tc)
-                        continue
+            if not result:
+                return '未找到执行结果，无法重新评估'
 
-                    if not result.algorithm_result:
-                        tc.evaluation_status = EvaluationStatus.FAILED
-                        tc.error_message = '执行结果无 algorithm_result，无法重新评估'
-                        task_repository.commit_task_case(tc)
-                        continue
+            if not result.algorithm_result:
+                return '执行结果无 algorithm_result，无法重新评估'
 
-                    algo_result = deserialize_algorithm_result(result.algorithm_result or {})
+            algo_result = deserialize_algorithm_result(result.algorithm_result or {})
 
-                    full_data = load_full_result_data(
-                        result.result_data, getattr(result, 'result_data_path', None)
-                    )
-                    # adjusted_reference_params 按 result_type 分组，必须取当前结果类型
-                    result_type = (getattr(result, 'result_type', None)
-                                   or (full_data.get('result_type') if full_data else None))
-                    reference_params = select_adjusted_reference_params(full_data, result_type)
+            full_data = load_full_result_data(
+                result.result_data, getattr(result, 'result_data_path', None)
+            )
+            # adjusted_reference_params 按 result_type 分组，必须取当前结果类型
+            result_type = (getattr(result, 'result_type', None)
+                           or (full_data.get('result_type') if full_data else None))
+            reference_params = select_adjusted_reference_params(full_data, result_type)
 
-                    # 跨域查询 TestCase（后续 gRPC 改造）
-                    test_case = task_repository.get_test_case_orm(test_case_id)
-                    algorithm_type = (
-                        test_case.algorithm_type
-                        if test_case and test_case.algorithm_type
-                        else 'translation'
-                    )
+            # 跨域查询 TestCase（后续 gRPC 改造）
+            test_case = task_repository.get_test_case_orm(test_case_id)
+            algorithm_type = (
+                test_case.algorithm_type
+                if test_case and test_case.algorithm_type
+                else 'translation'
+            )
 
-                    if algo_result and 'rounds' in algo_result:
-                        resp = _eval_repo.reevaluate_multi_round(
-                            task_id=task_id,
-                            result_id=result.id,
-                            test_case_id=test_case_id,
-                            algorithm_result=algo_result,
-                            device_type=device_type or 'api',
-                            algorithm_type=algorithm_type or 'translation',
-                        )
-                        if not resp.success:
-                            raise RuntimeError(resp.message)
-                    else:
-                        resp = _eval_repo.reevaluate_single(
-                            task_id=task_id,
-                            result_id=result.id,
-                            test_case_id=test_case_id,
-                            algorithm_result=algo_result,
-                            reference_params=reference_params,
-                            device_type=device_type or 'api',
-                            algorithm_type=algorithm_type or 'translation',
-                        )
-                        if not resp.success:
-                            raise RuntimeError(resp.message)
-                except Exception as e:
-                    import traceback
-                    tc.evaluation_status = EvaluationStatus.FAILED
-                    tc.error_message = f'重新评估触发失败: {str(e)}'
-                    task_repository.commit_task_case(tc)
-                    logger.warning(f'触发重新评估失败: task_id={task_id}, test_case_id={test_case_id}, error={e}, traceback={traceback.format_exc()}')
+            if algo_result and 'rounds' in algo_result:
+                resp = _eval_repo.reevaluate_multi_round(
+                    task_id=task_id,
+                    result_id=result.id,
+                    test_case_id=test_case_id,
+                    algorithm_result=algo_result,
+                    device_type=device_type or 'api',
+                    algorithm_type=algorithm_type or 'translation',
+                )
+                if not resp.success:
+                    raise RuntimeError(resp.message)
+            else:
+                resp = _eval_repo.reevaluate_single(
+                    task_id=task_id,
+                    result_id=result.id,
+                    test_case_id=test_case_id,
+                    algorithm_result=algo_result,
+                    reference_params=reference_params,
+                    device_type=device_type or 'api',
+                    algorithm_type=algorithm_type or 'translation',
+                )
+                if not resp.success:
+                    raise RuntimeError(resp.message)
+            return None
         except Exception as e:
-            logger.error(f"_trigger_reevaluate 执行失败: {e}", exc_info=True)
+            import traceback
+            logger.warning(f'触发重新评估失败: task_id={task_id}, test_case_id={test_case_id}, error={e}, traceback={traceback.format_exc()}')
+            return f'重新评估触发失败: {str(e)}'
+        finally:
+            # 线程池线程会复用，清理线程级 scoped session，避免 session 泄漏/毒化
+            try:
+                from shared.models.database import remove_db_session
+                remove_db_session()
+            except Exception:
+                pass
 
 
 # 模块级单例

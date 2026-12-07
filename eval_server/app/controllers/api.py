@@ -152,10 +152,13 @@ def _get_calc_pool():
 
 
 def _storage_id(task_id=None, case_id=None, fallback=None):
-    """生成上传文件存储的相对路径，按 任务id/用例id 组织（uploads/<task_id>/<case_id>/）。
+    """生成上传文件存储的相对路径，按 任务id/用例id/评估任务id 组织
+    （uploads/<task_id>/<case_id>/<eval_task_id>/）。
 
-    同一任务不同用例的录音不再全部落共享目录；用例 id 缺失时回退到 uploads/<task_id>/。
-    所有候选值均做路径安全校验，非法时逐级回退到随机段。
+    - 同一任务不同用例的录音不再落共享目录；
+    - 同一用例的多维度评估各自独立子目录，避免某个维度算完清理时误删
+      兄弟维度仍在用的音频；
+    - 用例 id / task_id 缺失时逐级回退，非法值回退到随机段。
     """
     def _seg(candidate):
         if candidate in (None, ''):
@@ -166,19 +169,18 @@ def _storage_id(task_id=None, case_id=None, fallback=None):
         return secure_filename(value) or None
 
     task_seg = _seg(task_id)
-    if task_seg:
-        case_seg = _seg(case_id)
-        if case_seg:
-            return os.path.join(task_seg, case_seg)
-        return task_seg
-    # 无有效 task_id：直接用 fallback（如 eval_task_id），仍无效则随机段
-    fallback_seg = _seg(fallback) or f'task_{uuid.uuid4().hex}'
-    return fallback_seg
+    case_seg = _seg(case_id)
+    eval_seg = _seg(fallback) or f'task_{uuid.uuid4().hex}'
+
+    segs = [seg for seg in (task_seg, case_seg, eval_seg) if seg]
+    return os.path.join(*segs)
 
 
 def cleanup_task_local_files(eval_task_id, caller_task_id=None, caller_test_case_id=None):
-    """任务计算完毕后清理本地音频缓存（uploads/<task>/<case>/）。
+    """任务计算完毕后清理本评估任务的本地音频缓存
+    （uploads/<task>/<case>/<eval_task_id>/）。
 
+    只删当前 eval_task 独占的子目录，不会误删同一用例其他维度的音频。
     oss:// 音频 / multipart 上传只是处理期临时副本，算完即删，
     避免 eval_static 卷无限增长。task JSON / LLM 审计日志 / 应用日志不在此目录。
     """
@@ -563,8 +565,8 @@ def create_task_upload():
     storage_id = _storage_id(caller_task_id, caller_test_case_id, eval_task_id)
     upload_dir = os.path.join(config.UPLOAD_DIR, storage_id)
     os.makedirs(upload_dir, exist_ok=True)
-    # 共享目录（未按用例 id 分目录，storage_id 无层级分隔）下不同用例的同名录音会
-    # 互相覆盖（"串音"根因）；分目录（uploads/<task_id>/<case_id>/）已隔离无需前缀
+    # 现在 storage_id 始终按 uploads/<task_id>/<case_id>/<eval_task_id> 分层，
+    # 每个评估任务独占子目录；仅当逐级都无效、只剩随机段时才视为共享目录并加前缀。
     shared_storage = os.sep not in storage_id
 
     # 解析 endpoints（JSON 字符串）

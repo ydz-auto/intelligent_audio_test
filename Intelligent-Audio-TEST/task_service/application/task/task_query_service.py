@@ -462,12 +462,14 @@ class TaskQueryService:
 
                     snapshot = r_data.get('algorithm_results')
                     if snapshot:
+                        start = len(algorithm_results)
                         algorithm_results.extend(snapshot)
                         # 快照预提取通常只含设备/API 原始输出（dimension_name 为空），
                         # 「评估结果」维度明细块按 TRD api_raw_response 补充提取
                         _merge_case_aux_entries(
                             algorithm_results, result_dim_rows, aux_params_map,
                             resource, r_data)
+                        _stamp_result_identity(algorithm_results[start:], result)
                         continue
 
                     # 快照为空时回退到实时提取（兼容旧数据）
@@ -478,6 +480,7 @@ class TaskQueryService:
                     if not (algo_res or r_data):
                         continue
 
+                    start = len(algorithm_results)
                     algorithm_results.extend(
                         build_algorithm_results_for_result(
                             result, resource, algo_res, r_data,
@@ -487,6 +490,7 @@ class TaskQueryService:
                             device_output_fields=device_output_fields,
                         )
                     )
+                    _stamp_result_identity(algorithm_results[start:], result)
             except Exception as e:
                 logger.warning(f"构建 algorithm_results 失败: {e}")
 
@@ -657,6 +661,24 @@ def _merge_case_aux_entries(target, dim_rows, aux_params_map, resource, result_d
         if code and code not in seen:
             target.append(entry)
             seen.add(code)
+
+
+def _stamp_result_identity(entries, result):
+    """给算法结果项补结果行身份（device_id/result_type）。
+
+    algorithm_results 是同一用例下所有结果行扁平合并的：同一用例可绑定多台
+    设备、同一设备可有 realtime/final 等多种结果类型。不带结果行身份时前端
+    无法把指标归回来源设备与结果类型（多设备/多结果类型会混淆）。
+    """
+    device_id = result.get('device_id')
+    result_type = result.get('result_type')
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        if device_id is not None:
+            item['device_id'] = device_id
+        if result_type:
+            item['result_type'] = result_type
 
 
 def _normalize_audio_path_for_task(abs_path):

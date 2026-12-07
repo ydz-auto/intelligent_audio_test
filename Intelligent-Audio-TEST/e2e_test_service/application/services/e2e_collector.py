@@ -7,6 +7,41 @@ from e2e_test_service.domain.services import E2ECalculationService
 from e2e_test_service.infrastructure.acl import DeviceResultAclRepositoryImpl
 
 
+def _is_int_key(value):
+    try:
+        int(value)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def select_device_adjusted_ref_params(adjusted_ref_params, device_id=None):
+    """按设备取对齐后的参考参数（多设备不能共用同一台设备的偏移）。
+
+    形态兼容：
+    - list：单设备明细，原样返回；
+    - dict 且 key 全为设备 ID：取当前设备分组，未命中返回 None（宁可不传，
+      也不能把别的设备的偏移套到这台设备上）；
+    - dict 且 key 为 result_type（历史单设备路径）：原样返回。
+    """
+    if not adjusted_ref_params:
+        return None
+    if isinstance(adjusted_ref_params, list):
+        return adjusted_ref_params
+    if not isinstance(adjusted_ref_params, dict):
+        return None
+    keys = list(adjusted_ref_params.keys())
+    if keys and all(_is_int_key(k) for k in keys):
+        if device_id in (None, ''):
+            return None
+        try:
+            key = int(device_id)
+        except (TypeError, ValueError):
+            return None
+        return adjusted_ref_params.get(key) or adjusted_ref_params.get(str(key))
+    return adjusted_ref_params
+
+
 class E2ECollector:
     """E2E 结果采集器"""
 
@@ -89,10 +124,15 @@ class E2ECollector:
         if all_results and isinstance(all_results, list):
             for res in all_results:
                 if res.adjusted_reference_params is not None:
-                    result_type = res.result_type or 'e2e'
+                    # 多设备：按 device_id 分组，避免同 result_type（如都叫 e2e）
+                    # 的结果互相覆盖；无 device_id 的历史结果退回 result_type。
+                    if res.device_id is not None:
+                        key = res.device_id
+                    else:
+                        key = res.result_type or 'e2e'
                     if adjusted_ref_params is None:
                         adjusted_ref_params = {}
-                    adjusted_ref_params[result_type] = res.adjusted_reference_params
+                    adjusted_ref_params[key] = res.adjusted_reference_params
 
         if adjusted_ref_params:
             self._log(

@@ -130,7 +130,7 @@ export function ReexecuteScopeDialog({
   const detailQuery = useTaskDetail(taskId, open && taskId > 0)
   const detail = detailQuery.data
 
-  const [scope, setScope] = useState<ReexecuteScopeMode>(SCOPE_ALL)
+  const [scope, setScope] = useState<ReexecuteScopeMode>(SCOPE_FAILED)
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([])
   const [caseView, setCaseView] = useState<CaseViewMode>('flat')
   const [caseKeyword, setCaseKeyword] = useState('')
@@ -190,12 +190,12 @@ export function ReexecuteScopeDialog({
   const selectedCaseSet = useMemo(() => new Set(selectedCaseIds.map(String)), [selectedCaseIds])
   const selectedDimensionSet = useMemo(() => new Set(selectedDimensionIds), [selectedDimensionIds])
 
-  // 弹窗每次打开重置选择域（§5.7 默认「全部用例」、勾选/过滤/维度/提取开关清空）：
+  // 弹窗每次打开重置选择域（默认「仅失败用例」、勾选/过滤/维度/提取开关清空）：
   // 选择域只属于当前打开的任务，上一任务的 scope/caseIds 不得残留到下一任务（代码审计 P2-1）。
   // 必须在维度默认全选 effect 之前声明——先清空再初始化，避免重开同任务时被旧维度覆盖。
   useEffect(() => {
     if (!open) return
-    setScope(SCOPE_ALL)
+    setScope(SCOPE_FAILED)
     setSelectedCaseIds([])
     setCaseView('flat')
     setCaseKeyword('')

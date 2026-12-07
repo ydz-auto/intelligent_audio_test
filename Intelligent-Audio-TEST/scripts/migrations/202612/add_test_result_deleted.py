@@ -1,23 +1,27 @@
 # -*- coding: utf-8 -*-
-"""迁移脚本：test_results 新增 deleted 用例软删除联动列
+"""迁移脚本：test_results 新增 deleted 用例软删除联动列（BOOLEAN）
 
 背景：
 - 用例库软删（test_cases.deleted=true）后，其历史 test_results 未打任何标记，
   候选 / 容器 / 报告仍会读到这些结果，出现「软删结果混进候选、容器、报告」；
 - 现有 ``excluded`` 只表达「用户主动排除 / 重提取旧结果」，与用例软删语义不同，
   不能复用；
-- 本脚本新增 ``deleted``（0=正常 1=所属用例已软删），并把存量软删用例的历史
-  结果回填为 1。应用侧软删/恢复用例时联动维护该列，读取统一过滤 deleted=0。
+- 本脚本新增 ``deleted``（false=正常 true=所属用例已软删），并把存量软删用例的
+  历史结果回填为 true。应用侧软删/恢复用例时联动维护该列，读取统一过滤
+  deleted = false。
 
 DDL:
     ALTER TABLE test_results
-        ADD COLUMN IF NOT EXISTS deleted INTEGER NOT NULL DEFAULT 0
-    UPDATE test_results SET deleted = 1
-     WHERE deleted = 0
+        ADD COLUMN IF NOT EXISTS deleted BOOLEAN NOT NULL DEFAULT FALSE
+    -- 兼容历史已按 INTEGER 建出的列：原地转 BOOLEAN（0=false 1=true）
+    UPDATE test_results SET deleted = TRUE
+     WHERE deleted = FALSE
        AND test_case_id IN (SELECT id FROM test_cases WHERE deleted = TRUE)
 
 说明：
 - PG 11+ 带常量默认值的 ADD COLUMN 不重写表，仅改元数据，锁窗口极短；
+- 列若已存在且为 INTEGER，会 ALTER COLUMN ... TYPE BOOLEAN USING (deleted <> 0)，
+  幂等可重复执行；
 - 回填幂等：重复执行为 0 行；新建库由 create_all 按 ORM 元数据直接带出该列，
   本脚本为全 [SKIP]。
 
@@ -38,12 +42,18 @@ if not os.environ.get('DATABASE_URL'):
 
 TABLE = 'test_results'
 COLUMN = 'deleted'
-COLUMN_TYPE = 'INTEGER NOT NULL DEFAULT 0'
+COLUMN_TYPE = 'BOOLEAN NOT NULL DEFAULT FALSE'
 
 ALTER_SQL = f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS {COLUMN} {COLUMN_TYPE}"
+# 历史库可能已按 INTEGER 建出该列，需原地转 BOOLEAN（0=false / 1=true）
+CONVERT_SQL = (
+    f"ALTER TABLE {TABLE} ALTER COLUMN {COLUMN} TYPE BOOLEAN "
+    f"USING ({COLUMN} <> 0), ALTER COLUMN {COLUMN} SET DEFAULT FALSE, "
+    f"ALTER COLUMN {COLUMN} SET NOT NULL"
+)
 BACKFILL_SQL = (
-    f"UPDATE {TABLE} SET {COLUMN} = 1 "
-    f"WHERE {COLUMN} = 0 AND test_case_id IN "
+    f"UPDATE {TABLE} SET {COLUMN} = TRUE "
+    f"WHERE {COLUMN} = FALSE AND test_case_id IN "
     f"(SELECT id FROM test_cases WHERE deleted = TRUE)"
 )
 
@@ -56,12 +66,13 @@ def _table_exists(cur, table):
     return cur.fetchone() is not None
 
 
-def _column_exists(cur, table, column):
+def _column_data_type(cur, table, column):
     cur.execute("""
-        SELECT 1 FROM information_schema.columns
+        SELECT data_type FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = %s AND column_name = %s
     """, (table, column))
-    return cur.fetchone() is not None
+    row = cur.fetchone()
+    return row[0] if row else None
 
 
 def migrate(dry_run=True):
@@ -75,21 +86,31 @@ def migrate(dry_run=True):
         conn.close()
         return
 
-    if _column_exists(cur, TABLE, COLUMN):
-        print(f"[SKIP] {TABLE}.{COLUMN} 已存在")
-    elif dry_run:
-        print(f"[DRY-RUN] {ALTER_SQL}")
+    data_type = _column_data_type(cur, TABLE, COLUMN)
+    if data_type is None:
+        if dry_run:
+            print(f"[DRY-RUN] {ALTER_SQL}")
+        else:
+            print(f"[EXEC] {ALTER_SQL}")
+            cur.execute(ALTER_SQL)
+            print(f"[DONE] {TABLE}.{COLUMN} 已添加（BOOLEAN）")
+    elif data_type == 'boolean':
+        print(f"[SKIP] {TABLE}.{COLUMN} 已存在且为 BOOLEAN")
     else:
-        print(f"[EXEC] {ALTER_SQL}")
-        cur.execute(ALTER_SQL)
-        print(f"[DONE] {TABLE}.{COLUMN} 已添加")
+        # 历史 INTEGER 列原地转 BOOLEAN
+        if dry_run:
+            print(f"[DRY-RUN] {CONVERT_SQL}")
+        else:
+            print(f"[EXEC] {CONVERT_SQL}")
+            cur.execute(CONVERT_SQL)
+            print(f"[DONE] {TABLE}.{COLUMN} 已从 {data_type} 转为 BOOLEAN")
 
     # 回填存量软删用例的历史结果（列刚建出或早已存在都执行；幂等）
-    if dry_run and not _column_exists(cur, TABLE, COLUMN):
+    if dry_run and data_type is None:
         print(f"[DRY-RUN] {BACKFILL_SQL}")
     else:
         cur.execute(
-            f"SELECT COUNT(*) FROM {TABLE} WHERE {COLUMN} = 0 AND test_case_id IN "
+            f"SELECT COUNT(*) FROM {TABLE} WHERE {COLUMN} = FALSE AND test_case_id IN "
             f"(SELECT id FROM test_cases WHERE deleted = TRUE)")
         pending = cur.fetchone()[0]
         if pending == 0:
@@ -98,7 +119,7 @@ def migrate(dry_run=True):
             print(f"[DRY-RUN] 待回填 {pending} 行（所属用例已软删）")
         else:
             cur.execute(BACKFILL_SQL)
-            print(f"[DONE] 已回填 {cur.rowcount} 行 {COLUMN}=1")
+            print(f"[DONE] 已回填 {cur.rowcount} 行 {COLUMN}=TRUE")
 
     cur.close()
     conn.close()
@@ -106,7 +127,7 @@ def migrate(dry_run=True):
 
 def main():
     parser = argparse.ArgumentParser(
-        description='test_results 新增 deleted 用例软删除联动列迁移')
+        description='test_results 新增 deleted 用例软删除联动列迁移（BOOLEAN）')
     parser.add_argument('--dry-run', action='store_true', help='只检查不执行')
     parser.add_argument('--apply', action='store_true', help='真正执行 DDL/回填')
     args = parser.parse_args()

@@ -64,6 +64,7 @@ def _trd(dim_id, round_number, evaluation_status, error_message=None):
 def _tc(case_id, exec_st=ExecutionStatus.COMPLETED, eval_st=EvaluationStatus.COMPLETED):
     """TaskCase ORM 形状的对象（task_lifecycle_service.retry 消费）"""
     return SimpleNamespace(
+        id=case_id,
         test_case_id=case_id,
         execution_status=exec_st,
         evaluation_status=eval_st,
@@ -97,7 +98,7 @@ class TestTaskLifecycleRetryScoped:
 
     def _run_retry(self, task_lifecycle, options, scoped_cases, legacy_cases):
         """公共编排：mock 仓储/执行引擎，跑 retry 并返回 (result, 清理调用记录)"""
-        calls = {'cleanup': [], 'commit': [], 'started': None}
+        calls = {'cleanup': [], 'reset': [], 'started': None}
         task = SimpleNamespace(id=5, status='completed')
 
         with patch('task_service.application.task.task_lifecycle_service.task_repository') as repo:
@@ -107,7 +108,9 @@ class TestTaskLifecycleRetryScoped:
             repo.cleanup_case_results.side_effect = (
                 lambda tid, ids, preserve_test_result: calls['cleanup'].append(
                     (list(ids), preserve_test_result)))
-            repo.commit_task_case.side_effect = lambda tc: calls['commit'].append(tc.test_case_id)
+            repo.bulk_reset_task_cases_for_retry.side_effect = (
+                lambda tid, ids, reset_execution: calls['reset'].append(
+                    (list(ids), reset_execution)))
 
             with patch('task_service.core.execution_engine.execution_engine') as engine:
                 engine.start_task.return_value = (True, '任务已启动')
@@ -135,7 +138,8 @@ class TestTaskLifecycleRetryScoped:
         # 清理仅覆盖选中用例；c3 不出现
         cleaned_ids = {cid for ids, _ in calls['cleanup'] for cid in ids}
         assert cleaned_ids == {'c1', 'c2'}
-        assert calls['commit'] == ['c1', 'c2']
+        # 批量重置只提交一次，覆盖选中用例（不再逐用例 commit）
+        assert calls['reset'] == [(['c1', 'c2'], True)]
         assert calls['started'] == 1
 
     def test_selected_hits_scoped_repository_query(self):
@@ -243,9 +247,9 @@ class TestTaskLifecycleRetryScoped:
         # 重新执行口径：不保留旧结果、不触发重评
         repo.cleanup_case_results.assert_called_once_with(5, ['c1'], preserve_test_result=False)
         trig.assert_not_called()
-        # 执行 + 评估均回 PENDING（重新下发设备执行）
-        assert scoped[0].execution_status == ExecutionStatus.PENDING
-        assert scoped[0].evaluation_status == ExecutionStatus.PENDING
+        # 执行 + 评估均回 PENDING（批量 UPDATE 单次提交）
+        repo.bulk_reset_task_cases_for_retry.assert_called_once_with(
+            5, ['c1'], reset_execution=True)
 
     def test_all_reexecutes_completed_cases(self):
         """all（全部用例）：含已成功/已完成用例一并重置重新执行"""
@@ -264,8 +268,8 @@ class TestTaskLifecycleRetryScoped:
         # 全部用例统一重执行：不保留结果、不触发重评
         repo.cleanup_case_results.assert_called_once_with(5, ['c1', 'c2'], preserve_test_result=False)
         trig.assert_not_called()
-        assert all(c.execution_status == ExecutionStatus.PENDING for c in cases)
-        assert all(c.evaluation_status == EvaluationStatus.PENDING for c in cases)
+        repo.bulk_reset_task_cases_for_retry.assert_called_once_with(
+            5, ['c1', 'c2'], reset_execution=True)
 
 
 class TestFindRetryCasesScoped:

@@ -495,7 +495,7 @@ def _test_result_deleted(test_case_id):
     try:
         row = session.query(TestResult).filter(
             TestResult.test_case_id == test_case_id).first()
-        return None if row is None else int(row.deleted or 0)
+        return None if row is None else bool(row.deleted)
     finally:
         remove_db_session()
 
@@ -536,15 +536,15 @@ class TestTrashTestcases:
         assert item['deleted_by_user_id'] == 909
         assert item['deleted_at'] is not None
 
-        # 用例软删联动：历史结果打 deleted=1（候选/容器/报告统一剔除）
-        assert _test_result_deleted('INT141_TRASH_CASE') == 1
+        # 用例软删联动：历史结果打 deleted=true（候选/容器/报告统一剔除）
+        assert _test_result_deleted('INT141_TRASH_CASE') is True
 
         # 恢复
         assert trash_repository.restore_testcases(['INT141_TRASH_CASE']) == 1
         po = session_get(TestCase, 'INT141_TRASH_CASE')
         assert po.deleted is False and po.deleted_at is None
         # 恢复联动：历史结果解除 deleted 标记
-        assert _test_result_deleted('INT141_TRASH_CASE') == 0
+        assert _test_result_deleted('INT141_TRASH_CASE') is False
 
         # purge：非 owner 非 admin 拒绝；admin 放行
         set_current_user_id(909)

@@ -510,7 +510,7 @@ BOOTSTRAP_STEPS = [
     #     --apply。须排在 ㊽ ANALYZE 之前。
     ('python', 'scripts/migrations/202612/add_task_case_deleted.py', '--apply'),
     # ㊾-16 test_results 新增 deleted 用例软删除联动列：用例库软删后其历史结果
-    #     需从候选/容器/报告剔除；存量软删用例的结果回填 deleted=1。幂等（列存在
+    #     需从候选/容器/报告剔除；存量软删用例的结果回填 deleted=TRUE。幂等（列存在
     #     即 SKIP、回填只命中未删行）；默认 dry-run，引导链必须带 --apply。
     ('python', 'scripts/migrations/202612/add_test_result_deleted.py', '--apply'),
     # ㊽ 统计信息兜底重建（INT-1741）：Postgres 统计子系统在**非正常关机**后从零

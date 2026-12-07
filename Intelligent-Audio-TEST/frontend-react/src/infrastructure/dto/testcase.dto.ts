@@ -184,6 +184,10 @@ export interface CaseAlgorithmResultDto {
   round_number?: number | null
   dimension_name?: string | null
   device?: string | null
+  /** 来源结果行设备 ID（多设备时据此归回设备；API 用例为空） */
+  device_id?: number | null
+  /** 来源结果行结果类型（realtime/final/recording/…；同设备多类型时区分） */
+  result_type?: string | null
   value?: unknown
   rounds?: unknown
 }

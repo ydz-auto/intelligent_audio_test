@@ -754,12 +754,12 @@ class CherryPickService:
                         result_ids_in_scope += [r[0] for r in session.query(TestResult.id).filter(
                             TestResult.task_id.in_(direct_task_ids),
                             TestResult.excluded == 0,
-                            TestResult.deleted == 0).all()]
+                            TestResult.deleted.is_(False)).all()]
                     if container_result_map:
                         result_ids_in_scope += [r[0] for r in session.query(TestResult.id).filter(
                             TestResult.id.in_(list(container_result_map.keys())),
                             TestResult.excluded == 0,
-                            TestResult.deleted == 0).all()]
+                            TestResult.deleted.is_(False)).all()]
                 else:
                     scope_ids = [t.id for t in session.query(Task.id).filter(
                         Task.status.in_([s.value for s in PickableTaskStatus]),
@@ -770,7 +770,7 @@ class CherryPickService:
                     result_ids_in_scope = [r[0] for r in session.query(TestResult.id).filter(
                         TestResult.task_id.in_(scope_ids),
                         TestResult.excluded == 0,
-                        TestResult.deleted == 0).all()] if scope_ids else []
+                        TestResult.deleted.is_(False)).all()] if scope_ids else []
                 evaluated = self._evaluated_result_ids(result_ids_in_scope, session=session)
                 if evaluation_status == EvaluationStatus.PENDING:
                     # 未评估：不在已评估集合（含维度行缺失场景）
@@ -778,7 +778,7 @@ class CherryPickService:
                 else:
                     q = q.filter(TestResult.id.in_(evaluated))
             # INT-305：默认剔除被删用例的排除行
-            q = q.filter(TestResult.excluded == 0, TestResult.deleted == 0)
+            q = q.filter(TestResult.excluded == 0, TestResult.deleted.is_(False))
             if start_date:
                 try:
                     # 用户输入是本地墙钟，列里是 UTC naive（INT-2283）
@@ -1067,7 +1067,7 @@ class CherryPickService:
             results = session.query(TestResult).filter(
                 TestResult.id.in_(ids),
                 TestResult.excluded == 0,  # noqa: E712 — 软删结果不可再下单
-                TestResult.deleted == 0,  # noqa: E712 — 用例库软删结果不可再下单
+                TestResult.deleted.is_(False),  # noqa: E712 — 用例库软删结果不可再下单
             ).all()
             task_ids = {r.task_id for r in results if r.task_id}
             if task_ids:
@@ -1424,7 +1424,7 @@ class CherryPickService:
             ).filter(
                 TestResult.id.in_(ids),
                 TestResult.excluded == 0,  # noqa: E712 — 软删结果按缺失处理
-                TestResult.deleted == 0,  # noqa: E712 — 用例库软删结果按缺失处理
+                TestResult.deleted.is_(False),  # noqa: E712 — 用例库软删结果按缺失处理
             ).all()
             return {int(r[0]): {
                 'result_type': r[1] or RESULT_TYPE_PENDING,

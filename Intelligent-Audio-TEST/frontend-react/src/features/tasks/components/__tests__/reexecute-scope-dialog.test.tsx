@@ -67,6 +67,8 @@ describe('ReexecuteScopeDialog', () => {
     await waitFor(() => {
       expect(retryTaskMock).toHaveBeenCalledTimes(1)
     })
+    // 默认范围应为「仅失败用例」，而不是全部用例
+    expect(retryTaskMock.mock.calls[0][1].mode).toBe('failed_only')
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tasks'] })
     await waitFor(() => {
       expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -81,6 +83,8 @@ describe('ReexecuteScopeDialog', () => {
     await waitFor(() => {
       expect(reevaluateTaskMock).toHaveBeenCalledTimes(1)
     })
+    // 默认范围应为「仅失败用例」，而不是全部用例
+    expect(reevaluateTaskMock.mock.calls[0][1].mode).toBe('failed_only')
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tasks'] })
   })
 })

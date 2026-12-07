@@ -501,6 +501,8 @@ export function caseDetailFromDto(
     roundNumber: r.round_number ?? undefined,
     dimensionName: r.dimension_name ?? undefined,
     device: r.device ?? undefined,
+    deviceId: r.device_id ?? undefined,
+    resultType: r.result_type ?? undefined,
     value: r.value,
     rounds: r.rounds,
   }))

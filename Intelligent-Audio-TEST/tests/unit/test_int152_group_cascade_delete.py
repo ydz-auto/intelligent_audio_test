@@ -108,12 +108,12 @@ class TestCascadeDeletePersistence:
                 c = session.get(TestCase, cid)
                 assert c.deleted is True, f'组内用例 {cid} 应被级联软删'
                 assert c.deleted_at is not None
-            # 级联软删联动：历史结果打 deleted=1
+            # 级联软删联动：历史结果打 deleted=true
             marked = session.query(TestResult).filter(
                 TestResult.test_case_id.in_([group_db['c1'], group_db['c2']])
             ).all()
             assert len(marked) == 2
-            assert all(int(r.deleted or 0) == 1 for r in marked)
+            assert all(bool(r.deleted) for r in marked)
         finally:
             session.close()
 
