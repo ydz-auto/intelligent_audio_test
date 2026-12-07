@@ -1,12 +1,17 @@
 import threading
 import time
 import json
-from sqlalchemy import or_
-from task_service.infrastructure.persistence.models import Task
+from datetime import timedelta
+from sqlalchemy import or_, func
+from task_service.core.time_utils import utcnow
+from task_service.infrastructure.persistence.models import Task, TaskCase
 from shared.models.database import get_db_session
 from shared.utils.config_manager import config_manager
 from shared.utils.service_registry import RedisServiceRegistry
-from shared.utils.status_constants import TaskStatus, FINISHED_TASK_STATUSES
+from shared.utils.status_constants import (
+    TaskStatus, FINISHED_TASK_STATUSES, ExecutionStatus,
+)
+from shared.utils.status_utils import task_case_not_removed
 from shared.utils.redis_pubsub import RedisPubSub, create_blocking_redis_client
 
 import logging
@@ -25,6 +30,9 @@ class SchedulerMixin:
     事件驱动改造: 任务创建时 LPUSH 到 Redis 队列，调度器用 BRPOP 阻塞消费，
     实现零延迟调度。同时保留 DB 轮询作为兜底（防止 Redis 队列丢失或服务重启后遗漏）。
     """
+
+    # 本实例中间态对账时单轮最多恢复的任务数（防止一次性重置过多任务造成抖动）
+    _STALLED_RECONCILE_MAX_PER_TICK = 20
 
     def _init_scheduler(self):
         """初始化并启动后台调度线程（在 _log 方法定义后调用）"""
@@ -206,6 +214,10 @@ class SchedulerMixin:
             # 保证死实例名下的任务可被任一存活实例重新拉起
             self._adopt_orphan_tasks(local_db_session)
 
+            # 本实例中间态对账：工作线程已死但任务仍停留 queued/running 时回退 PENDING，
+            # 避免 DB 兜底只扫 pending 导致任务永久卡住（回退后本轮 pending 扫描即会拉起）
+            self._reconcile_stalled_local_tasks(local_db_session)
+
             # 归属过滤：只拉起归属本实例（或未归属）的 PENDING 任务
             my_instance_id = getattr(self, 'instance_id', None)
             pending_tasks = local_db_session.query(Task).filter(
@@ -264,6 +276,116 @@ class SchedulerMixin:
             logger.error(f"[Scheduler] DB兜底调度处理失败: {e}")
         finally:
             local_db_session.close()
+
+    def _reconcile_stalled_local_tasks(self, local_db_session):
+        """本实例中间态对账：工作线程已死但任务仍停留 queued/running 时回退 PENDING。
+
+        背景：任务线程异常退出（或派发链路抖动）后，DB 状态可能停留在
+        queued/running，而 DB 兜底调度只扫描 pending，任务会被永久卡住。
+
+        仅处理「派发阶段」的 queued/running：
+        - evaluating/reevaluating 由 evaluation_service 推进，重置会触发整任务重跑；
+        - 归属本实例；多实例下不碰 NULL 归属，避免误抢其它实例在跑的任务；
+        - 无存活本地 worker、不在本地队列、无已置位停止信号；
+        - updated_at 已超过 running_reconcile_stale_seconds（默认 180s），
+          给刚启动的 worker 留出注册与首轮更新时间；
+        - 仍存在待执行（pending/queued）用例，避免「只差收尾」的任务整单重跑；
+          用例全部处于 running 的任务不自动重置（可能仍有执行器在跑），仅记录告警。
+        """
+        staleness = config_manager.get_value(
+            'execution_engine', 'running_reconcile_stale_seconds', 180)
+        if not staleness or staleness <= 0:
+            return
+
+        my_instance_id = getattr(self, 'instance_id', None)
+        if not my_instance_id:
+            owner_cond = Task.worker_instance_id.is_(None)
+        else:
+            owner_cond = Task.worker_instance_id == my_instance_id
+            if len(self._get_alive_instance_ids()) <= 1:
+                # 单实例存活时 NULL 归属任务同样只能由本实例推进
+                owner_cond = or_(owner_cond, Task.worker_instance_id.is_(None))
+
+        cutoff = utcnow() - timedelta(seconds=staleness)
+        rows = local_db_session.query(Task.id).filter(
+            Task.status.in_([TaskStatus.QUEUED, TaskStatus.RUNNING]),
+            Task.deleted == False,  # noqa: E712
+            owner_cond,
+            Task.updated_at < cutoff,
+        ).order_by(Task.updated_at.asc()).limit(
+            self._STALLED_RECONCILE_MAX_PER_TICK * 5).all()
+        if not rows:
+            return
+
+        candidate_ids = []
+        for (task_id,) in rows:
+            if task_id in self.workers and self.workers[task_id].is_alive():
+                continue
+            with self.queue_lock:
+                if any(t['id'] == task_id for t in self.task_queue):
+                    continue
+            stop_event = self.stop_flags.get(task_id)
+            if stop_event is not None and stop_event.is_set():
+                continue
+            candidate_ids.append(task_id)
+
+        if not candidate_ids:
+            return
+
+        # 只恢复仍有待执行用例的任务；用例全部 running 的留在原位观察
+        status_counts = {}
+        for task_id, exec_status, cnt in local_db_session.query(
+            TaskCase.task_id, TaskCase.execution_status, func.count()
+        ).filter(
+            TaskCase.task_id.in_(candidate_ids),
+            task_case_not_removed(TaskCase),
+        ).group_by(TaskCase.task_id, TaskCase.execution_status).all():
+            status_counts.setdefault(task_id, {})[exec_status] = cnt
+
+        resettable = []
+        stuck_running = []
+        for task_id in candidate_ids:
+            counts = status_counts.get(task_id, {})
+            pending_like = (counts.get(ExecutionStatus.PENDING, 0)
+                            + counts.get(ExecutionStatus.QUEUED, 0))
+            if pending_like > 0:
+                resettable.append(task_id)
+            elif counts.get(ExecutionStatus.RUNNING, 0) > 0:
+                stuck_running.append(task_id)
+
+        newly_stuck = [t for t in stuck_running
+                       if t not in getattr(self, '_stuck_reported_ids', set())]
+        self._stuck_reported_ids = set(stuck_running)
+        if newly_stuck:
+            logger.warning(
+                "[Scheduler] 工作线程已退出但用例仍为 running 的任务（不自动重置，需人工确认）: %s",
+                newly_stuck)
+
+        if not resettable:
+            return
+
+        resettable = resettable[:self._STALLED_RECONCILE_MAX_PER_TICK]
+        try:
+            # 二次 CAS 校验（状态 + 陈旧时间），避免与刚启动/刚更新的任务竞争
+            updated = local_db_session.query(Task).filter(
+                Task.id.in_(resettable),
+                Task.status.in_([TaskStatus.QUEUED, TaskStatus.RUNNING]),
+                Task.updated_at < cutoff,
+            ).update({
+                Task.status: TaskStatus.PENDING,
+                Task.completed_at: None,
+            }, synchronize_session=False)
+            local_db_session.commit()
+            if updated:
+                logger.warning(
+                    "[Scheduler] 本实例工作线程丢失，任务回退 PENDING 重新派发: %s", resettable)
+            if updated != len(resettable):
+                logger.info(
+                    "[Scheduler] 中间态对账部分任务已被并发推进（预期 %s，实际 %s）",
+                    len(resettable), updated)
+        except Exception as e:
+            local_db_session.rollback()
+            logger.error("[Scheduler] 本实例中间态对账失败: %s", e)
 
     def _get_alive_instance_ids(self):
         """存活实例 ID 集合（含本实例）。Redis 不可用时返回仅含本实例的集合。"""

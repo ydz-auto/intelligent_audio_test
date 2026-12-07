@@ -50,6 +50,20 @@ def _dedup_ids(id_groups) -> List[Any]:
     return list(seen.values())
 
 
+# 列表项只投影前端列表消费所需的小字段，完整 config 走任务详情接口。
+# 前端 reports-api.fetchCompletedTasks 依赖 config.task_type 判定任务类型（缺省 e2e），
+# task-adapter 读取 config.concurrent_tasks 得到 concurrency；列表卡片/表格不再消费
+# 其余配置字段。per_page=100 的通知快照等调用方会放大整包体积，故在列表 DTO 收敛。
+_LIST_CONFIG_KEYS = ('task_type', 'concurrent_tasks')
+
+
+def _project_list_config(config: Optional[dict]) -> dict:
+    """任务列表 DTO 的 config 投影（只保留列表消费的小字段）。"""
+    if not isinstance(config, dict):
+        return {}
+    return {k: config[k] for k in _LIST_CONFIG_KEYS if k in config}
+
+
 class TaskReadModel(
     TaskDetailReadModelMixin,
     TaskProgressStatsMixin,
@@ -530,7 +544,7 @@ class TaskReadModel(
                     'execution_status': task_execution_status,
                     'evaluation_status': task_evaluation_status,
                     'device_types': device_types_map.get(task.id, []),
-                    'config': task.config or {},
+                    'config': _project_list_config(task.config),
                     'algorithm_type': task.algorithm_type,
                     'algorithm_params': task.algorithm_params,
                     'started_at': task.started_at.isoformat() if task.started_at else None,
