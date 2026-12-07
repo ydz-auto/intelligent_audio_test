@@ -132,6 +132,8 @@ export function toTaskListItem(dto: TaskListItemDto): TaskListItem {
     deviceCount: dto.device_count,
     completedCases: dto.completed_cases,
     failedCases: dto.failed_cases,
+    executionFailedCases: dto.execution_failed_cases ?? 0,
+    evaluationFailedCases: dto.evaluation_failed_cases ?? 0,
     apiCount: (dto.apis ?? []).length,
     tags: dto.tags ?? [],
     createdAt: dto.created_at,

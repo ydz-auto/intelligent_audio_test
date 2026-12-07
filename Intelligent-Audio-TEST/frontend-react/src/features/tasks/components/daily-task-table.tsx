@@ -392,11 +392,14 @@ export function DailyTaskTable({
               const disabled = task.deleted
               const completed = task.completedCases ?? 0
               const total = task.totalCases ?? 0
-              const failed = task.failedCases ?? 0
+              const execFailed = task.executionFailedCases ?? 0
+              const evalFailed = task.evaluationFailedCases ?? 0
               const progress =
                 total > 0 ? Math.round((completed / total) * 100) : 0
-              const failedProgress =
-                total > 0 ? Math.round((failed / total) * 100) : 0
+              const execFailedProgress =
+                total > 0 ? Math.round((execFailed / total) * 100) : 0
+              const evalFailedProgress =
+                total > 0 ? Math.round((evalFailed / total) * 100) : 0
               // INT-1498：挑选合并容器标识（merge_type 为准；旧后端仅返 is_cherry_pick 时按结果挑选）
               const mergeType = task.mergeType ?? (task.isCherryPick ? 'picked' : null)
               const sourceCount = task.sourceTaskCount ?? task.sourceTasks.length
@@ -487,13 +490,21 @@ export function DailyTaskTable({
                     </td>
                   )}
                   {col('progress') && (
-                    <td className='min-w-28 px-3 py-2'>
-                      <div className='font-mono text-xs tabular-nums'>
-                        {completed}/{total}
+                    <td className='min-w-52 px-3 py-2'>
+                      <div
+                        className='flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4 whitespace-nowrap tabular-nums'
+                        title={`共 ${total} 条用例`}
+                      >
+                        <span className='text-primary'>已完成 {completed}</span>
+                        <span className='text-destructive'>
+                          执行失败 {execFailed}
+                        </span>
+                        <span className='text-warning'>评估失败 {evalFailed}</span>
                       </div>
                       <Progress
                         value={progress}
-                        failedValue={failedProgress}
+                        failedValue={execFailedProgress}
+                        evaluationFailedValue={evalFailedProgress}
                         size='xs'
                         className='mt-1'
                       />

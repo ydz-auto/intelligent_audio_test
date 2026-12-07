@@ -34,6 +34,9 @@ export interface TaskListItemDto {
   device_count: number | null
   completed_cases: number | null
   failed_cases: number | null
+  /** 列表三色进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致） */
+  execution_failed_cases?: number | null
+  evaluation_failed_cases?: number | null
   tags: string[]
   created_at: string | null
   updated_at: string | null

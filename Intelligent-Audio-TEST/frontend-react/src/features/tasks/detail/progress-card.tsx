@@ -20,21 +20,30 @@ const STAT_CELLS = [
 
 export function ProgressCard({ detail }: { detail: TaskDetailData }) {
   const completed = detail.completedCases ?? 0
-  const failed = detail.failedCases ?? 0
+  // failedCases 是「执行失败 + 评估失败」的合并口径，仅用于进度条红色叠加段
+  const failedTotal = detail.failedCases ?? 0
   const total = detail.totalCases ?? 0
   const running = detail.executionStatus === 'running' || detail.executionStatus === 'queued'
-    ? total - completed - failed
+    ? total - completed - failedTotal
     : 0
-  const pending = Math.max(0, total - completed - failed - running)
+  const pending = Math.max(0, total - completed - failedTotal - running)
   const percent = total > 0 ? Math.round((completed / total) * 100) : 0
-  const failedPercent = total > 0 ? Math.round((failed / total) * 100) : 0
+  const failedPercent = total > 0 ? Math.round((failedTotal / total) * 100) : 0
+
+  // 执行失败与评估失败分开口径：执行失败只看 executionStatus=failed；
+  // 评估失败只算「执行未失败但评估失败」，与用例列表筛选口径一致，
+  // 避免同一批用例同时被计为执行失败与评估失败。
+  const execFailed = detail.cases.filter((c) => c.executionStatus === 'failed').length
+  const evalFailed = detail.cases.filter(
+    (c) => c.evaluationStatus === 'failed' && c.executionStatus !== 'failed',
+  ).length
 
   const values: Record<string, number> = {
     completed,
     running,
     pending,
-    failed,
-    'eval-failed': detail.cases.filter((c) => c.evaluationStatus === 'failed').length,
+    failed: execFailed,
+    'eval-failed': evalFailed,
   }
 
   return (
