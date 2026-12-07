@@ -31,7 +31,8 @@ class StrategyMixin:
             'content_skipped_ref': 0
         }
 
-    def _try_content_alignment(self, device_segments, ref_segments, reference_params, alignment_info):
+    def _try_content_alignment(self, device_segments, ref_segments, reference_params, alignment_info,
+                               playback_time_offsets=None):
         """策略0: 文本内容对齐"""
         content_offset, content_confidence, content_details = self._align_by_content(
             device_segments, ref_segments
@@ -68,10 +69,12 @@ class StrategyMixin:
             alignment_info['method'] = 'content_alignment_no_adjustment'
             return {'adjusted_params': reference_params, 'alignment_info': alignment_info}
 
-        adjusted = self._rttm_utils._apply_single_offset(reference_params, content_offset)
+        adjusted = self._rttm_utils._apply_effective_offset(
+            reference_params, content_offset, playback_time_offsets)
         return {'adjusted_params': adjusted, 'alignment_info': alignment_info}
 
-    def _try_max_overlap(self, device_segments, ref_segments, reference_params, alignment_info):
+    def _try_max_overlap(self, device_segments, ref_segments, reference_params, alignment_info,
+                         playback_time_offsets=None):
         """策略1: 最大重叠对齐"""
         use_max_overlap = (
             device_segments and ref_segments and
@@ -108,10 +111,12 @@ class StrategyMixin:
             alignment_info['method'] = 'max_overlap_no_adjustment'
             return {'adjusted_params': reference_params, 'alignment_info': alignment_info}
 
-        adjusted = self._rttm_utils._apply_single_offset(reference_params, best_offset)
+        adjusted = self._rttm_utils._apply_effective_offset(
+            reference_params, best_offset, playback_time_offsets)
         return {'adjusted_params': adjusted, 'alignment_info': alignment_info}
 
-    def _try_gap_pattern(self, device_segments, ref_segments, reference_params, alignment_info):
+    def _try_gap_pattern(self, device_segments, ref_segments, reference_params, alignment_info,
+                         playback_time_offsets=None):
         """策略2: 间隙模式匹配验证"""
         use_gap_pattern = (
             device_segments and ref_segments and
@@ -146,7 +151,8 @@ class StrategyMixin:
             alignment_info['method'] = 'gap_pattern_no_adjustment'
             return {'adjusted_params': reference_params, 'alignment_info': alignment_info}
 
-        adjusted = self._rttm_utils._apply_single_offset(reference_params, gap_offset)
+        adjusted = self._rttm_utils._apply_effective_offset(
+            reference_params, gap_offset, playback_time_offsets)
         return {'adjusted_params': adjusted, 'alignment_info': alignment_info}
 
     def _try_first_timestamp(self, raw_results, reference_params, playback_time_offsets,
@@ -209,9 +215,12 @@ class StrategyMixin:
 
         if abs(effective_offset) < 0.001:
             alignment_info['method'] = 'first_timestamp_no_adjustment'
-            return {'adjusted_params': reference_params, 'alignment_info': alignment_info}
+            adjusted = self._rttm_utils._apply_effective_offset(
+                reference_params, effective_offset, playback_time_offsets)
+            return {'adjusted_params': adjusted, 'alignment_info': alignment_info}
 
-        adjusted = self._rttm_utils._apply_single_offset(reference_params, effective_offset)
+        adjusted = self._rttm_utils._apply_effective_offset(
+            reference_params, effective_offset, playback_time_offsets)
         log_not_emit('INFO', 'device_collector', 'Adjustment applied', category='engine')
         return {'adjusted_params': adjusted, 'alignment_info': alignment_info}
 
@@ -233,8 +242,11 @@ class StrategyMixin:
 
             if self._validate_offset_reasonable(prev_overlap_offset, ref_segments):
                 if abs(prev_overlap_offset) < 0.001:
-                    return {'adjusted_params': reference_params, 'alignment_info': alignment_info}
-                adjusted = self._rttm_utils._apply_single_offset(reference_params, prev_overlap_offset)
+                    adjusted = self._rttm_utils._apply_effective_offset(
+                        reference_params, prev_overlap_offset, playback_time_offsets)
+                    return {'adjusted_params': adjusted, 'alignment_info': alignment_info}
+                adjusted = self._rttm_utils._apply_effective_offset(
+                    reference_params, prev_overlap_offset, playback_time_offsets)
                 return {'adjusted_params': adjusted, 'alignment_info': alignment_info}
 
         # 对 first_timestamp 做重叠验证

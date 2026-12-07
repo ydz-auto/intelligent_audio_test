@@ -124,7 +124,8 @@ class TimestampAligner(
 
         # 策略0-2: 依次尝试
         for strategy_fn in (self._try_content_alignment, self._try_max_overlap, self._try_gap_pattern):
-            result = strategy_fn(device_segments, ref_segments, reference_params, alignment_info)
+            result = strategy_fn(device_segments, ref_segments, reference_params, alignment_info,
+                                 playback_time_offsets)
             if result is not None:
                 return result
 
@@ -192,11 +193,12 @@ class TimestampAligner(
 
         if abs(effective_offset) < 0.001:
             log_not_emit('INFO', 'device_collector',
-                         '[_calculate_effective_offset_and_adjust] effective_offset ~= 0, no adjustment needed',
+                         '[_calculate_effective_offset_and_adjust] effective_offset ~= 0, '
+                         'still apply multi-audio playback offsets if any',
                          category='engine')
-            return reference_params
 
-        adjusted = self._rttm_utils._apply_single_offset(reference_params, effective_offset)
+        adjusted = self._rttm_utils._apply_effective_offset(
+            reference_params, effective_offset, playback_time_offsets)
         log_not_emit('INFO', 'device_collector',
                      f'[_calculate_effective_offset_and_adjust] Adjustment applied, returning adjusted params',
                      category='engine')

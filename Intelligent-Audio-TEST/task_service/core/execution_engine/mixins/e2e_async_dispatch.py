@@ -111,14 +111,22 @@ class E2EAsyncDispatchMixin:
                 sn_map.pop(task_id, None)
 
     def _await_e2e_dispatch_sn_capacity(self, task_id, sn_keys, stop_event=None):
-        """同 SN 有在途批次时等待其结束（主循环派发前调用，行保持 PENDING）。"""
+        """同 SN 有在途批次时等待其结束（主循环派发前调用，行保持 PENDING）。
+
+        物理 SN 跨任务共享：任一任务在该 SN 上有在途批次都必须等待。此前只查
+        当前任务桶，单实例（分布式协调关闭、Redis 锁退化为直接放行）下同 SN 的
+        跨任务用例会并发执行，表现为「同一设备两条用例同时显示执行中」。
+        """
         if not sn_keys:
             return True
         while True:
             with self.e2e_dispatch_lock:
-                per_task = (self._get_e2e_dispatch_sn_inflight()
-                            .get(task_id) or {})
-                busy = any(int(per_task.get(sn, 0)) > 0 for sn in sn_keys)
+                sn_map = self._get_e2e_dispatch_sn_inflight()
+                busy = any(
+                    int(task_map.get(sn, 0)) > 0
+                    for task_map in sn_map.values()
+                    for sn in sn_keys
+                )
             if not busy:
                 return True
             if stop_event is not None and stop_event.is_set():

@@ -12,6 +12,7 @@ import {
   parseTimelineData,
   parseRttmText,
   parseStmText,
+  unwrapReferenceValue,
 } from '@/application/report-view/use-timeline-comparison'
 
 /** 报告 65/INT321 实测 `rounds` json 多轮结果数组形态（round_number/input/output/latency…，无 speaker/start/end） */
@@ -65,11 +66,22 @@ describe('parseTimelineData（INT-951 结构校验）', () => {
   })
 
   it('RTTM 文本仍按行解析', () => {
-    const segs = parseTimelineData('SPEAKER A 0 3.0 0 0 0 SPK_00 你好')
+    const segs = parseTimelineData('SPEAKER A 1 0 3.0 <NA> <NA> SPK_00 <NA> <NA> 你好')
     expect(segs.length).toBe(1)
     expect(segs[0].speaker).toBe('SPK_00')
     expect(segs[0].start).toBe(0)
     expect(segs[0].end).toBe(3)
+  })
+
+  it('参考参数包装对象（{code,type,value:{segments}}）→ 解包出段', () => {
+    const wrapped = {
+      code: 'ref_stm',
+      type: 'stm',
+      value: { segments: timelineSegments, text: '' },
+    }
+    expect(parseTimelineData(wrapped)).toEqual(timelineSegments)
+    expect(hasTimelineData(wrapped)).toBe(true)
+    expect(unwrapReferenceValue(wrapped)).toEqual({ segments: timelineSegments, text: '' })
   })
 })
 
@@ -141,7 +153,7 @@ describe('build 消费侧（INT-951 端到端）', () => {
   })
 
   it('rttm/stm 文本行不受影响', () => {
-    expect(parseRttmText('SPEAKER A 1 0.0 1.0 0 0 0 你好').length).toBe(1)
-    expect(parseStmText('A 0.0 2.0 你好').length).toBe(1)
+    expect(parseRttmText('SPEAKER A 1 0.0 1.0 <NA> <NA> SPK_00 <NA> <NA> 你好').length).toBe(1)
+    expect(parseStmText('A 1 SPK_00 0.0 2.0 你好').length).toBe(1)
   })
 })

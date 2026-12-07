@@ -7,7 +7,6 @@
 
 import wave
 import numpy as np
-from shared.infrastructure.config import is_audio_agent_role
 from shared.utils.log_handler import log_and_emit
 
 
@@ -106,34 +105,16 @@ def speakers_from_annotation_data(data):
     return speakers
 
 
-def _extract_speakers_via_data_plane(audio_id):
-    """经数据面 gRPC 提取 speaker（执行机 agent 进程没有数据库绑定）。
-
-    与 DB 路径同源：数据面 GetAudioSpeakers 内部复用
-    speakers_from_annotation_data，返回 {"speakers_map": {"<id>": [...]}}。
-    """
-    import json
-
-    from shared.clients._grpc_stubs import get_audio_config_service_stub
-    from shared.proto import audio_service_pb2 as pb
-
-    resp = get_audio_config_service_stub().GetAudioSpeakers(
-        pb.GetAudioSpeakersRequest(data=json.dumps({'audio_ids': [int(audio_id)]})),
-        timeout=10,
-    )
-    if not resp.success:
-        raise RuntimeError(resp.message or 'GetAudioSpeakers failed')
-    payload = json.loads(resp.data or '{}')
-    return set((payload.get('speakers_map') or {}).get(str(audio_id)) or [])
-
-
 def extract_speakers_from_annotations(audio_id, app=None):
     """
     从音频的diarization标注中提取所有speaker集合
 
+    标注读取统一经 audio ACL（server 本地仓储 / agent 数据面），
+    本模块不再直连 gRPC。
+
     Args:
         audio_id: 音频ID
-        app: Flask应用实例
+        app: Flask应用实例（兼容旧签名，保留）
 
     Returns:
         set: speaker标签集合，如 {'spk9', 'spk8'}
@@ -141,21 +122,8 @@ def extract_speakers_from_annotations(audio_id, app=None):
     if not audio_id:
         return set()
 
-    # agent（执行机硬件面）完全剥离 DB：标注一律经数据面 gRPC 获取，
-    # 不走本地仓储，否则 play_round 会在构建 speakers_map 时因缺少 DB 绑定整体失败。
-    if is_audio_agent_role():
-        try:
-            speakers = _extract_speakers_via_data_plane(audio_id)
-        except Exception:
-            log_and_emit('WARNING', 'audio_engine',
-                         f'[extract_speakers_from_annotations] audio_id={audio_id} '
-                         f'数据面获取 speaker 失败，按无标注处理', category='audio')
-            speakers = set()
-    else:
-        from audio_service.infrastructure.persistence.audio_repository import AudioRepository
-        speakers = set()
-        for ann in AudioRepository().get_annotations_by_audio(audio_id):
-            speakers |= speakers_from_annotation_data(ann.data)
+    from audio_service.infrastructure.acl.audio_metadata_acl import audio_metadata
+    speakers = audio_metadata.get_speakers(audio_id)
 
     log_and_emit('DEBUG', 'audio_engine', 
         f'[extract_speakers_from_annotations] audio_id={audio_id}, speakers={speakers}', 

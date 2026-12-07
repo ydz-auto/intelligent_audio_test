@@ -322,6 +322,15 @@ class TaskLifecycleMixin:
             }, synchronize_session=False)
         else:
             query.delete(synchronize_session=False)
+            # 重执行时同步清退本轮用例的旧执行日志，避免旧日志混入新一轮结果视图
+            # （preserve_test_result=True 仅重评估、不重执行，日志须保留）
+            try:
+                session.query(Log).filter(
+                    Log.task_id == task_id,
+                    Log.test_case_id.in_(list(case_ids)),
+                ).delete(synchronize_session=False)
+            except OperationalError:
+                logger.warning("logs 表不存在，跳过旧执行日志清理", exc_info=True)
 
     @staticmethod
     def _cleanup_case_pcm_dirs(task_id: int, case_ids: list) -> None:

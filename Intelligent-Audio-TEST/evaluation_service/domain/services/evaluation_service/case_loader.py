@@ -106,7 +106,18 @@ class CaseLoaderMixin:
     def _extract_ref_texts(self, eval_input_fields, kwargs, task_id, test_case_id):
         """从 kwargs 中提取参考文本"""
         ref_texts = {}
-        ref_text_keys = {'rttm_ref', 'stm_ref', 'asr_ref', 'asr_rerference_text'}
+        ref_text_keys = {
+            'rttm_ref', 'stm_ref', 'asr_ref',
+            'asr_reference_text', 'asr_rerference_text',  # 兼容历史拼写
+        }
+        # 参考参数 code → 评估入参目标名（不同算法配置来源 code 命名不一致）
+        code_aliases = {
+            'rttm_ref': 'rttm_ref', 'rttm': 'rttm_ref',
+            'stm_ref': 'stm_ref', 'stm': 'stm_ref',
+            'asr_ref': 'asr_ref', 'asr_ref_text': 'asr_ref',
+            'asr_reference_text': 'asr_ref', 'asr_rerference_text': 'asr_ref',
+            'asr': 'asr_ref',
+        }
 
         for field_key, field_info in eval_input_fields.items():
             field_type = field_info.get('type', 'text')
@@ -131,6 +142,29 @@ class CaseLoaderMixin:
                 ref_texts[field_key] = {
                     'value': field_value,
                     'field_type': field_type
+                }
+
+        # 扁平结果：参考参数不在 kwargs 顶层按字段名散落，而是集中在
+        # reference_params / adjusted_reference_params（list[{code,value:{text,json}}]）。
+        # 逐字段取值取不到时按 code 回填 rttm_ref/stm_ref/asr_ref，否则
+        # payload_builder 缺 refs 字段，eval_server 的 der 等维度直接返回 400。
+        ref_params = kwargs.get('adjusted_reference_params') or kwargs.get('reference_params') or []
+        if isinstance(ref_params, list):
+            for item in ref_params:
+                if not isinstance(item, dict):
+                    continue
+                value = item.get('value')
+                if not isinstance(value, dict) or 'text' not in value:
+                    continue
+                code = item.get('code') or item.get('type')
+                target = code_aliases.get(str(code)) if code else None
+                if not target or target in ref_texts:
+                    continue
+                if target not in eval_input_fields:
+                    continue
+                ref_texts[target] = {
+                    'text': value.get('text', ''),
+                    'json': value.get('json', value.get('segments', [])),
                 }
 
         return ref_texts

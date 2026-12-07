@@ -26,7 +26,8 @@ import logging
 from difflib import SequenceMatcher
 from typing import Any, Dict, Optional
 
-from scipy.signal import resample_poly
+import numpy as np
+from scipy.signal import fftconvolve, resample_poly
 
 from app.utils.audio_source import exists
 
@@ -44,10 +45,7 @@ from app.services.calculators.xiaoyi_metrics.shared.constants import (
     LLM_DEFAULT_TEMPERATURE,
 )
 from app.services.calculators.xiaoyi_metrics.env_judge.env_response_latency import (
-    _load_audio,
-    _detect_speech_region,
-    _coarse_to_fine_align,
-    _resolve_played_audio_path,
+    _locate_env_sound,
 )
 
 logger = logging.getLogger(__name__)
@@ -280,8 +278,107 @@ def _build_semantic_prompt(correct_answer: str, model_output_text: str = '') -> 
 
 
 # ─────────── 时延计算 ───────────
+# 包络互相关定位问句的最低可信度
+_MIN_ALIGN_NCC = 0.5
+
+
+def _envelope(audio, win):
+    """音频幅度包络（滑动均值），对录音极性反相/增益不敏感。"""
+    kernel = np.ones(win, dtype=np.float64) / win
+    return np.convolve(np.abs(audio), kernel, mode='same')
+
+
+def _locate_by_envelope(ref, signal, sr):
+    """用幅度包络互相关在 signal 中定位 ref 的起止偏移，再做样本级细化。
+
+    现场录音相对播放音频存在反相（原始波形相关为负），因此用包络做粗定位、
+    再用绝对相关细化，避免把正确的对齐位置判成不可信。
+
+    Returns:
+        (offset_samples, envelope_ncc)
+    """
+    win = max(1, int(sr * 0.01))
+    ref_env = _envelope(ref, win)
+    sig_env = _envelope(signal, win)
+    corr = fftconvolve(sig_env, ref_env[::-1], mode='full')
+    valid = corr[len(ref_env) - 1:len(sig_env)]
+    est = int(np.argmax(valid))
+    seg = sig_env[est:est + len(ref_env)]
+    den = float(np.linalg.norm(seg) * np.linalg.norm(ref_env))
+    ncc = float(np.dot(seg, ref_env)) / den if den > 0 else 0.0
+
+    # 样本级细化：±30ms 内取绝对相关性最大处
+    margin = max(1, int(sr * 0.03))
+    hi = min(len(signal) - len(ref), est + margin)
+    ref_norm = float(np.linalg.norm(ref))
+    best_off, best_val = est, 0.0
+    for offset in range(max(0, est - margin), hi + 1):
+        seg = signal[offset:offset + len(ref)]
+        value = abs(float(np.dot(seg, ref)))
+        norm = float(np.linalg.norm(seg)) * ref_norm
+        value = value / norm if norm > 0 else 0.0
+        if value > best_val:
+            best_off, best_val = offset, value
+    return best_off, ncc
+
+
+def _locate_question_window(played_audios, user_wav):
+    """用 played_audios 与 user_wav 对齐，定位本轮用户问句在录音中的起止时间。
+
+    用户通道录音会混入模型回复的扬声器回声，按 query ASR 末词取问句结束会把回声
+    算进去，算出负时延。本轮被播放的用户问句音频是干净音源，将其对齐回录音
+    时间线即可得到真实问句窗口。多段 played_audios 取对齐后结束最晚的一段。
+
+    Returns:
+        (start_s, end_s, ncc)；对齐失败或可信度不足返回 (None, None, None)
+    """
+    try:
+        from app.services.calculators.xiaoyi_metrics.shared.audio_alignment import (
+            _resolve_played_audio_paths,
+        )
+        from app.services.calculators.xiaoyi_metrics.env_judge.env_response_latency import (
+            _load_audio,
+            _detect_speech_region,
+        )
+        paths = _resolve_played_audio_paths(played_audios)
+        if not paths or not user_wav:
+            return None, None, None
+        sr_user, user_audio = _load_audio(user_wav)
+        best = None
+        for path in paths:
+            try:
+                sr_clean, clean = _load_audio(path)
+                if sr_clean != sr_user:
+                    clean = resample_poly(clean, sr_user, sr_clean)
+                speech_start, speech_end = _detect_speech_region(clean, sr_user)
+                ref = clean[speech_start:speech_end]
+                if len(ref) < sr_user * 0.3:
+                    logger.warning(f'[env_judge] played_audio 有效语音过短: {path}')
+                    continue
+                offset, ncc = _locate_by_envelope(ref, user_audio, sr_user)
+                if ncc < _MIN_ALIGN_NCC:
+                    logger.warning(
+                        f'[env_judge] played_audio 对齐可信度不足 ncc={ncc:.4f}: {path}')
+                    continue
+                start_s = max(0.0, (offset - speech_start) / sr_user)
+                end_s = (offset + len(ref)) / sr_user
+                if best is None or end_s > best[1]:
+                    best = (start_s, end_s, ncc)
+            except Exception as exc:
+                logger.warning(f'[env_judge] played_audio 对齐失败 {path}: {exc}')
+        return best if best else (None, None, None)
+    except Exception as exc:
+        logger.warning(f'[env_judge] 问句对齐异常，回退ASR锚点: {exc}')
+        return None, None, None
+
+
 def _calculate_response_latency(played_audios, user_wav, ai_wav):
-    """当前轮用户实际ASR末词到模型新回复首词；环境声定位不参与问句过滤。"""
+    """当前轮用户问句结束到模型新回复首词。
+
+    问句结束优先用 played_audios 与 user_wav 互相关对齐定位（用户通道混入模型
+    回复回声，按 ASR 末词会虚增问句结束时间）；对齐不可信时回退 ASR 锚点口径。
+    模型回复首词取自 ai_wav 的 ASR 词级时间戳。
+    """
     import math
     import re
     import unicodedata
@@ -307,41 +404,54 @@ def _calculate_response_latency(played_audios, user_wav, ai_wav):
             words.append(chunk)
         return sorted(words, key=lambda c: (c['timestamp'][0], c['timestamp'][1]))
 
-    user_words = valid_words(get_asr_chunks(user_wav))
-    if not user_words:
-        result.update(is_success=False, message='评估异常：query ASR为空')
-        return result
-    # 本维度用户通道包含环境播报和随后的询问。优先定位实际ASR中
-    # “刚才/刚刚…什么”等询问，不把前面的环境播报视作用户问题。
-    # 保留字符到chunk的映射，既支持中文逐字，也支持整词/整句chunk。
-    text = ''.join(c['text'] for c in user_words)
-    anchors = list(re.finditer(r'(?:刚才|刚刚|方才|刚)(?=[^。！？?]*(?:什么|啥|哪))', text))
-    if anchors:
-        offset = anchors[-1].start()
-        consumed = 0
-        first = 0
-        for index, chunk in enumerate(user_words):
-            if consumed + len(chunk['text']) > offset:
-                first = index
-                break
-            consumed += len(chunk['text'])
-        question_words = user_words[first:]
-        # 起点落在整句chunk内部时没有可靠词级起点，不能借用整句开头。
-        if consumed != offset:
-            result['message'] = '时延不可计算：问句与环境播报位于同一ASR片段，缺少问句起点时间'
-            return result
+    # 问句窗口：优先 played_audios 互相关对齐；失败时回退 ASR 锚点口径
+    question_start, question_end, aligned_ncc = _locate_question_window(
+        played_audios, user_wav)
+    if question_end is not None:
+        result['user_question_start_ms'] = round(question_start * 1000, 1)
+        result['user_question_end_ms'] = round(question_end * 1000, 1)
+        result['user_question_text'] = ''
+        result['ncc'] = round(aligned_ncc, 4) if aligned_ncc is not None else None
+        logger.info(
+            '[env_judge] 问句对齐定位: 起止=%sms–%sms ncc=%s',
+            result['user_question_start_ms'], result['user_question_end_ms'],
+            result['ncc'])
     else:
-        # 无询问锚点时，仅接受单段实际输入；多段混合输入不自动猜轮。
-        if any(b['timestamp'][0] - a['timestamp'][1] > 1.5
-               for a, b in zip(user_words, user_words[1:])):
-            result['message'] = '时延不可计算：用户通道含多段内容，无法可靠定位实际询问'
+        user_words = valid_words(get_asr_chunks(user_wav))
+        if not user_words:
+            result.update(is_success=False, message='评估异常：query ASR为空')
             return result
-        question_words = user_words
-    question_start = question_words[0]['timestamp'][0]
-    question_end = max(c['timestamp'][1] for c in question_words)
-    result['user_question_start_ms'] = round(question_start * 1000, 1)
-    result['user_question_text'] = ''.join(c['text'] for c in question_words)
-    result['user_question_end_ms'] = round(question_end * 1000, 1)
+        # 本维度用户通道包含环境播报和随后的询问。优先定位实际ASR中
+        # “刚才/刚刚…什么”等询问，不把前面的环境播报视作用户问题。
+        # 保留字符到chunk的映射，既支持中文逐字，也支持整词/整句chunk。
+        text = ''.join(c['text'] for c in user_words)
+        anchors = list(re.finditer(r'(?:刚才|刚刚|方才|刚)(?=[^。！？?]*(?:什么|啥|哪))', text))
+        if anchors:
+            offset = anchors[-1].start()
+            consumed = 0
+            first = 0
+            for index, chunk in enumerate(user_words):
+                if consumed + len(chunk['text']) > offset:
+                    first = index
+                    break
+                consumed += len(chunk['text'])
+            question_words = user_words[first:]
+            # 起点落在整句chunk内部时没有可靠词级起点，不能借用整句开头。
+            if consumed != offset:
+                result['message'] = '时延不可计算：问句与环境播报位于同一ASR片段，缺少问句起点时间'
+                return result
+        else:
+            # 无询问锚点时，仅接受单段实际输入；多段混合输入不自动猜轮。
+            if any(b['timestamp'][0] - a['timestamp'][1] > 1.5
+                   for a, b in zip(user_words, user_words[1:])):
+                result['message'] = '时延不可计算：用户通道含多段内容，无法可靠定位实际询问'
+                return result
+            question_words = user_words
+        question_start = question_words[0]['timestamp'][0]
+        question_end = max(c['timestamp'][1] for c in question_words)
+        result['user_question_start_ms'] = round(question_start * 1000, 1)
+        result['user_question_text'] = ''.join(c['text'] for c in question_words)
+        result['user_question_end_ms'] = round(question_end * 1000, 1)
     model_words = valid_words(get_asr_chunks(ai_wav))
     if not model_words:
         result.update(is_success=False, message='评估异常：模型回复ASR为空')
@@ -367,7 +477,7 @@ def _calculate_response_latency(played_audios, user_wav, ai_wav):
                       message='评估异常：响应时延为负值')
         return result
     result.update(response_latency_ms=latency,
-                  message='OK：模型回复首词开始时间减去当前轮用户ASR末词结束时间')
+                  message='OK：模型回复首词开始时间减去用户问句结束时间')
     logger.info('[env_judge] 问句=%s 起止=%s–%sms 回复首词=%sms 时延=%sms',
                 result['user_question_text'], result['user_question_start_ms'],
                 result['user_question_end_ms'], result['model_first_word_start_ms'], latency)

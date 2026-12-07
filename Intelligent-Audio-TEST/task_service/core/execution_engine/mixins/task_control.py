@@ -1,7 +1,7 @@
 import threading
 from collections import deque
 from task_service.core.time_utils import utcnow
-from task_service.infrastructure.persistence.models import Task, TaskCase
+from task_service.infrastructure.persistence.models import Task, TaskCase, TestResult
 from shared.models.database import create_db_session, get_db_session
 from shared.utils import distributed_coordinator as _dc
 from shared.utils.status_utils import derive_task_case_status
@@ -399,7 +399,24 @@ class TaskControlMixin:
                     tc.completed_at = utcnow()
                     tc.duration = None
                     tc.error_message = '任务被手动停止'
-                
+
+                # 结果行同步收敛为 stopped：执行线程可能已在 running 状态中途退出，
+                # 仅翻转 TaskCase 会让详情/用例视图仍把结果读成「执行中」。
+                stopped_case_ids = {tc.test_case_id for tc in cases if tc.test_case_id is not None}
+                if stopped_case_ids:
+                    local_db_session.query(TestResult).filter(
+                        TestResult.task_id == task_id,
+                        TestResult.test_case_id.in_(list(stopped_case_ids)),
+                        TestResult.execution_status.in_([
+                            ExecutionStatus.PENDING,
+                            ExecutionStatus.QUEUED,
+                            ExecutionStatus.RUNNING,
+                        ]),
+                    ).update(
+                        {TestResult.execution_status: ExecutionStatus.STOPPED},
+                        synchronize_session=False,
+                    )
+
                 local_db_session.commit()
 
                 # 分布式停止信号（多实例下通知所有实例的执行线程）

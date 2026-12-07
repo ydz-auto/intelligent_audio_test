@@ -224,6 +224,83 @@ class RttmStmUtils:
                     return segments
 
         return []
+
+    def _build_play_order_offsets(self, playback_time_offsets):
+        """把 playback_time_offsets 归一化为 {play_order: offset}
+
+        兼容 {key: {offset, play_order}} 与 {play_order: offset} 两种结构；
+        仅在能解析出 play_order 时返回非空字典。
+        """
+        if not isinstance(playback_time_offsets, dict):
+            return {}
+
+        offset_dict = {}
+        for key, value in playback_time_offsets.items():
+            if isinstance(value, dict):
+                play_order = value.get('play_order')
+                offset = value.get('offset')
+                if play_order is not None and isinstance(offset, (int, float)):
+                    offset_dict[play_order] = float(offset)
+            elif isinstance(value, (int, float)) and isinstance(key, int):
+                offset_dict[key] = float(value)
+        return offset_dict
+
+    def _reference_play_orders(self, reference_params):
+        """按顺序返回参考参数片段中出现的 play_order 列表"""
+        orders = []
+        for param in reference_params or []:
+            if not isinstance(param, dict):
+                continue
+            value = param.get('value')
+            if not isinstance(value, dict):
+                continue
+            segments = value.get('segments')
+            if not (isinstance(segments, list) and segments):
+                segments = value.get('json')
+                if isinstance(segments, str):
+                    try:
+                        segments = json.loads(segments)
+                    except Exception:
+                        segments = None
+            if not (isinstance(segments, list) and segments):
+                continue
+            for seg in segments:
+                if isinstance(seg, dict) and seg.get('play_order') is not None:
+                    orders.append(seg.get('play_order'))
+            if orders:
+                break
+        return orders
+
+    def _apply_effective_offset(self, reference_params, effective_offset, playback_time_offsets=None):
+        """应用对齐偏移：多音频时按 play_order 做差异化偏移
+
+        effective_offset 是“全局”对齐量（已包含首个参考音频的播放偏差），
+        因此其它音频只需叠加其相对首个音频的偏差：
+            seg_offset[po] = effective_offset + (offset[po] - offset[base_po])
+        """
+        if not reference_params:
+            return reference_params
+
+        offset_dict = self._build_play_order_offsets(playback_time_offsets)
+        ref_orders = self._reference_play_orders(reference_params)
+        matched = [po for po in ref_orders if po in offset_dict]
+
+        if len(offset_dict) <= 1 or not matched:
+            return self._apply_single_offset(reference_params, effective_offset)
+
+        base_offset = offset_dict[matched[0]]
+        delta_dict = {
+            po: effective_offset + (off - base_offset)
+            for po, off in offset_dict.items()
+        }
+        log_not_emit('INFO', 'device_collector',
+                     f'[_apply_effective_offset] multi-audio offsets: base_po={matched[0]}, '
+                     f'base_offset={base_offset:.3f}, delta={delta_dict}',
+                     category='engine')
+        return self._apply_play_order_offsets(
+            reference_params, delta_dict, default_offset=effective_offset)
+
+    def _apply_fallback_offset(self, reference_params, playback_time_offsets):
         """当无法从设备结果提取时间戳时，回退使用 playback_time_offsets
 
         Args:
@@ -233,30 +310,40 @@ class RttmStmUtils:
         Returns:
             调整后的参考参数列表
         """
-        if not playback_time_offsets:
+        if not playback_time_offsets or not reference_params:
             return None
 
+        offset_dict = self._build_play_order_offsets(playback_time_offsets)
+        if offset_dict:
+            if all(abs(v) < 0.001 for v in offset_dict.values()):
+                return None
+            log_not_emit('DEBUG', 'device_collector',
+                         f'[_apply_fallback_offset] multi-audio offsets={offset_dict}',
+                         category='engine')
+            return self._apply_play_order_offsets(reference_params, offset_dict)
+
         if isinstance(playback_time_offsets, dict):
-            first_offset = list(playback_time_offsets.values())[0] if playback_time_offsets else 0
-            offset_val = first_offset.get('offset', 0) if isinstance(first_offset, dict) else first_offset
+            first = next(iter(playback_time_offsets.values()), 0)
+            offset_val = first.get('offset', 0) if isinstance(first, dict) else first
         else:
             offset_val = playback_time_offsets
 
-        log_not_emit('DEBUG', 'device_collector', f'[_apply_fallback_offset] Using playback_time_offsets: {offset_val}',
+        log_not_emit('DEBUG', 'device_collector',
+                     f'[_apply_fallback_offset] Using playback_time_offsets: {offset_val}',
                      category='engine')
 
-        if offset_val != 0 and reference_params:
+        if isinstance(offset_val, (int, float)) and abs(offset_val) >= 0.001:
             return self._apply_single_offset(reference_params, offset_val)
 
         return None
 
     def _apply_time_offset_to_reference_params(self, reference_params, offset):
         """根据实际播放时间偏移调整参考参数字段中的时间戳
-        
+
         Args:
             reference_params: 参考参数列表
-            offset: 时间偏移量（秒）或 {audio_id_playorder: {offset: xxx, play_order: xx}} 字典
-            
+            offset: 时间偏移量（秒）或 {key: {offset, play_order}} 字典
+
         Returns:
             调整后的参考参数列表
         """
@@ -266,45 +353,35 @@ class RttmStmUtils:
                          category='engine')
             return reference_params
 
-        log_not_emit('DEBUG', 'device_collector',
-                     f'[_apply_time_offset_to_reference_params] reference_params count={len(reference_params)}, offset type={type(offset).__name__}',
-                     category='engine')
-
-        offset_dict = {}
-        if isinstance(offset, dict):
-            log_not_emit('DEBUG', 'device_collector',
-                         f'[_apply_time_offset_to_reference_params] offset dict keys={list(offset.keys())}',
-                         category='engine')
-            for k, v in offset.items():
-                if isinstance(v, dict) and 'offset' in v:
-                    play_order = v.get('play_order')
-                    if play_order is not None:
-                        offset_dict[play_order] = v['offset']
-                        log_not_emit('DEBUG', 'device_collector',
-                                     f'[_apply_time_offset_to_reference_params] Added offset_dict[{play_order}] = {v["offset"]}',
-                                     category='engine')
-                elif isinstance(v, (int, float)):
-                    if isinstance(k, str) and '_' in k:
-                        offset_dict[int(k.split('_')[-1])] = v if isinstance(v, int) else float(v)
-                        log_not_emit('DEBUG', 'device_collector',
-                                     f'[_apply_time_offset_to_reference_params] Added offset_dict from str key[{k.split("_")[-1]}] = {v}',
-                                     category='engine')
-                    elif isinstance(k, int):
-                        offset_dict[k] = v if isinstance(v, int) else float(v)
-
-        log_not_emit('DEBUG', 'device_collector',
-                     f'[_apply_time_offset_to_reference_params] Final offset_dict={offset_dict}', category='engine')
-
+        offset_dict = self._build_play_order_offsets(offset)
         if not offset_dict:
-            first_val = list(offset.values())[0] if offset else 0
-            if isinstance(first_val, dict):
-                first_val = first_val.get('offset', 0)
-            if first_val == 0:
+            if isinstance(offset, dict):
+                first_val = next(iter(offset.values()), 0)
+                first_val = first_val.get('offset', 0) if isinstance(first_val, dict) else first_val
+            else:
+                first_val = offset
+            if not isinstance(first_val, (int, float)) or abs(first_val) < 0.001:
                 return reference_params
             return self._apply_single_offset(reference_params, first_val)
 
-        if all(v == 0 for v in offset_dict.values()):
+        if all(abs(v) < 0.001 for v in offset_dict.values()):
             return reference_params
+
+        return self._apply_play_order_offsets(reference_params, offset_dict)
+
+    def _apply_play_order_offsets(self, reference_params, offset_dict, default_offset=None):
+        """按 play_order 分别调整 segments/json/text 中的时间戳
+
+        Args:
+            reference_params: 参考参数列表
+            offset_dict: {play_order: offset}
+            default_offset: 片段缺少 play_order 或未命中时的偏移；默认取第一个偏移
+        """
+        if not reference_params or not offset_dict:
+            return reference_params
+
+        if default_offset is None:
+            default_offset = next(iter(offset_dict.values()), 0.0)
 
         adjusted_params = []
         for param in reference_params:
@@ -313,37 +390,46 @@ class RttmStmUtils:
                 continue
 
             new_param = param.copy()
-
             value = param.get('value')
-            if value:
-                if isinstance(value, dict):
-                    adjusted_value = value.copy()
+            if not isinstance(value, dict):
+                adjusted_params.append(new_param)
+                continue
 
-                    if 'segments' in value:
-                        adjusted_segments = []
-                        for seg in value['segments']:
-                            new_seg = seg.copy()
-                            seg_play_order = new_seg.get('play_order')
-                            if seg_play_order is not None and seg_play_order in offset_dict:
-                                seg_offset = offset_dict[seg_play_order]
-                            else:
-                                seg_offset = list(offset_dict.values())[0] if offset_dict else 0
+            adjusted_value = value.copy()
 
-                            if 'start' in new_seg:
-                                new_seg['start'] = new_seg['start'] + seg_offset
-                            if 'end' in new_seg:
-                                new_seg['end'] = new_seg['end'] + seg_offset
-                            adjusted_segments.append(new_seg)
-                        adjusted_value['segments'] = adjusted_segments
-                        adjusted_value['json'] = adjusted_segments
+            segments = value.get('segments')
+            if not (isinstance(segments, list) and segments):
+                segments = value.get('json')
+                if isinstance(segments, str):
+                    try:
+                        segments = json.loads(segments)
+                    except Exception:
+                        segments = None
 
-                    if 'text' in value and value.get('format') in ['rttm', 'stm']:
-                        adjusted_value['text'] = self._adjust_rttm_stm_text_by_play_order(value['text'], offset_dict)
+            if isinstance(segments, list) and segments:
+                adjusted_segments = []
+                for seg in segments:
+                    if not isinstance(seg, dict):
+                        adjusted_segments.append(seg)
+                        continue
+                    new_seg = seg.copy()
+                    seg_offset = offset_dict.get(new_seg.get('play_order'), default_offset)
+                    if 'start' in new_seg:
+                        new_seg['start'] = new_seg['start'] + seg_offset
+                    if 'end' in new_seg:
+                        new_seg['end'] = new_seg['end'] + seg_offset
+                    adjusted_segments.append(new_seg)
+                if 'segments' in value:
+                    adjusted_value['segments'] = adjusted_segments
+                if 'json' in value:
+                    adjusted_value['json'] = adjusted_segments
 
-                    new_param['value'] = adjusted_value
-                else:
-                    new_param['value'] = value
+            format_type = param.get('type') or value.get('format')
+            if value.get('text') and format_type in ('rttm', 'stm'):
+                adjusted_value['text'] = self._adjust_rttm_stm_text_by_play_order(
+                    value['text'], offset_dict, segments, default_offset)
 
+            new_param['value'] = adjusted_value
             adjusted_params.append(new_param)
 
         return adjusted_params
@@ -413,7 +499,8 @@ class RttmStmUtils:
                                     adjusted_segments.append(seg)
                             adjusted_value['segments'] = adjusted_segments
 
-                        if 'text' in value and value.get('format') in ['rttm', 'stm']:
+                        format_type = param.get('type') or value.get('format')
+                        if value.get('text') and format_type in ('rttm', 'stm'):
                             adjusted_value['text'] = self._adjust_rttm_stm_text(value['text'], offset)
 
                         new_param['value'] = adjusted_value
@@ -469,14 +556,14 @@ class RttmStmUtils:
                     adjusted_lines.append(' '.join(parts))
                 except (ValueError, IndexError):
                     adjusted_lines.append(line)
-            elif format_type == 'stm' and len(parts) >= 4:
+            elif format_type == 'stm' and len(parts) >= 5:
                 try:
-                    start_time = float(parts[2])
-                    end_time = float(parts[3])
+                    start_time = float(parts[3])
+                    end_time = float(parts[4])
                     new_start_time = start_time + offset
                     new_end_time = end_time + offset
-                    parts[2] = f"{new_start_time:.2f}"
-                    parts[3] = f"{new_end_time:.2f}"
+                    parts[3] = f"{new_start_time:.2f}"
+                    parts[4] = f"{new_end_time:.2f}"
                     adjusted_lines.append(' '.join(parts))
                 except (ValueError, IndexError):
                     adjusted_lines.append(line)
@@ -485,45 +572,57 @@ class RttmStmUtils:
 
         return '\n'.join(adjusted_lines)
 
-    def _adjust_rttm_stm_text_by_play_order(self, text_content, offset_dict):
+    def _adjust_rttm_stm_text_by_play_order(self, text_content, offset_dict, segments=None,
+                                            default_offset=None):
         """根据 play_order 分别调整 RTTM/STM 文本中的时间戳
-        
+
+        通过原始 segments 的 start -> play_order 映射定位文本行所属音频，
+        避免把 play_order 当作时间阈值使用导致文本与 segments 不一致。
+
         Args:
             text_content: RTTM 或 STM 格式的文本
             offset_dict: {play_order: offset} 字典
-            
+            segments: 原始（未偏移）片段列表，用于建立时间到 play_order 的映射
+            default_offset: 无法匹配时使用的偏移；默认取第一个偏移
+
         Returns:
             调整后的文本
         """
         if not text_content or not offset_dict:
             return text_content
 
-        if all(v == 0 for v in offset_dict.values()):
+        if all(abs(v) < 0.001 for v in offset_dict.values()):
             return text_content
 
-        default_offset = list(offset_dict.values())[0] if offset_dict else 0
+        if default_offset is None:
+            default_offset = next(iter(offset_dict.values()), 0.0)
 
-        sorted_play_orders = sorted(offset_dict.keys())
+        order_points = []
+        for seg in segments or []:
+            if not isinstance(seg, dict):
+                continue
+            play_order = seg.get('play_order')
+            if play_order is None or 'start' not in seg:
+                continue
+            try:
+                order_points.append((float(seg['start']), play_order))
+            except (TypeError, ValueError):
+                continue
+
+        def get_offset_for_time(start_time):
+            best_diff = None
+            best_play_order = None
+            for orig_start, play_order in order_points:
+                diff = abs(orig_start - start_time)
+                if best_diff is None or diff < best_diff:
+                    best_diff = diff
+                    best_play_order = play_order
+            if best_play_order is not None and best_diff is not None and best_diff <= 0.05:
+                return offset_dict.get(best_play_order, default_offset)
+            return default_offset
 
         lines = text_content.split('\n')
         adjusted_lines = []
-
-        current_play_order_idx = 0
-        play_order_ranges = []
-        current_start = 0
-        for i, po in enumerate(sorted_play_orders):
-            if i + 1 < len(sorted_play_orders):
-                next_po = sorted_play_orders[i + 1]
-                play_order_ranges.append((po, current_start, next_po))
-                current_start = next_po
-            else:
-                play_order_ranges.append((po, current_start, None))
-
-        def get_offset_for_time(start_time):
-            for po, range_start, range_end in play_order_ranges:
-                if range_end is None or start_time < range_end:
-                    return offset_dict.get(po, default_offset)
-            return default_offset
 
         for line in lines:
             parts = line.split()
@@ -534,27 +633,24 @@ class RttmStmUtils:
             format_type = None
             if parts[0] == 'SPEAKER':
                 format_type = 'rttm'
-            elif len(parts) >= 4 and parts[0] != 'SPEAKER' and not line.startswith('SPK-'):
+            elif len(parts) >= 5 and parts[0] != 'SPEAKER' and not line.startswith('SPK-'):
                 format_type = 'stm'
 
             if format_type == 'rttm' and len(parts) >= 5:
                 try:
                     start_time = float(parts[3])
                     seg_offset = get_offset_for_time(start_time)
-                    new_start_time = start_time + seg_offset
-                    parts[3] = f"{new_start_time:.2f}"
+                    parts[3] = f"{start_time + seg_offset:.2f}"
                     adjusted_lines.append(' '.join(parts))
                 except (ValueError, IndexError):
                     adjusted_lines.append(line)
-            elif format_type == 'stm' and len(parts) >= 4:
+            elif format_type == 'stm' and len(parts) >= 5:
                 try:
-                    start_time = float(parts[2])
+                    start_time = float(parts[3])
+                    end_time = float(parts[4])
                     seg_offset = get_offset_for_time(start_time)
-                    end_time = float(parts[3])
-                    new_start_time = start_time + seg_offset
-                    new_end_time = end_time + seg_offset
-                    parts[2] = f"{new_start_time:.2f}"
-                    parts[3] = f"{new_end_time:.2f}"
+                    parts[3] = f"{start_time + seg_offset:.2f}"
+                    parts[4] = f"{end_time + seg_offset:.2f}"
                     adjusted_lines.append(' '.join(parts))
                 except (ValueError, IndexError):
                     adjusted_lines.append(line)

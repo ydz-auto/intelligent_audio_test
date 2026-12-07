@@ -6,6 +6,7 @@
 
 生成的新音频用于替代原始 user_wav 进行 ASR 识别和后续评估。
 """
+import json
 import logging
 import os
 import tempfile

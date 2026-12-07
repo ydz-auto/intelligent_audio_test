@@ -493,13 +493,11 @@ export function DailyTaskTable({
                     <td className='min-w-52 px-3 py-2'>
                       <div
                         className='flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4 whitespace-nowrap tabular-nums'
-                        title={`共 ${total} 条用例`}
+                        title={`已完成 ${completed} · 执行失败 ${execFailed} · 评估失败 ${evalFailed} · 共 ${total} 条用例`}
                       >
-                        <span className='text-primary'>已完成 {completed}</span>
-                        <span className='text-destructive'>
-                          执行失败 {execFailed}
-                        </span>
-                        <span className='text-warning'>评估失败 {evalFailed}</span>
+                        <span className='text-primary'>{completed}</span>
+                        <span className='text-destructive'>{execFailed}</span>
+                        <span className='text-warning'>{evalFailed}</span>
                       </div>
                       <Progress
                         value={progress}

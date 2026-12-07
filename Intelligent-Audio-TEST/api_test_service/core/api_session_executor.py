@@ -7,6 +7,10 @@ import requests as http_requests
 from datetime import timezone, timedelta
 
 from shared.utils.dto_utils import dto_to_dict
+from shared.constants.device_fields import (
+    RESULT_AUDIO_ARCHIVE_KEY,
+    RESULT_AUDIO_RESPONSE_KEY,
+)
 from shared.utils.api_output_extractor import (
     SOURCE_META_FALLBACK,
     build_eval_output,
@@ -708,14 +712,14 @@ class APISessionExecutor:
             round_results, api_config=api_config, task_id=task_id)
         aggregated['ai_output_rms_dbfs'] = rms_dbfs
         aggregated['ai_output_spl_db'] = spl_db
-        aggregated['ai_wav'] = ai_wav
+        aggregated[RESULT_AUDIO_ARCHIVE_KEY] = ai_wav
         algorithm_result['ai_output_rms_dbfs'] = rms_dbfs
         algorithm_result['ai_output_spl_db'] = spl_db
-        algorithm_result['ai_wav'] = ai_wav
+        algorithm_result[RESULT_AUDIO_ARCHIVE_KEY] = ai_wav
         # API 测试无设备录音，详情页音频播放只认 audio_file 输出字段；
         # API 输出声明里的音频键名是 response_audio，同值再写一份供详情快照带出。
-        aggregated['response_audio'] = ai_wav
-        algorithm_result['response_audio'] = ai_wav
+        aggregated[RESULT_AUDIO_RESPONSE_KEY] = ai_wav
+        algorithm_result[RESULT_AUDIO_RESPONSE_KEY] = ai_wav
         return aggregated
 
     def _compute_output_spl_evidence(self, round_results, api_config=None,

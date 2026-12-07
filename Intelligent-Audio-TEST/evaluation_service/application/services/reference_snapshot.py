@@ -21,6 +21,18 @@ def _get(obj, name, default=None):
     return getattr(obj, name, default)
 
 
+def _device_sn_from_result_path(result_data_path):
+    """从结果文件路径推导真实设备序列号（目录结构 task/case/device_sn/file）。"""
+    if not result_data_path or '://' not in result_data_path:
+        return ''
+    _scheme, rest = result_data_path.split('://', 1)
+    parts = rest.split('/', 1)
+    if len(parts) != 2:
+        return ''
+    segments = [s for s in parts[1].split('/') if s]
+    return segments[-2] if len(segments) >= 2 else ''
+
+
 def capture_reference_snapshot(task_id, test_case_id, result_id, *,
                                algorithm_type=None, device_type=None,
                                reference_params_col=None, rounds=None,
@@ -37,9 +49,17 @@ def capture_reference_snapshot(task_id, test_case_id, result_id, *,
             result_row = None
 
         result_data_path = _get(result_row, 'result_data_path')
-        device_sn = (_get(result_row, 'device_sn')
+        # 优先用结果目录里的真实 SN（写结果时已按 device_sn 分目录），
+        # 避免 DTO 无 device_sn 时回落到数据库 device_id，造成同字段混用 SN 与 ID
+        device_sn = (_device_sn_from_result_path(result_data_path)
+                     or _get(result_row, 'device_sn')
                      or _get(result_row, 'device_id')
                      or str(result_id))
+
+        # 原始参考缺失时用对齐参考兜底，避免快照 original 恒为空
+        original_reference_params = raw_reference_params
+        if original_reference_params is None:
+            original_reference_params = adjusted_reference_params
 
         payload = {
             'schema_version': SCHEMA_VERSION,
@@ -51,7 +71,7 @@ def capture_reference_snapshot(task_id, test_case_id, result_id, *,
             'device_type': device_type,
             'source': source,
             'reference_params_col': reference_params_col,
-            'original_reference_params': raw_reference_params,
+            'original_reference_params': original_reference_params,
             'adjusted_reference_params': adjusted_reference_params,
             'effective_rounds': rounds,
             'captured_at': datetime.now(timezone.utc).isoformat(),

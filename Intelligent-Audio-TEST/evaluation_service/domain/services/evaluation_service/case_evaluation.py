@@ -143,7 +143,9 @@ class CaseEvaluationMixin:
                 device_type=device_type,
                 reference_params_col=reference_params_col,
                 rounds=rounds,
-                raw_reference_params=kwargs.get('reference_params'),
+                raw_reference_params=(kwargs.get('reference_params')
+                                      or kwargs.get('adjusted_reference_params')),
+                adjusted_reference_params=kwargs.get('adjusted_reference_params'),
                 source=kwargs.get('snapshot_source') or 'evaluation',
             )
         except Exception:

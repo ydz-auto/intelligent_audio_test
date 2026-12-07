@@ -25,7 +25,7 @@ export interface TimelineResult {
 
 export const TIMELINE_PARAM_TYPES = ['rttm', 'stm', 'json']
 
-/** 解析 RTTM 文本（NA 说话人/起止秒/文本） */
+/** 解析 RTTM 文本（标准字段：SPEAKER file chnl tbeg tdur ortho stype name conf slat） */
 export function parseRttmText(text: string): TimelineSegment[] {
   return text
     .split('\n')
@@ -33,14 +33,15 @@ export function parseRttmText(text: string): TimelineSegment[] {
     .filter(Boolean)
     .map((line) => {
       const parts = line.split(/\s+/)
-      const start = Number(parts[2]) || 0
-      const dur = Number(parts[3]) || 0
+      const start = Number(parts[3]) || 0
+      const dur = Number(parts[4]) || 0
       const speaker = parts[7] ?? 'SPK'
-      return { speaker, start, end: start + dur, text: parts.slice(8).join(' ') }
+      const content = parts.slice(8).filter((t) => t !== '<NA>')
+      return { speaker, start, end: start + dur, text: content.join(' ') }
     })
 }
 
-/** 解析 STM 文本（speaker 起 止 文本） */
+/** 解析 STM 文本（标准字段：file chnl speaker tbeg tend [labels] text） */
 export function parseStmText(text: string): TimelineSegment[] {
   return text
     .split('\n')
@@ -48,11 +49,24 @@ export function parseStmText(text: string): TimelineSegment[] {
     .filter(Boolean)
     .map((line) => {
       const parts = line.split(/\s+/)
-      const start = Number(parts[2]) || 0
-      const end = Number(parts[3]) || start
-      const speaker = parts[0] ?? 'SPK'
-      return { speaker, start, end, text: parts.slice(4).join(' ') }
+      const start = Number(parts[3]) || 0
+      const end = Number(parts[4]) || start
+      const speaker = parts[2] ?? 'SPK'
+      const content = parts.slice(5).filter((t) => t !== '<NA>')
+      return { speaker, start, end, text: content.join(' ') }
     })
+}
+
+/** 参考参数值解包：{json|segments|text|value} 包装对象 → 可解析的文本/数组 */
+export function unwrapReferenceValue(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  if (isTimelineSegment(value)) return value
+  const rec = value as { json?: unknown; segments?: unknown; text?: unknown; value?: unknown }
+  if (Array.isArray(rec.segments)) return rec.segments
+  if (rec.json !== undefined) return rec.json
+  if (typeof rec.text === 'string') return rec.text
+  if (rec.value !== undefined) return rec.value
+  return value
 }
 
 /** 段对象结构校验：含 speaker + 数值 start/end 才算时间轴段（过滤 rounds 等多轮结果数组） */
@@ -77,6 +91,10 @@ function toTimelineSegment(value: unknown): TimelineSegment {
 /** 值是否含时间轴段数据（json 数组需段结构校验；JSON 字符串递归解析） */
 export function hasTimelineData(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(isTimelineSegment)
+  if (value && typeof value === 'object') {
+    const unwrapped = unwrapReferenceValue(value)
+    return unwrapped !== value && hasTimelineData(unwrapped)
+  }
   if (typeof value !== 'string') return false
   const text = value.trim()
   if (!text) return false
@@ -94,6 +112,10 @@ export function parseTimelineData(value: unknown): TimelineSegment[] {
   if (Array.isArray(value)) {
     // 结构校验 + 归一化：rounds 等多轮结果数组（无 speaker/start/end）直接过滤
     return (value as unknown[]).filter(isTimelineSegment).map(toTimelineSegment)
+  }
+  if (value && typeof value === 'object') {
+    const unwrapped = unwrapReferenceValue(value)
+    return unwrapped === value ? [] : parseTimelineData(unwrapped)
   }
   if (typeof value === 'string') {
     const text = value.trim()
@@ -155,10 +177,16 @@ export function useTimelineComparison() {
       return r.paramType ? TIMELINE_PARAM_TYPES.includes(r.paramType) : false
     })
     const refKeys = fieldMappingRef ?? ['stmRef', 'rttmRef']
-    const refRows = referenceParams
+    const refValues: unknown[] = referenceParams
       ? refKeys.map((k) => referenceParams[k]).filter((v) => v !== undefined)
       : []
-    const referenceSegments = refRows.flatMap((v) => parseTimelineData(v))
+    let referenceSegments = refValues.flatMap((v) => parseTimelineData(v))
+    if (referenceSegments.length === 0 && referenceParams) {
+      // 字段映射键与报告 referenceParams 实际 code 不一致时，回退扫描全部参考值
+      referenceSegments = Object.values(referenceParams)
+        .filter((v) => !refValues.includes(v))
+        .flatMap((v) => parseTimelineData(v))
+    }
     const resultSegments = resultRows.flatMap((v) => {
       const segs = parseTimelineData((v as { value?: unknown }).value)
       const device = (v as { device?: string }).device

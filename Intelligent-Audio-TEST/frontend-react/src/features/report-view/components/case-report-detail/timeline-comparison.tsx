@@ -26,6 +26,7 @@ export function TimelineComparison({
 }) {
   const { scale, zoom, resetZoom, selectedSpeaker, setSelectedSpeaker, build } = useTimelineComparison()
   const [resource, setResource] = useState('全部')
+  const [merged, setMerged] = useState(false)
 
   const fieldMappingRef = report.summary.field_mappings?.[0]?.algorithmType.reference
   const timeline = useMemo(
@@ -68,6 +69,9 @@ export function TimelineComparison({
           <span className='text-muted-foreground w-10 text-center text-xs tabular-nums'>{scale.toFixed(1)}x</span>
           <Button variant='ghost' size='sm' className='h-7 px-1.5' aria-label='放大' onClick={() => zoom(1.25)}>
             <Plus aria-hidden='true' className='size-3.5' />
+          </Button>
+          <Button variant='ghost' size='sm' className='h-7 px-1.5 text-xs' onClick={() => setMerged((m) => !m)}>
+            {merged ? '分列视图' : '合并视图'}
           </Button>
           <Button variant='ghost' size='sm' className='h-7 px-1.5' aria-label='重置' onClick={resetZoom}>
             <RotateCcw aria-hidden='true' className='size-3.5' />
@@ -112,16 +116,20 @@ export function TimelineComparison({
               return (
                 <div key={speaker} className='space-y-1'>
                   <p className='text-muted-foreground text-xs font-medium'>{speaker}</p>
-                  <div className='space-y-1'>
-                    <SegmentRow label='参考' segments={refs} maxDuration={maxDuration} tone='bg-muted' />
-                    <SegmentRow
-                      label='结果'
-                      segments={results}
-                      maxDuration={maxDuration}
-                      tone='bg-primary/40'
-                      matchTone='bg-primary/70'
-                    />
-                  </div>
+                  {merged ? (
+                    <MergedSegmentRow refs={refs} results={results} maxDuration={maxDuration} />
+                  ) : (
+                    <div className='space-y-1'>
+                      <SegmentRow label='参考' segments={refs} maxDuration={maxDuration} tone='bg-muted' />
+                      <SegmentRow
+                        label='结果'
+                        segments={results}
+                        maxDuration={maxDuration}
+                        tone='bg-primary/40'
+                        matchTone='bg-primary/70'
+                      />
+                    </div>
+                  )}
                 </div>
               )
             })}
@@ -166,6 +174,50 @@ function SegmentRow({
           >
             <span className='truncate'>{seg.text}</span>
           </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** 合并视图：参考段与结果段叠放到同一条轨道，便于直接对比两侧时间点 */
+function MergedSegmentRow({
+  refs,
+  results,
+  maxDuration,
+}: {
+  refs: { start: number; end: number; text: string }[]
+  results: { start: number; end: number; text: string; isMatch?: boolean }[]
+  maxDuration: number
+}) {
+  return (
+    <div className='flex items-center gap-2 text-xs'>
+      <span className='text-muted-foreground w-8 shrink-0'>合并</span>
+      <div className='relative h-8 flex-1 overflow-hidden rounded bg-muted/30'>
+        {refs.length === 0 && results.length === 0 && (
+          <span className='text-muted-foreground px-2 text-[10px]'>无数据</span>
+        )}
+        {refs.map((seg, i) => (
+          <div
+            key={`ref-${i}`}
+            className='bg-muted absolute top-1 h-2.5 overflow-hidden rounded-sm'
+            style={{
+              left: `${(seg.start / maxDuration) * 100}%`,
+              width: `${((seg.end - seg.start) / maxDuration) * 100}%`,
+            }}
+            title={`参考：${seg.text}`}
+          />
+        ))}
+        {results.map((seg, i) => (
+          <div
+            key={`res-${i}`}
+            className={(seg.isMatch ? 'bg-primary/70' : 'bg-primary/40') + ' absolute top-4 h-2.5 overflow-hidden rounded-sm'}
+            style={{
+              left: `${(seg.start / maxDuration) * 100}%`,
+              width: `${((seg.end - seg.start) / maxDuration) * 100}%`,
+            }}
+            title={`结果：${seg.text}`}
+          />
         ))}
       </div>
     </div>

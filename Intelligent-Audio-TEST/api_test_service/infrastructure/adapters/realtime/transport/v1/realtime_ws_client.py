@@ -29,6 +29,39 @@ from api_test_service.infrastructure.adapters.common.proxy_utils import websocke
 
 logger = logging.getLogger(__name__)
 
+# 原始 WS 事件日志（永久保留）：排查厂商事件时序 / 鉴权 / 打断漏检的第一手证据。
+# 音频 base64 等长字段只记长度，单条整体截断，避免逐帧刷爆日志。
+_RAW_EVENT_LOG_MAX_CHARS = 800
+
+
+def _safe_ws_url(url: str) -> str:
+    """日志用 URL：去掉 query（部分厂商把密钥放在 URL 参数里）。"""
+    return str(url or '').split('?', 1)[0]
+
+
+def _compact_event_for_log(event: dict) -> str:
+    """原始事件压成单行日志：长字符串（音频 base64 等）只留长度。"""
+
+    def _shrink(value):
+        if isinstance(value, dict):
+            return {k: _shrink(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [_shrink(v) for v in value]
+        if isinstance(value, (bytes, bytearray)):
+            return f'<bytes {len(value)}B>'
+        if isinstance(value, str) and len(value) > 128:
+            return f'<str {len(value)} chars>'
+        return value
+
+    try:
+        text = json.dumps(_shrink(event), ensure_ascii=False, default=str)
+    except Exception:
+        text = str(event)
+    if len(text) > _RAW_EVENT_LOG_MAX_CHARS:
+        text = text[:_RAW_EVENT_LOG_MAX_CHARS] + f'...<truncated {len(text) - _RAW_EVENT_LOG_MAX_CHARS} chars>'
+    return text
+
+
 # 厂商原始事件类型 → 归一化帧类型（默认 OpenAI Realtime 事件协议，防腐层映射表）
 _EVENT_TYPE_MAP = {
     'session.created': RealtimeFrameType.SESSION_CREATED,
@@ -390,14 +423,21 @@ class RealtimeWSClient:
             if raw is None or raw == '':
                 continue
             if isinstance(raw, bytes):
+                logger.info("Realtime WS 原始事件 vendor=%s url=%s binary=%dB",
+                            self._vendor, _safe_ws_url(self._url), len(raw))
                 self._event_queue.put({'type': 'binary', 'data': raw, 'ts': time.time()})
                 continue
             try:
                 event = json.loads(raw)
             except (json.JSONDecodeError, TypeError):
-                logger.warning("Realtime WS 收到非 JSON 文本帧，丢弃")
+                preview = raw[:200] if isinstance(raw, str) else repr(raw)[:200]
+                logger.warning("Realtime WS 收到非 JSON 文本帧，丢弃 vendor=%s url=%s preview=%s",
+                               self._vendor, _safe_ws_url(self._url), preview)
                 continue
             event['ts'] = time.time()
+            logger.info("Realtime WS 原始事件 vendor=%s url=%s %s",
+                        self._vendor, _safe_ws_url(self._url),
+                        _compact_event_for_log(event))
             self._event_queue.put(event)
 
     @staticmethod

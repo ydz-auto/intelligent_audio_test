@@ -145,8 +145,24 @@ def write_reference_params_file(task_id, test_case_id, device_sn, reference_payl
         return ''
 
 
+def _reference_filename_for(result_basename):
+    """结果文件名 → 同类型参考快照文件名。
+
+    结果文件按结果类型分名（result_data_{rt}.json），参考快照随之分名
+    （reference_params_{rt}.json），避免同一用例/设备的多类型历史结果互相
+    覆写参考快照（尤其标量参考被异类型结果覆盖）；默认/未知类型保持原名。
+    """
+    if not result_basename or result_basename == 'result_data.json':
+        return REFERENCE_PARAMS_FILENAME
+    if result_basename.startswith('result_data_') and result_basename.endswith('.json'):
+        rt = result_basename[len('result_data_'):-len('.json')]
+        if rt and rt not in ('default', 'e2e', 'unknown', 'pending'):
+            return f'reference_params_{rt}.json'
+    return REFERENCE_PARAMS_FILENAME
+
+
 def _reference_key_from_result_path(result_data_path):
-    """从 result_data_path 推导同目录的 reference_params.json key。"""
+    """从 result_data_path 推导同目录、同结果类型的参考快照 key。"""
     if not result_data_path or '://' not in result_data_path:
         return ''
     scheme, rest = result_data_path.split('://', 1)
@@ -157,7 +173,8 @@ def _reference_key_from_result_path(result_data_path):
         return ''
     key = parts[1]
     parent = key.rsplit('/', 1)[0] if '/' in key else ''
-    return f'{parent}/{REFERENCE_PARAMS_FILENAME}' if parent else REFERENCE_PARAMS_FILENAME
+    ref_name = _reference_filename_for(key.rsplit('/', 1)[-1])
+    return f'{parent}/{ref_name}' if parent else ref_name
 
 
 def read_result_data_file(path):

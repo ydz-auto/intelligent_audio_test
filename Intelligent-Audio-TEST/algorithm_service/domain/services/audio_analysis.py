@@ -70,7 +70,7 @@ class AudioAnalysisService:
             start = seg.get('start', 0)
             end = seg.get('end', 0)
             text = seg.get('text', '')
-            lines.append(f"{start:.3f} {end:.3f} {file_id};;{channel};;{speaker};;{text}")
+            lines.append(f"{file_id} {channel} {speaker} {start:.3f} {end:.3f} {text}")
         return '\n'.join(lines)
 
     @staticmethod

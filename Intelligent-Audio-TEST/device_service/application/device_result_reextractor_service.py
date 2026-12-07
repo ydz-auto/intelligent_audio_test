@@ -332,19 +332,20 @@ class DeviceResultReextractor:
             )
 
             old_ids = [r.get('id') for r in existing_result_map.get(device_id, [])]
-            if old_ids or new_result_ids:
+            # 原子替换：仅当本次确实产出新结果时才清退旧结果并把用例评估状态置 pending；
+            # 提取失败/无成功结果时保留旧结果，避免一次失败的重提取把有效结果清空。
+            if new_result_ids:
                 self._replace_old_results(old_ids, tc_rel, task_id, test_case_id, device_id)
-                if new_result_ids:
-                    case_result = {
-                        'test_case_id': test_case_id,
-                        'device_id': device_id,
-                        'result_types': [er.get('result_type') for er in extracted_results if er and er.get('success')],
-                        'old_result_ids': old_ids,
-                        'new_result_ids': new_result_ids
-                    }
-                    log_and_emit('INFO', 'reextractor',
-                                 f"重新提取成功: 新记录数={len(new_result_ids)}, 旧记录数={len(old_ids)}",
-                                 task_id=task_id, test_case_id=test_case_id, device_id=device_id)
+                case_result = {
+                    'test_case_id': test_case_id,
+                    'device_id': device_id,
+                    'result_types': [er.get('result_type') for er in extracted_results if er and er.get('success')],
+                    'old_result_ids': old_ids,
+                    'new_result_ids': new_result_ids
+                }
+                log_and_emit('INFO', 'reextractor',
+                             f"重新提取成功: 新记录数={len(new_result_ids)}, 旧记录数={len(old_ids)}",
+                             task_id=task_id, test_case_id=test_case_id, device_id=device_id)
         return case_result
 
     def _build_existing_result_map(self, existing_results):

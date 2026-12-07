@@ -102,12 +102,20 @@ def _grpc_get_cherry_pick_relations(cherry_pick_task_id):
 
 
 def _grpc_get_test_results_by_ids(result_ids):
-    """通过 gRPC (task_service.TaskDataService) 按 result_id 批量查询 TestResult（INT-339）。"""
+    """通过 gRPC (task_service.TaskDataService) 按 result_id 批量查询 TestResult（INT-339）。
+
+    INT-305：软删除（excluded=1）结果不得进入报告/统计/对比，与列表读模型
+    （excluded==0）同口径，否则被删/重提取替换的旧结果仍会混入统计与对比。
+    """
     items = []
     for rid in result_ids or []:
         dto = _task_data.get_test_result_by_id(rid)
-        if dto is not None:
-            items.append(_dto_to_dict(dto))
+        if dto is None:
+            continue
+        item = _dto_to_dict(dto)
+        if item.get('excluded'):
+            continue
+        items.append(item)
     return items
 
 

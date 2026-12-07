@@ -7,6 +7,7 @@ audio 拆分后同一份播放代码跑在两种角色上，元数据来源按 `
 - ``agent``：执行机宿主，不持有 DB，全部经服务器数据面 ``AudioConfigService``：
   - get_audio / get_audios_by_ids → GetAudiosByIds（宿主语境，免可见性过滤）
   - find_audio_by_name            → ResolveAudioByName（同语义）
+  - get_speakers                  → GetAudioSpeakers（diarization 标注 speaker 集合）
   - record_playback_history       → RecordPlaybackHistory（幂等键 + 失败本地落盘重试）
 
 执行机只额外需要 Redis（服务注册 / 设备锁 / 停止位），不碰 DB 与 COS 凭据。
@@ -112,6 +113,22 @@ class AudioMetadataProvider:
             return self.repo.find_audio_by_name(name)
         return _remote_find_by_name(name)
 
+    def get_speakers(self, audio_id):
+        """音频 diarization 标注的 speaker 集合（时间轴/混音 speakers_map 数据源）。
+
+        server 角色直接读本地标注表；agent 角色经数据面 GetAudioSpeakers。
+        提取口径统一复用 ``speakers_from_annotation_data``，与 API 渲染侧同源。
+        """
+        if not audio_id:
+            return set()
+        if not is_agent_role():
+            from shared.audio_mix.timeline import speakers_from_annotation_data
+            speakers = set()
+            for ann in self.repo.get_annotations_by_audio(audio_id):
+                speakers |= speakers_from_annotation_data(ann.data)
+            return speakers
+        return _remote_get_speakers(audio_id)
+
     # ---------- 写 ----------
 
     def record_playback_history(self, data: dict) -> None:
@@ -140,6 +157,27 @@ def _remote_get_audio(audio_id):
         return None
     items = loads(resp.data, []) or []
     return AudioMeta(items[0]) if items else None
+
+
+def _remote_get_speakers(audio_id):
+    from shared.clients.grpc_clients import get_audio_config_service_stub
+    from shared.proto import audio_service_pb2 as audio_pb
+    from shared.utils.grpc_json import dumps, loads
+
+    try:
+        resp = get_audio_config_service_stub().GetAudioSpeakers(
+            audio_pb.GetAudioSpeakersRequest(data=dumps({'audio_ids': [int(audio_id)]})),
+            timeout=10,
+        )
+    except Exception:
+        logger.error("gRPC 获取音频 speaker 失败 audio_id=%s", audio_id, exc_info=True)
+        return set()
+    if not resp.success:
+        logger.error("gRPC 获取音频 speaker 失败 audio_id=%s: %s",
+                     audio_id, getattr(resp, 'message', ''))
+        return set()
+    payload = loads(resp.data or '{}', {}) or {}
+    return set((payload.get('speakers_map') or {}).get(str(audio_id)) or [])
 
 
 def _remote_find_by_name(name):

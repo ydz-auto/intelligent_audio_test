@@ -70,7 +70,9 @@ class APIResultProcessor:
 
         result_data_path = write_result_data_file(
             task_id, test_case_id, 'api', response_data,
-            result_type=(response_data.get('result_type') if isinstance(response_data, dict) else None))
+            # 结果类型必须显式传入：response_data 无 result_type 键，取值为 None 时
+            # 文件名恒为 result_data.json，与参考快照/落库口径（RESULT_TYPE_API）不一致
+            result_type=RESULT_TYPE_API)
         self._write_reference_snapshot(
             task_id, test_case_id, api_config_id, algorithm_type,
             reference_params, result_data_path, result_type=RESULT_TYPE_API)
@@ -277,7 +279,9 @@ class APIResultProcessor:
 
         result_data_path = write_result_data_file(
             task_id, test_case_id, 'api', response_data,
-            result_type=(response_data.get('result_type') if isinstance(response_data, dict) else None))
+            # 结果类型必须显式传入：response_data 无 result_type 键，取值为 None 时
+            # 文件名恒为 result_data.json，与参考快照/落库口径（RESULT_TYPE_API）不一致
+            result_type=RESULT_TYPE_API)
         # Realtime 逐轮明细 + 原始帧：只落执行机本地冷存（不写 OSS），
         # 体积大（含音频 base64），不进入 result_data / algorithm_result
         detail_path = ''

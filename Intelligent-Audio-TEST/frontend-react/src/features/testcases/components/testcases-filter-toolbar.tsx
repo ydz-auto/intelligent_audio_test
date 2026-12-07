@@ -227,16 +227,27 @@ function TagFacet({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
 
+  /**
+   * 可见标签：只保留当前用例集中有命中的标签，避免下拉出现全库无关标签。
+   * - 已选中标签时保留全量，保证可取消/切换；
+   * - 计数未就绪（如回收站态计数全为 0、已加载集为空）时回退全量，避免误报「暂无标签」。
+   */
+  const visibleTags = useMemo(() => {
+    if (value != null) return tags
+    if (Object.keys(caseCounts).length === 0) return tags
+    return tags.filter((t) => (caseCounts[t.name] ?? 0) > 0)
+  }, [tags, caseCounts, value])
+
   // Command 搜索过滤 + 按分类分组（未分类兜底）
   const grouped = useMemo(() => {
     const kw = query.trim().toLowerCase()
     const source = kw
-      ? tags.filter(
+      ? visibleTags.filter(
           (t) =>
             t.name.toLowerCase().includes(kw) ||
             (t.categoryName ?? '').toLowerCase().includes(kw)
         )
-      : tags
+      : visibleTags
     const map = new Map<string, TagItem[]>()
     for (const tag of source) {
       const key = tag.categoryName ?? '未分类'
@@ -245,7 +256,7 @@ function TagFacet({
     return [...map.entries()].sort(([a], [b]) =>
       a === '未分类' ? 1 : b === '未分类' ? -1 : a.localeCompare(b, 'zh-CN')
     )
-  }, [tags, query])
+  }, [visibleTags, query])
 
   const selectedTag = tags.find((t) => t.name === value)
 
@@ -305,7 +316,7 @@ function TagFacet({
           <p className='text-muted-foreground px-3 py-4 text-center text-sm'>
             加载中…
           </p>
-        ) : tags.length === 0 ? (
+        ) : visibleTags.length === 0 ? (
           <p className='text-muted-foreground px-3 py-4 text-center text-sm'>
             暂无标签
           </p>

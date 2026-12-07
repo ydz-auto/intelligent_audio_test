@@ -364,6 +364,12 @@ class E2EExecutor(PreparationMixin, RoundsLoopMixin, FinalizationMixin,
             self._handle_control(task_id)
             self._mark_rows_status(status_row_ids, task_id,
                                    execution_status=ExecutionStatus.RUNNING)
+            # 停止竞态兜底：停止流程在 commit 之后才置分布式停止标志，若用例恰在
+            # 此前通过 _handle_control，running 回写会覆盖已落库的 stopped，导致
+            # 「任务已停止但用例仍显示执行中」。回写后立即复检，命中则交由下方
+            # TaskStopSignal 分支收敛为 stopped。
+            if self._is_task_stopped(task_id):
+                raise TaskStopSignal("任务已停止（running 回写后复检）")
             stop_event, pause_event = self._get_control_events(task_id)
             # 通过 ACL 仓储注册任务事件
             self._device_repo.register_task_events(

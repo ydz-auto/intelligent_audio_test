@@ -87,4 +87,11 @@ def test_reference_snapshot_key_from_result_path():
     ) == 't1/c1/d1/reference_params.json'
     assert _reference_key_from_result_path('local://case_result/t1/c1/d1/result_data.json') \
         == 't1/c1/d1/reference_params.json'
+    # 多类型结果：参考快照随结果类型分名，避免历史结果互相覆盖
+    assert _reference_key_from_result_path(
+        'oss://case_result/t1/c1/d1/result_data_realtime.json'
+    ) == 't1/c1/d1/reference_params_realtime.json'
+    assert _reference_key_from_result_path(
+        'local://case_result/t1/c1/d1/result_data_final.json'
+    ) == 't1/c1/d1/reference_params_final.json'
     assert _reference_key_from_result_path('D:/legacy/result_data.json') == ''

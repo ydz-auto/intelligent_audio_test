@@ -29,6 +29,10 @@ import time
 import wave
 from typing import Optional
 
+from shared.constants.device_fields import (
+    RESULT_AUDIO_ARCHIVE_KEY,
+    RESULT_AUDIO_RESPONSE_KEY,
+)
 from shared.models.common_enums import (
     AdapterProtocol,
     RealtimeFrameType,
@@ -325,16 +329,16 @@ class RealtimeSessionExecutor:
             # 结果音频 WAV 头必须按「回传格式（output）」写：表单下行 input 与回传
             # output 采样率可不同（本例 16k 上行 / 24k 回传），沿用 input 会导致
             # 播放变速变调，与 API 配置里的输出格式不一致。
-            aggregated['ai_wav'] = self._save_ai_audio(
+            aggregated[RESULT_AUDIO_ARCHIVE_KEY] = self._save_ai_audio(
                 bytes(session_ai_audio), task_id, api_id,
                 sample_rate=resolve_audio_sample_rate(api_config, direction='output'))
             # AI 输出音频归档路径并入 algorithm_result，随结果落库与评估入参下发
-            aggregated['algorithm_result']['ai_wav'] = aggregated['ai_wav']
+            aggregated['algorithm_result'][RESULT_AUDIO_ARCHIVE_KEY] = aggregated[RESULT_AUDIO_ARCHIVE_KEY]
             # API 测试无设备录音，执行详情页的音频播放只认 audio_file 输出字段，
             # 而 API 输出声明里的音频键名是 response_audio（ai_wav 仅内部归档），
             # 故同值再写一份 response_audio，详情快照才会带出可播放项。
-            aggregated['response_audio'] = aggregated['ai_wav']
-            aggregated['algorithm_result']['response_audio'] = aggregated['ai_wav']
+            aggregated[RESULT_AUDIO_RESPONSE_KEY] = aggregated[RESULT_AUDIO_ARCHIVE_KEY]
+            aggregated['algorithm_result'][RESULT_AUDIO_RESPONSE_KEY] = aggregated[RESULT_AUDIO_ARCHIVE_KEY]
             # 会话级时间轴音频：用户输入与 AI 回传分别按真实发送/到达时刻对齐
             # （轮间静默保留），便于直接测量回复时延
             timeline = self._save_timeline_audios(
