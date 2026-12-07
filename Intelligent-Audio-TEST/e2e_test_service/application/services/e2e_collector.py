@@ -25,6 +25,9 @@ class E2ECollector:
         round_algo_params = kwargs.pop('round_algo_params', None)
         if round_algo_params:
             extra_params.update(round_algo_params)
+        # 重跑首轮：让 device_result_collector 清空 case_result 中该任务/用例的
+        # 旧日志与结果文件（跨轮次只在 round=0 置位，避免误删本轮已产出的文件）。
+        # 注意：不能塞进 extra_params——那里会被透传给 driver.get_results(**kwargs)。
 
         playback_timestamps = self._executor._playback_timestamps.get(task_id)
         if playback_timestamps:

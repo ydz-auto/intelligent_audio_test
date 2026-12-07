@@ -488,6 +488,18 @@ def session_get(model, pk):
         remove_db_session()
 
 
+def _test_result_deleted(test_case_id):
+    """读取用例关联结果的软删联动标记（取一行即可，测试仅插入一行）。"""
+    from task_service.infrastructure.persistence.models import TestResult
+    session = get_db_session()
+    try:
+        row = session.query(TestResult).filter(
+            TestResult.test_case_id == test_case_id).first()
+        return None if row is None else int(row.deleted or 0)
+    finally:
+        remove_db_session()
+
+
 class TestTrashTestcases:
     """用例回收站：删除盖操作人 → only_deleted 列表 → 恢复 → purge。"""
 
@@ -498,13 +510,15 @@ class TestTrashTestcases:
         _cleanup_tables(_TASK_TABLES)
 
     def test_delete_stamp_operator_and_trash_chain(self):
-        from task_service.infrastructure.persistence.models import TestCase
+        from task_service.infrastructure.persistence.models import TestCase, TestResult
         from task_service.infrastructure.persistence.testcase_repository import testcase_repository
         from task_service.infrastructure.persistence.trash_repository import trash_repository
 
         session = get_db_session()
         try:
             session.add(TestCase(id='INT141_TRASH_CASE', name='回收用例', config={}))
+            session.add(TestResult(task_id=1, test_case_id='INT141_TRASH_CASE',
+                                   execution_status='completed'))
             session.commit()
         finally:
             remove_db_session()
@@ -522,10 +536,15 @@ class TestTrashTestcases:
         assert item['deleted_by_user_id'] == 909
         assert item['deleted_at'] is not None
 
+        # 用例软删联动：历史结果打 deleted=1（候选/容器/报告统一剔除）
+        assert _test_result_deleted('INT141_TRASH_CASE') == 1
+
         # 恢复
         assert trash_repository.restore_testcases(['INT141_TRASH_CASE']) == 1
         po = session_get(TestCase, 'INT141_TRASH_CASE')
         assert po.deleted is False and po.deleted_at is None
+        # 恢复联动：历史结果解除 deleted 标记
+        assert _test_result_deleted('INT141_TRASH_CASE') == 0
 
         # purge：非 owner 非 admin 拒绝；admin 放行
         set_current_user_id(909)

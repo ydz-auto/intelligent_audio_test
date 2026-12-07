@@ -45,14 +45,20 @@ def _fake_request(json_body=None, query=None):
 
 @pytest.fixture(scope='module')
 def group_db():
-    """真实文件型 sqlite：test_case_groups + test_cases 两表。"""
+    """真实文件型 sqlite：test_case_groups + test_cases + test_results 三表。
+
+    test_results 为级联软删联动（deleted 标记）所必需。
+    """
     init_db(pool_size=3)
     remove_db_session()
     from shared.models.database import Base
-    from task_service.infrastructure.persistence.models import TestCase, TestCaseGroup
+    from task_service.infrastructure.persistence.models import (
+        TestCase, TestCaseGroup, TestResult,
+    )
     engine = get_engine()
     Base.metadata.create_all(
-        bind=engine, tables=[TestCaseGroup.__table__, TestCase.__table__])
+        bind=engine, tables=[TestCaseGroup.__table__, TestCase.__table__,
+                             TestResult.__table__])
 
     session = get_db_session()
     g = TestCaseGroup(id=f'g_{_RUN}', name=f'待删组_{_RUN}', algorithm_type='translation')
@@ -63,6 +69,11 @@ def group_db():
     c2 = TestCase(id=f'c2_{_RUN}', name=f'用例2_{_RUN}', description='d',
                   config=_API_CONFIG, group_id=g.id, algorithm_type='translation')
     session.add_all([c1, c2])
+    # 级联软删需联动历史结果标记（候选/容器/报告统一剔除）
+    session.add_all([
+        TestResult(task_id=1, test_case_id=c1.id, execution_status='completed'),
+        TestResult(task_id=1, test_case_id=c2.id, execution_status='completed'),
+    ])
     session.commit()
     ids = {'g': g.id, 'c1': c1.id, 'c2': c2.id, 'name': g.name}
     session.close()
@@ -76,7 +87,9 @@ class TestCascadeDeletePersistence:
     def test_cascade_soft_deletes_group_and_cases(self, group_db):
         from task_service.infrastructure.persistence._testcase_group_mixin import (
             TestCaseGroupMixin)
-        from task_service.infrastructure.persistence.models import TestCase, TestCaseGroup
+        from task_service.infrastructure.persistence.models import (
+            TestCase, TestCaseGroup, TestResult,
+        )
 
         result = TestCaseGroupMixin().delete_group_and_commit(
             group_db['g'], cascade=True)
@@ -95,6 +108,12 @@ class TestCascadeDeletePersistence:
                 c = session.get(TestCase, cid)
                 assert c.deleted is True, f'组内用例 {cid} 应被级联软删'
                 assert c.deleted_at is not None
+            # 级联软删联动：历史结果打 deleted=1
+            marked = session.query(TestResult).filter(
+                TestResult.test_case_id.in_([group_db['c1'], group_db['c2']])
+            ).all()
+            assert len(marked) == 2
+            assert all(int(r.deleted or 0) == 1 for r in marked)
         finally:
             session.close()
 

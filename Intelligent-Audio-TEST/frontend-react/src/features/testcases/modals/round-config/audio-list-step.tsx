@@ -8,7 +8,7 @@
  * （复制/删除/试听）+ 标签 chips 行；卡体字段：音频文件*（真实文件名 + 更换钮）/
  * 播放设备（Select「{设备名} (通道 {n})」）/声压级 dB（number 40-100，默认 65）。
  * 工具栏：升序/降序/随机排序｜标签交错｜标签设备｜批量设备｜设备交叉｜批量声压｜清空——
- * 批量工具纯函数派生（application/domain），标签源=真实音频库 tags。
+ * 批量工具纯函数派生（application/domain），标签源=当前轮音频真实标签。
  */
 import {
   ArrowDownAZ,
@@ -47,7 +47,7 @@ import {
 } from '@/components/ui/tooltip'
 import { useAudioListBatch, type RoundAudioLike } from '@/application/testcases/use-audio-list-batch'
 import { usePlaybackSpeakerGroups } from '@/application/devices/use-devices'
-import { fetchAudioLibrary } from '@/infrastructure/api/audioLibraryApi'
+import { fetchAudiosByIds } from '@/infrastructure/api/audioLibraryApi'
 import type { RoundAudioDraft } from '@/features/testcases/modals/round-config/round-nav'
 import {
   speakerGroupIdOfOption,
@@ -141,18 +141,37 @@ export function AudioListStep({
     [speakerGroups]
   )
 
-  /** 真实音频库（标签工具数据源 + 时长/标签展示；GET /audios 大页拉取） */
+  /** 当前轮已选音频 ID（标签源仅取这些音频，避免拉取全库/无关标签） */
+  const audioIds = useMemo(
+    () => [
+      ...new Set(
+        value
+          .map((audio) => audio.audioId)
+          .filter((id): id is number | string => id != null && String(id) !== '')
+          .map((id) => String(id))
+      ),
+    ],
+    [value]
+  )
+  const audioIdsKey = audioIds.join(',')
+
+  /** 当前轮音频的真实标签/时长（POST /audios/by-ids，只取用到的音频） */
   const [audioLibrary, setAudioLibrary] = useState<
     ReadonlyMap<string, { tags: string[]; duration: number | null }>
   >(new Map())
   useEffect(() => {
+    const ids = audioIdsKey ? audioIdsKey.split(',') : []
+    if (ids.length === 0) {
+      setAudioLibrary(new Map())
+      return
+    }
     let cancelled = false
-    void fetchAudioLibrary({ perPage: 200 })
-      .then((r) => {
+    void fetchAudiosByIds(ids)
+      .then((assets) => {
         if (cancelled) return
         setAudioLibrary(
           new Map(
-            r.items.map((a) => [
+            assets.map((a) => [
               String(a.id),
               { tags: a.tags ?? [], duration: a.duration ?? null },
             ])
@@ -165,7 +184,7 @@ export function AudioListStep({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [audioIdsKey])
 
   /** 单条音频标签解析（真实音频库 tags 优先，行内 tags fallback） */
   const tagsOfDraft = (audio: RoundAudioLike): readonly string[] => {

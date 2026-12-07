@@ -8,7 +8,7 @@ from typing import List, Optional
 from sqlalchemy.orm import joinedload
 
 from shared.models.database import get_db_session
-from task_service.infrastructure.persistence.models import Tag, TestCase
+from task_service.infrastructure.persistence.models import Tag, TestCase, TestResult
 from task_service.infrastructure.persistence._testcase_repo_common import _now
 
 
@@ -112,6 +112,10 @@ class TestCaseCrudMixin:
         tc.deleted_at = now
         tc.deleted_by_user_id = get_current_user_id()
         tc.updated_at = now
+        # 用例软删联动：历史结果统一打 deleted=1，候选/容器/报告读取剔除
+        session.query(TestResult).filter(
+            TestResult.test_case_id == tc_id).update(
+            {"deleted": 1}, synchronize_session=False)
         session.flush()
         return True
 
@@ -133,6 +137,10 @@ class TestCaseCrudMixin:
              "deleted_by_user_id": get_current_user_id()},
             synchronize_session=False,
         )
+        # 用例软删联动：历史结果统一打 deleted=1，候选/容器/报告读取剔除
+        session.query(TestResult).filter(
+            TestResult.test_case_id.in_(ids)).update(
+            {"deleted": 1}, synchronize_session=False)
         session.flush()
         return count
 
@@ -155,6 +163,10 @@ class TestCaseCrudMixin:
             {"deleted": False, "deleted_at": None, "updated_at": now},
             synchronize_session=False,
         )
+        # 用例恢复联动：历史结果解除 deleted 标记，重新参与候选/容器/报告
+        session.query(TestResult).filter(
+            TestResult.test_case_id.in_(ids)).update(
+            {"deleted": 0}, synchronize_session=False)
         session.flush()
         return count
 

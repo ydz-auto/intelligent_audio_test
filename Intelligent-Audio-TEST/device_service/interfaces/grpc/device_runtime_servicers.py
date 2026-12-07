@@ -544,6 +544,16 @@ class DeviceResultServiceServicer(e2e_grpc.DeviceResultServiceServicer):
             extra_params = collect_config.get('extra_params', {})
             mode = collect_config.get('mode', 'raw')
 
+            # 重跑首轮采集前清空 case_result 中该任务/用例的旧日志与结果文件，
+            # 避免上一轮执行的本地日志混入本次结果（e2e 执行器仅在 round=0 置位）
+            clear_old = collect_config.get('clear_old_results') or extra_params.get('clear_old_results')
+            if clear_old:
+                try:
+                    self.collector.clear_case_result_artifacts(task_id, test_case_id)
+                except Exception as e:
+                    logger.warning('clear case_result artifacts failed task=%s case=%s: %s',
+                                   task_id, test_case_id, e)
+
             if mode == 'convert':
                 tagged_results = collect_config.get('tagged_results', [])
                 algorithm_type = collect_config.get('algorithm_type', '')

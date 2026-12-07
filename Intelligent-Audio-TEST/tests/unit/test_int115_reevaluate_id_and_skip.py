@@ -259,6 +259,27 @@ class TestExecutorSubmitNormalization:
             with pytest.raises(ValueError, match='task_id'):
                 ex.submit('abc')
 
+    def test_submit_normalizes_scope_mode_to_reevaluate_type(self):
+        """前端以 mode=failed_only/selected 传范围时归一为 failed/all。
+
+        回归：未归一前 reevaluate_type 保持 failed_only/selected，收集阶段不识别，
+        零收集后误报「没有需要重新评估的用例」。
+        """
+        ex = self._executor()
+        with patch(_ACL), patch.object(ex, '_check_queue'), patch(
+            'evaluation_service.application.handlers.reevaluation_executor.log_and_emit', _noop_log
+        ):
+            ok_failed, _ = ex.submit(
+                491, reevaluate_type='failed_only', options={'mode': 'failed_only'}
+            )
+            ok_selected, _ = ex.submit(
+                492, reevaluate_type='selected',
+                options={'mode': 'selected', 'case_ids': ['c1']},
+            )
+        assert ok_failed is True and ok_selected is True
+        assert ex.reevaluation_queue[0]['reevaluate_type'] == 'failed'
+        assert ex.reevaluation_queue[1]['reevaluate_type'] == 'all'
+
 
 class TestRunReevaluationFailureTransparency:
     """空结果 + 查询不到任务：按失败收口，不再伪装 success=True。

@@ -31,7 +31,7 @@ export function TagDevicePanel({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** 可选标签源（mock 标签源 MOCK_TAGS） */
+  /** 可选标签源（当前轮已选音频的真实标签，非全库/mock） */
   tags: string[]
   devices: PlaybackDeviceOption[]
   /** 确认：标签 → 目标设备 */

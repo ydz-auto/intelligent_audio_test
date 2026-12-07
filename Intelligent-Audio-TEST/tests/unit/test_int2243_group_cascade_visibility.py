@@ -23,7 +23,9 @@ import pytest
 
 from shared.infrastructure.user_context import set_current_user_id, set_current_user_is_admin
 from shared.models.database import Base, init_db, get_engine, get_db_session
-from task_service.infrastructure.persistence.models import TestCase, TestCaseGroup
+from task_service.infrastructure.persistence.models import (
+    TestCase, TestCaseGroup, TestResult,
+)
 
 OWNER_A = 1101
 OWNER_B = 1102
@@ -35,7 +37,9 @@ def _ensure_tables():
     init_db(pool_size=2)
     global _TABLES
     if _TABLES is None:
-        _TABLES = [TestCaseGroup.__table__, TestCase.__table__]
+        # 级联软删会联动 test_results.deleted，夹具需一并建表
+        _TABLES = [TestCaseGroup.__table__, TestCase.__table__,
+                   TestResult.__table__]
         Base.metadata.create_all(bind=get_engine(), tables=_TABLES)
     return _TABLES
 

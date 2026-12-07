@@ -254,6 +254,9 @@ class RoundsLoopMixin:
             algorithm_type=algorithm_type,
             case_reference_params=case_reference_params,
             round_algo_params=round_algo_params,
+            # 重跑首轮前清空 case_result 旧日志/旧结果（后续轮次不得清理，避免
+            # 删掉本轮已写出的驱动日志与结果文件）
+            clear_old_results=(round_idx == 0),
         )
         if isinstance(collect_result, tuple):
             round_results, adjusted_case_ref_params = collect_result

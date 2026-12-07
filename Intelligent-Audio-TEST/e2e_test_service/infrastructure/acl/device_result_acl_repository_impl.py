@@ -71,6 +71,8 @@ class DeviceResultAclRepositoryImpl(DeviceResultAclRepository):
                 'test_case_id': test_case_id,
                 'device_info_list': serializable_device_list,
                 'extra_params': extra_params,
+                # 重跑首轮清空 case_result 旧产物（顶层字段，不下传驱动）
+                'clear_old_results': bool(kwargs.get('clear_old_results')),
                 'kwargs': {k: v for k, v in kwargs.items() if k != 'mode'},
             }
             # 显式放宽 deadline（INT-616）：CollectResult(mode=round) 内含

@@ -280,3 +280,29 @@ class TestExplicitLongCallSites:
             't1', 'c1', [{'device_id': 1}], {}, mode='round') == []
         assert captured['timeout'] == BaseConfig.GRPC_DEVICE_OP_DEADLINE_SECONDS
         assert captured['timeout'] > BaseConfig.GRPC_CLIENT_DEADLINE_SECONDS
+
+    def test_collect_results_passes_clear_old_results_in_config(self, monkeypatch):
+        """重跑首轮清空标记走 collect_config 顶层字段，不污染 extra_params/driver kwargs。"""
+        import json
+        import types
+
+        import shared.clients.grpc_clients as gc
+
+        captured_req = {}
+
+        class _Stub:
+            def CollectResult(self, request, **kwargs):
+                captured_req['request'] = request
+                return types.SimpleNamespace(success=True, message='ok',
+                                             data='{"results": []}')
+
+        monkeypatch.setattr(gc, 'get_device_result_service_stub', lambda: _Stub())
+        from e2e_test_service.infrastructure.acl.device_result_acl_repository_impl import (
+            DeviceResultAclRepositoryImpl,
+        )
+        assert DeviceResultAclRepositoryImpl().collect_results(
+            't1', 'c1', [{'device_id': 1}], {'algo': 1}, mode='round',
+            clear_old_results=True) == []
+        config = json.loads(captured_req['request'].collect_config)
+        assert config['clear_old_results'] is True
+        assert 'clear_old_results' not in config['extra_params']

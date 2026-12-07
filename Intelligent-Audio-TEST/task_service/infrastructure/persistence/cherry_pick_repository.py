@@ -68,7 +68,8 @@ class CherryPickRepository:
         if result is None:
             return None, None
         # INT-305/重提取：excluded 行是逻辑删除的历史结果，不得再进入挑选候选
-        if result.excluded:
+        # 用例库软删：deleted=1 的历史结果同样不得进入挑选候选
+        if result.excluded or getattr(result, 'deleted', 0):
             return result, None
         source_task = session.get(Task, result.task_id) if result.task_id else None
         if source_task is not None and source_task.deleted:
@@ -452,6 +453,7 @@ class CherryPickRepository:
             Task.deleted == False,  # noqa: E712
             Task.status.in_([status] if status else statuses),
             TestResult.excluded == 0,
+            TestResult.deleted == 0,
             visible_condition(Task.created_by_user_id, Task.visibility, user_id, is_admin),
         ]
         if keyword:
@@ -580,6 +582,7 @@ class CherryPickRepository:
 
         filters = [
             TestResult.excluded == 0,
+            TestResult.deleted == 0,
             # §10：仅终态任务可挑选
             Task.status.in_([s.value for s in PickableTaskStatus]),
             Task.deleted == False,  # noqa: E712

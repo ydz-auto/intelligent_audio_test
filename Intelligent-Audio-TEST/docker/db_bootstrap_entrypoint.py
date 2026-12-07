@@ -509,6 +509,10 @@ BOOTSTRAP_STEPS = [
     #     幂等（列存在即 SKIP、回填只命中未删行）；默认 dry-run，引导链必须带
     #     --apply。须排在 ㊽ ANALYZE 之前。
     ('python', 'scripts/migrations/202612/add_task_case_deleted.py', '--apply'),
+    # ㊾-16 test_results 新增 deleted 用例软删除联动列：用例库软删后其历史结果
+    #     需从候选/容器/报告剔除；存量软删用例的结果回填 deleted=1。幂等（列存在
+    #     即 SKIP、回填只命中未删行）；默认 dry-run，引导链必须带 --apply。
+    ('python', 'scripts/migrations/202612/add_test_result_deleted.py', '--apply'),
     # ㊽ 统计信息兜底重建（INT-1741）：Postgres 统计子系统在**非正常关机**后从零
     #     开始计数（本机 2026-10-23 一天 7 次 crash-restart），而 autoanalyze 的
     #     触发阈值 = 50 + 0.1×reltuples，大表（logs 304k 行需 3 万次变更）在计数器
@@ -613,6 +617,8 @@ PROD_DDL_SCRIPTS = frozenset({
     'scripts/migrations/202611/add_agent_skill_review_table.py',
     # task_case_relations.deleted 软删除列（纯 DDL + 幂等回填，结构口径）
     'scripts/migrations/202612/add_task_case_deleted.py',
+    # test_results.deleted 用例软删除联动列（纯 DDL + 幂等回填，结构口径）
+    'scripts/migrations/202612/add_test_result_deleted.py',
     'scripts/migrations/202610/analyze_stale_statistics_int1741.py',
 })
 

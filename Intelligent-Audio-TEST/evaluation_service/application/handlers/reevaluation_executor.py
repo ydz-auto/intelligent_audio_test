@@ -26,6 +26,20 @@ REEVALUATE_SCOPE_FAILED_ONLY = 'failed_only'
 REEVALUATE_SCOPE_ALL = 'all'
 
 
+def normalize_reevaluate_type(reevaluate_type, mode=None):
+    """把范围模式归一为收集阶段识别的重评类型。
+
+    INT-302 的前端/Agent 以 mode=failed_only|selected 表达范围，并把 mode 直接塞进
+    reevaluate_type；而收集逻辑只认 all|failed，未知类型会走空收集并误报
+    「没有需要重新评估的用例」。这里统一别名，selected 按全量收集后由 case_ids 过滤。
+    """
+    if mode == REEVALUATE_SCOPE_FAILED_ONLY or reevaluate_type == REEVALUATE_SCOPE_FAILED_ONLY:
+        return REEVALUATE_TYPE_FAILED
+    if mode == REEVALUATE_SCOPE_SELECTED or reevaluate_type == REEVALUATE_SCOPE_SELECTED:
+        return REEVALUATE_TYPE_ALL
+    return reevaluate_type
+
+
 class ReevaluationExecutor:
     """重新评估执行器 - 管理重新评估任务的队列
 
@@ -65,6 +79,8 @@ class ReevaluationExecutor:
         # 队列统一存 int；归一失败抛 ValueError 由调用方返回明确失败
         task_id = to_int_id('task_id', task_id)
         options = options or {}
+        # 范围模式（failed_only/selected）归一为收集阶段类型（failed/all）
+        reevaluate_type = normalize_reevaluate_type(reevaluate_type, options.get('mode'))
         # INT-302/F2：selected 空集拒绝（与 task_service retry 400 语义对齐）——
         # 静默退化为全量重评会把"选择用例重评"变成整任务全量重评
         if (options.get('mode') == REEVALUATE_SCOPE_SELECTED

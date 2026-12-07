@@ -257,12 +257,31 @@ def split_result_data(result_data):
         return result_data or {}, False
 
 
+def merge_result_data(file_data, result_data_from_db):
+    """合并结果文件（重型字段）与 DB 轻量载荷（逐行标量）。
+
+    结果文件提供 HEAVY_KEYS 等完整明细；DB 中的轻量载荷是逐行权威值，
+    非重型键以 DB 为准覆盖文件快照，避免重评后 DB 标量更新而文件仍是旧值。
+    文件缺失时退化为纯 DB 载荷。
+    """
+    if not isinstance(file_data, dict) or not file_data:
+        return result_data_from_db if isinstance(result_data_from_db, dict) else {}
+    merged = dict(file_data)
+    if isinstance(result_data_from_db, dict):
+        for key, value in result_data_from_db.items():
+            if key in HEAVY_KEYS:
+                continue
+            merged[key] = value
+    return merged
+
+
 def load_full_result_data(result_data_from_db, result_data_path):
     """
     合并数据库中的轻量数据与文件中的完整数据。
 
-    如果 result_data_path 存在且文件可读，直接返回文件中的完整数据。
-    否则返回数据库中的原始数据。
+    结果文件存在时：文件提供重型字段（raw_results / alignment_info /
+    adjusted_reference_params 等），DB 轻量载荷覆盖逐行标量（非重型键）；
+    文件缺失时：退化为 DB 中存储的载荷。
 
     Args:
         result_data_from_db: 数据库中存储的结果数据
@@ -272,10 +291,9 @@ def load_full_result_data(result_data_from_db, result_data_path):
         合并后的完整结果数据字典
     """
     try:
-        if result_data_path:
-            file_data = read_result_data_file(result_data_path)
-            if file_data:
-                return file_data
+        file_data = read_result_data_file(result_data_path) if result_data_path else {}
+        if file_data:
+            return merge_result_data(file_data, result_data_from_db)
 
         if result_data_from_db and isinstance(result_data_from_db, dict):
             return result_data_from_db

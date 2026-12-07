@@ -33,6 +33,56 @@ class DeviceResultCollector:
         self._aligner = TimestampAligner(field_query_service=field_query_service)
         self._rttm_utils = RttmStmUtils(field_query_service=field_query_service)
 
+    def clear_case_result_artifacts(self, task_id, test_case_id):
+        """清空重跑前 case_result 中该任务/用例的旧日志与结果文件。
+
+        覆盖驱动上传的用例日志（`{task}/{case}/{device_sn}/log|stm|rttm`）与
+        结果文件（result_data*.json / reference_params*.json / rounds_detail.json），
+        避免重跑时旧日志/旧结果混入本次采集。由 gRPC CollectResult 在重跑首轮
+        采集前调用（clear_old_results 标记），首跑时 prefix 不存在即为空操作。
+
+        Returns:
+            int: 实际删除的对象数
+        """
+        import re
+        from shared.infrastructure.storage import storage
+
+        if not task_id or not test_case_id:
+            return 0
+
+        def _safe(part):
+            return re.sub(r'[^a-zA-Z0-9_-]', '_', str(part))
+
+        task_path = _safe(task_id)
+        # 驱动链路存在已净化/未净化两种前缀（如 harmony 用净化值、plaud 用原值），
+        # task_id / case_id 都按两种前缀清一遍，避免漏删旧日志
+        task_paths = {str(task_id), task_path}
+        case_paths = {str(test_case_id), _safe(test_case_id)}
+        removed = 0
+        for task_path in task_paths:
+            for case_path in case_paths:
+                prefix = f'{task_path}/{case_path}/'
+                try:
+                    keys = storage.list_objects('case_result', prefix=prefix) or []
+                except Exception as e:
+                    log_not_emit('WARNING', 'device_collector',
+                                 f'list case_result failed prefix={prefix}: {e}',
+                                 category='engine', task_id=task_id, test_case_id=test_case_id)
+                    continue
+                for key in keys:
+                    try:
+                        storage.delete(storage.build_path('case_result', key))
+                        removed += 1
+                    except Exception as e:
+                        log_not_emit('WARNING', 'device_collector',
+                                     f'delete stale case_result object failed key={key}: {e}',
+                                     category='engine', task_id=task_id, test_case_id=test_case_id)
+        if removed:
+            log_not_emit('INFO', 'device_collector',
+                         f'cleared {removed} stale case_result artifacts for {task_id}/{test_case_id}',
+                         category='engine', task_id=task_id, test_case_id=test_case_id)
+        return removed
+
     def collect_raw_results(self, task_id, test_case_id, device_info_list, extra_params, log_callback=None, **kwargs):
         """采集原始结果
 

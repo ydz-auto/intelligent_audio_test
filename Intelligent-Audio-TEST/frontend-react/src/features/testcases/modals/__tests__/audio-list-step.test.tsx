@@ -2,11 +2,16 @@
  * 轮次步骤②「音频列表」播放设备 Select 闭合态测试（INT-1686 P2 追加项同根因）：
  * 已选设备回填时触发器显示设备名，而不是原始设备 id。
  */
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RoundAudioDraft } from '@/domain/models/testCaseRound'
 import { AudioListStep } from '@/features/testcases/modals/round-config/audio-list-step'
+
+const apiMocks = vi.hoisted(() => ({
+  fetchAudiosByIds: vi.fn(),
+  fetchAudioLibrary: vi.fn(),
+}))
 
 vi.mock('@/application/devices/use-devices', () => ({
   usePlaybackDevices: () => ({
@@ -30,14 +35,19 @@ vi.mock('@/application/devices/use-devices', () => ({
 }))
 
 vi.mock('@/infrastructure/api/audioLibraryApi', () => ({
-  fetchAudioLibrary: () =>
-    Promise.resolve({
-      items: [],
-      total: 0,
-      pages: 0,
-      stats: { totalFiles: 0, totalSize: '', totalDuration: '', todayUploads: 0 },
-    }),
+  fetchAudiosByIds: apiMocks.fetchAudiosByIds,
+  fetchAudioLibrary: apiMocks.fetchAudioLibrary,
 }))
+
+beforeEach(() => {
+  apiMocks.fetchAudiosByIds.mockReset().mockResolvedValue([])
+  apiMocks.fetchAudioLibrary.mockReset().mockResolvedValue({
+    items: [],
+    total: 0,
+    pages: 0,
+    stats: { totalFiles: 0, totalSize: '', totalDuration: '', todayUploads: 0 },
+  })
+})
 
 // INT-1734 合入 INT-1614 后，音频选择窗内的上传窗改走 useUploadRoundScope → useEvaluationDimensions
 // （useQuery 需 QueryClientProvider）。本文件只断言 Select 闭合态文案，维度目录桩成空即可。
@@ -81,5 +91,16 @@ describe('AudioListStep 逻辑音箱 Select（用例只关联逻辑音箱）', (
     )
 
     expect(screen.getByRole('combobox')).toHaveTextContent('请选择逻辑音箱')
+  })
+
+  it('标签源按当前轮音频 ID 拉取，不拉全库', async () => {
+    apiMocks.fetchAudiosByIds.mockResolvedValue([
+      { id: 1, name: '接线测试音频.wav', tags: ['实验室A'], duration: 12 },
+    ])
+
+    render(<AudioListStep value={[DRAFT]} onChange={vi.fn()} />)
+
+    await waitFor(() => expect(apiMocks.fetchAudiosByIds).toHaveBeenCalledWith(['1']))
+    expect(apiMocks.fetchAudioLibrary).not.toHaveBeenCalled()
   })
 })

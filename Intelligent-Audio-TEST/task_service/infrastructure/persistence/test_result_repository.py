@@ -45,6 +45,7 @@ def _test_result_po_to_dict(po: TestResult) -> Dict[str, Any]:
         'result_data_path': po.result_data_path,
         'error_message': po.error_message,
         'excluded': int(po.excluded or 0),
+        'deleted': int(po.deleted or 0),
         'reviewed': int(po.reviewed or 0),
         'reviewed_by_user_id': po.reviewed_by_user_id,
         'reviewed_at': po.reviewed_at.isoformat() if po.reviewed_at else None,
@@ -108,6 +109,8 @@ class TestResultRepository(TestResultRepositoryABC):
                 task_filter,
                 # INT-305：被删用例的 excluded 结果不计入下游（报告/聚合/重评）
                 TestResult.excluded == 0,
+                # 用例库软删联动：所属用例已软删的历史结果同样不计入
+                TestResult.deleted == 0,
             )
             if test_case_id:
                 q = q.filter(TestResult.test_case_id == test_case_id)

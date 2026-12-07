@@ -237,6 +237,7 @@ class ReviewRepository:
                     session.query(TestResult.id).filter(
                         TestResult.task_id == task_id,
                         TestResult.excluded == 0,
+            TestResult.deleted == 0,
                     ),
                 ),
             ).distinct().count() or 0
@@ -256,6 +257,7 @@ class ReviewRepository:
                     session.query(TestResult.id).filter(
                         TestResult.task_id == task_id,
                         TestResult.excluded == 0,
+            TestResult.deleted == 0,
                     ),
                 ),
             ).distinct().all()

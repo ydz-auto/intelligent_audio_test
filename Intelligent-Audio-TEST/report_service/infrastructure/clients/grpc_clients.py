@@ -106,6 +106,7 @@ def _grpc_get_test_results_by_ids(result_ids):
 
     INT-305：软删除（excluded=1）结果不得进入报告/统计/对比，与列表读模型
     （excluded==0）同口径，否则被删/重提取替换的旧结果仍会混入统计与对比。
+    用例库软删联动的 deleted=1 结果同样剔除。
     """
     items = []
     for rid in result_ids or []:
@@ -113,7 +114,7 @@ def _grpc_get_test_results_by_ids(result_ids):
         if dto is None:
             continue
         item = _dto_to_dict(dto)
-        if item.get('excluded'):
+        if item.get('excluded') or item.get('deleted'):
             continue
         items.append(item)
     return items

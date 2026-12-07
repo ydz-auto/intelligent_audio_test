@@ -216,6 +216,35 @@ def test_missing_cache_falls_back_to_db_payload_only_when_dict(monkeypatch):
     assert result_data_loader.load_full_result_data_cached({'k': 'v'}, 'case_result/z') == {'k': 'v'}
 
 
+def test_file_provides_heavy_fields_db_lightweight_scalars_override(monkeypatch):
+    """文件为底：重型字段取文件；DB 轻量载荷仅覆盖逐行标量。"""
+    file_payload = {
+        'result_type': 'recording',
+        'adjusted_reference_params': {'threshold': 0.5},
+        'raw_results': [{'idx': 1}],
+        'alignment_info': {'offset': 12},
+        'score': 0.1,
+        'text': 'file-text',
+    }
+    db_payload = {
+        'score': 0.9,
+        'text': 'db-text',
+        # 即使 DB 里带了空的重型占位，也不得覆盖文件内容
+        'adjusted_reference_params': {},
+        'raw_results': [],
+        'alignment_info': {},
+    }
+    monkeypatch.setattr(result_data_loader, 'read_result_data_file', lambda p: file_payload)
+
+    merged = result_data_loader.load_full_result_data_cached(db_payload, 'case_result/heavy')
+
+    assert merged['adjusted_reference_params'] == {'threshold': 0.5}
+    assert merged['raw_results'] == [{'idx': 1}]
+    assert merged['alignment_info'] == {'offset': 12}
+    assert merged['score'] == 0.9
+    assert merged['text'] == 'db-text'
+
+
 # ----------------------------------------------------------------------
 # servicer 预算注入
 # ----------------------------------------------------------------------

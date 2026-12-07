@@ -332,6 +332,7 @@ class TaskCaseResultsMixin:
             q = session.query(TestResult).filter(
                 TestResult.id.in_(container_result_ids),
                 TestResult.excluded == 0,  # noqa: E712 — 软删结果不进入容器展示
+                TestResult.deleted == 0,  # noqa: E712 — 用例库软删结果不进入容器展示
             )
             if case_id is not None:
                 q = q.filter(TestResult.test_case_id == case_id)
@@ -339,6 +340,7 @@ class TaskCaseResultsMixin:
         q = session.query(TestResult).filter(
             TestResult.task_id == task_id,
             TestResult.excluded == 0,  # noqa: E712 — 软删结果不进入任务结果列表
+            TestResult.deleted == 0,  # noqa: E712 — 用例库软删结果不进入任务结果列表
         )
         if case_id is not None:
             q = q.filter(TestResult.test_case_id == case_id)

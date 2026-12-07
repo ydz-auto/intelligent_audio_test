@@ -20,7 +20,7 @@ from collections import OrderedDict
 from typing import Optional
 
 from report_service.config.config import Config
-from shared.utils.result_data_store import read_result_data_file
+from shared.utils.result_data_store import merge_result_data, read_result_data_file
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,9 @@ def clear_missing_cache() -> None:
 def load_full_result_data_cached(result_data_from_db, result_data_path) -> dict:
     """等价于 result_data_store.load_full_result_data，但缓存「对象不存在」判定。
 
+    结果文件存在时：文件提供重型字段（raw_results / alignment_info 等），
+    DB 轻量载荷覆盖逐行标量；结果文件缺失时：回落 DB 载荷。
+
     Args:
         result_data_from_db: DB 中的轻量结果载荷（dict 或 None）
         result_data_path: 结果文件路径（可为空）
@@ -77,7 +80,7 @@ def load_full_result_data_cached(result_data_from_db, result_data_path) -> dict:
         if result_data_path and not _is_known_missing(result_data_path):
             file_data = read_result_data_file(result_data_path)
             if file_data:
-                return file_data
+                return merge_result_data(file_data, result_data_from_db)
             _mark_missing(result_data_path)
     except Exception:  # pragma: no cover - 读取工具自身已兜底，这里只防意外
         logger.debug("读取结果文件失败 path=%s", result_data_path, exc_info=True)

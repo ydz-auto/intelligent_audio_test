@@ -184,6 +184,12 @@ class TrashRepository:
                 bindparam('ids', expanding=True)),
             {"ids": [str(i) for i in case_ids], 'now': utc8now(),
              'uid': get_current_user_id(), **vis_params}).rowcount
+        # 用例恢复联动：解除历史结果的 deleted 标记（仅恢复成功的行）
+        session.execute(text(
+            "UPDATE test_results SET deleted = 0 WHERE test_case_id IN "
+            "(SELECT id FROM test_cases WHERE id IN :ids AND deleted = FALSE)").bindparams(
+                bindparam('ids', expanding=True)),
+            {"ids": [str(i) for i in case_ids]})
         return int(count or 0)
 
     @with_session(auto_commit=True)

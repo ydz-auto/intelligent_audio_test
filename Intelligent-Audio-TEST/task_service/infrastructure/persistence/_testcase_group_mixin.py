@@ -10,7 +10,7 @@ from shared.models.database import create_db_session, get_db_session, utcnow
 from shared.infrastructure.visibility_filter import visible_condition
 from task_service.infrastructure.visibility_context import visibility_identity
 from task_service.infrastructure.persistence.models import (
-    TestCase, TestCaseGroup, TestCaseGroupStats,
+    TestCase, TestCaseGroup, TestCaseGroupStats, TestResult,
 )
 from task_service.infrastructure.persistence._testcase_repo_common import (
     _now,
@@ -564,6 +564,10 @@ class TestCaseGroupMixin:
                         'deleted_by_user_id': operator_id,
                         'updated_at': now,
                     }, synchronize_session=False)
+                    # 用例软删联动：级联软删用例的历史结果统一打 deleted=1
+                    session.query(TestResult).filter(
+                        TestResult.test_case_id.in_(visible_ids)).update(
+                        {'deleted': 1}, synchronize_session=False)
 
             session.commit()
             return {
