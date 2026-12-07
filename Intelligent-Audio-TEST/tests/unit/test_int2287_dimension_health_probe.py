@@ -331,8 +331,8 @@ class TestApiSettingsTimeoutWiring:
         client = _make_api_client()
         seen = {}
 
-        def _fake_create_task(url, payload, timeout=None, task_id=None):
-            seen.update(url=url, timeout=timeout, task_id=task_id)
+        def _fake_create_task(url, payload, timeout=None, task_id=None, test_case_id=None):
+            seen.update(url=url, timeout=timeout, task_id=task_id, test_case_id=test_case_id)
             return {'code': 0}
 
         client.create_task = _fake_create_task
@@ -342,7 +342,7 @@ class TestApiSettingsTimeoutWiring:
             request_timeout=2.5,
         )
 
-        assert seen == {'url': 'http://ep-a', 'timeout': 2.5, 'task_id': 7}
+        assert seen == {'url': 'http://ep-a', 'timeout': 2.5, 'task_id': 7, 'test_case_id': 'c1'}
 
     def test_create_task_falls_back_to_named_default(self, monkeypatch):
         """未传超时（None）时 create_task 仍用 10s 缺省，不回退成「无超时」。"""

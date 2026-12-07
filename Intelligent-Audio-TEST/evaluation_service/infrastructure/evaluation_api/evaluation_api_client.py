@@ -250,13 +250,13 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
         return create_task_payload
 
     def _has_oss_pass_through_value(self, form_fields):
-        """检测 form_fields 中是否保留了 oss:// 透传值（降级兜底信号）。
+        """检测 form_fields 中是否保留了 oss:// 引用（音频直连对象存储信号）。
 
-        音频地址文件化后，oss:// 正常路径已在 _extract_files_from_payload 下载为
-        multipart 文件；当 OSS 读取失败时值降级回退留在 form_fields（单轮回退 /
-        多轮留 rounds 原值）。此时仍须走 multipart 端点 create_task_upload：
+        音频 oss:// 引用默认不下载文件化（_extract_files_from_payload 的
+        allow_oss_passthrough=True），原值留在 form_fields / rounds 中，由
+        eval_server 直连对象存储解析。此时仍须走 multipart 端点 create_task_upload：
         - 复用 eval_server 侧的 rounds 字段提升逻辑（interruption_metrics 等任务类型依赖）；
-        - eval_server 本地分支可从对象存储兜底解析下载（可用性不降级）。
+        - 仅传输文本字段，音频字节不再经隧道上传（大音频 30s 上传超时的根因）。
         """
         return any(isinstance(v, str) and 'oss://' in v for v in form_fields.values())
 
@@ -418,8 +418,9 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
             payload, dim_info, endpoints, api_url, audio_field_names, task_id, test_case_id, api_id
         )
 
-        # 2. 提取文件字段（音频地址文件化：oss:// 经 storage 下载、presigned URL
-        # 经 http 流式下载；http 下载失败为业务级错误，与评估端点无关）
+        # 2. 提取文件字段（音频：oss:// 引用直连对象存储，原值透传由 eval_server
+        # 解析；presigned URL 经 http 流式下载；http 下载失败为业务级错误，
+        # 与评估端点无关）
         try:
             form_fields, files = self._extract_files_from_payload(create_task_payload, audio_field_names=audio_field_names)
         except AudioAddressResolutionError as e:

@@ -373,7 +373,7 @@ class ApiRequestHandler(EvaluationLoggerMixin):
             payload = {**payload, 'test_case_id': test_case_id}
         return self.make_api_request(create_task_url, 'POST', headers, payload, timeout)
 
-    def _extract_files_from_payload(self, payload, audio_field_names=None):
+    def _extract_files_from_payload(self, payload, audio_field_names=None, allow_oss_passthrough=True):
         """
         从 payload 中提取文件（data URI 或文件路径），转为 multipart 上传字段。
 
@@ -387,8 +387,13 @@ class ApiRequestHandler(EvaluationLoggerMixin):
         - data URI（``data:audio/wav;base64,...``）
         - 绝对路径（本地存在）
         - 相对路径（基于 STATIC_BASE_PATH 配置目录解析，本地存在）
-        - OSS 引用（``oss://category/key``，经 storage.load_file 下载；
-          读取失败时降级回原值透传，由 eval_server 兜底解析）
+        - OSS 引用（``oss://category/key``）：
+          - allow_oss_passthrough=True（默认）：不下载、不读字节，原值保留在
+            form_fields / rounds 中直连对象存储，由 eval_server 侧
+            resolve_oss_paths 解析。避免平台下载大音频后再经隧道 multipart
+            上传（30s 上传超时的根因）；
+          - allow_oss_passthrough=False：经 storage.load_file 下载后文件化
+            （第三方评估 ACL 等不支持 oss:// 的消费方）。
         - http(s) 音频地址（presigned URL，流式下载；失败为业务级
           AudioAddressResolutionError，不降级不换端点）
 
@@ -403,6 +408,8 @@ class ApiRequestHandler(EvaluationLoggerMixin):
             payload: 请求体字典
             audio_field_names: set/list，需要作为文件上传的字段名集合。
                                为 None 时默认使用 {'record_file'}。
+            allow_oss_passthrough: 音频 oss:// 引用是否直连对象存储（默认 True，
+                                   保留原值由 eval_server 解析；False 则下载文件化）。
 
         Returns:
             (form_fields, files) 元组
@@ -413,6 +420,11 @@ class ApiRequestHandler(EvaluationLoggerMixin):
             audio_field_names = {'record_file'}
         audio_field_names = set(audio_field_names)
 
+        def _passthrough_oss(value):
+            """oss:// 音频直连对象存储：保留原值，不下载文件化。"""
+            return (allow_oss_passthrough and isinstance(value, str)
+                    and value.startswith('oss://'))
+
         form_fields = {}
         files = {}
 
@@ -422,27 +434,27 @@ class ApiRequestHandler(EvaluationLoggerMixin):
                 rounds_copy = json.loads(json.dumps(value))
                 if len(rounds_copy) == 1 and isinstance(rounds_copy[0], dict):
                     # 单轮：把字符串音频字段提到顶层上传，rounds 里删掉该字段。
-                    # 字段名本身即音频上下文（audio_field_names 命中），oss:// 地址
-                    # 同路进 _extract_single_file 下载文件化；下载失败回退 form_fields
-                    # 原值透传（eval_server 兜底解析）
+                    # 字段名本身即音频上下文（audio_field_names 命中）；oss:// 地址
+                    # 保留在 rounds 中原值直连对象存储（eval_server 解析）
                     rd = rounds_copy[0]
                     for field_name in list(audio_field_names):
                         field_value = rd.get(field_name)
-                        if isinstance(field_value, str) and field_value:
+                        if (isinstance(field_value, str) and field_value
+                                and not _passthrough_oss(field_value)):
                             rd.pop(field_name, None)
                             self._extract_single_file(field_name, field_value, files,
                                                       form_fields_fallback=form_fields,
                                                       fallback_key=field_name, fallback_value=field_value)
                 else:
                     # 多轮：每轮的音频字段提取为 rounds_{idx}_{field_name}。
-                    # oss:// 地址同路下载文件化，rounds 内替换为占位符；
-                    # 下载失败时保留原值（eval_server 兜底解析）
+                    # oss:// 地址保留原值直连对象存储；其余值下载文件化并替换占位符
                     for idx, rd in enumerate(rounds_copy):
                         if not isinstance(rd, dict):
                             continue
                         for field_name in audio_field_names:
                             field_value = rd.get(field_name)
-                            if isinstance(field_value, str) and field_value:
+                            if (isinstance(field_value, str) and field_value
+                                    and not _passthrough_oss(field_value)):
                                 upload_field_name = f'rounds_{idx}_{field_name}'
                                 extracted = self._extract_single_file(upload_field_name, field_value, files)
                                 if extracted:
@@ -459,14 +471,19 @@ class ApiRequestHandler(EvaluationLoggerMixin):
                         if isinstance(field_value, (dict, list)):
                             rd[field_name] = self._extract_nested_files(
                                 field_value, f'rounds_{idx}_{field_name}', files,
-                                is_audio_field=field_name in audio_field_names
+                                is_audio_field=field_name in audio_field_names,
+                                allow_oss_passthrough=allow_oss_passthrough
                             )
                 form_fields[key] = json.dumps(rounds_copy)
-            elif isinstance(value, str) and self._is_file_value(value, is_audio_field=key in audio_field_names):
+            elif (isinstance(value, str) and not _passthrough_oss(value)
+                  and self._is_file_value(value, is_audio_field=key in audio_field_names)):
                 self._extract_single_file(key, value, files, form_fields_fallback=form_fields, fallback_key=key, fallback_value=value)
             elif key in audio_field_names and isinstance(value, (dict, list)):
                 # 顶层结构化音频字段：递归提取内部文件值，替换为 __MULTIPART__ 占位符
-                form_fields[key] = json.dumps(self._extract_nested_files(value, key, files, is_audio_field=True))
+                form_fields[key] = json.dumps(self._extract_nested_files(
+                    value, key, files, is_audio_field=True,
+                    allow_oss_passthrough=allow_oss_passthrough
+                ))
             elif isinstance(value, (dict, list)):
                 form_fields[key] = json.dumps(value)
             elif isinstance(value, bool):
@@ -484,8 +501,9 @@ class ApiRequestHandler(EvaluationLoggerMixin):
 
         is_audio_field：当前值是否处于音频上下文（audio_field_names 命中的字段，
         或嵌套结构中的 audio_path 键）。oss:// 与 http(s):// 音频地址仅在音频
-        上下文识别为文件值（由本侧下载文件化）；非音频字段（如 callback_url）
-        的同形态值原样保留，不尝试下载。
+        上下文识别为文件值；oss:// 在默认直连模式下原值透传（见
+        _extract_files_from_payload 的 allow_oss_passthrough），http(s):// 由本侧
+        下载文件化。非音频字段（如 callback_url）的同形态值原样保留，不尝试下载。
         """
         if not isinstance(value, str) or not value:
             return False
@@ -637,39 +655,47 @@ class ApiRequestHandler(EvaluationLoggerMixin):
         except OSError:
             logger.debug("清理下载临时文件失败: %s", path, exc_info=True)
 
-    def _extract_nested_files(self, value, prefix, files, is_audio_field=False):
+    def _extract_nested_files(self, value, prefix, files, is_audio_field=False, allow_oss_passthrough=True):
         """递归提取嵌套结构（dict/list）中的文件值，替换为 __MULTIPART__ 占位符
 
         用于结构化音频字段（如被播放音频 audios 列表 [{audio_path, spl, ...}]）：
         遍历内部所有字符串值，凡是可解析为文件的（data URI / 本地路径 / 存储 key，
-        以及音频上下文中的 oss:///http(s):// 音频地址）都提取为 multipart 文件字段
+        以及音频上下文中的 http(s):// 音频地址）都提取为 multipart 文件字段
         上传，原值替换为 ``__MULTIPART__:<upload_key>``。
 
         音频上下文传递：dict 的 ``_NESTED_AUDIO_KEYS`` 键（audio_path）视为音频值，
-        list 元素继承父级标志——oss:///http(s):// 地址只在音频上下文被下载，
+        list 元素继承父级标志——http(s):// 地址只在音频上下文被下载，
         其余键（如 callback_url）的 URL 原样保留。
+
+        allow_oss_passthrough=True（默认）时，音频上下文的 oss:// 引用原值保留，
+        由 eval_server 直连对象存储解析；False 时下载文件化。
 
         Args:
             value: dict/list/标量 嵌套结构
             prefix: 上传字段名前缀（如 rounds_0_played_audios）
             files: 已有的上传文件字典（避免重复 key）
             is_audio_field: 父级是否音频上下文
+            allow_oss_passthrough: 音频 oss:// 引用是否直连对象存储
         Returns:
             替换文件值后的同构结构
         """
         if isinstance(value, dict):
             return {
                 k: self._extract_nested_files(v, f'{prefix}_{k}', files,
-                                               is_audio_field=k in _NESTED_AUDIO_KEYS)
+                                               is_audio_field=k in _NESTED_AUDIO_KEYS,
+                                               allow_oss_passthrough=allow_oss_passthrough)
                 for k, v in value.items()
             }
         if isinstance(value, list):
             return [
                 self._extract_nested_files(item, f'{prefix}_{i}', files,
-                                           is_audio_field=is_audio_field)
+                                           is_audio_field=is_audio_field,
+                                           allow_oss_passthrough=allow_oss_passthrough)
                 for i, item in enumerate(value)
             ]
-        if isinstance(value, str) and value and self._is_file_value(value, is_audio_field=is_audio_field):
+        if isinstance(value, str) and value and not (
+                allow_oss_passthrough and value.startswith('oss://')
+        ) and self._is_file_value(value, is_audio_field=is_audio_field):
             upload_key = prefix
             seq = 0
             while upload_key in files:

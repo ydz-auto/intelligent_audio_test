@@ -2,12 +2,13 @@
 """评估服务音频地址（OSS / presigned URL）→ multipart 文件化单元测试（VEGA-72 / VEGA-69）。
 
 覆盖开发卡 DEV-01~09、DEV-11、DEV-12：
-- 单轮/多轮 oss:// 文件化（storage.load_file 下载路径）
+- 单轮/多轮 oss:// 直连对象存储（原值透传，不下载；eval_server 侧解析）
+- allow_oss_passthrough=False 时回退为下载文件化（第三方 ACL 等消费方）
 - presigned URL http 流式下载（monkeypatch requests.get）
 - 兼容性：data URI / 本地绝对路径 / 裸 key 提取行为与改前一致
 - 安全边界：非音频字段（callback_url 等）的 http/oss 值原样保留，不触发下载
 - 失败态：http 失败 → 业务级 __error__（不进 create_task_upload、不换端点）；
-  oss:// 失败 → 降级回原值透传（eval_server 兜底），_has_oss_pass_through_value 仍生效
+  oss:// 直连不触发平台侧读取，_has_oss_pass_through_value 仍生效
 - 临时文件清理（http 与 storage 下载，成功/失败路径均无残留）
 - 配置化（超时/大小上限读 concurrency_config.json，缺省可用）
 - 下载失败早退的端点槽位恢复（不泄漏 max_process）
@@ -119,10 +120,10 @@ def _rounds(form_fields):
     return json.loads(form_fields['rounds'])
 
 
-# ── DEV-01：单轮 oss:// 文件化 ───────────────────────────────
+# ── DEV-01：单轮 oss:// 直连对象存储（原值透传，不下载）──────
 
 
-def test_dev01_single_round_oss_materialized(handler, fake_storage, wav_pair):
+def test_dev01_single_round_oss_passthrough(handler, fake_storage, wav_pair):
     wav_a, _ = wav_pair
     fake_storage.files = {'oss://audios/x.wav': wav_a}
     payload = {'task_type': 'wer', 'rounds': [{'record_file': 'oss://audios/x.wav'}]}
@@ -130,23 +131,18 @@ def test_dev01_single_round_oss_materialized(handler, fake_storage, wav_pair):
     form_fields, files = handler._extract_files_from_payload(
         payload, audio_field_names={'record_file'})
 
-    # 文件被真正下载并进入 files（字节 + 文件名 + 类型）
-    assert 'record_file' in files
-    filename, file_bytes, content_type = files['record_file']
-    assert file_bytes == b'RIFF-audio-a'
-    assert filename.endswith('.wav')
-    assert content_type == 'application/octet-stream'
-    assert fake_storage.load_calls == ['oss://audios/x.wav']
-    # rounds 不再含该字段；也不透传到顶层 form_fields
-    assert 'record_file' not in _rounds(form_fields)[0]
+    # 不下载、不产生 multipart 文件：oss:// 原值留在 rounds 中由 eval_server 解析
+    assert files == {}
+    assert fake_storage.load_calls == []
+    assert _rounds(form_fields)[0]['record_file'] == 'oss://audios/x.wav'
     assert 'record_file' not in form_fields
     assert form_fields['task_type'] == 'wer'
 
 
-# ── DEV-02：多轮 oss:// 文件化 ───────────────────────────────
+# ── DEV-02：多轮 oss:// 直连对象存储（rounds 保留原值）──────
 
 
-def test_dev02_multi_round_oss_placeholders(handler, fake_storage, wav_pair):
+def test_dev02_multi_round_oss_passthrough(handler, fake_storage, wav_pair):
     wav_a, wav_b = wav_pair
     fake_storage.files = {'oss://audios/a.wav': wav_a, 'oss://audios/b.wav': wav_b}
     payload = {'rounds': [
@@ -157,9 +153,31 @@ def test_dev02_multi_round_oss_placeholders(handler, fake_storage, wav_pair):
     form_fields, files = handler._extract_files_from_payload(
         payload, audio_field_names={'record_file'})
 
+    assert files == {}
+    assert fake_storage.load_calls == []
+    rounds = _rounds(form_fields)
+    assert rounds[0]['record_file'] == 'oss://audios/a.wav'
+    assert rounds[1]['record_file'] == 'oss://audios/b.wav'
+
+
+# ── DEV-02b：关闭直连时回退下载文件化（第三方 ACL 等消费方）──
+
+
+def test_dev02b_oss_materialized_when_passthrough_disabled(handler, fake_storage, wav_pair):
+    wav_a, wav_b = wav_pair
+    fake_storage.files = {'oss://audios/a.wav': wav_a, 'oss://audios/b.wav': wav_b}
+    payload = {'rounds': [
+        {'record_file': 'oss://audios/a.wav'},
+        {'record_file': 'oss://audios/b.wav'},
+    ]}
+
+    form_fields, files = handler._extract_files_from_payload(
+        payload, audio_field_names={'record_file'}, allow_oss_passthrough=False)
+
     assert set(files) == {'rounds_0_record_file', 'rounds_1_record_file'}
     assert files['rounds_0_record_file'][1] == b'RIFF-audio-a'
     assert files['rounds_1_record_file'][1] == b'RIFF-audio-b'
+    assert fake_storage.load_calls == ['oss://audios/a.wav', 'oss://audios/b.wav']
     rounds = _rounds(form_fields)
     assert rounds[0]['record_file'] == '__MULTIPART__:rounds_0_record_file'
     assert rounds[1]['record_file'] == '__MULTIPART__:rounds_1_record_file'
@@ -286,7 +304,7 @@ def test_dev05_non_audio_fields_untouched(handler, monkeypatch, fake_storage):
 
 
 def test_dev05_nested_audio_path_is_audio_context(handler, monkeypatch, fake_storage, wav_pair):
-    """audio_path 键是音频上下文：其 oss:///http 值仍会被文件化。"""
+    """audio_path 键是音频上下文：oss:// 直连透传，http 值仍会被文件化。"""
     wav_a, _ = wav_pair
     fake_storage.files = {'oss://audios/n.wav': wav_a}
     payload = {'rounds': [{'played_audios': [{'audio_path': 'oss://audios/n.wav', 'spl': 65}]}]}
@@ -294,10 +312,11 @@ def test_dev05_nested_audio_path_is_audio_context(handler, monkeypatch, fake_sto
     form_fields, files = handler._extract_files_from_payload(
         payload, audio_field_names={'record_file'})
 
-    assert 'rounds_0_played_audios_0_audio_path' in files
-    assert files['rounds_0_played_audios_0_audio_path'][1] == b'RIFF-audio-a'
+    # oss:// 原值保留在嵌套结构中（eval_server 解析），平台侧不下载
+    assert files == {}
+    assert fake_storage.load_calls == []
     item = _rounds(form_fields)[0]['played_audios'][0]
-    assert item['audio_path'] == '__MULTIPART__:rounds_0_played_audios_0_audio_path'
+    assert item['audio_path'] == 'oss://audios/n.wav'
     assert item['spl'] == 65
 
 
@@ -377,10 +396,11 @@ def test_dev06_content_length_precheck_over_limit(monkeypatch):
     assert '音频地址下载超限' in resp['__error__'] and '999999999999' in resp['__error__']
 
 
-# ── DEV-07：oss:// 失败降级回透传 ─────────────────────────────
+# ── DEV-07：oss:// 直连透传（不依赖平台侧 OSS 可用性） ────────
 
 
-def test_dev07_single_round_oss_failure_degrades_to_pass_through(handler, fake_storage):
+def test_dev07_single_round_oss_passthrough_without_storage(handler, fake_storage):
+    """直连模式下平台侧不读 OSS：即使 storage 不可用也不影响透传。"""
     fake_storage.fail = True
     payload = {'task_type': 'wer', 'rounds': [{'record_file': 'oss://audios/x.wav'}]}
 
@@ -388,15 +408,14 @@ def test_dev07_single_round_oss_failure_degrades_to_pass_through(handler, fake_s
         payload, audio_field_names={'record_file'})
 
     assert files == {}
-    # 单轮回退 form_fields 原值（eval_server 兜底解析路径可用）
-    assert form_fields['record_file'] == 'oss://audios/x.wav'
-    assert 'record_file' not in _rounds(form_fields)[0]
-    # _has_oss_pass_through_value 仍使其选择 multipart 端点
+    assert fake_storage.load_calls == []
+    assert _rounds(form_fields)[0]['record_file'] == 'oss://audios/x.wav'
+    # _has_oss_pass_through_value 使其选择 multipart 端点（仅传文本字段）
     client = _make_client()
     assert client._has_oss_pass_through_value(form_fields) is True
 
 
-def test_dev07_multi_round_oss_failure_keeps_rounds_value(handler, fake_storage):
+def test_dev07_multi_round_oss_passthrough_keeps_rounds_value(handler, fake_storage):
     fake_storage.fail = True
     payload = {'rounds': [{'record_file': 'oss://audios/a.wav'}, {'record_file': 'oss://audios/b.wav'}]}
 
@@ -407,8 +426,8 @@ def test_dev07_multi_round_oss_failure_keeps_rounds_value(handler, fake_storage)
     rounds = _rounds(form_fields)
     assert rounds[0]['record_file'] == 'oss://audios/a.wav'
     assert rounds[1]['record_file'] == 'oss://audios/b.wav'
-    # rounds JSON 串内含 oss:// 子串 → _has_oss_pass_through_value 仍为 True，
-    # 端点选择仍走 create_task_upload（eval_server 兜底路径可用）
+    # rounds JSON 串内含 oss:// 子串 → _has_oss_pass_through_value 为 True，
+    # 端点选择走 create_task_upload（音频字节不经隧道上传）
     client = _make_client()
     assert client._has_oss_pass_through_value(form_fields) is True
 
@@ -458,7 +477,7 @@ def test_dev08_storage_temp_file_cleaned(handler, fake_storage, wav_pair):
     fake_storage.files = {'oss://audios/x.wav': wav_a}
     payload = {'rounds': [{'record_file': 'oss://audios/x.wav'}]}
     form_fields, files = handler._extract_files_from_payload(
-        payload, audio_field_names={'record_file'})
+        payload, audio_field_names={'record_file'}, allow_oss_passthrough=False)
     assert 'record_file' in files
     assert fake_storage.loaded_temp_paths
     assert all(not os.path.exists(p) for p in fake_storage.loaded_temp_paths)
@@ -481,7 +500,7 @@ def test_dev08_storage_temp_file_cleaned_on_failure(handler, fake_storage):
     fake_storage.load_file = load_then_vanish
     payload = {'rounds': [{'record_file': 'oss://audios/gone.wav'}]}
     form_fields, files = handler._extract_files_from_payload(
-        payload, audio_field_names={'record_file'})
+        payload, audio_field_names={'record_file'}, allow_oss_passthrough=False)
     assert files == {}
     assert all(not os.path.exists(p) for p in fake_storage.loaded_temp_paths)
 

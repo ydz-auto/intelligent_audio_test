@@ -42,8 +42,9 @@ class ThirdPartyEndpointWorker(EndpointWorker):
                              representative_dim_data, dim_names, dim_info, audio_field_names):
         """走第三方评估 ACL（8 步流程），返回 resp_data 或 {'__error__': ...}。"""
         try:
+            # 第三方评估 ACL 不支持 oss:// 解析：保持下载文件化（不走直连透传）
             form_fields, files = self.eval_service.api_client._extract_files_from_payload(
-                payload, audio_field_names=audio_field_names)
+                payload, audio_field_names=audio_field_names, allow_oss_passthrough=False)
         except Exception as e:
             self._log(level='ERROR',
                       content=f"第三方评估文件提取失败: {e}", task_id=task_id,

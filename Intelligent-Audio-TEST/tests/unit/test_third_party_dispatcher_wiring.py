@@ -56,7 +56,7 @@ class FakeApiClient:
     def __init__(self):
         self.extracted = None
 
-    def _extract_files_from_payload(self, payload, audio_field_names=None):
+    def _extract_files_from_payload(self, payload, audio_field_names=None, allow_oss_passthrough=True):
         return ({k: v for k, v in payload.items() if k != 'record_file'},
                 {'record_file': ('a.wav', b'RIFF', 'audio/wav')})
 
@@ -135,7 +135,7 @@ class TestThirdPartyEndpointWorker:
 
     def test_worker_file_extraction_failure_returns_error(self, monkeypatch):
         class BrokenClient:
-            def _extract_files_from_payload(self, payload, audio_field_names=None):
+            def _extract_files_from_payload(self, payload, audio_field_names=None, allow_oss_passthrough=True):
                 raise RuntimeError('extract boom')
         acl = FakeACL()
         eval_service = type('Host', (), {'api_client': BrokenClient(), 'third_party_eval': acl})()
