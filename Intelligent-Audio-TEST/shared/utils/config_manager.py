@@ -68,7 +68,7 @@ class ConfigManager:
                 },
                 "execution_engine": {
                     "max_queue_size": 100,
-                    "test_case_wait_time": 3000,
+                    "test_case_wait_time": 11400,
                     "evaluation_hang_timeout": 600,
                     "wait_initial_interval": 2,
                     "wait_max_interval": 30,
@@ -125,7 +125,7 @@ class ConfigManager:
                 },
                 "execution_engine": {
                     "max_queue_size": 100,
-                    "test_case_wait_time": 3000,
+                    "test_case_wait_time": 11400,
                     "evaluation_hang_timeout": 600,
                     "wait_initial_interval": 2,
                     "wait_max_interval": 30,

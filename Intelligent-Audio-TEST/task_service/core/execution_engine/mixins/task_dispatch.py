@@ -247,6 +247,7 @@ class TaskDispatchMixin:
         api_case = session.query(TaskCase).filter(
             TaskCase.task_id == task_id,
             TaskCase.device_type.in_(api_types),
+            task_case_not_removed(TaskCase),
         ).first()
         return api_case is not None
 
@@ -254,14 +255,16 @@ class TaskDispatchMixin:
         """统计执行中/排队中的用例数"""
         return session.query(TaskCase).filter(
             TaskCase.task_id == task_id,
-            TaskCase.execution_status.in_(ACTIVE_EXECUTION_STATUSES)
+            TaskCase.execution_status.in_(ACTIVE_EXECUTION_STATUSES),
+            task_case_not_removed(TaskCase),
         ).count()
 
     def _count_evaluating_cases(self, task_id, session):
         """统计评估中的用例数"""
         return session.query(TaskCase).filter(
             TaskCase.task_id == task_id,
-            TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES)
+            TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES),
+            task_case_not_removed(TaskCase),
         ).count()
 
     def _handle_device_check_failed(self, task_id, task, tc_rel, error_msg, session):
@@ -599,6 +602,8 @@ class TaskDispatchMixin:
                 self._log(level='WARNING',
                           content=f"释放物理设备互斥锁失败 (device_id={e2e_device_id})",
                           task_id=task_id)
+            finally:
+                self._discard_physical_lock(task_id, device_lock)
 
     def _acquire_physical_device_lock(self, task_id, tc_rel):
         """抢占物理设备互斥锁；无 device_id 返回无锁句柄，被占用返回 None。
@@ -619,9 +624,62 @@ class TaskDispatchMixin:
             return _NoOpLock()
 
         lock_key = self._resolve_physical_lock_key(task_id, device_id)
-        return self._acquire_physical_lock_by_sn(lock_key)
+        return self._acquire_physical_lock_by_sn(lock_key, task_id=task_id)
 
-    def _acquire_physical_lock_by_sn(self, lock_key):
+    def _register_physical_lock(self, task_id, lock):
+        """登记任务已持有的物理锁，供停止时强制释放。"""
+        if task_id is None or lock is None:
+            return
+        registry = getattr(self, '_task_physical_locks', None)
+        if registry is None:
+            registry = {}
+            self._task_physical_locks = registry
+        registry.setdefault(str(task_id), []).append(lock)
+
+    def _discard_physical_lock(self, task_id, lock):
+        """执行线程正常释放后从登记表摘除。"""
+        if task_id is None:
+            return
+        registry = getattr(self, '_task_physical_locks', None)
+        if not registry:
+            return
+        locks = registry.get(str(task_id))
+        if not locks:
+            return
+        try:
+            locks.remove(lock)
+        except ValueError:
+            pass
+        if not locks:
+            registry.pop(str(task_id), None)
+
+    def _release_task_physical_locks(self, task_id):
+        """停止任务时强制释放其持有的物理锁。
+
+        阻塞在 acquire 的线程本身无法被 stop 打断（Redis 重试循环），
+        这里先释放任务已拿到的锁，避免同 SN 的后续任务被卡满等待窗口；
+        未拿到锁的线程仍由 TTL / stop_flag 兜底。
+        """
+        registry = getattr(self, '_task_physical_locks', None)
+        if not registry:
+            return 0
+        locks = registry.pop(str(task_id), []) or []
+        released = 0
+        for lock in locks:
+            try:
+                lock.release()
+                released += 1
+            except Exception as e:
+                self._log(level='WARNING',
+                          content=f"停止任务释放物理锁失败: {e}",
+                          task_id=task_id)
+        if released:
+            self._log(level='INFO',
+                      content=f"停止任务已释放物理锁: {released} 把",
+                      task_id=task_id)
+        return released
+
+    def _acquire_physical_lock_by_sn(self, lock_key, task_id=None):
         """按物理互斥键（通常为设备 SN）抢占互斥锁；被占用超时返回 None。
 
         TTL 覆盖单用例同步执行上限（StartE2ETask 同步执行整个 E2E 用例），
@@ -640,6 +698,7 @@ class TaskDispatchMixin:
         )
         if not lock.acquire(blocking=True):
             return None
+        self._register_physical_lock(task_id, lock)
         return lock
 
     def _resolve_physical_lock_key(self, task_id, device_id):
@@ -742,7 +801,8 @@ class TaskDispatchMixin:
         - INT-305 移除留痕行（error_message='用例已被移除'）不收敛，保留移除语义。
         告警仅对执行失败终态发布（停止/移除/完成路径各有自己的事件）。
         """
-        is_removed = (tc_rel.error_message or '') == REMOVED_CASE_MESSAGE
+        is_removed = bool(getattr(tc_rel, 'deleted', False)) or (
+            tc_rel.error_message or '') == REMOVED_CASE_MESSAGE
         if not is_removed and tc_rel.execution_status not in (
                 ExecutionStatus.COMPLETED, ExecutionStatus.FAILED, ExecutionStatus.STOPPED):
             tc_rel.execution_status = ExecutionStatus.FAILED

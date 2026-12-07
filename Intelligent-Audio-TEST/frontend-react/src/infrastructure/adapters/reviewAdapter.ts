@@ -68,6 +68,8 @@ export function toCaseResultForReview(dto: CaseResultForReviewDto): CaseResultFo
     executionStatus: dto.execution_status,
     responseTime: dto.response_time,
     errorMessage: dto.error_message,
+    // 结果类型：同设备多结果类型（实时/最终/录音）时用于列消歧
+    resultType: dto.result_type ?? null,
     // INT-1688：维度列数据源（后端 results[].dimensions；缺失/空即无维度可展示）
     dimensions: (dto.dimensions ?? []).map((d) => ({
       dimensionId: d.dimension_id ?? null,

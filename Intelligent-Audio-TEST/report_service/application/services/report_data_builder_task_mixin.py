@@ -299,33 +299,40 @@ class ReportDataTaskMixin:
             dev_id_set = set(device_ids)
             device_results = [r for r in results if r.get('device_id') in dev_id_set]
             for result in device_results:
-                if result.get('device_id') and result.get('result_data'):
-                    full_data = load_full_result_data(result.get('result_data'), result.get('result_data_path'))
-                    result_type = ReportDataTaskMixin._extract_result_type(full_data)
+                # 历史结果可能只存了 result_data_path（DB 轻量载荷为空），不能因此漏掉结果类型
+                if result.get('device_id') and (result.get('result_data') or result.get('result_data_path')):
+                    result_type = ReportDataTaskMixin._extract_result_type(
+                        result.get('result_data'), result.get('result_data_path'))
                     _append_result_type(device_result_types, result.get('device_id'), result_type)
 
         if api_ids:
             api_id_set = set(api_ids)
             api_results = [r for r in results if r.get('api_id') in api_id_set]
             for result in api_results:
-                if result.get('api_id') and result.get('result_data'):
-                    full_data = load_full_result_data(result.get('result_data'), result.get('result_data_path'))
-                    result_type = ReportDataTaskMixin._extract_result_type(full_data)
+                if result.get('api_id') and (result.get('result_data') or result.get('result_data_path')):
+                    result_type = ReportDataTaskMixin._extract_result_type(
+                        result.get('result_data'), result.get('result_data_path'))
                     _append_result_type(api_result_types, result.get('api_id'), result_type)
 
         return device_result_types, api_result_types
 
     @staticmethod
-    def _extract_result_type(result_data):
-        if not result_data:
+    def _extract_result_type(result_data, result_data_path=None):
+        # 先读 DB 轻量载荷（无需 OSS），缺失时再读结果文件；只有路径的历史数据也能解出类型
+        from report_service.application.services.report_utils.resource_mixin import (
+            result_type_from_db_payload,
+        )
+        declared = result_type_from_db_payload(result_data)
+        if declared:
+            return declared or 'default'
+        if not result_data and not result_data_path:
             return 'default'
         try:
-            if isinstance(result_data, str) and result_data.strip():
-                result_data_dict = json.loads(result_data)
-            elif isinstance(result_data, dict):
-                result_data_dict = result_data
-            else:
-                return 'default'
-            return result_data_dict.get('result_type', 'default') if isinstance(result_data_dict, dict) else 'default'
+            full_data = load_full_result_data(result_data, result_data_path)
+            if isinstance(full_data, str) and full_data.strip():
+                full_data = json.loads(full_data)
+            if isinstance(full_data, dict):
+                return full_data.get('result_type') or 'default'
+            return 'default'
         except Exception:
             return 'default'

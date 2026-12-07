@@ -21,7 +21,7 @@
   },
   "execution_engine": {
     "max_queue_size": 200,
-    "test_case_wait_time": 3000,
+    "test_case_wait_time": 11400,
     "evaluation_hang_timeout": 600,
     "wait_initial_interval": 2,
     "wait_max_interval": 30,
@@ -83,10 +83,7 @@
     "turn_end_wait_timeout_s": 60,
     "pacing_fallback_timeout_s": 30,
     "interrupt_mode": "fixed_delay",
-    "interrupt_after_ms": 3000,
-    "handshake_retry_max_attempts": 4,
-    "handshake_retry_base_seconds": 5,
-    "handshake_retry_max_seconds": 60
+    "interrupt_after_ms": 3000
   },
   "audio_render": {
     "chunk_duration_ms": 100,

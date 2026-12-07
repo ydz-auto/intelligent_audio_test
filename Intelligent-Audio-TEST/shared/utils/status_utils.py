@@ -153,14 +153,20 @@ REMOVED_CASE_MESSAGE = '用例已被移除'
 def task_case_not_removed(TaskCase):
     """构造"未移除"过滤条件（NULL 安全：NULL != 'x' 在 SQL 中为 NULL 而非 True）。
 
+    task_case_relations.deleted 为软删除权威标记（迁移 202612）；
+    error_message 旧标记继续兼容历史行（迁移时已回填 deleted=true）。
+
     用法（传入 TaskCase PO 类，避免跨服务 import task_service）：
         session.query(TaskCase).filter(
             TaskCase.task_id == task_id,
             task_case_not_removed(TaskCase),
         )
     """
-    from sqlalchemy import or_
-    return or_(
-        TaskCase.error_message.is_(None),
-        TaskCase.error_message != REMOVED_CASE_MESSAGE,
+    from sqlalchemy import and_, or_
+    return and_(
+        TaskCase.deleted.is_(False),
+        or_(
+            TaskCase.error_message.is_(None),
+            TaskCase.error_message != REMOVED_CASE_MESSAGE,
+        ),
     )

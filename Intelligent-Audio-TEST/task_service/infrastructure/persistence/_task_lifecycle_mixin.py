@@ -22,7 +22,7 @@ from shared.utils.status_constants import (
     INTERRUPTED_TASK_STATUSES,
     INTERRUPTED_EXECUTION_STATUSES,
 )
-from task_service.infrastructure.persistence.models import Task, TaskCase, TaskDevice
+from task_service.infrastructure.persistence.models import Task, TaskCase, TaskDevice, Log
 from task_service.infrastructure.persistence.models import TestResult
 
 logger = logging.getLogger(__name__)
@@ -83,6 +83,8 @@ class TaskLifecycleMixin:
                 ).all()
             ]
             self._delete_test_results(session, task_id, case_ids, preserve_test_result=False)
+            # 重跑清理上一轮任务日志：旧日志与新执行日志混杂会让排障误判
+            session.query(Log).filter(Log.task_id == task_id).delete(synchronize_session=False)
             session.commit()
             # 提交后清理 case_pcm 旧文件（失败降级忽略，防旧残留干扰新一轮采集）
             if case_ids:
@@ -279,11 +281,16 @@ class TaskLifecycleMixin:
     @staticmethod
     def _delete_test_results(session, task_id: int, case_ids: list,
                              preserve_test_result: bool) -> None:
-        """删除 TestResult 记录（preserve_test_result=True 时仅清 algorithm_result）。
+        """删除 TestResult 记录（preserve_test_result=True 时保留执行结果，仅清复核标记）。
 
         INT-340：重执行/重启覆盖人工复核——复核留痕行随旧结果清退，
         复核标记列随行重置（覆盖提醒已在前端硬确认，此处落地覆盖语义：
         重新执行后旧的人工复核结果不再生效）。
+
+        保留分支不得清 algorithm_result：调用方清理后立刻走
+        _trigger_reevaluate 重评估，而重评估的输入正是 algorithm_result，
+        先清后读会让所有「执行完成、仅评估失败」的用例必然报
+        「执行结果无 algorithm_result，无法重新评估」。
         """
         from task_service.infrastructure.persistence.models import TestResult, TestResultReview
         result_ids = [
@@ -305,9 +312,8 @@ class TaskLifecycleMixin:
             TestResult.test_case_id.in_(list(case_ids)),
         )
         if preserve_test_result:
-            # 只清理 algorithm_result + 复核标记，保留 result_data
+            # 只清复核标记，保留 algorithm_result / result_data（重评估的输入）
             query.update({
-                TestResult.algorithm_result: None,
                 TestResult.reviewed: 0,
                 TestResult.reviewed_by_user_id: None,
                 TestResult.reviewed_at: None,
@@ -498,7 +504,8 @@ class TaskLifecycleMixin:
 
             # 已留痕行不重复处置（重复移除幂等：只剩留痕行时不再产生副作用）
             live_rows = [tc for tc in rows
-                         if (tc.error_message or '') != _REMOVED_CASE_MESSAGE]
+                         if not tc.deleted
+                         and (tc.error_message or '') != _REMOVED_CASE_MESSAGE]
             if not live_rows:
                 had_result = session.query(TestResult.id).filter(
                     TestResult.task_id == task_id,
@@ -528,10 +535,11 @@ class TaskLifecycleMixin:
                             task_id, case_id, len(row_ids))
                 return {'removed': True, 'had_result': False, 'purged': True}
 
-            # 软删留痕：error_message 盖写移除语义（对齐 skip 的 error_message 用法），
+            # 软删留痕：deleted 为权威标记，error_message 保留移除语义（兼容旧查询/日志展示），
             # 按全量行批量盖写（INT-2233：不能只改首行）
             from shared.models.database import utc8now
             session.query(TaskCase).filter(TaskCase.id.in_(row_ids)).update({
+                TaskCase.deleted: True,
                 TaskCase.error_message: _REMOVED_CASE_MESSAGE,
                 TaskCase.updated_by_user_id: deleted_by_user_id,
             }, synchronize_session=False)

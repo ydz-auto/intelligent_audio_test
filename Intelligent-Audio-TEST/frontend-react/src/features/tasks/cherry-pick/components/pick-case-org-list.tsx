@@ -171,7 +171,7 @@ export function PickCaseOrgList({
       return next
     })
 
-  const renderCaseCard = (item: CaseBranchItem) => {
+  const renderCaseCard = (item: CaseBranchItem, depth: number) => {
     const b = item.branch
     return (
       <PickCaseCard
@@ -187,6 +187,7 @@ export function PickCaseOrgList({
         state={getBranchSelectionState(b, selectedIds)}
         onToggle={(select) => onToggleBranch(b, select)}
         open={openKeys.has(b.key)}
+        depth={depth}
         onToggleOpen={() => toggleCaseOpen(b.key)}
       >
         {openKeys.has(b.key) ? (
@@ -216,9 +217,9 @@ export function PickCaseOrgList({
   }
 
   /** 组内内容：平铺 或 交叉分组（分组视图内按标签 / 标签视图内按用例分组） */
-  const renderGroupBody = (cases: CaseBranchItem[]) => {
+  const renderGroupBody = (cases: CaseBranchItem[], depth: number) => {
     if (subView === 'flat') {
-      return <div className='space-y-2'>{cases.map(renderCaseCard)}</div>
+      return <div className='space-y-2'>{cases.map((c) => renderCaseCard(c, depth))}</div>
     }
     if (org === 'group') {
       const groups = groupCasesByTag(cases, [])
@@ -227,7 +228,9 @@ export function PickCaseOrgList({
           {groups.map((g) => (
             <div key={g.key} className='space-y-2'>
               <CaseSubGroupHeader group={g} muted={g.key === '__untagged__'} />
-              <div className='space-y-2'>{g.cases.map(renderCaseCard)}</div>
+              <div className='space-y-2'>
+                {g.cases.map((c) => renderCaseCard(c, depth + 1))}
+              </div>
             </div>
           ))}
         </div>
@@ -239,7 +242,9 @@ export function PickCaseOrgList({
         {groups.map((g) => (
           <div key={g.key} className='space-y-2'>
             <CaseSubGroupHeader group={g} muted={g.key === '__ungrouped__'} />
-            <div className='space-y-2'>{g.cases.map(renderCaseCard)}</div>
+            <div className='space-y-2'>
+              {g.cases.map((c) => renderCaseCard(c, depth + 1))}
+            </div>
           </div>
         ))}
       </div>
@@ -274,7 +279,7 @@ export function PickCaseOrgList({
               muted={g.key === '__untagged__' || g.key === '__ungrouped__'}
             />
             <div className='space-y-2 border-t px-3 py-3'>
-              {renderGroupBody(g.cases)}
+              {renderGroupBody(g.cases, 1)}
             </div>
           </div>
         ))

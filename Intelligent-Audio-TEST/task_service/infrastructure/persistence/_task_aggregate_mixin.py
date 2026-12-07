@@ -7,6 +7,7 @@ from typing import List, Optional
 
 from shared.models.database import get_db_session
 from shared.utils.db_session import with_session
+from shared.utils.status_utils import task_case_not_removed
 
 # 时间口径：写库一律 UTC naive（INT-2209 / INT-2283），见 task_service.core.time_utils
 from task_service.core.time_utils import utcnow
@@ -87,7 +88,10 @@ class TaskAggregateMixin:
         """加载任务下的用例实体列表。"""
         session = get_db_session()
         try:
-            q = session.query(TaskCase).filter(TaskCase.task_id == task_id)
+            q = session.query(TaskCase).filter(
+                TaskCase.task_id == task_id,
+                task_case_not_removed(TaskCase),
+            )
             if status:
                 q = q.filter(TaskCase.status == status)
             orms = q.all()

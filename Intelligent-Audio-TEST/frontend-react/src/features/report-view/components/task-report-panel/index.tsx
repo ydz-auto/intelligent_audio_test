@@ -2,7 +2,14 @@
  * 任务级报告面板（15_报告域.md §3.3，TaskReportPanel 对位）。
  * 分区顺序固定：总览 → 设备与API → 分析结论 → 对比表格（动态）→ 用例分组 → 用例标签 → 具体用例。
  */
+import { useMemo, useState } from 'react'
+
 import type { ReportDetailData } from '@/domain/models/report'
+import { getValidResources } from '@/application/report-view/use-report-summary'
+import {
+  TargetFilterBar,
+  type TargetFilterValue,
+} from '../case-report-detail/target-filter-bar'
 
 import { ReportOverviewCard } from './report-overview-card'
 import { ReportResourceStats } from '../report-resource-stats'
@@ -41,12 +48,26 @@ export function TaskReportPanel({
 }: TaskReportPanelProps) {
   const tables = report.summary.tables ?? []
 
+  // 报告级资源筛选（设备/API × 结果类型）：总览矩阵与具体用例共用同一份筛选，
+  // 避免两处口径不一致（具体用例服务端 searchCases 返回全量，须在前端按资源收窄）。
+  const [targetFilter, setTargetFilter] = useState<TargetFilterValue>({})
+  const resourceKeys = useMemo(() => getValidResources(report.summary), [report.summary])
+  // 导出态按全量渲染（与用例详情导出裁剪口径一致）
+  const scopedFilter = isExporting ? {} : targetFilter
+
   return (
     <div className='space-y-6'>
+      <TargetFilterBar
+        resourceKeys={resourceKeys}
+        headers={report.summary.resource_headers ?? []}
+        selected={targetFilter}
+        onChange={setTargetFilter}
+      />
+
       {/* §3.3.1 总览 */}
       <section id='report-overview' className='scroll-mt-20 space-y-3'>
         <h3 className='text-sm font-semibold'>总览</h3>
-        <ReportOverviewCard report={report} />
+        <ReportOverviewCard report={report} filter={scopedFilter} />
       </section>
 
       {/* §3.3.2 设备与 API */}
@@ -89,7 +110,11 @@ export function TaskReportPanel({
 
       {/* §3.3.7 具体用例 */}
       <section id='report-specific-cases' className='scroll-mt-20'>
-        <SpecificCaseComparison report={report} isExporting={isExporting} />
+        <SpecificCaseComparison
+          report={report}
+          isExporting={isExporting}
+          filter={scopedFilter}
+        />
       </section>
     </div>
   )

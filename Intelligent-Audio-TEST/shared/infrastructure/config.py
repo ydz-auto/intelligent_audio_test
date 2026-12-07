@@ -245,11 +245,6 @@ class BaseConfig:
     OSS_ADMIN_CONNECT_TIMEOUT_SECONDS: int = _get_int('OSS_ADMIN_CONNECT_TIMEOUT_SECONDS', 3)
     OSS_ADMIN_MAX_ATTEMPTS: int = _get_int('OSS_ADMIN_MAX_ATTEMPTS', 2)
 
-    # 下载代理（仅本地迁移部署使用）：服务在本地、COS 在腾讯云时，
-    # download_* 经云端 CONNECT 代理出口，复用云服务器到 COS 的内网下行；
-    # upload_* 与管理操作仍直连。空串 = 不启用，原部署零行为变化。
-    OSS_DOWNLOAD_PROXY_URL: str = _get_env('OSS_DOWNLOAD_PROXY_URL', '')
-
     # 单桶模式：所有数据存同一桶，用 OSS_BUCKET_NAME + OSS_KEY_PREFIX 区分。
     # 配置了 OSS_BUCKET_NAME 后，下面各 category 的桶名被忽略，key 统一加前缀：
     #   {OSS_KEY_PREFIX}/{category}/{原key}
@@ -477,6 +472,20 @@ class BaseConfig:
     # post_process 60,016ms 被 DEADLINE_EXCEEDED 掐断）。已知长耗时设备操作调用点
     # 显式传本值；其余调用维持默认 deadline（INT-54 防假死悬挂的失败收敛路径不变）。
     GRPC_DEVICE_OP_DEADLINE_SECONDS: int = _get_int('GRPC_DEVICE_OP_DEADLINE_SECONDS', 300)
+
+    # 大 pcm 采集 deadline（INT-616 细化）：CollectResult(mode=round) 需拉取整轮
+    # 录音（大 pcm 可达数百 MB）并转码/上传，链路耗时结构性远超普通设备操作。
+    # 独立配置并取更宽默认值（900s），避免大文件慢链路被 300s 误杀；普通设备
+    # 操作仍用 GRPC_DEVICE_OP_DEADLINE_SECONDS。
+    TRANS_ALGO_PCM_RECV_TIMEOUT_SECONDS: int = _get_int(
+        'TRANS_ALGO_PCM_RECV_TIMEOUT_SECONDS', 900)
+
+    # 设备结果重提取：整任务/多设备可能远超默认 60s；网关侧未传 deadline 会先超时，
+    # 后续结果写回再覆盖状态（表现为“60s 后评完又被替换”）。调用点显式传本值。
+    GRPC_REEXTRACT_DEADLINE_SECONDS: int = _get_int('GRPC_REEXTRACT_DEADLINE_SECONDS', 900)
+
+    # 评估结果轮询单次 HTTP 读超时（秒）；长结果大于 30s 时避免误判超时
+    eval_poll_request_timeout: int = _get_int('EVAL_POLL_REQUEST_TIMEOUT', 120)
 
     # E2E 侧设备操作线程等待上限（秒）：必须严格大于 gRPC deadline，否则 e2e
     # 先放弃等待、底层 RPC 仍在跑，形成「e2e 报超时但设备仍在操作」的错位（真机

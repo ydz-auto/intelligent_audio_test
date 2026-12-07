@@ -225,10 +225,22 @@ class E2ECalculationService:
                     dim_val = primary.get(dim_key)
                     if dim_val is not None:
                         round_output[dim_key] = dim_val
-                val = primary.get(target)
-                if val is not None:
-                    if target not in round_output or not round_output[target]:
-                        round_output[target] = val
+                # 多对一映射：source_params 保留全部来源，首个用于填 target，
+                # 额外来源按原始键保留，避免只取首个 source 丢字段
+                sources = [s for s in (f.get('source_params') or []) if s]
+                if not sources:
+                    sources = [f.get('source_param') or target]
+                filled = False
+                for source_key in sources:
+                    val = primary.get(source_key)
+                    if val is None:
+                        continue
+                    if not filled:
+                        if target not in round_output or not round_output[target]:
+                            round_output[target] = val
+                        filled = True
+                    else:
+                        round_output.setdefault(source_key, val)
         else:
             for target, f in mapped_output_fields.items():
                 dim_id = f.get('dimension_id') if isinstance(f, dict) else None
@@ -237,10 +249,25 @@ class E2ECalculationService:
                     dim_val = primary.get(dim_key)
                     if dim_val is not None:
                         round_output[dim_key] = dim_val
-                val = primary.get(target)
-                if val is not None:
-                    if target not in round_output or not round_output[target]:
-                        round_output[target] = val
+                # mapped 以 target 为键、source_param 为设备输出原键；优先按原键取值。
+                # 多对一映射时逐个来源取值：首个填 target，其余按原始键保留。
+                if isinstance(f, dict):
+                    sources = [s for s in (f.get('source_params') or []) if s]
+                    if not sources:
+                        sources = [f.get('source_param') or target]
+                else:
+                    sources = [target]
+                filled = False
+                for source_key in sources:
+                    val = primary.get(source_key)
+                    if val is None:
+                        continue
+                    if not filled:
+                        if target not in round_output or not round_output[target]:
+                            round_output[target] = val
+                        filled = True
+                    else:
+                        round_output.setdefault(source_key, val)
         return round_output
 
     @staticmethod

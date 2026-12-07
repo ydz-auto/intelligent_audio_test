@@ -509,7 +509,7 @@ def evaluate_rejection_judge(
     """
     llm_config = get_llm_config()
     if not model:
-        model = resolve_model(dimension='reject_judge', has_audio=True)
+        model = resolve_model(dimension='reject_judge')
     if not max_tokens:
         max_tokens = llm_config.get('max_tokens', LLM_DEFAULT_MAX_TOKENS)
     if temperature is None:

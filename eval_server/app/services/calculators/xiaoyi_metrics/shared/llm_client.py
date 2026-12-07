@@ -32,7 +32,6 @@ from .constants import (
     LLM_DEFAULT_TEMPERATURE,
     LLM_DEFAULT_MAX_TOKENS,
     LLM_DEFAULT_MODEL,
-    LLM_DEFAULT_AUDIO_MODEL,
     AUDIO_EXTS,
     VIDEO_EXTS,
 )
@@ -248,7 +247,7 @@ def build_content(prompt: str, file_paths: Optional[List[str]] = None,
                   model: str = '') -> list:
     """构建 user message content，自动区分音频/视频。音频在前、视频在后、文本最后。
 
-    Qwen omni 系模型（如 qwen3.8-omni-flash）经中转代理要求音频 data 为
+    Qwen omni 系模型（如 qwen3.5-omni-plus）经中转代理要求音频 data 为
     ``data:audio/{fmt};base64,...`` 形式（纯 base64 / image_url 会 400），
     其余模型沿用 OpenAI input_audio 纯 base64 格式。
     """
@@ -296,34 +295,22 @@ def get_llm_config() -> Dict[str, Any]:
         return base
 
 
-def resolve_model(model: str = '', dimension: str = '',
-                  has_audio: bool = False) -> str:
-    """解析模型名（优先级：显式参数 > 维度专用模型 > 全局默认）
+def resolve_model(model: str = '', dimension: str = '') -> str:
+    """解析模型名（优先级：显式参数 > 维度配置 > 全局默认）
 
     Args:
         model: 显式传入的模型名，非空直接返回
-        dimension: 维度标识（如 'reject_judge'），从 config 读取维度模型
-        has_audio: 本次调用是否携带音频/视频附件；True 取维度音频模型，
-                   False 取维度文本模型
+        dimension: 维度标识（如 'rejection_judge'），从 config 读取
+                   LLM_JUDGE_MODEL_REJECTION_JUDGE 环境变量
     """
     if model:
         return model
     llm_config = get_llm_config()
+    # 维度级配置优先
     if dimension:
-        # 维度级配置优先：文本 / 音频两套模型各取各的
-        if has_audio:
-            dim_model = llm_config.get('dimension_audio_models', {}).get(dimension, '')
-            default_model = llm_config.get('default_audio_model', LLM_DEFAULT_AUDIO_MODEL)
-        else:
-            dim_model = llm_config.get('dimension_text_models', {}).get(dimension, '')
-            default_model = llm_config.get('default_model', LLM_DEFAULT_MODEL)
+        dim_model = llm_config.get('dimension_models', {}).get(dimension, '')
         if dim_model:
             return dim_model
-        # 兼容旧版单模型键（新配置未落库时）
-        legacy_model = llm_config.get('dimension_models', {}).get(dimension, '')
-        if legacy_model:
-            return legacy_model
-        return default_model
     return llm_config.get('default_model', LLM_DEFAULT_MODEL)
 
 

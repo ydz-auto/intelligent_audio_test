@@ -189,7 +189,9 @@ class TaskProgressStatsMixin:
                 # INT-1233：无用例级 device_type 行（含无 task_case_relations 的历史
                 # 任务）按任务级设备/API 关系回退派生（与列表/统计同口径）
                 'device_types': [dt for (dt,) in session.query(TaskCase.device_type)
-                                 .filter(TaskCase.task_id == task.id, TaskCase.device_type.isnot(None))
+                                 .filter(TaskCase.task_id == task.id,
+                                         TaskCase.device_type.isnot(None),
+                                         task_case_not_removed(TaskCase))
                                  .distinct().all()] or self._fallback_task_device_types(session, task.id),
                 'total_cases': total,
                 'completed_cases': completed,
@@ -231,6 +233,7 @@ class TaskProgressStatsMixin:
         has_api_case = session.query(TaskCase.id).filter(
             TaskCase.task_id == task_id,
             TaskCase.device_type.in_(api_types),
+            task_case_not_removed(TaskCase),
         ).first() is not None
         if not has_api_case:
             return api_resource_status
@@ -245,10 +248,12 @@ class TaskProgressStatsMixin:
                 pending_cases = session.query(TaskCase).filter(
                     TaskCase.task_id == task_id,
                     TaskCase.execution_status == ExecutionStatus.PENDING,
+                    task_case_not_removed(TaskCase),
                 ).count()
                 completed_cases = session.query(TaskCase).filter(
                     TaskCase.task_id == task_id,
                     TaskCase.execution_status == ExecutionStatus.COMPLETED,
+                    task_case_not_removed(TaskCase),
                 ).count()
                 avg_response_time = 0
                 if completed_cases > 0:
@@ -276,7 +281,8 @@ class TaskProgressStatsMixin:
         session = get_db_session()
         try:
             rows = (session.query(TaskCase.status)
-                    .filter(TaskCase.task_id == task_id).all())
+                    .filter(TaskCase.task_id == task_id,
+                            task_case_not_removed(TaskCase)).all())
             stats: Dict[str, int] = {}
             for (s,) in rows:
                 stats[s] = stats.get(s, 0) + 1
@@ -305,11 +311,15 @@ class TaskProgressStatsMixin:
             total = task.total_cases or 0
             completed = task.completed_cases or 0
             failed = task.failed_cases or 0
-            pending = session.query(TaskCase).filter_by(
-                task_id=task_id, execution_status=ExecutionStatus.PENDING
+            pending = session.query(TaskCase).filter(
+                TaskCase.task_id == task_id,
+                TaskCase.execution_status == ExecutionStatus.PENDING,
+                task_case_not_removed(TaskCase),
             ).count()
-            skipped = session.query(TaskCase).filter_by(
-                task_id=task_id, status=TaskCaseStatus.SKIPPED
+            skipped = session.query(TaskCase).filter(
+                TaskCase.task_id == task_id,
+                TaskCase.status == TaskCaseStatus.SKIPPED,
+                task_case_not_removed(TaskCase),
             ).count()
 
             # 按标签统计通过率和平均耗时
@@ -336,7 +346,8 @@ class TaskProgressStatsMixin:
         results = session.query(Tag.name, TaskCase.status, TaskCase.duration)\
             .join(TestCase, TaskCase.test_case_id == TestCase.id)\
             .join(TestCase.tags)\
-            .filter(TaskCase.task_id == task_id).all()
+            .filter(TaskCase.task_id == task_id,
+                    task_case_not_removed(TaskCase)).all()
 
         for tag_name, status, duration in results:
             if tag_name not in tag_stats:

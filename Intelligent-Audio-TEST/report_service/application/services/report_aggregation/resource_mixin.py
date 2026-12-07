@@ -9,6 +9,7 @@ from report_service.application.services.report_aggregation.common import _r_get
 from report_service.application.services.report_utils import ReportUtils
 from report_service.application.services.report_utils.resource_mixin import (
     result_type_from_db_payload,
+    result_type_from_resource_key,
 )
 from report_service.infrastructure.clients.grpc_clients import (
     _grpc_get_task_devices,
@@ -223,6 +224,7 @@ class _AggregationResourceMixin:
             "id": int(d_id) if d_id is not None else None,
             "name": str(d_name),
             "version": str(d_app_version) if d_app_version is not None else None,
+            "result_type": result_type_from_resource_key(key),
             "editable": True,
         }
 
@@ -239,6 +241,7 @@ class _AggregationResourceMixin:
             "id": int(a_id) if a_id is not None else None,
             "name": str(a_name),
             "version": version,
+            "result_type": result_type_from_resource_key(key),
             "editable": True,
         }
 

@@ -237,9 +237,9 @@ XiaoyiMetricsCalculator.calculate          # 编排器：统一共享 ASR，按 
 
 | 环境变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `LLM_JUDGE_API_BASE` | `https://yibuapi.com/v1` | LLM API base URL |
+| `LLM_JUDGE_API_BASE` | `https://az.gptplus5.com/v1` | LLM API base URL |
 | `LLM_JUDGE_API_KEY` | `''` | LLM API Key（未配置则裁判返回 `enabled=false`） |
-| `LLM_JUDGE_DEFAULT_MODEL` | `gpt-6.1-sol` | 全局兜底模型名 |
+| `LLM_JUDGE_DEFAULT_MODEL` | `gpt-4o-mini` | 全局兜底模型名 |
 | `LLM_JUDGE_MODEL_INTERRUPTION_JUDGE` | `''` | 打断裁判维度专用模型（覆盖全局，需支持音频输入） |
 | `LLM_JUDGE_MAX_TOKENS` | `4096` | 全局默认 max_tokens |
 | `LLM_JUDGE_TEMPERATURE` | `0.1` | 全局默认 temperature |

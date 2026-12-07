@@ -12,6 +12,19 @@ from report_service.infrastructure.clients.grpc_clients import (
 
 logger = logging.getLogger(__name__)
 
+# 结果类型白名单：资源键最后一段命中时作为 result_type 回填（与前端 report-case-view-model 同口径）
+_RESULT_TYPE_CODES = ('realtime', 'final', 'recording', 'default')
+
+
+def result_type_from_resource_key(key):
+    """从资源键最后一段解析 result_type（无命中返回 None）。
+
+    资源键统一格式 `...-版本[-结果类型]`，非默认类型才带后缀。历史报告可能没有
+    `resource_headers[].result_type`，靠该函数回填，避免同设备多结果类型列无法区分。
+    """
+    tail = str(key or '').strip().lower().rsplit('-', 1)[-1]
+    return tail if tail in _RESULT_TYPE_CODES else None
+
 
 def _res_get(obj, key, default=None):
     """从测试结果（dict 或 ORM 对象）读取字段，兼容两种形态。"""
@@ -84,8 +97,9 @@ class ResourceMixin:
             result_data_raw = _res_get(result, 'result_data')
             result_data_path = _res_get(result, 'result_data_path')
             result_type = result_type_from_db_payload(result_data_raw)
-            if result_type is None and result_data_raw:
-                # DB 轻量载荷里没有 result_type（历史数据）才回落到结果文件
+            if result_type is None and (result_data_raw or result_data_path):
+                # DB 轻量载荷里没有 result_type（历史数据）才回落到结果文件；
+                # 只存 result_data_path 的历史结果同样需要读取，否则类型后缀丢失
                 full_data = load_full_result_data_cached(result_data_raw, result_data_path)
                 if isinstance(full_data, dict):
                     result_type = full_data.get('result_type')
@@ -318,6 +332,9 @@ class ResourceMixin:
                         result_type = None
                 except Exception:
                     logger.debug("提取结果类型失败 result_id=%s", _res_get(result, 'id', None), exc_info=True)
+                # 历史数据缺 result_type 时按资源键后缀回填，保证同设备多类型列可区分
+                if not result_type:
+                    result_type = result_type_from_resource_key(key)
 
                 api_id = _res_get(result, 'api_id')
                 device_id = _res_get(result, 'device_id')

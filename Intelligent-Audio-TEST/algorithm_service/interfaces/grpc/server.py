@@ -52,10 +52,18 @@ def start_grpc_server(port: int = ALGORITHM_SERVICE_GRPC_PORT):
     """
     # gRPC 线程池大小配置化：优先读取 concurrency_config.json 中的 grpc.algorithm_service_workers
     _max_workers = config_manager.get_value('grpc', 'algorithm_service_workers', 10)
+    # 服务端同样放开收发上限：grpcio 服务端默认收包 4MiB（与客户端共用
+    # GRPC_MAX_MESSAGE_MB），避免大结果写入/查询被 RESOURCE_EXHAUSTED
+    from shared.infrastructure.config import BaseConfig
+    _max_bytes = max(int(BaseConfig.GRPC_MAX_MESSAGE_MB), 1) * 1024 * 1024
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=_max_workers),
         interceptors=[server_db_scope_interceptor, server_log_interceptor,
                       server_user_context_interceptor],
+        options=[
+            ('grpc.max_receive_message_length', _max_bytes),
+            ('grpc.max_send_message_length', _max_bytes),
+        ],
     )
     _pb_grpc.add_AlgorithmGroupServiceServicer_to_server(
         AlgorithmGroupServicer(), server

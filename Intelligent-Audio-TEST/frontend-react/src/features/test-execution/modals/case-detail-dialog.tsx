@@ -60,6 +60,7 @@ import {
   CaseDetailExecutionResults,
   RoundTabBar,
 } from './case-detail-results'
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 
 interface CaseDetailDialogProps {
@@ -102,6 +103,22 @@ function tabHasData(tab: CaseRoundTab): boolean {
   return tab.rows.some((row) =>
     Object.values(row.values).some((value) => value !== '' && value !== '—')
   )
+}
+
+/** 结果类型展示名（与 testCaseAdapter 列名后缀同口径） */
+const RESULT_TYPE_TEXT: Record<string, string> = {
+  realtime: '实时',
+  final: '最终',
+  recording: '录音',
+  default: '默认',
+}
+
+/** 设备列名去掉「（实时/最终/录音/默认）」后缀，还原结果行使用的基础设备名 */
+function stripResultTypeSuffix(label: string, type?: string | null): string {
+  if (!type) return label
+  const text = RESULT_TYPE_TEXT[type] ?? type
+  const suffix = `（${text}）`
+  return label.endsWith(suffix) ? label.slice(0, -suffix.length) : label
 }
 
 /**
@@ -302,16 +319,27 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
   /**
    * 目标切换后的作用域：评分指标表列 / 执行结果行 / 参考文本 / 结果音频一起收窄；
    * 选「全部对比」时保持原对象（现状不变）。
+   * 同名设备多结果类型时列名为「设备（实时/最终/录音）」，结果行仍按基础设备名 +
+   * result_type 下发，这里拆回基础名并按类型二次过滤，避免收窄后混入其他类型结果。
    */
   const scopedDetail = (() => {
     if (!detail || activeTarget === ALL_TARGETS) return detail
-    const match = (name: string | null | undefined) => (name ?? '') === activeTarget
+    const activeDevice = detail.devices.find((d) => d.deviceName === activeTarget)
+    const activeType = activeDevice?.resultType ?? null
+    const baseName = activeDevice
+      ? stripResultTypeSuffix(activeDevice.deviceName, activeType)
+      : activeTarget
+    const matchName = (name: string | null | undefined) => (name ?? '') === baseName
+    const matchType = (type: string | null | undefined) =>
+      activeType == null || (type ?? 'default') === activeType
     return {
       ...detail,
       devices: detail.devices.filter((d) => d.deviceName === activeTarget),
-      results: detail.results.filter((r) => match(r.deviceName) || match(r.apiName)),
-      resultAudios: detail.resultAudios.filter((a) => match(a.deviceName || '未标注设备')),
-      resultAudioFields: detail.resultAudioFields.filter((f) => match(f.deviceName)),
+      results: detail.results.filter(
+        (r) => matchType(r.resultType) && (matchName(r.deviceName) || matchName(r.apiName))
+      ),
+      resultAudios: detail.resultAudios.filter((a) => matchName(a.deviceName || '未标注设备')),
+      resultAudioFields: detail.resultAudioFields.filter((f) => matchName(f.deviceName)),
     }
   })()
   // INT-1688：执行结果行随详情一并取回（/results），不再单独查询
@@ -348,9 +376,9 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
     setAiReviewOpen(true)
   }
 
-  const copyCaseId = () => {
-    void navigator.clipboard?.writeText(caseId)
-    toast.success('已复制')
+  const copyCaseId = async () => {
+    const ok = await copyText(caseId)
+    toast[ok ? 'success' : 'error'](ok ? '已复制' : '复制失败，请手动复制')
   }
 
   /** 结果/参考音频试听：直出 url → 音频库 id → 静态路径换预签名地址，三种来源统一到 INT-356 弹窗 */

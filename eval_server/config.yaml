@@ -74,32 +74,18 @@ llm_brand_keywords:
   - grok
 # LLM Judge 配置（OpenAI 兼容代理）；api_key 在 .env
 llm_judge:
-  api_base_url: https://yibuapi.com/v1
-  default_model: gpt-6.1-sol
-  # 音频/多模态调用未配置维度音频模型时的兜底
-  default_audio_model: qwen3.8-omni-flash
-  # 需直接听音频的多模态维度（env_judge / reject_judge / high_freq_llm_judge）走音频模型
-  # 文本维度模型留空 → 回退 default_model（gpt-6.1-sol）
-  # 音频模型留空 → 回退 default_audio_model（qwen3.8-omni-flash）
+  api_base_url: https://az.gptplus5.com/v1
+  default_model: gemini-3.8-flash
   # 传给 LLM 裁判的音频预处理：off=原文件直传；16k_mono=降采样到 16kHz 单声道 WAV
   # （语义无损，请求体约降为 1/6，规避中转 nginx ~20MB 请求体上限的 413/断连）
   audio_compress: 16k_mono
-  dimension_text_models:
-    turn_eval: ''
+  dimension_models:
     high_freq_llm_judge: ''
     false_takeover: ''
     reply_quality: ''
     interruption_judge: ''
     reject_judge: ''
     env_judge: ''
-  dimension_audio_models:
-    turn_eval: ''
-    high_freq_llm_judge: qwen3.8-omni-flash
-    false_takeover: ''
-    reply_quality: ''
-    interruption_judge: ''
-    reject_judge: qwen3.8-omni-flash
-    env_judge: qwen3.8-omni-flash
   max_tokens: 4096
   temperature: 0.1
   timeout: 300

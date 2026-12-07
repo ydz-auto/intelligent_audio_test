@@ -348,6 +348,8 @@ export interface ReportReferenceParam {
   segments?: unknown
   text?: string
   json?: unknown
+  /** 多设备参考：按资源键保留每台设备自己的参数，防拍平后无法按设备回读 */
+  byDevice?: Record<string, Record<string, ReportReferenceParam>>
 }
 
 /** GET /reports/{id} summary 子集（report.py ReportSummarySimplified 全字段，INT-439 v2.2） */

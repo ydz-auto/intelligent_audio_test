@@ -104,8 +104,16 @@ class FieldMappingQueryHandler:
                         target = m.get('target_param', target)
                         transform = m.get('transform_type', 'none')
                         break
+                existing = mapped[source].get(target)
+                if existing:
+                    # 多个源参数映射到同一 target 时保留全部来源，避免后写覆盖丢字段
+                    sources = existing.setdefault('source_params', [existing.get('source_param')])
+                    if code not in sources:
+                        sources.append(code)
+                    continue
                 mapped[source][target] = {
                     'source_param': code,
+                    'source_params': [code],
                     'target_param': target,
                     'transform_type': transform,
                     'param_type': p.get('param_type') or p.get('type'),

@@ -23,8 +23,8 @@ import { useCaseRoundTabs, type CaseRoundState } from '@/application/report-view
 import { caseResourceKeys } from '@/application/report-view/report-case-view-model'
 import { exportShowMarker } from '@/features/report-view/export/export-markers'
 
-import { getDeviceName } from './case-report-utils'
-import { ALL_TARGETS } from './target-tab-bar'
+import { getDeviceName, resourceColumnLabel } from './case-report-utils'
+import { TargetFilterBar, matchTargetFilter, type TargetFilterValue } from './target-filter-bar'
 import { MetricTable } from './metric-table'
 import { MultiRoundResult } from './multi-round-result'
 import { ExecutionResults } from './execution-results'
@@ -103,33 +103,23 @@ export function CaseReportDetailView({
   const resourceLogs = (caseItem as ReportCaseItem & { resourceLogs?: Record<string, string> })
     .resourceLogs
 
-  // ── 一级目标轴（被测设备/API），二级为轮次轴（roundState 既有）；hooks 必须在早退前 ──
-  const [activeTarget, setActiveTarget] = useState<string>(ALL_TARGETS)
+  // ── 一级目标筛选（设备/API × 结果类型），二级为轮次轴（roundState 既有）；hooks 必须在早退前 ──
+  const [targetFilter, setTargetFilter] = useState<TargetFilterValue>({})
   const resourceKeys = useMemo(() => caseResourceKeys(caseItem), [caseItem])
   const headers = report.summary.resource_headers
-  const resourceNameToKey = useMemo(
-    () => new Map(resourceKeys.map((key) => [getDeviceName(key, headers), key])),
-    [resourceKeys, headers]
-  )
-  const targetNames = useMemo(
-    () => resourceKeys.map((key) => getDeviceName(key, headers)),
-    [resourceKeys, headers]
-  )
-  /** 选中目标 → 资源 key；「全部对比」为 null（保持现状） */
-  const activeTargetKey =
-    activeTarget === ALL_TARGETS ? null : (resourceNameToKey.get(activeTarget) ?? activeTarget)
   const scopedCaseItem = useMemo(
     // 导出态不裁剪：全部目标渲染出来，由导出脚本按目标 Tab 显示 / 隐藏
-    () => (isExporting ? caseItem : scopeCaseItemByTarget(caseItem, activeTargetKey)),
-    [caseItem, activeTargetKey, isExporting]
+    () => (isExporting ? caseItem : scopeCaseItemByFilter(caseItem, headers, targetFilter)),
+    [caseItem, headers, targetFilter, isExporting]
   )
   const scopedResourceLogs = useMemo(() => {
-    // 导出态保留全部资源日志（脚本按目标 Tab 过滤），否则单日志卡不再有目标 Tab 时无法切回
     if (isExporting) return resourceLogs
-    if (!resourceLogs || activeTargetKey == null) return resourceLogs
-    const hit = Object.entries(resourceLogs).filter(([resource]) => resource === activeTargetKey)
+    if (!resourceLogs) return resourceLogs
+    const hit = Object.entries(resourceLogs).filter(([resource]) =>
+      matchTargetFilter(resource, headers, targetFilter)
+    )
     return hit.length > 0 ? Object.fromEntries(hit) : resourceLogs
-  }, [resourceLogs, activeTargetKey, isExporting])
+  }, [resourceLogs, headers, targetFilter, isExporting])
 
   if (nothingVisible) {
     return (
@@ -151,14 +141,24 @@ export function CaseReportDetailView({
 
   return (
     <div className='space-y-4'>
+      {/* 顶部资源筛选：设备/API（多选）× 结果类型（多选），收窄评分指标与以下全部模块 */}
+      {!isExporting && (
+        <TargetFilterBar
+          resourceKeys={resourceKeys}
+          headers={headers}
+          selected={targetFilter}
+          onChange={setTargetFilter}
+        />
+      )}
+
       {/* 块一：评分指标 */}
       {showMetric && (
         <section className='space-y-1.5'>
           <p className='text-sm font-semibold'>评分指标</p>
-          {/* 评分指标恒按全量目标列对比（目标 Tab 只作用于其下模块） */}
           <MetricTable
-            caseItem={caseItem}
+            caseItem={scopedCaseItem}
             report={report}
+            resourceKeys={resourceKeys}
             roundTabs={roundState.roundTabs}
             activeRoundTab={roundState.activeRoundTab}
             setActiveRoundTab={roundState.setActiveRoundTab}
@@ -183,12 +183,8 @@ export function CaseReportDetailView({
           activeRoundTab={roundState.activeRoundTab}
           setActiveRoundTab={roundState.setActiveRoundTab}
           activeRoundTag={roundState.activeRoundTag}
+          resourceKeys={resourceKeys}
           display={settings}
-          targetTab={{
-            names: targetNames,
-            active: activeTarget,
-            onSelect: setActiveTarget,
-          }}
           isExporting={isExporting}
           exportGroup={exportGroup}
         />
@@ -225,7 +221,7 @@ export function CaseReportDetailView({
                   className='space-y-1'
                 >
                   <p className='text-muted-foreground text-xs font-medium'>
-                    {getDeviceName(resource, report.summary.resource_headers)}
+                    {resourceColumnLabel(resource, report.summary.resource_headers, resourceKeys)}
                   </p>
                   <pre className='bg-muted/40 overflow-x-auto rounded-lg border p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap'>
                     {logs || '暂无日志信息'}
@@ -245,15 +241,18 @@ export function CaseReportDetailView({
 }
 
 /**
- * 目标切换作用域：按资源（设备/API）收窄 metrics 与 results。
- * `targetKey == null`（全部对比）返回原对象，保持现状。
+ * 资源筛选作用域：按设备/API 与结果类型收窄 metrics 与 results。
+ * 两项均为「全部」时返回原对象，保持现状。
  */
-function scopeCaseItemByTarget(
+function scopeCaseItemByFilter(
   caseItem: ReportCaseItem,
-  targetKey: string | null
+  headers: ReportDetailData['summary']['resource_headers'],
+  filter: TargetFilterValue
 ): ReportCaseItem {
-  if (targetKey == null) return caseItem
-  const keep = (resource: string | null | undefined) => String(resource ?? '') === targetKey
+  const all = filter.resources === undefined && filter.resultTypes === undefined
+  if (all) return caseItem
+  const keep = (resource: string | null | undefined) =>
+    matchTargetFilter(String(resource ?? ''), headers ?? [], filter)
   const metrics: ReportCaseItem['metrics'] = Array.isArray(caseItem.metrics)
     ? caseItem.metrics.filter((group) => keep(group.resource))
     : Object.fromEntries(

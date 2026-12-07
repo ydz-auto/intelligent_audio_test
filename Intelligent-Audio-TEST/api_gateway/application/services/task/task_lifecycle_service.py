@@ -179,15 +179,19 @@ class TaskLifecycleService:
             task_id: int = Field(..., validation_alias='task_id')
             execution_status: str = Field(ExecutionStatus.COMPLETED, validation_alias='executionStatus')
             evaluation_status: str = Field(None, validation_alias='evaluationStatus')
+            # 单选用例重提取：只重提这些用例，避免整任务重跑（22 分钟无响应）
+            case_ids: list[str] = Field(default_factory=list, validation_alias='caseIds')
 
         try:
-            req = TaskReextractInput.model_validate(request.get_json())
+            req = TaskReextractInput.model_validate(request.get_json() or {})
         except Exception as e:
             return error_response(f"数据验证失败: {str(e)}")
 
         data_dict = {
             'execution_status': req.execution_status,
-            'evaluation_status': req.evaluation_status,
+            # 指定 case_ids 时不再叠加评估状态筛选，否则会「成功但 0 用例」
+            'evaluation_status': None if req.case_ids else req.evaluation_status,
+            'case_ids': req.case_ids,
         }
 
         # INT-573：admin 操作私有任务落 PRIVATE_RESOURCE_ACCESS 审计（旁路预取，仅 admin 取数）

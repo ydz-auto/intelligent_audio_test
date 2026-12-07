@@ -294,6 +294,18 @@ class RealtimeAdapterBase(ApiVendorAdapter):
         return list(getattr(self._client, 'ai_audio_marks', []) or [])
 
     @property
+    def last_error(self) -> Optional[str]:
+        """首帧确认阶段厂商错误的透传（传输层记录，executor 取真实失败原因）。
+
+        RealtimeAdapterBase 组合 RealtimeWSClient，错误记录在传输对象
+        （``_client.last_error``）上；不透传会让 executor 取不到 detail，
+        配额退避重试变成死代码。
+        """
+        if self._client is None:
+            return None
+        return getattr(self._client, 'last_error', None)
+
+    @property
     def connected(self) -> bool:
         return self._client is not None and self._client.connected
 

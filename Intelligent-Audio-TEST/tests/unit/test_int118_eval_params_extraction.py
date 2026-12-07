@@ -51,7 +51,7 @@ class _FakeConfigCache:
         self.seen_api_ids.append(api_id)
         return self._evaluation_mappings
 
-    def get_device_params(self, algorithm_type):
+    def get_device_params(self, algorithm_type, device_id=None):
         return []
 
     def get_api_params(self, algorithm_type, api_id=None):

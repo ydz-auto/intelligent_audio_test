@@ -75,11 +75,11 @@ class DeviceResultAclRepositoryImpl(DeviceResultAclRepository):
             }
             # 显式放宽 deadline（INT-616）：CollectResult(mode=round) 内含
             # driver.get_results（录屏拉取/转码/OSS 上传），大文件慢链路可超默认
-            # 60s deadline；显式传长 deadline 避免误杀合法慢采集轮次。
+            # 60s deadline；大 pcm 采集另取专用更宽 deadline，避免 300s 误杀。
             resp = stub.CollectResult(device_pb.CollectResultRequest(
                 task_id=str(task_id),
                 collect_config=json.dumps(collect_config, default=str),
-            ), timeout=BaseConfig.GRPC_DEVICE_OP_DEADLINE_SECONDS)
+            ), timeout=BaseConfig.TRANS_ALGO_PCM_RECV_TIMEOUT_SECONDS)
             if not resp.success or not resp.data:
                 return []
             result = json.loads(resp.data)

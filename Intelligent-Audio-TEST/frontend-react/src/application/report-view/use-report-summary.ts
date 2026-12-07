@@ -24,6 +24,19 @@ export function buildResourceHeaderMap(
   return map
 }
 
+/** 结果类型后缀（与后端 get_resource_name 口径一致，default 不出现在 key 上） */
+const RESULT_TYPE_SUFFIXES = ['realtime', 'final', 'recording'] as const
+
+/** 旧报告资源列去冗余：历史冻结报告同时存在裸资源键与 `裸键-类型` 键时，
+ *  裸键仅剩无类型的历史数据，作为「默认」列重复展示，这里剔除（有类型列优先）。 */
+function dropLegacyUntypedResources(keys: string[]): string[] {
+  if (keys.length < 2) return keys
+  const all = new Set(keys)
+  return keys.filter(
+    (key) => !RESULT_TYPE_SUFFIXES.some((type) => all.has(`${key}-${type}`))
+  )
+}
+
 /** 六重取值链取有效资源键（getValidResources） */
 export function getValidResources(summary: ReportSummary | undefined): string[] {
   if (!summary) return []
@@ -36,7 +49,7 @@ export function getValidResources(summary: ReportSummary | undefined): string[] 
     summary.devices?.map((d) => d.name),
   ]
   for (const list of candidates) {
-    if (list && list.length > 0) return list
+    if (list && list.length > 0) return dropLegacyUntypedResources(list)
   }
   return []
 }

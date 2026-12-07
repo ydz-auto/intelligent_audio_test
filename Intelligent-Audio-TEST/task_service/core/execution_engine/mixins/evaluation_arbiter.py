@@ -25,7 +25,7 @@ from shared.utils.status_constants import (
     TaskStatus, ExecutionStatus, EvaluationStatus,
     ACTIVE_EXECUTION_STATUSES, ACTIVE_EVALUATION_STATUSES,
 )
-from shared.utils.status_utils import derive_task_case_status
+from shared.utils.status_utils import derive_task_case_status, task_case_not_removed
 from task_service.core.time_utils import utcnow
 from task_service.infrastructure.persistence.models import Task, TaskCase
 
@@ -200,12 +200,14 @@ class EvaluationArbiterMixin:
         try:
             query = session.query(TaskCase).filter(
                 TaskCase.task_id == task_id,
+                task_case_not_removed(TaskCase),
                 TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES)
                 | TaskCase.execution_status.in_(ACTIVE_EXECUTION_STATUSES),
             )
             if not include_execution_stuck:
                 query = session.query(TaskCase).filter(
                     TaskCase.task_id == task_id,
+                    task_case_not_removed(TaskCase),
                     TaskCase.execution_status == ExecutionStatus.COMPLETED,
                     TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES),
                 )

@@ -295,6 +295,8 @@ export interface CaseResultForReview {
   executionStatus: string | null
   responseTime: number | null
   errorMessage: string | null
+  /** 结果类型（realtime/final/recording/default；同设备多结果类型时用于区分） */
+  resultType?: string | null
   /** 结果行评估维度（INT-1688：用例详情弹窗设备×维度表数据源） */
   dimensions?: CaseResultDimension[]
   /** 设备侧 ASR 识别结果（旧 Vue asr_result 同源） */

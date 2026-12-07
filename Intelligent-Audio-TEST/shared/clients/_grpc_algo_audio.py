@@ -165,6 +165,9 @@ def audio_prepare_audios(audio_ids, playback_device_ids):
 def _call_algo_query_rpc(method_name: str, **kwargs):
     """通用调用 algorithm_service.AlgorithmQueryService RPC，返回解析后的 data
 
+    超时/连接异常重试一次（含参考快照读取）：单次 gRPC 超时会把参考参数
+    静默读成空，导致下游评估按空参考打分，这里避免一次性超时直接退化。
+
     Args:
         method_name: RPC 方法名
         **kwargs: 请求字段
@@ -172,24 +175,30 @@ def _call_algo_query_rpc(method_name: str, **kwargs):
     Returns:
         解析后的 data 字段（dict/list），失败返回 None
     """
+    import time as _time
     from shared.utils.log_handler import log_not_emit
-    try:
-        from shared.utils.grpc_json import loads as _loads
-        from shared.clients._grpc_stubs import get_algorithm_query_service_stub
-        stub = get_algorithm_query_service_stub()
-        from shared.proto import algorithm_service_pb2 as _algo_pb2
-        req_cls = getattr(_algo_pb2, f'{method_name}Request')
-        req = req_cls(**kwargs)
-        resp = getattr(stub, method_name)(req)
-        if not resp.success:
-            log_not_emit('WARNING', 'grpc_clients',
-                         f'AlgorithmQuery {method_name} failed: {resp.message}', category='algorithm')
-            return None
-        return _loads(resp.data, {})
-    except Exception as e:
-        log_not_emit('ERROR', 'grpc_clients',
-                     f'AlgorithmQuery {method_name} exception: {e}', category='algorithm')
-        return None
+    last_error = None
+    for attempt in range(2):
+        try:
+            from shared.utils.grpc_json import loads as _loads
+            from shared.clients._grpc_stubs import get_algorithm_query_service_stub
+            stub = get_algorithm_query_service_stub()
+            from shared.proto import algorithm_service_pb2 as _algo_pb2
+            req_cls = getattr(_algo_pb2, f'{method_name}Request')
+            req = req_cls(**kwargs)
+            resp = getattr(stub, method_name)(req)
+            if not resp.success:
+                log_not_emit('WARNING', 'grpc_clients',
+                             f'AlgorithmQuery {method_name} failed: {resp.message}', category='algorithm')
+                return None
+            return _loads(resp.data, {})
+        except Exception as e:
+            last_error = e
+            if attempt == 0:
+                _time.sleep(0.5)
+    log_not_emit('ERROR', 'grpc_clients',
+                 f'AlgorithmQuery {method_name} exception: {last_error}', category='algorithm')
+    return None
 
 
 def _with_scope(kwargs: dict, api_id=None, device_id=None) -> dict:

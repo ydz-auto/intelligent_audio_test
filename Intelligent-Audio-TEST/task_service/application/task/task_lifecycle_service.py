@@ -158,8 +158,10 @@ class TaskLifecycleService:
             # 「重新执行」语义（INT-302 口径修正）：
             # - all / selected：范围内用例一律重置并重新执行（含已成功用例）——
             #   清旧结果、执行+评估回 PENDING 重新下发设备；
-            # - failed_only：保留既有智能分流——执行完成的（评估失败）走重评估，
-            #   执行未完成的重置重执行。
+            # - failed_only：按失败阶段分流——
+            #   执行未完成（执行失败/中断）→ 删旧结果、重置执行+评估，重新下发设备；
+            #   执行已完成但评估失败 → 只重评，保留 algorithm_result（重评估的输入），
+            #   仅清旧复核标记，不删执行结果。
             if mode in (RetryScopeMode.ALL.value, RetryScopeMode.SELECTED.value):
                 task_repository.cleanup_case_results(
                     task_id, [tc.test_case_id for tc in retry_cases], preserve_test_result=False
@@ -178,7 +180,8 @@ class TaskLifecycleService:
                 completed_cases = [tc for tc in retry_cases if tc.execution_status == ExecutionStatus.COMPLETED]
                 incomplete_cases = [tc for tc in retry_cases if tc.execution_status != ExecutionStatus.COMPLETED]
 
-                # 清理旧结果
+                # 清理旧结果：执行完成的只清复核标记（保留 algorithm_result 供重评），
+                # 执行未完成/失败的删结果后重新下发设备。
                 if completed_cases:
                     task_repository.cleanup_case_results(
                         task_id, [tc.test_case_id for tc in completed_cases], preserve_test_result=True
@@ -399,7 +402,9 @@ class TaskLifecycleService:
             if not tcs:
                 return {'success': False, 'message': '未找到该任务关联的用例', 'data': {'code': 404}, 'code': 404}
 
-            live_tcs = [tc for tc in tcs if (tc.error_message or '') != REMOVED_CASE_MESSAGE]
+            live_tcs = [tc for tc in tcs
+                        if not tc.deleted
+                        and (tc.error_message or '') != REMOVED_CASE_MESSAGE]
             # 已移除留痕行幂等成功（重复删除不报错）
             if not live_tcs:
                 return {'success': True, 'message': '用例已被移除', 'data': {'removed': True, 'idempotent': True}}
@@ -533,6 +538,7 @@ class TaskLifecycleService:
         try:
             execution_status = data.get('execution_status', ExecutionStatus.COMPLETED)
             evaluation_status = data.get('evaluation_status')
+            case_ids = [str(c) for c in (data.get('case_ids') or []) if str(c).strip()]
 
             task = task_repository.find_task_for_reextract(task_id)
             if task is None:
@@ -553,6 +559,7 @@ class TaskLifecycleService:
                 task_id=task_id,
                 execution_status=execution_status,
                 evaluation_status=evaluation_status,
+                case_ids=case_ids,
             )
 
             if result['success']:

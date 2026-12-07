@@ -59,6 +59,7 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Input } from '@/components/ui/input'
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import type { CaseResultForReview } from '@/domain/models/review'
 import {
@@ -282,9 +283,9 @@ function TaskCaseRow({
               type='button'
               className='hover:text-foreground shrink-0 font-mono tabular-nums hover:underline'
               title='点击复制用例 ID'
-              onClick={() => {
-                void navigator.clipboard?.writeText(c.caseId)
-                toast.success('已复制')
+              onClick={async () => {
+                const ok = await copyText(c.caseId)
+                toast[ok ? 'success' : 'error'](ok ? '已复制' : '复制失败，请手动复制')
               }}
             >
               {c.caseId.slice(0, 8)}

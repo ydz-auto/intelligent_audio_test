@@ -38,6 +38,29 @@ import type {
 } from '@/infrastructure/dto/testcase.dto'
 
 /**
+ * 结果类型展示名（与报告视图 resultTypeText 同口径；适配层不跨层依赖 application）。
+ */
+const RESULT_TYPE_TEXT: Record<string, string> = {
+  realtime: '实时',
+  final: '最终',
+  recording: '录音',
+  default: '默认',
+}
+
+/** 结果类型归一：空值落 default（与后端「NULL=待补充桶」口径配对） */
+function normalizeResultType(type?: string | null): string {
+  const value = String(type ?? '').trim()
+  return value || 'default'
+}
+
+/** 同名多结果类型时列头追加类型后缀消歧（名称本身含类型文案则不重复追加） */
+function resultTypeColumnLabel(baseName: string, type: string): string {
+  const text = RESULT_TYPE_TEXT[type] ?? type
+  if (baseName.includes(text) || baseName.toLowerCase().includes(type)) return baseName
+  return `${baseName}（${text}）`
+}
+
+/**
  * 用例试听 DTO → Domain（§5.2；preview_type/playback_mode 后端默认 backend，这里归一为二值）。
  * audio_stream_urls 多轮时优先使用，单轮回退到 audio_stream_url（后端两键并存）。
  */
@@ -418,15 +441,25 @@ export function caseDetailFromDto(
     if (name && !targetNames.includes(name)) targetNames.push(name)
   }
 
-  const rowByTarget = new Map<string, CaseResultForReview>()
+  // 结果行按「目标名 + 结果类型」索引：同设备多结果类型（实时/最终/录音）不再互相覆盖
+  const rowByTargetAndType = new Map<string, CaseResultForReview>()
+  const resultTypesByName = new Map<string, string[]>()
   for (const row of resultRows) {
-    const key = row.deviceName ?? row.apiName
-    if (key && !rowByTarget.has(key)) rowByTarget.set(key, row)
+    const name = row.deviceName ?? row.apiName
+    if (!name) continue
+    const type = normalizeResultType(row.resultType)
+    const key = `${name}\u0000${type}`
+    if (!rowByTargetAndType.has(key)) rowByTargetAndType.set(key, row)
+    const types = resultTypesByName.get(name) ?? []
+    if (!types.includes(type)) types.push(type)
+    resultTypesByName.set(name, types)
   }
   const targetByName = new Map(targets.map((t) => [t.targetName, t]))
 
-  const devices: CaseDeviceResult[] = targetNames.map((targetName) => {
-    const row = rowByTarget.get(targetName)
+  const toDevice = (baseName: string, resultType: string | null): CaseDeviceResult => {
+    const row =
+      resultType == null ? undefined : rowByTargetAndType.get(`${baseName}\u0000${resultType}`)
+    const multipleTypes = (resultTypesByName.get(baseName)?.length ?? 0) > 1
     const metrics: CaseMetricPoint[] = (row?.dimensions ?? []).map((d) => ({
       dimension: d.name,
       // round_number 0 起 = 第 n+1 轮；null = 整体评估（无轮次标记）
@@ -439,13 +472,23 @@ export function caseDetailFromDto(
     return {
       resultId: row?.id ?? null,
       deviceId: row?.deviceId ?? null,
-      deviceName: targetName,
+      // 同名存在多种结果类型时列头追加「（实时/最终/录音/默认）」消歧
+      deviceName:
+        multipleTypes && resultType ? resultTypeColumnLabel(baseName, resultType) : baseName,
+      resultType,
       // 未执行目标：/results 无行 → 取目标行执行状态（pending 等），不再一律 null
-      executionStatus: row?.executionStatus ?? targetByName.get(targetName)?.executionStatus ?? null,
+      executionStatus: row?.executionStatus ?? targetByName.get(baseName)?.executionStatus ?? null,
       metrics,
       asrReference: row?.asrResult ?? null,
       translationReference: row?.translationResult ?? null,
     }
+  }
+
+  const devices: CaseDeviceResult[] = targetNames.flatMap((targetName) => {
+    const types = resultTypesByName.get(targetName) ?? []
+    return types.length > 0
+      ? types.map((type) => toDevice(targetName, type))
+      : [toDevice(targetName, null)]
   })
 
   const resultAudios = buildResultAudios(dto, resultRows)

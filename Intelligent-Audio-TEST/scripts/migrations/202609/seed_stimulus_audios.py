@@ -152,7 +152,8 @@ def _upsert_param(conn, dim_id, param_def):
     existing = conn.execute(text(
         "SELECT id FROM evaluation_dimension_params "
         "WHERE dimension_id = :did AND param_code = :pc "
-        "AND param_direction = :dir"
+        "AND param_direction = :dir "
+        "ORDER BY deleted ASC, id ASC LIMIT 1"
     ), {'did': dim_id, 'pc': param_code, 'dir': param_direction}).fetchone()
 
     if existing:
@@ -201,7 +202,8 @@ def _upsert_mapping(conn, dim_id, mapping_def):
     existing = conn.execute(text(
         "SELECT id FROM param_mappings "
         "WHERE algorithm_type = :at AND source = :src "
-        "AND source_param = :sp AND dimension_id = :did"
+        "AND source_param = :sp AND dimension_id = :did "
+        "ORDER BY deleted ASC, id ASC LIMIT 1"
     ), {'at': ALGORITHM_TYPE, 'src': source, 'sp': source_param, 'did': dim_id}).fetchone()
     if existing:
         conn.execute(text(

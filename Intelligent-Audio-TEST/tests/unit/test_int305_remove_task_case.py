@@ -46,7 +46,7 @@ _remove_db_session()
 # ==================== 公共构造 ====================
 
 def _tc(case_id, exec_st=ExecutionStatus.PENDING, eval_st=EvaluationStatus.PENDING,
-        error_message=None, row_id=1):
+        error_message=None, row_id=1, deleted=False):
     """TaskCase ORM 形状的对象（remove_case 消费）"""
     return SimpleNamespace(
         id=row_id,
@@ -56,6 +56,7 @@ def _tc(case_id, exec_st=ExecutionStatus.PENDING, eval_st=EvaluationStatus.PENDI
         evaluation_status=eval_st,
         status='pending',
         error_message=error_message,
+        deleted=deleted,
     )
 
 

@@ -438,6 +438,8 @@ class TaskControlMixin:
                 
                 # 立即清理运行状态，避免新任务进入排队
                 self._release_running_slot(task_id)
+                # 停止即释放本任务持有的物理锁，避免同 SN 后续任务被卡满等待窗口
+                self._release_task_physical_locks(task_id)
                 
                 # 清理线程和标志位
                 self.workers.pop(task_id, None)

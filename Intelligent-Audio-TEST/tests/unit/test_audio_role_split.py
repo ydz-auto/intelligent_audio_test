@@ -56,63 +56,18 @@ def test_config_is_audio_agent_role(monkeypatch):
 
 # ---------------------------------------------------- 执行机地址解析（按 lab）
 
-def _fresh_instance(host='10.0.0.8', port=50052):
-    import time
-    return {'host': host, 'grpc_port': port, 'last_heartbeat': time.time()}
-
-
 def test_resolve_audio_agent_addr_prefers_registry(monkeypatch):
     import shared.utils.service_registry as registry_mod
-    from shared.clients import _grpc_stubs as stubs
+    from shared.clients._grpc_stubs import resolve_audio_agent_addr
 
     class _Registry:
-        ttl = 15
-
-        def discover(self, name, lab_name=None):
+        def get_one(self, name, lab_name=None):
             if name == 'audio_agent' and lab_name == 'lab-b':
-                return [_fresh_instance()]
-            return []
+                return {'host': '10.0.0.8', 'grpc_port': 50052}
+            return None
 
     monkeypatch.setattr(registry_mod, 'RedisServiceRegistry', _Registry)
-    # 非回环静态地址 = 服务器容器视角，才走注册表
-    monkeypatch.setattr(stubs, 'AUDIO_AGENT_GRPC_ADDR', '10.0.0.9:50052')
-    assert stubs.resolve_audio_agent_addr('lab-b') == '10.0.0.8:50052'
-
-
-def test_resolve_audio_agent_addr_local_prefers_static(monkeypatch):
-    import shared.utils.service_registry as registry_mod
-    from shared.clients import _grpc_stubs as stubs
-
-    calls = {'n': 0}
-
-    class _Registry:
-        ttl = 15
-
-        def discover(self, name, lab_name=None):
-            calls['n'] += 1
-            return [_fresh_instance()]
-
-    monkeypatch.setattr(registry_mod, 'RedisServiceRegistry', _Registry)
-    # AUDIO_AGENT_HOST 为回环地址 = 执行机本机进程，直连本地 agent，不查注册表
-    assert stubs.resolve_audio_agent_addr('lab-b') == '127.0.0.1:50052'
-    assert calls['n'] == 0
-
-
-def test_resolve_audio_agent_addr_skips_stale_instance(monkeypatch):
-    import time
-    import shared.utils.service_registry as registry_mod
-    from shared.clients import _grpc_stubs as stubs
-
-    class _Registry:
-        ttl = 15
-
-        def discover(self, name, lab_name=None):
-            return [{'host': '127.0.0.1', 'grpc_port': 55449,
-                     'last_heartbeat': time.time() - 3600}]
-
-    monkeypatch.setattr(registry_mod, 'RedisServiceRegistry', _Registry)
-    monkeypatch.setattr(stubs, 'AUDIO_AGENT_GRPC_ADDR', '10.0.0.9:50052')
-    assert stubs.resolve_audio_agent_addr('lab-b') == '10.0.0.9:50052'
+    assert resolve_audio_agent_addr('lab-b') == '10.0.0.8:50052'
 
 
 def test_resolve_audio_agent_addr_falls_back_to_static(monkeypatch):
@@ -120,14 +75,11 @@ def test_resolve_audio_agent_addr_falls_back_to_static(monkeypatch):
     from shared.clients import _grpc_stubs as stubs
 
     class _Registry:
-        ttl = 15
-
-        def discover(self, name, lab_name=None):
-            return []
+        def get_one(self, name, lab_name=None):
+            return None
 
     monkeypatch.setattr(registry_mod, 'RedisServiceRegistry', _Registry)
-    monkeypatch.setattr(stubs, 'AUDIO_AGENT_GRPC_ADDR', '10.0.0.9:50052')
-    assert stubs.resolve_audio_agent_addr('lab-x') == '10.0.0.9:50052'
+    assert stubs.resolve_audio_agent_addr('lab-x') == stubs.AUDIO_AGENT_GRPC_ADDR
 
 
 def test_resolve_audio_agent_addr_registry_error_falls_back(monkeypatch):
@@ -135,14 +87,11 @@ def test_resolve_audio_agent_addr_registry_error_falls_back(monkeypatch):
     from shared.clients import _grpc_stubs as stubs
 
     class _Registry:
-        ttl = 15
-
-        def discover(self, name, lab_name=None):
+        def get_one(self, name, lab_name=None):
             raise RuntimeError('redis down')
 
     monkeypatch.setattr(registry_mod, 'RedisServiceRegistry', _Registry)
-    monkeypatch.setattr(stubs, 'AUDIO_AGENT_GRPC_ADDR', '10.0.0.9:50052')
-    assert stubs.resolve_audio_agent_addr() == '10.0.0.9:50052'
+    assert stubs.resolve_audio_agent_addr() == stubs.AUDIO_AGENT_GRPC_ADDR
 
 
 @pytest.fixture(autouse=True)
@@ -160,14 +109,11 @@ def test_resolve_audio_agent_addr_cached_within_ttl(monkeypatch):
     hits = {'n': 0}
 
     class _Registry:
-        ttl = 15
-
-        def discover(self, name, lab_name=None):
+        def get_one(self, name, lab_name=None):
             hits['n'] += 1
-            return [_fresh_instance()]
+            return {'host': '10.0.0.8', 'grpc_port': 50052}
 
     monkeypatch.setattr(registry_mod, 'RedisServiceRegistry', _Registry)
-    monkeypatch.setattr(stubs, 'AUDIO_AGENT_GRPC_ADDR', '10.0.0.9:50052')
     assert stubs.resolve_audio_agent_addr('lab-a') == '10.0.0.8:50052'
     assert stubs.resolve_audio_agent_addr('lab-a') == '10.0.0.8:50052'
     assert hits['n'] == 1

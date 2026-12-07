@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 from shared.models.database import get_db_session
 from shared.utils.status_constants import ExecutionStatus
+from shared.utils.time_utils import utcnow
 from task_service.infrastructure.persistence.models.result_models import TestResult
 
 from task_service.domain.repositories.test_result_repository import TestResultRepositoryABC
@@ -36,6 +37,8 @@ def _test_result_po_to_dict(po: TestResult) -> Dict[str, Any]:
         'algorithm_type': po.algorithm_type,
         'execution_status': po.execution_status,
         'response_time': po.response_time,
+        # 结果类型（realtime/final/recording/...；NULL=待补充桶）
+        'result_type': po.result_type,
         'algorithm_result': po.algorithm_result,
         'execution_steps': po.execution_steps,
         'result_data': po.result_data,
@@ -150,11 +153,39 @@ class TestResultRepository(TestResultRepositoryABC):
         session = get_db_session()
         try:
             from shared.utils.result_data_store import materialize_result_type
+            result_type = materialize_result_type(
+                data.get('result_type'), data.get('result_data'))
+            # 同槽位旧结果清退：同一 (task, 用例, 路由, 结果类型) 只保留最新一次结果。
+            # 重跑/重提取/重复上报留下的历史行置 excluded，避免报告与聚合重复计入
+            # （模型无 round_number，多轮数据在单行 result_data 内，不会误伤）。
+            case_id = data.get('test_case_id')
+            device_id = data.get('device_id')
+            api_id = data.get('api_id')
+            slot_filters = [
+                TestResult.task_id == task_id,
+                TestResult.test_case_id == case_id if case_id is not None
+                else TestResult.test_case_id.is_(None),
+                TestResult.device_id == device_id if device_id is not None
+                else TestResult.device_id.is_(None),
+                TestResult.api_id == api_id if api_id is not None
+                else TestResult.api_id.is_(None),
+                TestResult.result_type == result_type if result_type is not None
+                else TestResult.result_type.is_(None),
+                TestResult.excluded == 0,
+            ]
+            session.query(TestResult).filter(*slot_filters).update(
+                {
+                    TestResult.execution_status: ExecutionStatus.STOPPED,
+                    TestResult.excluded: 1,
+                    TestResult.excluded_at: utcnow(),
+                },
+                synchronize_session=False,
+            )
             po = TestResult(
                 task_id=task_id,
-                test_case_id=data.get('test_case_id'),
-                device_id=data.get('device_id'),
-                api_id=data.get('api_id'),
+                test_case_id=case_id,
+                device_id=device_id,
+                api_id=api_id,
                 algorithm_type=data.get('algorithm_type'),
                 execution_status=data.get('execution_status', ExecutionStatus.PENDING),
                 response_time=data.get('response_time'),
@@ -162,8 +193,7 @@ class TestResultRepository(TestResultRepositoryABC):
                 execution_steps=data.get('execution_steps'),
                 result_data=data.get('result_data'),
                 result_data_path=data.get('result_data_path'),
-                result_type=materialize_result_type(
-                    data.get('result_type'), data.get('result_data')),
+                result_type=result_type,
                 error_message=data.get('error_message'),
             )
             session.add(po)
@@ -223,8 +253,14 @@ class TestResultRepository(TestResultRepositoryABC):
         finally:
             session.close()
 
-    def update_status(self, result_id: int, execution_status: str) -> bool:
-        """更新 TestResult 的 execution_status。
+    def update_status(self, result_id: int, execution_status: str,
+                      excluded: bool = False) -> bool:
+        """更新 TestResult 的 execution_status（可选：同时打逻辑删除排除标记）。
+
+        Args:
+            result_id: 结果 ID
+            execution_status: 执行状态
+            excluded: True 时同时置 excluded=1（重提取/重跑替换的旧结果不再计入报告/聚合）
 
         Returns:
             True 表示更新成功，False 表示结果不存在。
@@ -235,6 +271,9 @@ class TestResultRepository(TestResultRepositoryABC):
             if po is None:
                 return False
             po.execution_status = execution_status
+            if excluded:
+                po.excluded = 1
+                po.excluded_at = utcnow()
             session.flush()
             session.commit()
             return True

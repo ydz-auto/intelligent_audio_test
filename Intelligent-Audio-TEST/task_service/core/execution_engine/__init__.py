@@ -61,7 +61,7 @@ class ExecutionEngine(SchedulerMixin, ProgressMixin, TaskControlMixin, CaseExecu
                 # task_service 通过 gRPC 调用，不再持有本地执行器实例
 
                 # 从配置文件加载超时时间
-                cls._instance.test_case_wait_time = config_manager.get_value('execution_engine', 'test_case_wait_time', 300)  # 等待测试用例执行完成的超时时间（秒）
+                cls._instance.test_case_wait_time = config_manager.get_value('execution_engine', 'test_case_wait_time', 11400)  # 等待测试用例执行完成的超时时间（秒）
                 cls._instance.max_queue_size = config_manager.get_value('execution_engine', 'max_queue_size', 100)  # 任务队列最大长度
 
                 # INT-120：忙等退避与评估挂起超时仲裁参数（秒，配置化）

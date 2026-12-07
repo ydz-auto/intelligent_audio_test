@@ -36,6 +36,7 @@ import { useLogListQuery, useLogStatsQuery } from '@/application/logs/useLogList
 import { useLogRealtime } from '@/application/logs/useLogRealtime'
 import { useLogMutations, resolveMarkedCount } from '@/application/logs/useLogMutations'
 import type { LogWsFilter } from '@/infrastructure/realtime/useLogRealtimeWs'
+import { copyText } from '@/lib/clipboard'
 import type { LogExportInput, LogItem, LogQuery } from '@/domain/models/log'
 import { isFileLogId } from '@/domain/models/log'
 import {
@@ -289,10 +290,11 @@ export function LogsPage() {
     )
   }
 
-  const handleCopySelected = () => {
+  const handleCopySelected = async () => {
     if (selectedLogs.length === 0) return
     const text = selectedLogs.map(formatLogCopy).join('\n')
-    void navigator.clipboard.writeText(text).then(() => toast.success('已复制到剪贴板'))
+    const ok = await copyText(text)
+    toast[ok ? 'success' : 'error'](ok ? '已复制到剪贴板' : '复制失败，请手动复制')
   }
 
   const handleExportSelected = () => {

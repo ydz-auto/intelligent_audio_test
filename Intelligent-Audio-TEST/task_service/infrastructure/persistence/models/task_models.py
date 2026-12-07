@@ -115,6 +115,8 @@ class TaskCase(Base):
     completed_at = Column(DateTime, comment='执行结束时间（UTC naive，INT-2209）')
     duration = Column(Integer, comment='执行耗时 (秒)')
     error_message = Column(Text, comment='执行过程中的错误信息')
+    deleted = Column(Boolean, nullable=False, default=False, server_default=text('false'),
+                     comment='软删除标记：用例从任务移除后置 true（保留留痕行，参与统计/列表时需过滤）')
     created_by_user_id = Column(BigInteger, nullable=True, index=True, comment='创建者用户ID')
     updated_by_user_id = Column(BigInteger, nullable=True, comment='最后更新者用户ID')
     created_at = Column(DateTime, default=utcnow, server_default=func.now(), nullable=False, comment='创建时间')

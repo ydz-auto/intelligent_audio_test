@@ -337,7 +337,12 @@ class GroupResultMixin:
             result_data_path = None
             if has_heavy:
                 device_sn = str(api_id or result_id)
-                result_data_path = write_result_data_file(task_id, test_case_id, device_sn, result_data)
+                # 同设备同用例的实时/非实时结果必须分文件，否则后写覆盖先写
+                rt = getattr(test_result, 'result_type', None)
+                if not rt and isinstance(result_data, dict):
+                    rt = result_data.get('result_type')
+                result_data_path = write_result_data_file(
+                    task_id, test_case_id, device_sn, result_data, result_type=rt)
 
             task_acl_repository.update_test_result_data(
                 result_id, lightweight, result_data_path

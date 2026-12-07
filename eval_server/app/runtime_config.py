@@ -97,21 +97,11 @@ def merge_llm(base: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(default_model, str) and default_model.strip():
         cfg['default_model'] = default_model.strip()
 
-    # 旧版单模型键：仅作为文本/音频两套配置缺失时的兜底
     dimension_models = dict(cfg.get('dimension_models') or {})
     for dim, model in (data.get('dimensionModels') or {}).items():
         if isinstance(model, str) and model.strip():
             dimension_models[dim] = model.strip()
     cfg['dimension_models'] = dimension_models
-    for cfg_key, payload_key in (
-        ('dimension_text_models', 'dimensionTextModels'),
-        ('dimension_audio_models', 'dimensionAudioModels'),
-    ):
-        merged = dict(cfg.get(cfg_key) or {})
-        for dim, model in (data.get(payload_key) or {}).items():
-            if isinstance(model, str) and model.strip():
-                merged[dim] = model.strip()
-        cfg[cfg_key] = merged
 
     for key, cfg_key in (
         (KEY_LLM_MAX_TOKENS, 'max_tokens'),

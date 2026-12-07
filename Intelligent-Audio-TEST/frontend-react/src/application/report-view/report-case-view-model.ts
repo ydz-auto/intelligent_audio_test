@@ -13,6 +13,13 @@
  * 本文件是纯函数集合（可单测，无 React / 无请求）。
  */
 import { extractCaseResourceMetrics } from './case-matrix'
+import {
+  DEFAULT_RESULT_TYPE,
+  RESULT_TYPE_CODES,
+  hasNonDefaultResultType,
+  parseResultType,
+  resultTypeText,
+} from './result-type'
 import { parseMetricKey } from '@/features/report-view/components/case-report-detail/case-report-utils'
 import type {
   ReportAlgorithmResult,
@@ -25,51 +32,17 @@ import type {
   ReportResourceHeader,
 } from '@/domain/models/report'
 
+/** 结果类型解析与文案（兼容既有导出路径） */
+export {
+  DEFAULT_RESULT_TYPE,
+  RESULT_TYPE_CODES,
+  hasNonDefaultResultType,
+  parseResultType,
+  resultTypeText,
+}
+
 /** 三视图标识（设备视图 = resource，结果类型视图 = resultType） */
 export type ReportCaseView = 'case' | 'resource' | 'resultType'
-
-/** 结果类型白名单（仅用于中文映射；未知值原样 mono 显示，§10-10） */
-export const RESULT_TYPE_CODES = ['realtime', 'final', 'recording', 'default'] as const
-export const DEFAULT_RESULT_TYPE = 'default'
-
-const RESULT_TYPE_LABELS: Record<string, string> = {
-  realtime: '实时',
-  final: '最终',
-  recording: '录音',
-  default: '默认',
-}
-
-/** 结果类型 → 中文（实时 / 最终 / 录音 / 默认；未知值原样） */
-export function resultTypeText(code?: string | null): string {
-  const key = String(code ?? '').trim().toLowerCase()
-  if (!key) return RESULT_TYPE_LABELS[DEFAULT_RESULT_TYPE]
-  return RESULT_TYPE_LABELS[key] ?? key
-}
-
-/**
- * 资源 → 结果类型（§10-10 解析顺序）：
- * ① `resource_headers[].result_type` 非空即用 → ② 资源键最后一个 `-` 段命中白名单 → ③「默认」。
- * 真实库现状：206 份报告无一例命中 ①②，全部解析为「默认」。
- */
-export function parseResultType(
-  resourceKey?: string | null,
-  headers: ReportResourceHeader[] = []
-): string {
-  const key = String(resourceKey ?? '')
-  const declared = headers.find((h) => String(h.key) === key)?.result_type
-  if (declared && String(declared).trim()) return String(declared).trim().toLowerCase()
-  const tail = key.split('-').filter(Boolean).pop()?.toLowerCase()
-  if (tail && (RESULT_TYPE_CODES as readonly string[]).includes(tail)) return tail
-  return DEFAULT_RESULT_TYPE
-}
-
-/** 至少一个非「默认」结果类型（决定是否渲染「结果类型视图」档，§3.3.7） */
-export function hasNonDefaultResultType(
-  resourceKeys: string[],
-  headers: ReportResourceHeader[] = []
-): boolean {
-  return resourceKeys.some((k) => parseResultType(k, headers) !== DEFAULT_RESULT_TYPE)
-}
 
 /** 合并后的用例行（并集结果额外带上按资源分组的日志，不落后端字段） */
 export interface MergedReportCase extends ReportCaseItem {

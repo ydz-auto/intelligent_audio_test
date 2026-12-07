@@ -179,13 +179,9 @@ export function AudioListStep({
   /** 批量工具（标签源=真实音频库 tags；身份随 audioLibrary 变化） */
   const batch = useAudioListBatch(tagsOfDraft)
 
-  /** 面板可选标签源（音频库 + 行内并集） */
+  /** 面板可选标签源（仅当前轮已选音频命中的标签，避免下拉出现全库无关标签） */
   const allTags = useMemo(
-    () => [
-      ...new Set(
-        [...audioLibrary.values()].flatMap((v) => v.tags).concat(value.flatMap((a) => a.tags ?? []))
-      ),
-    ],
+    () => [...new Set(value.flatMap((audio) => tagsOfDraft(audio)))],
     [audioLibrary, value]
   )
 

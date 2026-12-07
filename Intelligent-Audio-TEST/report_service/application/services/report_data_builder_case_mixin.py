@@ -6,6 +6,7 @@
 - _get_reference_params: 参考参数读取（result_data / 独立列 / config 兼容）
 """
 from shared.utils.result_data_store import load_full_result_data
+from shared.utils.testcase_helpers import select_adjusted_reference_params
 from shared.domain.algorithm_result_builder import (
     build_algorithm_results_for_result,
     collect_dimension_aux_entries,
@@ -68,6 +69,7 @@ class ReportDataCaseMixin:
 
             case_obj["results"].append({
                 "resource": resource,
+                "result_type": ReportHelpers.resolve_result_type(result, resource),
                 **ReportHelpers.build_result_info(result),
             })
 
@@ -457,23 +459,46 @@ class ReportDataCaseMixin:
 
     @staticmethod
     def _get_reference_params(test_case, case_results):
-        adjusted_reference_params = None
+        # 多设备参考：逐结果取「该设备/结果类型对齐后的参考」并按资源键分组，
+        # 不再只取首个非空结果（否则多设备用例只有第一台设备的参考生效）。
+        adjusted_by_device = {}
         for result in case_results:
             result_data_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
             result_data_path = result.get('result_data_path') if isinstance(result, dict) else getattr(result, 'result_data_path', None)
             result_data = load_full_result_data(result_data_raw, result_data_path)
-            if result_data and isinstance(result_data, dict):
-                adjusted_reference_params = result_data.get('adjusted_reference_params')
-                if adjusted_reference_params:
-                    break
+            if not (result_data and isinstance(result_data, dict)):
+                continue
+            result_type = result.get('result_type') if isinstance(result, dict) else getattr(result, 'result_type', None)
+            refs = select_adjusted_reference_params(result_data, result_type=result_type)
+            if not refs:
+                continue
+            resource_key = ReportHelpers.get_resource_name(result) or str(
+                result.get('id') if isinstance(result, dict) else getattr(result, 'id', ''))
+            adjusted_by_device.setdefault(resource_key, []).extend(refs)
 
-        if adjusted_reference_params:
-            config_for_ref = {'reference_params': adjusted_reference_params}
-        else:
-            # 优先从独立列读取，兼容旧 config
-            ref_col = getattr(test_case, 'reference_params', None) if not isinstance(test_case, dict) else test_case.get('reference_params')
-            if ref_col:
-                return _grpc_algo_get_reference_params_for_report(ref_col)
-            config_for_ref = test_case.get('config') if isinstance(test_case, dict) else test_case.config
+        if adjusted_by_device:
+            if len(adjusted_by_device) == 1:
+                return _grpc_algo_get_reference_params_for_report(
+                    {'reference_params': next(iter(adjusted_by_device.values()))})
+            # 多设备：每台设备的参考单独保留在 __by_device__，同时把各设备参数并回顶层
+            # 兼容既有单参数字典读取（前端 toParamDict 会保留该结构）。
+            by_device = {}
+            merged = {}
+            for resource_key, refs in adjusted_by_device.items():
+                params = _grpc_algo_get_reference_params_for_report({'reference_params': refs}) or {}
+                if not params:
+                    continue
+                by_device[resource_key] = params
+                for code, info in params.items():
+                    merged.setdefault(code, info)
+            if merged:
+                merged['__by_device__'] = by_device
+                return merged
+
+        # 优先从独立列读取，兼容旧 config
+        ref_col = getattr(test_case, 'reference_params', None) if not isinstance(test_case, dict) else test_case.get('reference_params')
+        if ref_col:
+            return _grpc_algo_get_reference_params_for_report(ref_col)
+        config_for_ref = test_case.get('config') if isinstance(test_case, dict) else test_case.config
 
         return _grpc_algo_get_reference_params_for_report(config_for_ref)

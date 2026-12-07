@@ -49,8 +49,13 @@ async def lifespan(app: FastAPI):
     global _grpc_server
 
     Config.validate()
-    init_db(pool_size=5)
-    logger.info("数据库连接池已初始化 (pool_size=5)")
+    # 执行机可能没有 DB：e2e 的数据访问已全部走 gRPC ACL，DB 连接池初始化失败
+    # 不应阻断服务启动（日志落库等能力自然降级）
+    try:
+        init_db(pool_size=5)
+        logger.info("数据库连接池已初始化 (pool_size=5)")
+    except Exception as e:
+        logger.warning("数据库连接池初始化失败，按无 DB 模式启动: %s", e)
 
     e2e_service.init_app()
     logger.info("e2e_service 初始化完成")

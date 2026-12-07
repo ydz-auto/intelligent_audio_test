@@ -86,10 +86,6 @@ class EngineAudioPrepareMixin:
                                  category='audio')
                     continue
 
-                # 2.1 播放链路用标准 wave 读取，浮点 WAV（fmt tag=3）等非 PCM 编码
-                # 需先统一转换为 PCM16，否则播放时 wave.open 报 "unknown format: 3"
-                local_path = self._ensure_pcm16_wav(local_path, audio_id)
-
                 # 读取原始采样率与声道数
                 orig_sr = None
                 nchannels = 1
@@ -135,74 +131,6 @@ class EngineAudioPrepareMixin:
                      f"[prepare_audios] done: prepared {len(result)}/{len(audio_ids or [])} audios",
                      category='audio')
         return result
-
-    @staticmethod
-    def _ensure_pcm16_wav(local_path, audio_id):
-        """确保返回的 WAV 为 PCM（非浮点）编码。
-
-        浮点 WAV 有两种情况：
-        - fmt tag=3：wave.open 直接抛 "unknown format: 3"；
-        - fmt tag=0xFFFE（WAVE_FORMAT_EXTENSIBLE，子格式为 float）：
-          wave.open 能打开，但会把 32bit float 当作原始 PCM 播放（杂音）。
-        两种情况都先用 soundfile 解码，再量化成 PCM16 临时文件。
-        无法转换时原样返回，保持原有兜底行为。
-        """
-        import struct
-        import wave
-        import threading
-
-        def _is_float_wav(path):
-            try:
-                with open(path, 'rb') as f:
-                    head = f.read(128)
-            except OSError:
-                return False
-            if head[:4] != b'RIFF' or head[8:12] != b'WAVE':
-                return False
-            pos = 12
-            while pos + 8 <= len(head):
-                chunk_id = head[pos:pos + 4]
-                size = struct.unpack('<I', head[pos + 4:pos + 8])[0]
-                if chunk_id == b'fmt ':
-                    fmt_tag = struct.unpack('<H', head[pos + 8:pos + 10])[0]
-                    if fmt_tag == 3:
-                        return True
-                    if fmt_tag == 0xFFFE and size >= 26 and len(head) >= pos + 34:
-                        return struct.unpack('<H', head[pos + 32:pos + 34])[0] == 3
-                    return False
-                pos += 8 + size
-            return False
-
-        if not _is_float_wav(local_path):
-            return local_path
-        try:
-            import numpy as np
-            import soundfile as sf
-            # 注意：部分 libsndfile 版本对浮点 WAV 用整型 dtype 读取会返回全零，
-            # 必须先按 float32 解码，再自行量化到 PCM16。
-            data, sr = sf.read(local_path, dtype='float32', always_2d=True)
-            pcm = (np.clip(data, -1.0, 1.0) * 32767).astype(np.int16)
-            resample_temp_dir = os.environ.get(
-                'RESAMPLE_TEMP_PATH',
-                os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'temp_resample'))
-            os.makedirs(resample_temp_dir, exist_ok=True)
-            temp_file = os.path.join(
-                resample_temp_dir,
-                f'prepare_{audio_id}_pcm16_{os.getpid()}_{threading.get_ident()}.wav')
-            with wave.open(temp_file, 'wb') as out_wf:
-                out_wf.setnchannels(pcm.shape[1])
-                out_wf.setsampwidth(2)
-                out_wf.setframerate(sr)
-                out_wf.writeframes(np.ascontiguousarray(pcm).tobytes())
-            log_and_emit('INFO', 'audio_engine',
-                         f"[prepare_audios] audio_id={audio_id} 非 PCM WAV 已转为 PCM16: {temp_file}",
-                         category='audio')
-            return temp_file
-        except Exception as e:
-            log_and_emit('WARNING', 'audio_engine',
-                         f"[prepare_audios] audio_id={audio_id} 转为 PCM16 失败: {e}",
-                         category='audio')
-            return local_path
 
     @staticmethod
     def _cleanup_stale_temp_files(max_age_seconds=1800, grace_seconds=60):

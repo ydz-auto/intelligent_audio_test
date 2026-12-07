@@ -502,6 +502,13 @@ BOOTSTRAP_STEPS = [
     #     退出并打印 DROP 命令。默认 dry-run，引导链必须带 --apply。须排在
     #     ㊽ ANALYZE 之前。
     ('python', 'scripts/migrations/202611/add_query_perf_indexes.py', '--apply'),
+    # ㊾-15 task_case_relations 新增 deleted 软删除列（用例移除权威标记）：
+    #     历史「移除用例」只靠 error_message='用例已被移除' 留痕，统计/列表/派发
+    #     全按文案判断，脆弱且易被覆盖。本步补 BOOLEAN NOT NULL DEFAULT false，
+    #     并把存量移除行回填 deleted=true；新代码以 deleted 为准（兼容旧标记）。
+    #     幂等（列存在即 SKIP、回填只命中未删行）；默认 dry-run，引导链必须带
+    #     --apply。须排在 ㊽ ANALYZE 之前。
+    ('python', 'scripts/migrations/202612/add_task_case_deleted.py', '--apply'),
     # ㊽ 统计信息兜底重建（INT-1741）：Postgres 统计子系统在**非正常关机**后从零
     #     开始计数（本机 2026-10-23 一天 7 次 crash-restart），而 autoanalyze 的
     #     触发阈值 = 50 + 0.1×reltuples，大表（logs 304k 行需 3 万次变更）在计数器
@@ -604,6 +611,8 @@ PROD_DDL_SCRIPTS = frozenset({
     'scripts/migrations/202611/add_agent_skill_tables.py',
     # INT-2551 TENANT 级 Skill 审核链（结构 DDL，幂等）
     'scripts/migrations/202611/add_agent_skill_review_table.py',
+    # task_case_relations.deleted 软删除列（纯 DDL + 幂等回填，结构口径）
+    'scripts/migrations/202612/add_task_case_deleted.py',
     'scripts/migrations/202610/analyze_stale_statistics_int1741.py',
 })
 

@@ -142,7 +142,7 @@ class TestComparePrepareDataContract:
         assert len(cases) == 1
         assert cases[0]['id'] == 'TC-1'
         assert set(cases[0]['results'][0].keys()) == {
-            'resource', 'status', 'start_time', 'end_time'}
+            'resource', 'status', 'start_time', 'end_time', 'result_type'}
 
     def test_get_source_cases_accepts_dict_tasks(self, stub_grpc):
         """同链路第二个 str/dict 误用：_get_source_cases 对 dict tasks 取 id 不再崩溃。"""

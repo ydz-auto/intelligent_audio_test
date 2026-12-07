@@ -13,6 +13,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 
 /**
@@ -20,15 +21,6 @@ import { cn } from '@/lib/utils'
  * icon 态 Copy→Check 2s 回落；07_文档.md §6 代码块文案「复制代码」/已复制。
  * 传 tooltip/successTooltip 时包 Tooltip；children 非空时随图标渲染（如「复制代码」文本）。
  */
-
-async function writeClipboard(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    return false
-  }
-}
 
 interface CopyButtonProps {
   value: string
@@ -58,7 +50,7 @@ export function CopyButton({
   useEffect(() => () => clearTimeout(timeoutRef.current), [])
 
   const copyToClipboard = useCallback(async (text: string) => {
-    const success = await writeClipboard(text)
+    const success = await copyText(text)
     if (!success) return
     setCopiedText(text)
     clearTimeout(timeoutRef.current)

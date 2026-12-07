@@ -181,6 +181,11 @@ class TaskCaseStatsMixin:
                     q = q.filter(TaskCase.id == tc_rel_id)
                 else:
                     q = q.filter(TaskCase.test_case_id == case_id)
+                # stopped 是终态：执行器/评估的异步回写可能晚于停止，不能把已停止的
+                # 用例改回 running/completed 等（重试路径由 reset_task_for_start 直接
+                # 重置行，不经本方法，不受此守卫影响）
+                if execution_status != ExecutionStatus.STOPPED:
+                    q = q.filter(TaskCase.execution_status != ExecutionStatus.STOPPED)
                 q.update(update_fields, synchronize_session=False)
                 session.commit()
             return bool(update_fields)

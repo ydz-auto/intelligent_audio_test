@@ -60,6 +60,7 @@ import {
   updateTestCase,
   type TestCaseMutatePayload,
 } from '@/infrastructure/api/testcases-api'
+import { fetchAudiosByIds } from '@/infrastructure/api/audioLibraryApi'
 import { CaseTagCombobox } from '@/features/testcases/modals/case-tag-combobox'
 import {
   RoundNav,
@@ -111,6 +112,45 @@ function resolveCaseEvaluationState(config: Record<string, unknown> | null | und
       config?.background_noise as Record<string, unknown> | null | undefined
     ),
   }
+}
+
+/** 收集轮次草稿中「只有 audio_id、没有 audio_name」的音频 ID（编辑回填补名用） */
+function collectMissingAudioIds(rounds: RoundDraft[]): number[] {
+  const ids = new Set<number>()
+  const push = (audioId: unknown, audioName?: string | null) => {
+    if (audioName) return
+    const id = Number(audioId)
+    if (Number.isFinite(id) && id > 0) ids.add(id)
+  }
+  for (const round of rounds) {
+    for (const audio of round.audios) push(audio.audioId, audio.audioName)
+    const noise = round.noise
+    push(noise.backgroundNoise?.audioId, noise.backgroundNoise?.audioName)
+    push(noise.voiceprint.audioId, noise.voiceprint.audioName)
+    for (const interferer of noise.interferers) push(interferer.audioId, interferer.audioName)
+  }
+  return [...ids]
+}
+
+/** 用音频库名称回填缺名条目（已有名称不覆盖，不影响用户编辑） */
+function applyAudioNames(rounds: RoundDraft[], nameById: ReadonlyMap<string, string>): RoundDraft[] {
+  const patch = <T extends { audioId: unknown; audioName?: string | null }>(item: T): T => {
+    if (item.audioName) return item
+    const name = nameById.get(String(item.audioId))
+    return name ? { ...item, audioName: name } : item
+  }
+  return rounds.map((round) => ({
+    ...round,
+    audios: round.audios.map((audio) => patch(audio)),
+    noise: {
+      ...round.noise,
+      backgroundNoise: round.noise.backgroundNoise
+        ? patch(round.noise.backgroundNoise)
+        : null,
+      voiceprint: patch(round.noise.voiceprint),
+      interferers: round.noise.interferers.map((interferer) => patch(interferer)),
+    },
+  }))
 }
 
 export function CaseMutateDrawer({
@@ -363,7 +403,22 @@ export function CaseMutateDrawer({
     setGroupValue(caseItem?.groupId ?? presetGroupId ?? '')
     setAlgorithmType(caseItem?.algorithmType ?? defaultAlgorithmType ?? '')
     setDescriptionValue(caseItem?.description ?? '')
-    setRounds(caseItem ? roundsFromConfig(caseItem.config, caseItem.algorithmParams) : defaultRounds())
+    const hydratedRounds = caseItem
+      ? roundsFromConfig(caseItem.config, caseItem.algorithmParams)
+      : defaultRounds()
+    setRounds(hydratedRounds)
+    // 存量配置可能只落 audio_id：按 ID 从音频库补齐名称（失败不阻塞编辑）
+    const missingAudioIds = collectMissingAudioIds(hydratedRounds)
+    if (missingAudioIds.length > 0) {
+      void fetchAudiosByIds(missingAudioIds)
+        .then((audios) => {
+          const nameById = new Map(audios.map((audio) => [String(audio.id), audio.name]))
+          if (nameById.size > 0) setRounds((prev) => applyAudioNames(prev, nameById))
+        })
+        .catch(() => {
+          // 音频名补齐失败保持原样（仍可手动更换音频）
+        })
+    }
     setActiveRound(1)
     setStep('算法参数')
     setNewGroupName('')

@@ -15,9 +15,16 @@ import {
   getValidResources,
   buildResourceHeaderMap,
 } from '@/application/report-view/use-report-summary'
+import { resourceColumnLabel } from '../case-report-detail/case-report-utils'
+import {
+  matchTargetFilter,
+  type TargetFilterValue,
+} from '../case-report-detail/target-filter-bar'
 
 interface ReportOverviewCardProps {
   report: ReportDetailData
+  /** 报告级资源筛选（设备/API × 结果类型）；不传 = 全部资源 */
+  filter?: TargetFilterValue
 }
 
 /** 维度行（15_报告域.md §3.3.1 / V9.7.31 OverviewCardComponent 实测）：
@@ -88,14 +95,21 @@ function buildDimensionRows(allMetrics: ReportMetricConfig[]) {
   return rows
 }
 
-export function ReportOverviewCard({ report }: ReportOverviewCardProps) {
+export function ReportOverviewCard({ report, filter }: ReportOverviewCardProps) {
   const summary = report.summary
-  const resources = getValidResources(summary)
+  const headers = summary.resource_headers ?? []
+  const resources = getValidResources(summary).filter((key) =>
+    matchTargetFilter(key, headers, filter ?? {})
+  )
   const metricData = getNormalizedMetricData(summary)
   const headerMap = buildResourceHeaderMap(summary)
   const rows = buildDimensionRows(summary.all_metrics)
 
-  const resourceLabel = (key: string) => headerMap[key]?.label ?? key
+  // 同设备多结果类型时列头追加「（实时/最终/录音/默认）」，避免完全同名
+  const resourceLabel = (key: string) =>
+    resourceColumnLabel(key, summary.resource_headers ?? [], resources) ||
+    headerMap[key]?.label ||
+    key
 
   return (
     <div className='space-y-4'>

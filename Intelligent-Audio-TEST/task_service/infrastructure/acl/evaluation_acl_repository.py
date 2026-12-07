@@ -102,22 +102,26 @@ class EvaluationAclRepository:
         from shared.clients.grpc_clients import get_device_result_service_stub
         return get_device_result_service_stub()
 
-    def reextract_result(self, task_id, execution_status=None, evaluation_status=None):
+    def reextract_result(self, task_id, execution_status=None, evaluation_status=None, case_ids=None):
         """重新提取设备结果。
 
         封装 device_service.DeviceResultService.ReextractResult RPC。
         返回 dict: {success, message, data}。
         """
         from shared.proto import device_service_pb2 as e2e_pb
+        from shared.infrastructure.config import get_settings
         stub = self.get_device_result_service_stub()
         reextract_config = {
             'execution_status': execution_status,
             'evaluation_status': evaluation_status,
+            'case_ids': [str(c) for c in (case_ids or [])],
         }
+        # 显式放宽 deadline：整任务重提可能远超默认 60s，否则网关先超时、结果又被后续写回覆盖
+        timeout = getattr(get_settings(), 'GRPC_REEXTRACT_DEADLINE_SECONDS', 900)
         resp = stub.ReextractResult(e2e_pb.ReextractResultRequest(
             task_id=str(task_id),
             reextract_config=json.dumps(reextract_config),
-        ))
+        ), timeout=timeout)
         result = _loads(resp.data, {}) if resp.success else {}
         return {
             'success': resp.success,

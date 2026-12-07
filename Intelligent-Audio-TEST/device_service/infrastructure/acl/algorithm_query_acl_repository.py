@@ -199,18 +199,29 @@ class AlgorithmQueryACLRepository:
         elif mapped_output_fields:
             for field_def in mapped_output_fields:
                 target_key = field_def.code
-                source_param = field_def.source_param or target_key
-                value = device_result.get(source_param)
-                if value is not None:
-                    # 多对一映射：按 dimension_id 区分存储键
-                    dim_id = field_def.dimension_id
-                    store_key = target_key
-                    if dim_id is not None:
-                        store_key = f'{target_key}__dim_{dim_id}'
-                    result[store_key] = value
-                    # 同时保留 target_key 指向第一个有效值
-                    if target_key not in result or not result[target_key]:
-                        result[target_key] = result[store_key]
+                # 多对一映射：source_params 保留全部来源，首个用于填 target，
+                # 额外来源按原始键保留，避免只取首个 source 丢字段
+                sources = [s for s in (field_def.source_params or []) if s]
+                if not sources:
+                    sources = [field_def.source_param or target_key]
+                # 多对一映射：按 dimension_id 区分存储键
+                dim_id = field_def.dimension_id
+                store_key = target_key
+                if dim_id is not None:
+                    store_key = f'{target_key}__dim_{dim_id}'
+                filled = False
+                for source_param in sources:
+                    value = device_result.get(source_param)
+                    if value is None:
+                        continue
+                    if not filled:
+                        result[store_key] = value
+                        # 同时保留 target_key 指向第一个有效值
+                        if target_key not in result or not result[target_key]:
+                            result[target_key] = result[store_key]
+                        filled = True
+                    else:
+                        result.setdefault(source_param, value)
         elif orig_output_fields:
             for code, _field_def in orig_output_fields.items():
                 result[code] = device_result.get(code, '')

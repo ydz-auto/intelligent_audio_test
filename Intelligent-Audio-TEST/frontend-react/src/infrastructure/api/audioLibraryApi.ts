@@ -65,3 +65,25 @@ export async function fetchAudioLibrary(
     },
   }
 }
+
+/**
+ * 按 ID 批量取音频（POST /audios/by-ids；用例编辑回填音频名等场景）。
+ * 存量用例 config.rounds[].audios 可能只落 audio_id 而缺 audio_name，
+ * 由本接口一次性补齐名称，避免编辑态音频名显示「—」。
+ */
+export async function fetchAudiosByIds(
+  ids: Array<number | string | null | undefined>
+): Promise<AudioAsset[]> {
+  const normalized = [
+    ...new Set(
+      ids
+        .map((id) => Number(id))
+        .filter((id) => Number.isFinite(id) && id > 0)
+    ),
+  ]
+  if (normalized.length === 0) return []
+  const dto = await apiClient.post<AudioItemDto[]>('/audios/by-ids', {
+    ids: normalized,
+  })
+  return (dto ?? []).map(audioFromDto)
+}

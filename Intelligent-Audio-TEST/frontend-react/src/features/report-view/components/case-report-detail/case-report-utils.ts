@@ -9,6 +9,7 @@ import type {
   ReportReferenceParam,
   ReportResourceHeader,
 } from '@/domain/models/report'
+import { parseResultType, resultTypeText } from '@/application/report-view/result-type'
 
 /** 轮次标记：'round:N' / 'overall' / null（无标记） */
 export function parseFieldRoundTag(
@@ -106,6 +107,29 @@ export function getDeviceName(device: string | undefined, headers: ReportResourc
   if (hit) return hit.label || hit.name || key
   if (key.includes('_')) return key.split('_').slice(1).join('_')
   return key
+}
+
+/**
+ * 资源列头文案：同一展示名对应多个结果类型时追加「（实时/最终/录音/默认）」。
+ *
+ * 背景：历史报告 `resource_headers[].label` 只有「设备名-版本」，同一设备同时存在
+ * 实时 / 非实时结果时列头会完全同名，用户无法区分。已带类型文案的不重复追加。
+ */
+export function resourceColumnLabel(
+  device: string | undefined,
+  headers: ReportResourceHeader[],
+  resourceKeys?: string[]
+): string {
+  const key = String(device ?? '')
+  const base = getDeviceName(key, headers)
+  const peers = (resourceKeys ?? headers.map((h) => String(h.key))).filter(
+    (k) => k !== key && getDeviceName(k, headers) === base
+  )
+  if (peers.length === 0) return base
+  const type = parseResultType(key, headers)
+  const typeText = resultTypeText(type)
+  if (base.includes(typeText) || base.toLowerCase().includes(type)) return base
+  return `${base}（${typeText}）`
 }
 
 /** 布尔/对象/原始值 → 展示字符串（照 V9.7.10 formatCaseParamValue） */
@@ -267,9 +291,45 @@ export function normalizeAlgorithmResult(
   }
 }
 
+/** 归一化结果按原始数组缓存：同一 caseItem.algorithmResults 引用只遍历一次 */
+const normalizedResultCache = new WeakMap<ReportAlgorithmResult[], ReturnType<typeof normalizeAlgorithmResult>[]>()
+/** 精确索引缓存：device+param_code / param_code 各建一次 Map，避免逐格 find 全量遍历 */
+const exactIndexCache = new WeakMap<ReportAlgorithmResult[], {
+  byDeviceCode: Map<string, ReturnType<typeof normalizeAlgorithmResult>>
+  byCode: Map<string, ReturnType<typeof normalizeAlgorithmResult>>
+}>()
+
+/** 归一化 algorithmResults（带引用缓存） */
+export function normalizeAlgorithmResults(
+  algorithmResults: ReportAlgorithmResult[] | undefined
+): ReturnType<typeof normalizeAlgorithmResult>[] {
+  if (!algorithmResults || algorithmResults.length === 0) return []
+  const cached = normalizedResultCache.get(algorithmResults)
+  if (cached) return cached
+  const normalized = algorithmResults.map(normalizeAlgorithmResult)
+  normalizedResultCache.set(algorithmResults, normalized)
+  return normalized
+}
+
+function getExactIndex(algorithmResults: ReportAlgorithmResult[]) {
+  const cached = exactIndexCache.get(algorithmResults)
+  if (cached) return cached
+  const byDeviceCode = new Map<string, ReturnType<typeof normalizeAlgorithmResult>>()
+  const byCode = new Map<string, ReturnType<typeof normalizeAlgorithmResult>>()
+  for (const item of normalizeAlgorithmResults(algorithmResults)) {
+    const deviceKey = `${String(item.device ?? '')}\u0000${item.param_code}`
+    if (!byDeviceCode.has(deviceKey)) byDeviceCode.set(deviceKey, item)
+    if (!byCode.has(item.param_code)) byCode.set(item.param_code, item)
+  }
+  const index = { byDeviceCode, byCode }
+  exactIndexCache.set(algorithmResults, index)
+  return index
+}
+
 /**
  * 结果文本字段读取（照 V9.7.10 getResultTextValue）：
  * 对比模式先精确匹配 device+param_code，再回退大小写/包含匹配；单设备模式按 param_code 首条。
+ * 归一化与精确查找均按数组引用缓存，避免每个表格单元重复全量遍历。
  */
 export function getResultTextValue(
   device: string | undefined,
@@ -277,12 +337,13 @@ export function getResultTextValue(
   algorithmResults: ReportAlgorithmResult[],
   isComparison: boolean
 ): string {
-  const normed = (algorithmResults ?? []).map(normalizeAlgorithmResult)
+  const normed = normalizeAlgorithmResults(algorithmResults)
+  const index = algorithmResults && algorithmResults.length > 0 ? getExactIndex(algorithmResults) : null
   let item
   if (isComparison && device !== undefined && device !== 'default') {
     const deviceLower = String(device).toLowerCase()
     item =
-      normed.find((i) => i.device === device && i.param_code === paramCode) ??
+      index?.byDeviceCode.get(`${String(device)}\u0000${paramCode}`) ??
       normed.find(
         (i) =>
           i.device &&
@@ -290,7 +351,7 @@ export function getResultTextValue(
           i.param_code === paramCode
       )
   } else {
-    item = normed.find((i) => i.param_code === paramCode)
+    item = index?.byCode.get(paramCode)
   }
   if (!item || item.value === undefined || item.value === null) return '无数据'
   return formatResultValue(item.value, item.param_type)

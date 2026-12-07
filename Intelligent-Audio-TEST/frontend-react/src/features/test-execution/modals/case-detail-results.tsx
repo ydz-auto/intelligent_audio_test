@@ -476,13 +476,13 @@ export function CaseDetailExecutionResults({
   const scoped = targetDetail ?? detail
   /** 目标切换后只留当前目标的状态行（全部对比 = 全量） */
   const activeTarget = activeTargetName
-  const scopedTargets = useMemo(
-    () =>
-      activeTarget && activeTarget !== ALL_TARGETS
-        ? targets.filter((target) => target.targetName === activeTarget)
-        : targets,
-    [targets, activeTarget]
-  )
+  const scopedTargets = useMemo(() => {
+    if (!activeTarget || activeTarget === ALL_TARGETS) return targets
+    const exact = targets.filter((target) => target.targetName === activeTarget)
+    if (exact.length > 0) return exact
+    // 同设备多结果类型：活动列名形如「设备（实时）」，按「基础名（」前缀匹配状态行
+    return targets.filter((target) => activeTarget.startsWith(`${target.targetName}（`))
+  }, [targets, activeTarget])
   const reportCaseItem = useMemo(() => toReportCaseItem(scoped, scopedTargets), [scoped, scopedTargets])
   const reportDetail = useMemo(() => toReportDetailData(scoped), [scoped])
 

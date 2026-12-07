@@ -703,6 +703,21 @@ function toParamDict(raw: unknown): Record<string, import('@/domain/models/repor
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const out: Record<string, import('@/domain/models/report').ReportReferenceParam> = {}
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    // 多设备参考：{__by_device__: {资源键: {code: 参数}}} —— 逐设备递归解析并保留结构，
+    // 同时把设备级参数并回顶层兼容既有单设备读取（顶层已存在时不覆盖）。
+    if (key === '__by_device__' && value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      const byDevice: Record<string, Record<string, import('@/domain/models/report').ReportReferenceParam>> = {}
+      for (const [device, deviceParams] of Object.entries(value as Record<string, unknown>)) {
+        const parsed = toParamDict(deviceParams)
+        if (!parsed) continue
+        byDevice[device] = parsed
+        for (const [code, param] of Object.entries(parsed)) {
+          if (!(code in out)) out[code] = param
+        }
+      }
+      out[key] = { code: key, value, byDevice }
+      continue
+    }
     if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       const rec = value as Record<string, unknown>
       out[key] = {

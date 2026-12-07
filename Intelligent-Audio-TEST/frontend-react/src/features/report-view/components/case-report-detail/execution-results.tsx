@@ -29,8 +29,9 @@ import {
   getDeviceName,
   getReferenceTextValue,
   getResultTextValue,
-  normalizeAlgorithmResult,
+  normalizeAlgorithmResults,
   parseFieldRoundTag,
+  resourceColumnLabel,
   type RoundTab,
 } from './case-report-utils'
 import { ResultField } from './result-field'
@@ -74,6 +75,8 @@ interface ExecutionResultsProps {
   activeRoundTab: string
   setActiveRoundTab: (label: string) => void
   activeRoundTag: string | null
+  /** 全量资源 key（筛选前），用于同设备多结果类型展示名消歧 */
+  resourceKeys?: string[]
   /** §3.5.10 显示设置（不传 = 全显）；控制执行结果子项与资源 / 维度裁剪 */
   display?: CaseDisplaySettings
   /** 设备/API 一级 Tab（渲染在「执行结果」标题之上；不传 = 不渲染） */
@@ -99,6 +102,7 @@ export function ExecutionResults({
   activeRoundTab,
   setActiveRoundTab,
   activeRoundTag,
+  resourceKeys,
   display,
   targetTab,
   isExporting = false,
@@ -179,7 +183,7 @@ export function ExecutionResults({
 
   // ---- 结果文本字段（algorithmResults 扁平项 + fieldMapping.result 补充） ----
   const resultFields = useMemo(() => {
-    const algoResults = (caseItem.algorithmResults ?? []).map(normalizeAlgorithmResult)
+    const algoResults = normalizeAlgorithmResults(caseItem.algorithmResults)
     const result: ResultTextField[] = []
     const seenCodes = new Set<string>()
     for (const item of algoResults) {
@@ -477,7 +481,7 @@ export function ExecutionResults({
                     // 对比模式：每设备一个 device-block（标题 = 资源 label）
                     resources.map((device) => (
                       <div key={device} data-export-show={exportTarget(device)}>
-                        <p className='text-muted-foreground text-xs font-medium'>{getDeviceName(device, headers)}</p>
+                        <p className='text-muted-foreground text-xs font-medium'>{resourceColumnLabel(device, headers, resourceKeys ?? resources)}</p>
                         <div className='mt-1 rounded-lg border'>
                           {group.fields.map((field, i) => (
                             <ResultField
@@ -521,7 +525,7 @@ export function ExecutionResults({
             <div className='space-y-2'>
               {resources.map((device) => (
                 <div key={device} data-export-show={exportTarget(device)}>
-                  <p className='text-muted-foreground text-xs font-medium'>{getDeviceName(device, headers)}</p>
+                  <p className='text-muted-foreground text-xs font-medium'>{resourceColumnLabel(device, headers, resourceKeys ?? resources)}</p>
                   <div className='mt-1 rounded-lg border'>
                     {generalGroup.fields.length === 0 ? (
                       <p className='text-muted-foreground px-3 py-2 text-xs'>无结果字段</p>
@@ -569,7 +573,7 @@ export function ExecutionResults({
                   className='flex items-center justify-between gap-2 border-b px-3 py-1.5 text-xs last:border-0'
                 >
                   <span className='flex min-w-0 items-center gap-1.5'>
-                    <span className='truncate font-medium'>{getDeviceName(r.resource, headers)}</span>
+                    <span className='truncate font-medium'>{resourceColumnLabel(r.resource, headers, resourceKeys ?? resources)}</span>
                     {r.result_type && (
                       <Badge variant='outline' className='font-mono text-[10px]'>{resultTypeLabel(r.result_type)}</Badge>
                     )}

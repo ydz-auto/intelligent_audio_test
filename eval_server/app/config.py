@@ -154,12 +154,8 @@ class Config:
     # LLM Judge 配置（OpenAI 兼容代理）；api_key 等密钥由 .env 覆盖，不进 config.yaml
     LLM_JUDGE = {
         'api_key': _env('LLM_JUDGE_API_KEY', _lj.get('api_key', '')),
-        'api_base_url': _env('LLM_JUDGE_API_BASE', _lj.get('api_base_url', 'https://yibuapi.com/v1')),
-        'default_model': _env('LLM_JUDGE_DEFAULT_MODEL', _lj.get('default_model', 'gpt-6.1-sol')),
-        # 音频/多模态调用未配置维度音频模型时的兜底
-        'default_audio_model': _env(
-            'LLM_JUDGE_DEFAULT_AUDIO_MODEL',
-            _lj.get('default_audio_model', 'qwen3.8-omni-flash')),
+        'api_base_url': _env('LLM_JUDGE_API_BASE', _lj.get('api_base_url', 'https://az.gptplus5.com/v1')),
+        'default_model': _env('LLM_JUDGE_DEFAULT_MODEL', _lj.get('default_model', 'gpt-4o-mini')),
         'dimension_models': {
             dim: _env(f'LLM_JUDGE_MODEL_{dim.upper()}', (_lj.get('dimension_models') or {}).get(dim, ''))
             for dim in (
@@ -169,21 +165,6 @@ class Config:
                 'interruption_judge',
                 # 拒识 / 环境理解
                 'reject_judge', 'env_judge',
-            )
-        },
-        # 分维度文本模型 / 音频(多模态)模型：留空则分别回落 default_model / default_audio_model
-        'dimension_text_models': {
-            dim: _env(f'LLM_JUDGE_TEXT_MODEL_{dim.upper()}', (_lj.get('dimension_text_models') or {}).get(dim, ''))
-            for dim in (
-                'turn_eval', 'high_freq_llm_judge', 'false_takeover', 'reply_quality',
-                'interruption_judge', 'reject_judge', 'env_judge',
-            )
-        },
-        'dimension_audio_models': {
-            dim: _env(f'LLM_JUDGE_AUDIO_MODEL_{dim.upper()}', (_lj.get('dimension_audio_models') or {}).get(dim, ''))
-            for dim in (
-                'turn_eval', 'high_freq_llm_judge', 'false_takeover', 'reply_quality',
-                'interruption_judge', 'reject_judge', 'env_judge',
             )
         },
         'max_tokens': _env_int('LLM_JUDGE_MAX_TOKENS', int(_lj.get('max_tokens', 4096))),

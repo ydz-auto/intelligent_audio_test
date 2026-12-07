@@ -11,6 +11,7 @@ import { useMemo, useState } from 'react'
 import { ClipboardCheck, History } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { withResultTypeLabel } from '@/application/report-view/result-type'
 import { useSubmitReview } from '@/application/tasks/useReview'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -198,7 +199,9 @@ export function ManualReviewDialog({
                       {caseNameByResultId?.[r.id] ?? caseName ?? `用例`}
                     </span>
                     <ResultStatusBadge status={r.executionStatus} />
-                    <span className='text-muted-foreground'>{r.deviceName ?? r.apiName ?? '—'}</span>
+                    <span className='text-muted-foreground'>
+                      {withResultTypeLabel(r.deviceName ?? r.apiName ?? '—', r.resultType)}
+                    </span>
                     {r.reviewed && <ReviewBadge className='h-4 px-1 text-[10px]' />}
                   </div>
                 ))}
@@ -223,7 +226,10 @@ export function ManualReviewDialog({
                     }
                   />
                   <span className='text-muted-foreground'>
-                    {singleResult.deviceName ?? singleResult.apiName ?? '—'}
+                    {withResultTypeLabel(
+                      singleResult.deviceName ?? singleResult.apiName ?? '—',
+                      singleResult.resultType
+                    )}
                   </span>
                   {singleResult.reviewed && (
                     <ReviewBadge

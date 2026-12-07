@@ -101,8 +101,14 @@ class TaskDataACLRepository:
             logger.warning(f"get_test_results_by_task_and_case gRPC 调用失败: {e}")
             return []
 
-    def update_test_result_status(self, result_id, execution_status):
-        """更新测试结果状态
+    def update_test_result_status(self, result_id, execution_status, excluded=False):
+        """更新测试结果状态。
+
+        Args:
+            result_id: 结果 ID
+            execution_status: 执行状态
+            excluded: True 时由 task_service 同时打 excluded 逻辑删除标记
+                （重提取替换的旧结果不再计入报告/聚合）
 
         通过 gRPC 调用 task_service.TaskDataService.UpdateTestResultStatus。
         返回是否成功；gRPC 异常时返回 False。
@@ -114,6 +120,7 @@ class TaskDataACLRepository:
             stub.UpdateTestResultStatus(task_pb.UpdateTestResultStatusRequest(
                 result_id=int(result_id),
                 execution_status=execution_status,
+                excluded=bool(excluded),
             ))
             return True
         except Exception as e:

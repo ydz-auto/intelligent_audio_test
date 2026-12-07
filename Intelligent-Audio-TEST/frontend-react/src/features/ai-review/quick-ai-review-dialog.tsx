@@ -11,6 +11,7 @@ import { Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
+import { withResultTypeLabel } from '@/application/report-view/result-type'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -186,7 +187,9 @@ export function QuickAiReviewDialog({
     }
   }
 
-  const devices = results.map((r) => r.deviceName ?? r.apiName ?? '—').filter(Boolean)
+  const devices = results
+    .map((r) => withResultTypeLabel(r.deviceName ?? r.apiName ?? '—', r.resultType))
+    .filter(Boolean)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

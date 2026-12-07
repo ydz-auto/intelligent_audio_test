@@ -248,7 +248,7 @@ class E2EAsyncDispatchMixin:
         locks = []
         try:
             for lock_key in lock_keys:
-                lock = self._acquire_physical_lock_by_sn(lock_key)
+                lock = self._acquire_physical_lock_by_sn(lock_key, task_id=task_id)
                 if lock is None:
                     self._release_e2e_locks(locks, task_id, device_ids)
                     locks = []
@@ -346,6 +346,8 @@ class E2EAsyncDispatchMixin:
                 self._log(level='WARNING',
                           content=f"释放物理设备互斥锁失败 (devices={device_ids}): {e}",
                           task_id=task_id)
+            finally:
+                self._discard_physical_lock(task_id, lock)
 
     # ---- 任务收尾 ----
 

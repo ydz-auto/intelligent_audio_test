@@ -56,14 +56,9 @@ EVAL_LLM_DIMENSIONS: tuple[str, ...] = (
 )
 
 
-def llm_text_model_key(dimension: str) -> str:
-    """维度专用文本模型的选项键（一维一键，避免 JSON 对象类型扩散到 KV 契约）。"""
-    return f'eval.llm.text_model.{dimension}'
-
-
-def llm_audio_model_key(dimension: str) -> str:
-    """维度专用音频（多模态）模型的选项键。"""
-    return f'eval.llm.audio_model.{dimension}'
+def llm_model_key(dimension: str) -> str:
+    """维度专用模型的选项键（一维一键，避免 JSON 对象类型扩散到 KV 契约）。"""
+    return f'eval.llm.model.{dimension}'
 
 
 #: 普通项默认值（未配置时不下发覆盖值；消费方回落 env/config.yaml）
@@ -83,16 +78,10 @@ EVAL_OPTION_DEFAULTS: dict = {
     EvalOptionKey.RELAY_C_API_BASE_URL.value: '',
     EvalOptionKey.RELAY_FALLBACK_URLS.value: [],
 }
-EVAL_OPTION_DEFAULTS.update(
-    {llm_text_model_key(dim): '' for dim in EVAL_LLM_DIMENSIONS}
-)
-EVAL_OPTION_DEFAULTS.update(
-    {llm_audio_model_key(dim): '' for dim in EVAL_LLM_DIMENSIONS}
-)
+EVAL_OPTION_DEFAULTS.update({llm_model_key(dim): '' for dim in EVAL_LLM_DIMENSIONS})
 
 #: 全部可写键（校验用）
 EVAL_OPTION_KEYS: frozenset[str] = frozenset(
     {key.value for key in EvalOptionKey}
-    | {llm_text_model_key(dim) for dim in EVAL_LLM_DIMENSIONS}
-    | {llm_audio_model_key(dim) for dim in EVAL_LLM_DIMENSIONS}
+    | {llm_model_key(dim) for dim in EVAL_LLM_DIMENSIONS}
 )

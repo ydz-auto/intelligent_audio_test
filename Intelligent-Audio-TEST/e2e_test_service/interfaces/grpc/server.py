@@ -34,9 +34,17 @@ def start_grpc_server(port=E2E_TEST_GRPC_PORT):
     """
     # gRPC 线程池大小配置化：优先读取 concurrency_config.json 中的 grpc.e2e_test_service_workers
     _max_workers = config_manager.get_value('grpc', 'e2e_test_service_workers', 5)
+    # 服务端同样放开收发上限：grpcio 服务端默认收包 4MiB，大结果/大音频
+    # 上传会 RESOURCE_EXHAUSTED（与客户端共用 GRPC_MAX_MESSAGE_MB）
+    from shared.infrastructure.config import BaseConfig
+    _max_bytes = max(int(BaseConfig.GRPC_MAX_MESSAGE_MB), 1) * 1024 * 1024
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=_max_workers),
         interceptors=[server_db_scope_interceptor, server_log_interceptor],
+        options=[
+            ('grpc.max_receive_message_length', _max_bytes),
+            ('grpc.max_send_message_length', _max_bytes),
+        ],
     )
     e2e_grpc.add_ExecutionServiceServicer_to_server(ExecutionServiceServicer(), server)
     server.add_insecure_port(f'[::]:{port}')

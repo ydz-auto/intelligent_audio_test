@@ -19,6 +19,7 @@ stats 分布共用：
 from typing import Dict, List
 
 from shared.models.common_enums import DeviceType
+from shared.utils.status_utils import task_case_not_removed
 from task_service.infrastructure.persistence.models import TaskAPI, TaskCase, TaskDevice
 
 # 非空 device_type 的过滤片段（用例级权威来源判定用）
@@ -43,7 +44,8 @@ def fetch_task_device_types(session, task_ids) -> Dict[int, List[str]]:
     # ① 用例级 device_type（权威来源）
     case_rows = (
         session.query(TaskCase.task_id, TaskCase.device_type)
-        .filter(TaskCase.task_id.in_(ids), *_CASE_TYPE_NOT_BLANK)
+        .filter(TaskCase.task_id.in_(ids), *_CASE_TYPE_NOT_BLANK,
+                task_case_not_removed(TaskCase))
         .distinct()
         .all()
     )

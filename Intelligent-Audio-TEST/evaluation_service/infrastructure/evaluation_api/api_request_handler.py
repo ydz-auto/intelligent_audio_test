@@ -755,19 +755,32 @@ class ApiRequestHandler(EvaluationLoggerMixin):
             )
             return self._error_response_for_exception(e, error_msg)
 
-    def get_task_status(self, url, eval_task_id, timeout=30):
+    def get_task_status(self, url, eval_task_id, timeout=None):
         """
         查询评估任务状态
         """
+        timeout = timeout or self._poll_request_timeout()
         status_url = f"{url}/api/get_status/{eval_task_id}"
         return self.make_api_request(status_url, 'GET', {}, {}, timeout)
 
-    def get_task_result(self, url, eval_task_id, timeout=30):
+    def get_task_result(self, url, eval_task_id, timeout=None):
         """
         获取评估任务结果
+
+        长结果（大 JSON / 多轮）30s 内可能读不完，固定 30s 会误判超时并把任务标失败；
+        默认取 eval_poll_request_timeout（缺省 120s），调用方仍可显式覆盖。
         """
+        timeout = timeout or self._poll_request_timeout()
         result_url = f"{url}/api/get_final_result/{eval_task_id}"
         return self.make_api_request(result_url, 'GET', {}, {}, timeout)
+
+    @staticmethod
+    def _poll_request_timeout():
+        try:
+            from shared.infrastructure.config import get_settings
+            return int(getattr(get_settings(), 'eval_poll_request_timeout', 120) or 120)
+        except Exception:
+            return 120
 
     def _get_redis_client(self):
         """获取 Redis 客户端，不可用时返回 None"""

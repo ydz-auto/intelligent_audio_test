@@ -63,6 +63,7 @@ import {
   type ReportCaseView,
 } from '@/application/report-view/report-case-view-model'
 import { useReportCaseViews } from '@/application/report-view/use-report-case-views'
+import { getValidResources } from '@/application/report-view/use-report-summary'
 import { useCaseDisplaySettings } from '@/application/report-view/use-case-display-settings'
 import { useReportFilterTaxonomy } from '@/application/report-view/use-report-filter-taxonomy'
 import { useReportReviews } from '@/application/report-view/useReportReviews'
@@ -90,6 +91,10 @@ import {
 } from './specific-case-grouping'
 
 import { getDeviceName, roundTagLabel } from '../case-report-detail/case-report-utils'
+import {
+  matchTargetFilter,
+  type TargetFilterValue,
+} from '../case-report-detail/target-filter-bar'
 import { caseMetricAverages, caseMetricNames } from '../../export/case-metrics'
 import { CaseDetailDialog } from '../modals/case-detail-dialog'
 import { LogDownloadProgressDialog } from '../modals/log-download-progress-dialog'
@@ -185,19 +190,26 @@ interface LeafContext {
 export function SpecificCaseComparison({
   report,
   isExporting,
+  filter,
 }: {
   report: ReportDetailData
   isExporting?: boolean
+  /** 报告级资源筛选（设备/API × 结果类型）；导出态忽略 */
+  filter?: TargetFilterValue
 }) {
   const fallbackCases = report.summary.cases ?? []
+  const effectiveFilter = useMemo(() => (isExporting ? {} : (filter ?? {})), [isExporting, filter])
   /** 资源下拉选项（首项「全部资源(平均)」+ 报告实际资源）：items 与弹层共用，保证触发器中文回显 */
-  const sortResourceOptions = useMemo(
-    () => [
+  const sortResourceOptions = useMemo(() => {
+    const headers = report.summary.resource_headers ?? []
+    const resources = getValidResources(report.summary).filter((r) =>
+      matchTargetFilter(r, headers, effectiveFilter)
+    )
+    return [
       { value: SORT_RESOURCE_ALL, label: '全部资源(平均)' },
-      ...report.summary.resources.map((r) => ({ value: r, label: r })),
-    ],
-    [report.summary.resources]
-  )
+      ...resources.map((r) => ({ value: r, label: r })),
+    ]
+  }, [report.summary, effectiveFilter])
   const {
     filters,
     setFilters,
@@ -314,6 +326,18 @@ export function SpecificCaseComparison({
 
   const headers = report.summary.resource_headers ?? []
 
+  /** 报告级资源筛选：服务端 searchCases 返回全量行，先按设备/API × 结果类型收窄资源与结果行 */
+  const targetFilteredCases = useMemo(() => {
+    const all = effectiveFilter.resources === undefined && effectiveFilter.resultTypes === undefined
+    if (all) return items
+    const out: ReportCaseItem[] = []
+    for (const item of items) {
+      const scoped = scopeCaseItemByTarget(item, headers, effectiveFilter)
+      if (scoped) out.push(scoped)
+    }
+    return out
+  }, [items, headers, effectiveFilter])
+
   /** 状态筛选（客户端，searchCases 无 status 参数）：在合并视图前按用例整体状态过滤 */
   const statusFilterActive = Boolean(
     filters.status && filters.status !== STATUS_FILTER_ALL
@@ -321,9 +345,9 @@ export function SpecificCaseComparison({
   const statusFilteredCases = useMemo(
     () =>
       statusFilterActive
-        ? items.filter((c) => overallStatusOf(c) === filters.status)
-        : items,
-    [items, filters.status, statusFilterActive]
+        ? targetFilteredCases.filter((c) => overallStatusOf(c) === filters.status)
+        : targetFilteredCases,
+    [targetFilteredCases, filters.status, statusFilterActive]
   )
 
   /** 三视图聚合（按 test_case_id 合并 + 资源并集；纯计算） */
@@ -1555,6 +1579,41 @@ export function SpecificCaseComparison({
 }
 
 /** 节点内用例（「加载更多（剩余 {n}）」分页 + 组织层） */
+/**
+ * 报告级资源筛选作用域：按设备/API × 结果类型收窄用例的 metrics / results / resourceLogs。
+ * 用例原有资源全部被筛掉时返回 null（该用例不再出现在具体用例列表）。
+ */
+function scopeCaseItemByTarget(
+  caseItem: ReportCaseItem,
+  headers: ReportDetailData['summary']['resource_headers'],
+  filter: TargetFilterValue
+): ReportCaseItem | null {
+  const keep = (resource: string | null | undefined) =>
+    matchTargetFilter(String(resource ?? ''), headers ?? [], filter)
+  const metrics: ReportCaseItem['metrics'] = Array.isArray(caseItem.metrics)
+    ? caseItem.metrics.filter((group) => keep(group.resource))
+    : Object.fromEntries(
+        Object.entries(caseItem.metrics ?? {}).filter(([resource]) => keep(resource))
+      )
+  const results = (caseItem.results ?? []).filter((result) => keep(result.resource))
+  const hadResources = caseResourceKeys(caseItem).length > 0
+  if (hadResources && caseResourceKeys({ ...caseItem, metrics, results }).length === 0) {
+    return null
+  }
+  const resourceLogs = (caseItem as ReportCaseItem & { resourceLogs?: Record<string, string> })
+    .resourceLogs
+  const scopedLogs = resourceLogs
+    ? Object.fromEntries(Object.entries(resourceLogs).filter(([resource]) => keep(resource)))
+    : resourceLogs
+  const scoped: ReportCaseItem & { resourceLogs?: Record<string, string> } = {
+    ...caseItem,
+    metrics,
+    results,
+    resourceLogs: scopedLogs,
+  }
+  return scoped
+}
+
 function NodeCases({
   cases,
   leaf,

@@ -265,6 +265,8 @@ export interface CaseDeviceResult {
   resultId: number | null
   deviceId: number | null
   deviceName: string
+  /** 结果类型（realtime/final/recording/default；同设备多结果类型时用于分列） */
+  resultType?: string | null
   /** 结果行执行状态（completed/failed/stopped/skipped；无结果行为 null → 显示「—」） */
   executionStatus: string | null
   metrics: CaseMetricPoint[]

@@ -224,13 +224,13 @@ def refresh_task_counts_atomic(task_id) -> None:
             total_cases = (
                 SELECT COUNT(DISTINCT test_case_id) FROM task_case_relations
                 WHERE task_id = :task_id
-                  AND (error_message IS NULL OR error_message <> :removed)
+                  AND deleted = false AND (error_message IS NULL OR error_message <> :removed)
             ),
             completed_cases = (
                 SELECT COUNT(*) FROM (
                     SELECT test_case_id FROM task_case_relations
                     WHERE task_id = :task_id
-                      AND (error_message IS NULL OR error_message <> :removed)
+                      AND deleted = false AND (error_message IS NULL OR error_message <> :removed)
                     GROUP BY test_case_id
                     HAVING SUM(CASE WHEN status IN ('completed', 'skipped') THEN 1 ELSE 0 END) = COUNT(*)
                 ) AS done_cases
@@ -239,7 +239,7 @@ def refresh_task_counts_atomic(task_id) -> None:
                 SELECT COUNT(*) FROM (
                     SELECT test_case_id FROM task_case_relations
                     WHERE task_id = :task_id
-                      AND (error_message IS NULL OR error_message <> :removed)
+                      AND deleted = false AND (error_message IS NULL OR error_message <> :removed)
                     GROUP BY test_case_id
                     HAVING SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) > 0
                        AND SUM(CASE WHEN status IN ('pending', 'running', 'evaluating') THEN 1 ELSE 0 END) = 0

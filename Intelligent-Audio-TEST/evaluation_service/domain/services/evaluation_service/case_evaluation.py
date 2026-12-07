@@ -49,6 +49,10 @@ class CaseEvaluationMixin:
                 device_type, task_id, test_case_id,
                 algorithm_params_col=algorithm_params_col,
                 api_id=api_id,
+                # 对齐后的参考优先（重评估传入 result_data.adjusted_reference_params）
+                adjusted_reference_params=(
+                    kwargs.get('adjusted_reference_params') or kwargs.get('reference_params')
+                ),
             )
             self._capture_reference_snapshot(
                 task_id, test_case_id, result_id, kwargs,
@@ -508,13 +512,17 @@ class CaseEvaluationMixin:
 
         # 分发评估任务
         rounds_list = kwargs.get('rounds')
-        # 提取单轮兼容的扁平字段（answer, correct_answer 等），传给 task_data
+        # 提取单轮兼容的扁平字段（answer, correct_answer 等），传给 task_data。
+        # 不能只在多轮结果时提取：扁平结果没有 rounds，同样需要这些参考/文本字段，
+        # 否则 dispatch 丢弃后子服务按缺 refs 返回 400。
         flat_eval_fields = {}
-        if isinstance(algorithm_result, dict) and algorithm_result.get('rounds'):
-            for k, v in kwargs.items():
-                if k not in ('device_type', 'round_number', 'algorithm_type',
-                             'reference_params_col', 'rounds', 'dimension_filter_ids'):
-                    flat_eval_fields[k] = v
+        for k, v in kwargs.items():
+            if k not in ('device_type', 'round_number', 'algorithm_type',
+                         'reference_params_col', 'rounds', 'dimension_filter_ids'):
+                flat_eval_fields[k] = v
+        if not rounds_list and flat_eval_fields:
+            # 扁平结果合成单轮，兼容按 rounds 取数的评估端点
+            rounds_list = [dict(flat_eval_fields)]
         self._dispatch_evaluation_tasks(
             dimension_data_list, dimension_result_map, result_id, task_id, test_case_id,
             algorithm_result, algorithm_type, device_type, round_number, field_mapper, ref_texts,

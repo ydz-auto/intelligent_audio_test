@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils'
 
 import {
   parseMetricKey,
-  getDeviceName,
+  resourceColumnLabel,
   roundTagLabel,
   type RoundTab,
 } from './case-report-utils'
@@ -36,6 +36,8 @@ function keepMetricKey(key: string, hiddenMetrics: string[], hiddenRounds: strin
 interface MetricTableProps {
   caseItem: ReportCaseItem
   report: ReportDetailData
+  /** 全量资源 key（筛选前），用于同设备多结果类型列头消歧 */
+  resourceKeys?: string[]
   roundTabs: RoundTab[]
   activeRoundTab: string
   setActiveRoundTab: (tab: string) => void
@@ -53,6 +55,7 @@ interface MetricTableProps {
 export function MetricTable({
   caseItem,
   report,
+  resourceKeys,
   roundTabs,
   activeRoundTab,
   setActiveRoundTab,
@@ -277,7 +280,7 @@ export function MetricTable({
               <th className='px-3 py-2 text-left font-medium'>指标名称</th>
               {resources.map((r) => (
                 <th key={r} className='px-3 py-2 text-left font-medium'>
-                  {getDeviceName(r, headers)}
+                  {resourceColumnLabel(r, headers, resourceKeys ?? resources)}
                 </th>
               ))}
             </tr>

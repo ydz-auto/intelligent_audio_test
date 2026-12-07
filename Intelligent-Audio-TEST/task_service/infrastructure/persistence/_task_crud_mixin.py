@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from shared.models.database import get_db_session
+from shared.utils.status_utils import task_case_not_removed
 from shared.utils.status_constants import (
     ExecutionStatus,
     EvaluationStatus,
@@ -498,12 +499,22 @@ class TaskCrudMixin:
                 ))
 
             # 以合并任务自身 TaskCase 统计完成/失败数，保证与总用例数自洽
+            # （INT-305：移除留痕行不计入）
             session.flush()
-            merged_task.total_cases = session.query(TaskCase).filter_by(task_id=merged_task_id).count()
-            merged_task.completed_cases = session.query(TaskCase).filter_by(
-                task_id=merged_task_id, status=TaskCaseStatus.COMPLETED).count()
-            merged_task.failed_cases = session.query(TaskCase).filter_by(
-                task_id=merged_task_id, status=TaskCaseStatus.FAILED).count()
+            merged_task.total_cases = session.query(TaskCase).filter(
+                TaskCase.task_id == merged_task_id,
+                task_case_not_removed(TaskCase),
+            ).count()
+            merged_task.completed_cases = session.query(TaskCase).filter(
+                TaskCase.task_id == merged_task_id,
+                TaskCase.status == TaskCaseStatus.COMPLETED,
+                task_case_not_removed(TaskCase),
+            ).count()
+            merged_task.failed_cases = session.query(TaskCase).filter(
+                TaskCase.task_id == merged_task_id,
+                TaskCase.status == TaskCaseStatus.FAILED,
+                task_case_not_removed(TaskCase),
+            ).count()
 
             session.commit()
             return merged_task_id, merged_task.total_cases
@@ -576,7 +587,8 @@ class TaskCrudMixin:
 
             session.flush()
             total = session.query(TaskCase).filter(
-                TaskCase.task_id == task_id
+                TaskCase.task_id == task_id,
+                task_case_not_removed(TaskCase),
             ).count()
             task.total_cases = total
             task.updated_at = now

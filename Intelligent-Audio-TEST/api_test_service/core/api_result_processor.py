@@ -68,7 +68,9 @@ class APIResultProcessor:
 
         algorithm_result = algo_result_dict if algo_result_dict else {}
 
-        result_data_path = write_result_data_file(task_id, test_case_id, 'api', response_data)
+        result_data_path = write_result_data_file(
+            task_id, test_case_id, 'api', response_data,
+            result_type=(response_data.get('result_type') if isinstance(response_data, dict) else None))
         self._write_reference_snapshot(
             task_id, test_case_id, api_config_id, algorithm_type,
             reference_params, result_data_path, result_type=RESULT_TYPE_API)
@@ -273,7 +275,9 @@ class APIResultProcessor:
         except (ValueError, TypeError):
             response_time = None
 
-        result_data_path = write_result_data_file(task_id, test_case_id, 'api', response_data)
+        result_data_path = write_result_data_file(
+            task_id, test_case_id, 'api', response_data,
+            result_type=(response_data.get('result_type') if isinstance(response_data, dict) else None))
         # Realtime 逐轮明细 + 原始帧：只落执行机本地冷存（不写 OSS），
         # 体积大（含音频 base64），不进入 result_data / algorithm_result
         detail_path = ''

@@ -148,29 +148,6 @@ class OSSClient:
             region_name=BaseConfig.OSS_REGION,
         )
 
-        # 下载代理（可选）：服务在本地、COS 在腾讯云时，download_* 经云端 CONNECT
-        # 代理出口，让下行复用云服务器到 COS 的内网链路；上传/管理操作仍直连。
-        # 未配置（原部署）时直接复用主客户端，行为不变。
-        download_proxy = (getattr(BaseConfig, 'OSS_DOWNLOAD_PROXY_URL', '') or '').strip()
-        if download_proxy:
-            logger.info('OSS 下载走代理：%s', download_proxy)
-            self._download_client = boto3.client(
-                's3',
-                endpoint_url=endpoint,
-                aws_access_key_id=access_key,
-                aws_secret_access_key=secret_key,
-                config=_build_config(
-                    style,
-                    retries={'max_attempts': 3, 'mode': 'standard'},
-                    connect_timeout=5,
-                    read_timeout=60,
-                    proxies={'http': download_proxy, 'https': download_proxy},
-                ),
-                region_name=BaseConfig.OSS_REGION,
-            )
-        else:
-            self._download_client = self._client
-
         # 预签名客户端（INT-1719）：签名用 endpoint 取「对浏览器/第三方暴露」的公共
         # 地址（OSS_PUBLIC_ENDPOINT），与内部读写 endpoint 解耦。容器里 OSS_ENDPOINT
         # 是服务名（rustfs:9000），签进 URL 交给宿主浏览器会 ERR_NAME_NOT_RESOLVED。
@@ -364,7 +341,7 @@ class OSSClient:
         bucket = self._bucket(category)
         full_key = self._full_key(category, key)
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
-        self._download_client.download_file(bucket, full_key, local_path)
+        self._client.download_file(bucket, full_key, local_path)
         return local_path
 
     def download_bytes(self, category: str, key: str) -> bytes:
@@ -372,7 +349,7 @@ class OSSClient:
         self._ensure_init()
         bucket = self._bucket(category)
         full_key = self._full_key(category, key)
-        obj = self._download_client.get_object(Bucket=bucket, Key=full_key)
+        obj = self._client.get_object(Bucket=bucket, Key=full_key)
         return obj['Body'].read()
 
     def download_stream(self, category: str, key: str) -> BinaryIO:
@@ -380,7 +357,7 @@ class OSSClient:
         self._ensure_init()
         bucket = self._bucket(category)
         full_key = self._full_key(category, key)
-        obj = self._download_client.get_object(Bucket=bucket, Key=full_key)
+        obj = self._client.get_object(Bucket=bucket, Key=full_key)
         return obj['Body']
 
     def get_size(self, category: str, key: str) -> int | None:

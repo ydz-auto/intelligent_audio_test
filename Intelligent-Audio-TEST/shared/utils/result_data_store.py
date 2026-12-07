@@ -49,7 +49,7 @@ def _build_result_key(task_id, test_case_id, device_sn, filename='result_data.js
     return f"{task_id_safe}/{case_id_safe}/{device_sn_safe}/{filename}"
 
 
-def write_result_data_file(task_id, test_case_id, device_sn, result_data):
+def write_result_data_file(task_id, test_case_id, device_sn, result_data, result_type=None):
     """
     将完整的 result_data 写入 OSS（case_result bucket），返回 OSS key。
 
@@ -58,12 +58,17 @@ def write_result_data_file(task_id, test_case_id, device_sn, result_data):
         test_case_id: 测试用例ID
         device_sn: 设备序列号
         result_data: 完整结果数据字典
+        result_type: 结果类型（realtime/final/recording…）。同一设备同一用例的
+            实时/非实时结果必须落不同文件，否则后写覆盖先写；默认/e2e 保持旧文件名。
 
     Returns:
         写入成功返回 OSS key 字符串，失败返回空字符串
     """
     try:
-        key = _build_result_key(task_id, test_case_id, device_sn)
+        rt = str(result_type or '').strip().lower()
+        filename = 'result_data.json' if rt in ('', 'default', 'e2e', 'unknown', 'pending') \
+            else f'result_data_{_sanitize_path(rt)}.json'
+        key = _build_result_key(task_id, test_case_id, device_sn, filename)
         data = json.dumps(result_data, ensure_ascii=False, indent=2).encode('utf-8')
         stored_path = storage.save_bytes(data, _RESULT_BUCKET, key,
                                          content_type='application/json')

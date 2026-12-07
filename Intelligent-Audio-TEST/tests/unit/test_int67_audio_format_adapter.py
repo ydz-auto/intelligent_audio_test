@@ -17,7 +17,7 @@ import wave
 import numpy as np
 import pytest
 
- from shared.audio_mix import ffmpeg_decoder
+from shared.audio_mix import ffmpeg_decoder
 from shared.audio_mix.format_adapter import (
     AudioFormat,
     AudioFormatAdapter,

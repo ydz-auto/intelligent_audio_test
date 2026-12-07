@@ -86,7 +86,15 @@ class AudioAclRepository:
 
         失败返回空 dict（仅日志告警），调用方按「无时长」降级。
         """
-        ids = [int(a) for a in (audio_ids or []) if a is not None]
+        ids = []
+        for a in (audio_ids or []):
+            try:
+                aid = int(a)
+            except (TypeError, ValueError):
+                # 空串/非数字历史脏数据跳过（否则整批时长统计直接为空）
+                continue
+            if aid > 0 and aid not in ids:
+                ids.append(aid)
         if not ids:
             return {}
         from shared.models.database import get_db_session

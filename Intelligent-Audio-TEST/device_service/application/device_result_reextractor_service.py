@@ -164,13 +164,15 @@ class DeviceResultReextractor:
     用于从设备存档日志中重新提取结果，替换原有的 TestResult 记录。
     """
 
-    def reextract_for_task(self, task_id, execution_status=ExecutionStatus.COMPLETED, evaluation_status=None):
+    def reextract_for_task(self, task_id, execution_status=ExecutionStatus.COMPLETED, evaluation_status=None,
+                           case_ids=None):
         """重新提取任务的设备输出
 
         Args:
             task_id: 任务ID
-            execution_status: 用例执行状态筛选 (默认: 'completed')
-            evaluation_status: 评估状态筛选 (可选: 'failed', 'passed', 等)
+            execution_status: 用例执行状态筛选 (默认: 'completed')；显式指定 case_ids 时忽略
+            evaluation_status: 评估状态筛选 (可选: 'failed', 'passed', 等)；显式指定 case_ids 时忽略
+            case_ids: 单选用例重提取范围；为空表示整任务
 
         Returns:
             dict: {
@@ -196,7 +198,7 @@ class DeviceResultReextractor:
             if not device_map:
                 return {'success': True, 'message': f'任务 {task_id} 无可重新提取的设备', 'reextracted_cases': []}
 
-            tc_relations = self._query_task_cases(task_id, execution_status, evaluation_status)
+            tc_relations = self._query_task_cases(task_id, execution_status, evaluation_status, case_ids)
             if not tc_relations:
                 return {'success': True, 'message': '没有符合条件的用例', 'reextracted_cases': []}
 
@@ -254,14 +256,21 @@ class DeviceResultReextractor:
                              task_id=task_id)
         return reextractable
 
-    def _query_task_cases(self, task_id, execution_status, evaluation_status):
-        """查询符合条件的用例关联"""
+    def _query_task_cases(self, task_id, execution_status, evaluation_status, case_ids=None):
+        """查询符合条件的用例关联
+
+        指定 case_ids 时按其圈定范围，不再叠加执行/评估状态过滤：
+        否则用户勾选的失败/停止用例会被 `execution_status=completed` 过滤成 0 条。
+        """
         from device_service.infrastructure.acl.task_data_acl_repository import task_data_acl_repository
 
         # 通过 ACL 仓储查询 TaskCase 关联记录
         tc_list = task_data_acl_repository.get_task_case_by_ids(task_id)
         if not tc_list:
             return []
+        case_id_set = {str(c) for c in (case_ids or []) if str(c).strip()}
+        if case_id_set:
+            return [tc for tc in tc_list if str(tc.get('test_case_id')) in case_id_set]
         # 按 execution_status / evaluation_status 过滤
         filtered = []
         for tc in tc_list:
@@ -293,7 +302,12 @@ class DeviceResultReextractor:
         original_reference_params = self._get_original_reference_params(tc_detail, task_id, test_case_id)
 
         case_result = None
-        for device_id, device in device_map.items():
+        # 只遍历该用例真正有结果关联的设备；旧实现遍历全量 device_map，
+        # 每个用例都会对全部设备重复提取一次（多设备任务成倍放大耗时）
+        for device_id in list(existing_result_map.keys()):
+            device = device_map.get(device_id)
+            if not device:
+                continue
             if not device.serial_number:
                 log_and_emit('WARNING', 'reextractor', f"跳过: 设备无序列号", task_id=task_id,
                              test_case_id=test_case_id, device_id=device_id)
@@ -313,7 +327,8 @@ class DeviceResultReextractor:
 
             new_result_ids = self._process_extracted_results(
                 task_id, test_case_id, device_id, algorithm_type,
-                extracted_results, driver_type, original_reference_params, adjusted_reference_params
+                extracted_results, driver_type, original_reference_params,
+                (adjusted_reference_params or {}).get(device_id)
             )
 
             old_ids = [r.get('id') for r in existing_result_map.get(device_id, [])]
@@ -342,14 +357,16 @@ class DeviceResultReextractor:
         return result_map
 
     def _extract_adjusted_reference_params(self, existing_results):
-        """从已有结果中提取 adjusted_reference_params"""
+        """从已有结果中提取 adjusted_reference_params（按设备分组，避免多设备参考互串）"""
+        adjusted_by_device = {}
         for result in existing_results:
+            device_id = result.get('device_id')
             full_data = load_full_result_data(result.get('result_data'), result.get('result_data_path'))
             if full_data and isinstance(full_data, dict):
                 adjusted = full_data.get('adjusted_reference_params')
-                if adjusted:
-                    return adjusted
-        return None
+                if adjusted and device_id not in adjusted_by_device:
+                    adjusted_by_device[device_id] = adjusted
+        return adjusted_by_device
 
     def _get_original_reference_params(self, test_case, task_id, test_case_id):
         """获取原始参考参数"""
@@ -428,12 +445,13 @@ class DeviceResultReextractor:
         if old_ids:
             evaluation_data_acl_repository.delete_dimension_results_by_result_ids(old_ids)
 
-        # 通过 ACL 仓储更新旧 TestResult 状态为 stopped（TestResult 没有 delete RPC，
-        # 但 DeleteDimensionResultsByResultIds 已清理评估记录，
-        # 此处将旧 TestResult 标记为 stopped 以便后续过滤）
+        # 通过 ACL 仓储更新旧 TestResult：逻辑删除（excluded=1）+ stopped，
+        # 避免旧结果仍计入报告/聚合（物理删除会破坏审计与结果引用）
         for old_id in old_ids:
-            task_data_acl_repository.update_test_result_status(old_id, ExecutionStatus.STOPPED)
-            log_and_emit('INFO', 'reextractor', f"标记旧记录为 stopped", task_id=task_id,
+            task_data_acl_repository.update_test_result_status(
+                old_id, ExecutionStatus.STOPPED, excluded=True,
+            )
+            log_and_emit('INFO', 'reextractor', f"标记旧记录为 excluded/stopped", task_id=task_id,
                          test_case_id=test_case_id, device_id=device_id)
 
         # 通过 ACL 仓储更新 TaskCase 评估状态为 pending
@@ -451,7 +469,10 @@ class DeviceResultReextractor:
         from shared.utils.result_data_store import write_result_data_file, split_result_data
         import json
 
-        result_data_path = write_result_data_file(task_id, test_case_id, device_id, result_data)
+        result_data_path = write_result_data_file(
+            task_id, test_case_id, device_id, result_data,
+            result_type=result_type or RESULT_TYPE_E2E,
+        )
         # 参考参数快照（2026-11-28）：设备重提取路径不经过评估服务，单独落一份
         try:
             from datetime import datetime, timezone

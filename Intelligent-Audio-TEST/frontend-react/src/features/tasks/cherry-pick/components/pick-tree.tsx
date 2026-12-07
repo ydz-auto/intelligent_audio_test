@@ -42,6 +42,7 @@ import { formatPickDateTime } from '@/features/tasks/cherry-pick/constants'
 import { LeafRow } from '@/features/tasks/cherry-pick/components/pick-leaf-row'
 import { PickLeafList } from '@/features/tasks/cherry-pick/components/pick-leaf-list'
 import { PickCaseCard } from '@/features/tasks/cherry-pick/components/pick-case-card'
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 
 const LEVEL_ICONS = {
@@ -65,11 +66,9 @@ function CaseIdBadge({ caseId }: { caseId: string }) {
       type='button'
       className='text-muted-foreground hover:text-foreground shrink-0 font-mono text-[10px] tabular-nums hover:underline'
       title={`点击复制用例 ID（${caseId}）`}
-      onClick={() => {
-        void navigator.clipboard?.writeText(caseId).catch(() => {
-          // 剪贴板写入在非安全上下文 / 权限拒绝时静默降级（localhost 可写，headless 兜底）
-        })
-        toast.success('用例 ID 已复制')
+      onClick={async () => {
+        const ok = await copyText(caseId)
+        toast[ok ? 'success' : 'error'](ok ? '用例 ID 已复制' : '复制失败，请手动复制')
       }}
     >
       {short}
@@ -154,7 +153,8 @@ function BranchRow({
   /** 用例卡渲染（INT-1694：用例节点 = CaseCard compact，组织层组头下挂用例卡） */
   renderCaseNode?: (
     branch: PickTreeBranch,
-    ancestorHasResultType: boolean
+    ancestorHasResultType: boolean,
+    depth: number
   ) => ReactNode
   /** 上级链路是否已渲染「result_type」层（叶行不再重复结果类型） */
   ancestorHasResultType?: boolean
@@ -273,7 +273,7 @@ function BranchRow({
                   />
                 ) : child.level === 'case' && renderCaseNode ? (
                   <div key={child.key}>
-                    {renderCaseNode(child, hasResultTypeAbove)}
+                    {renderCaseNode(child, hasResultTypeAbove, depth + 1)}
                   </div>
                 ) : (
                   <BranchRow
@@ -364,7 +364,8 @@ export function PickTree({
   /** 用例节点（CaseCard compact，§3.8.4 全站用例显示统一）+ 卡内子树 */
   const renderCaseNode = (
     branch: PickTreeBranch,
-    hasResultTypeAbove: boolean
+    hasResultTypeAbove: boolean,
+    depth: number
   ) => {
     const open = openKeys.has(branch.key)
     const isLeafParent = isLeafParentBranch(branch)
@@ -382,6 +383,7 @@ export function PickTree({
         state={getBranchSelectionState(branch, selectedIds)}
         onToggle={(select) => onToggleBranch(branch, select)}
         open={open}
+        depth={depth}
         onToggleOpen={() => toggleOpenKey(branch.key)}
       >
         {open ? (
@@ -426,7 +428,7 @@ export function PickTree({
             hideResultType
           />
         ) : item.level === 'case' ? (
-          <div key={item.key}>{renderCaseNode(item, ancestorHasResultType)}</div>
+          <div key={item.key}>{renderCaseNode(item, ancestorHasResultType, 0)}</div>
         ) : (
           <BranchRow
             key={item.key}

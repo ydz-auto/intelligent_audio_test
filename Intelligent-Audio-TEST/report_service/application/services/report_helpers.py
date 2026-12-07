@@ -367,6 +367,37 @@ class ReportHelpers:
 
     # 公共函数：构建结果信息
     @staticmethod
+    def resolve_result_type(result, resource=None):
+        """解析结果行的 result_type（realtime / final / recording / default）。
+
+        优先级：结果行字段 → DB 轻量载荷 → 资源键后缀。历史报告的结果行常缺该
+        字段，导致同设备多结果类型在前端无法区分；统一在此回填。
+        """
+        from report_service.application.services.report_utils.resource_mixin import (
+            result_type_from_db_payload,
+            result_type_from_resource_key,
+        )
+
+        def _pick(obj, key):
+            return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+        declared = _pick(result, 'result_type')
+        if declared and str(declared).strip() and str(declared).strip().lower() != 'default':
+            return str(declared).strip().lower()
+
+        payload = _pick(result, 'result_data')
+        if payload is not None:
+            value = result_type_from_db_payload(payload)
+            if value and str(value).strip() and str(value).strip().lower() != 'default':
+                return str(value).strip().lower()
+
+        if resource:
+            value = result_type_from_resource_key(resource)
+            if value:
+                return value
+        return 'default'
+
+    @staticmethod
     def build_result_info(result):
         if isinstance(result, dict):
             execution_status = result.get('execution_status')

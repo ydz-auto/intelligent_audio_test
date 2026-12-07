@@ -116,9 +116,9 @@ TaskService.register_calculator('llm_judge', LlmJudgeCalculator())  # calculator
 
 ```python
 LLM_JUDGE = {
-    'api_base_url': os.environ.get('LLM_JUDGE_API_BASE', 'https://yibuapi.com/v1'),
+    'api_base_url': os.environ.get('LLM_JUDGE_API_BASE', 'https://az.gptplus5.com/v1'),
     'api_key': os.environ.get('LLM_JUDGE_API_KEY', ''),
-    'default_model': os.environ.get('LLM_JUDGE_DEFAULT_MODEL', 'gpt-6.1-sol'),
+    'default_model': os.environ.get('LLM_JUDGE_DEFAULT_MODEL', 'gpt-4o-mini'),
     'max_tokens': int(os.environ.get('LLM_JUDGE_MAX_TOKENS', '4096')),
     'temperature': float(os.environ.get('LLM_JUDGE_TEMPERATURE', '0.1')),
     'timeout': int(os.environ.get('LLM_JUDGE_TIMEOUT', '120')),

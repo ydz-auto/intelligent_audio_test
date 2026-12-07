@@ -174,6 +174,59 @@ class ReevaluationExecutor:
             log_and_emit('WARNING', 'reevaluator',
                          f"清理旧评估任务异常: err={e}", task_id=task_id)
 
+    def _clear_case_cancel_markers(self, task_id, case_ids=None):
+        """解除本次重评范围内用例的 case 级评估取消标记（best effort）。
+
+        case_ids 为空表示整任务重评，需解除该任务全部用例的标记；
+        与 task_service 重执行前置清理（clear_case_evaluation_cancel）同口径，
+        避免旧取消标记把新一轮评估提交静默核销。
+        """
+        try:
+            from evaluation_service.infrastructure.evaluation_api.api_request_handler import eval_task_registry
+
+            cases = [str(c) for c in (case_ids or []) if c]
+            if not cases:
+                task_cases = task_acl_repository.get_task_case_by_ids(task_id=task_id)
+                cases = [str(tc.test_case_id) for tc in (task_cases or [])]
+            if not cases:
+                return
+            cleared = eval_task_registry.clear_case_cancelled(task_id, cases)
+            if cleared:
+                log_and_emit('INFO', 'reevaluator',
+                             f"解除残留评估取消标记: task_id={task_id}, 清除={cleared}, "
+                             f"范围用例={len(cases)}",
+                             task_id=task_id)
+        except Exception as e:
+            log_and_emit('WARNING', 'reevaluator',
+                         f"解除残留评估取消标记失败(不阻断重评): task_id={task_id}, err={e}",
+                         task_id=task_id)
+
+    def _finalize_unselected_case_statuses(self, task_id, reevaluated_case_ids):
+        """把未进入重评范围的已完成用例从 ACTIVE 评估态收敛为 COMPLETED。
+
+        收集阶段为空时同样调用（传空集合）：清掉上次取消/重提取遗留的
+        queued/running，避免任务被判为仍在评估而永不收敛。
+        """
+        try:
+            all_tc_rels = task_acl_repository.get_task_case_by_ids(task_id=task_id)
+            for tc_rel in all_tc_rels or []:
+                tc_case_id = tc_rel.test_case_id
+                if (tc_case_id not in reevaluated_case_ids
+                        and tc_rel.execution_status == ExecutionStatus.COMPLETED
+                        and tc_rel.evaluation_status in ACTIVE_EVALUATION_STATUSES):
+                    # INT-2234：逐行遍历就逐行写回，不带 tc_rel_id 会按
+                    # (task_id, test_case_id) 命中同用例所有路由行
+                    task_acl_repository.update_task_case_status(
+                        task_id=task_id,
+                        case_id=str(tc_case_id),
+                        evaluation_status=EvaluationStatus.COMPLETED,
+                        tc_rel_id=tc_rel.id,
+                    )
+        except Exception as e:
+            log_and_emit('WARNING', 'reevaluator',
+                         f"收敛未重评用例评估状态失败: task_id={task_id}, err={e}",
+                         task_id=task_id)
+
     def _check_queue(self):
         """检查重新评估队列，启动下一个任务"""
         with self.reevaluation_lock:
@@ -219,9 +272,16 @@ class ReevaluationExecutor:
         submitted_count = 0
 
         try:
+            # 0. 解除重评范围内用例的残留取消标记：上一轮「停止任务 / 删除用例」
+            #    写入的 case 标记只用于核销旧在途评估，若不清除，本次重评提交会在
+            #    task_dispatcher 被静默跳过 → 任务永久停在 reevaluating
+            self._clear_case_cancel_markers(task_id, scope_case_ids)
+
             # 1. 重新提取设备输出（如果需要）
             if reextract_device_output:
-                test_results = self._reextract_device_output(task_id, reevaluate_type)
+                # INT-302：selected 范围把 case_ids 透传到设备重提取，避免整任务重提
+                test_results = self._reextract_device_output(
+                    task_id, reevaluate_type, scope_case_ids)
             else:
                 # P1.4: 通过 gRPC 读 TestResult
                 test_results = task_acl_repository.get_test_results_by_task_and_case(task_id=task_id)
@@ -256,26 +316,15 @@ class ReevaluationExecutor:
                 log_and_emit('WARNING', 'reevaluator',
                              f"没有需要重新评估的用例: task_id={task_id}, test_results_count={len(test_results)}",
                              task_id=task_id)
+                # 零收集也要清掉未重评用例残留的 ACTIVE 评估态（上次取消/重提取遗留的
+                # queued/running），否则任务会被判为仍在评估、永远不收敛
+                self._finalize_unselected_case_statuses(task_id, set())
                 success = True
                 return
 
             # 将不满足重新评估条件的用例的评估状态标记为已完成，避免状态不一致
             reevaluated_case_ids = {c['test_case_id'] for c in cases_to_reevaluate}
-            # P1.4: 通过 gRPC 读取所有 TaskCase，过滤需要标记的
-            all_tc_rels = task_acl_repository.get_task_case_by_ids(task_id=task_id)
-            for tc_rel in all_tc_rels:
-                tc_case_id = tc_rel.test_case_id
-                if (tc_case_id not in reevaluated_case_ids
-                        and tc_rel.execution_status == ExecutionStatus.COMPLETED
-                        and tc_rel.evaluation_status in ACTIVE_EVALUATION_STATUSES):
-                    # INT-2234：逐行遍历就逐行写回，不带 tc_rel_id 会按
-                    # (task_id, test_case_id) 命中同用例所有路由行
-                    task_acl_repository.update_task_case_status(
-                        task_id=task_id,
-                        case_id=str(tc_case_id),
-                        evaluation_status=EvaluationStatus.COMPLETED,
-                        tc_rel_id=tc_rel.id,
-                    )
+            self._finalize_unselected_case_statuses(task_id, reevaluated_case_ids)
 
             # 3. 提交用例进行重新评估（INT-302：dimension_ids 随用例提交下传评估入口）
             submitted_count = self._submit_cases_for_reevaluation(
@@ -297,9 +346,10 @@ class ReevaluationExecutor:
         finally:
             self._on_complete(task_id, success, submitted_cases=submitted_count)
 
-    def _reextract_device_output(self, task_id, reevaluate_type):
-        """通过 ACL 仓储重新提取设备输出"""
-        reextract_result = device_result_acl_repository.reextract_result(task_id, reevaluate_type)
+    def _reextract_device_output(self, task_id, reevaluate_type, case_ids=None):
+        """通过 ACL 仓储重新提取设备输出（case_ids 非空时仅重提选中用例）"""
+        reextract_result = device_result_acl_repository.reextract_result(
+            task_id, reevaluate_type, case_ids=case_ids or None)
 
         if not reextract_result.get('success'):
             log_and_emit('WARNING', 'reevaluator',

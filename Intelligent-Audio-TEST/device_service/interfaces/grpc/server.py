@@ -103,10 +103,18 @@ def start_grpc_server(port=DEVICE_SERVICE_GRPC_PORT):
 
     # gRPC 线程池大小配置化：优先读取 concurrency_config.json 中的 grpc.device_service_workers
     _max_workers = config_manager.get_value('grpc', 'device_service_workers', 5)
+    # 服务端同样放开收发上限（与客户端共用 GRPC_MAX_MESSAGE_MB）：设备结果
+    # convert 上行大包在默认 4MiB 收包限制下会被 RESOURCE_EXHAUSTED 拒绝
+    from shared.infrastructure.config import BaseConfig
+    _max_bytes = max(int(BaseConfig.GRPC_MAX_MESSAGE_MB), 1) * 1024 * 1024
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=_max_workers),
         interceptors=[server_db_scope_interceptor, server_log_interceptor,
                       server_user_context_interceptor],
+        options=[
+            ('grpc.max_receive_message_length', _max_bytes),
+            ('grpc.max_send_message_length', _max_bytes),
+        ],
     )
     device_grpc.add_DeviceServiceServicer_to_server(DeviceServiceServicer(), server)
     device_grpc.add_DeviceResultServiceServicer_to_server(DeviceResultServiceServicer(), server)

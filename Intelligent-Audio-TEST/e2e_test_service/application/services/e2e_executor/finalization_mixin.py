@@ -3,7 +3,11 @@ import copy
 
 from shared.infrastructure.base_executor import TaskStopSignal, EvaluationSubmitError
 from shared.utils.result_data_store import write_result_data_file
-from shared.utils.status_constants import ExecutionStatus, RESULT_TYPE_FINAL
+from shared.utils.status_constants import (
+    ExecutionStatus,
+    RESULT_TYPE_FINAL,
+    is_real_time_result_type,
+)
 from e2e_test_service.domain.services import E2ECalculationService
 from e2e_test_service.infrastructure.acl import (
     DeviceAclRepositoryImpl,
@@ -80,8 +84,21 @@ class FinalizationMixin:
                 result_data_to_save['adjusted_reference_params'] = last_adjusted_ref_params
             device_sn = (device_results[0].get('device_sn', '') if device_results
                          else (device_info or {}).get('device_sn', ''))
+            # 同一轮同时含实时/非实时结果时不合并类型：优先实时，缺省取最后一条
+            result_type = None
+            for _r in reversed(device_results or []):
+                if not isinstance(_r, dict):
+                    continue
+                _t = _r.get('result_type') or _r.get('log_type')
+                if not _t:
+                    continue
+                if result_type is None:
+                    result_type = _t
+                if is_real_time_result_type(_t):
+                    result_type = _t
+                    break
             result_data_path = write_result_data_file(
-                task_id, test_case_id, device_sn, result_data_to_save)
+                task_id, test_case_id, device_sn, result_data_to_save, result_type=result_type)
             # 参考参数快照（2026-11-28）：评估入口会再落一次同源快照；
             # 这里保证「评估关闭/未触发」的执行结果也有参考基线可追溯。
             try:
@@ -173,7 +190,8 @@ class FinalizationMixin:
                     self._evaluate_result(
                         task_id=task_id, result_id=result_id, test_case_id=test_case_id,
                         algo_result=final_algo_result, case_config=case_config or {},
-                        case_reference_params=case_reference_params,
+                        # 对齐后参考优先用于评估（无对齐结果时回落原始参考）
+                        case_reference_params=last_adjusted_ref_params or case_reference_params,
                         algorithm_type=algorithm_type, device_type=DeviceType.PHYSICAL.value,
                         case_algorithm_params=data.get('case_algorithm_params'),
                         algorithm_params_col=data.get('algorithm_params_col'),

@@ -287,7 +287,8 @@ class TaskReadModel(
                 # SQLAlchemy 2.0：exists() 不再接受 Query，改用 select().exists()
                 query = query.filter(sa_select(TaskCase.id)
                                      .where(TaskCase.task_id == Task.id,
-                                            TaskCase.device_type == device_type)
+                                            TaskCase.device_type == device_type,
+                                            task_case_not_removed(TaskCase))
                                      .correlate(Task)
                                      .exists())
             if favorite:

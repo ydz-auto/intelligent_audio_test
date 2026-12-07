@@ -68,7 +68,8 @@ class TestCaseQueryService:
                 config = tc.config or {}
                 for audio_item in common.collect_audios(config):
                     aid = audio_item.get('audio_id')
-                    if aid is not None:
+                    # 空串/0 是历史脏数据，直接跳过，避免污染音频查询与时长统计
+                    if aid not in (None, '', 0, '0'):
                         audio_ids.add(aid)
 
             # 跨域查询：仅需 duration，走窄字段投影（INT-2313）——

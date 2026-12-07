@@ -198,7 +198,9 @@ class TaskDataServiceServicer(task_grpc.TaskDataServiceServicer):
     def UpdateTestResultStatus(self, request, context=None):
         """更新 TestResult 的 execution_status"""
         try:
-            ok = test_result_repository.update_status(request.result_id, request.execution_status)
+            ok = test_result_repository.update_status(
+                request.result_id, request.execution_status, excluded=request.excluded
+            )
             if not ok:
                 return self._resp(False, f'TestResult {request.result_id} not found')
             return self._resp(True, 'ok', {

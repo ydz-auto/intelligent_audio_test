@@ -41,7 +41,8 @@ class RoundDataBuilderMixin:
 
     def _build_rounds_list(self, algorithm_result, reference_params_col,
                             field_mapper, algorithm_type, device_type, task_id, test_case_id,
-                            algorithm_params_col=None, api_id=None):
+                            algorithm_params_col=None, api_id=None,
+                            adjusted_reference_params=None):
         """从 algo_result.rounds 构建 [{reference, hypothesis, ...}, ...] 列表
 
         遍历 param_mappings，按 source 类型从每轮的 output（device/api）、
@@ -75,6 +76,13 @@ class RoundDataBuilderMixin:
         if any(m.get('source') == 'case_config' for m in mappings):
             case_config = self._load_case_config(test_case_id, task_id)
 
+        # 对齐后的参考参数（result_data.adjusted_reference_params）：按 code 建索引，
+        # 供 source='adjusted_reference' 的映射优先取值；缺省时回落按轮原始参考。
+        adjusted_ref_by_code = {}
+        for ref_item in adjusted_reference_params or []:
+            if isinstance(ref_item, dict) and ref_item.get('code'):
+                adjusted_ref_by_code[ref_item['code']] = ref_item
+
         rounds_list = []
         for rd in rounds:
             item = self._build_single_round(
@@ -84,6 +92,7 @@ class RoundDataBuilderMixin:
                 algorithm_acl_repository.load_reference_params_file,
                 algorithm_params_col=algorithm_params_col,
                 case_config=case_config,
+                adjusted_ref_by_code=adjusted_ref_by_code,
             )
             rounds_list.append(item)
 
@@ -143,7 +152,8 @@ class RoundDataBuilderMixin:
     def _build_single_round(self, round_item, reference_params_col, mappings,
                             device_type, algorithm_type, task_id, test_case_id,
                             get_reference_params_fn, load_round_ref_file_fn,
-                            algorithm_params_col=None, case_config=None):
+                            algorithm_params_col=None, case_config=None,
+                            adjusted_ref_by_code=None):
         """构建单轮评估数据 item
 
         按轮加载 reference_params，遍历 mappings 按 source 类型从 output / reference / case_config 取值。
@@ -175,6 +185,19 @@ class RoundDataBuilderMixin:
             elif source == 'reference':
                 # 从按轮加载的 reference 取
                 ref_item = round_ref_data.get(source_param)
+                if ref_item and isinstance(ref_item, dict):
+                    ref_type = None
+                    for ref_def in get_reference_params_fn(algorithm_type):
+                        if ref_def.get('code') == source_param:
+                            ref_type = ref_def.get('type')
+                            break
+                    value = self._gen_reference_value(ref_item, device_type, ref_type)
+            elif source == 'adjusted_reference':
+                # 对齐后的参考（时间轴修正后用）：优先取 result_data 里的
+                # adjusted_reference_params，缺失时回落按轮原始参考参数
+                ref_item = (adjusted_ref_by_code or {}).get(source_param)
+                if ref_item is None:
+                    ref_item = round_ref_data.get(source_param)
                 if ref_item and isinstance(ref_item, dict):
                     ref_type = None
                     for ref_def in get_reference_params_fn(algorithm_type):

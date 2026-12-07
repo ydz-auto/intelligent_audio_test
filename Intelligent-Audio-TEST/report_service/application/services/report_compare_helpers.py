@@ -279,11 +279,13 @@ class ReportCompareHelpers:
                 res_task_id = result.get('task_id') if isinstance(result, dict) else result.task_id
                 task = tasks_map.get(res_task_id)
                 resource = ReportHelpers.get_resource_name(result, task, use_time_prefix=True)
+                result_type = ReportHelpers.resolve_result_type(result, resource)
                 exec_status = result.get('execution_status') if isinstance(result, dict) else result.execution_status
                 created_at = result.get('created_at') if isinstance(result, dict) else result.created_at
 
                 case_obj["results"].append({
                     "resource": resource,
+                    "result_type": result_type,
                     # 执行状态取值与 common_enums.TaskStatus.COMPLETED 一致
                     "status": "成功" if exec_status == TaskStatus.COMPLETED.value else "失败",
                     "start_time": created_at.isoformat() if hasattr(created_at, 'isoformat') else (created_at if isinstance(created_at, str) else None),
@@ -310,6 +312,7 @@ class ReportCompareHelpers:
                             param_type = ReportHelpers._infer_param_type(param_key)
                             case_obj["algorithm_results"].append({
                                 'device': resource,
+                                'result_type': result_type,
                                 'param_code': param_key,
                                 'param_type': param_type,
                                 'label': param_key,

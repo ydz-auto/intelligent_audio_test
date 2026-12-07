@@ -143,14 +143,9 @@ python stack.py up
   与 `intelligent-audio-test` compose 组分开显示（compose 内置前端是 `:8080`）。
 - `real_stack.py` 是另一套连真实业务库、端口整体 +700 的独立栈（multica loop 使用），
   与主入口无关，不随 `stack.py` 启停。
-- 两套部署方案并存：原方案全云（另一台执行机 + 云服务器）与当前方案（本机 Docker 主栈 +
-  云端薄壳，隧道 `18888/18889` 正向 + 云端反向 `172.18.0.1:5700/6379`）。
-  当前方案的启动顺序、隧道与云端发布见
-  [部署与运行指南 §4.1](docs/部署指南.md#41-当前方案本地生产形态本机长期驻留)。
 
-启动后地址（以 `python stack.py status` 为准）：API Gateway `http://localhost:5700`
-（当前 `docker/.env` 覆盖；默认口径见 `docker/.env.compose.example`）、
-前端 compose `:8080`、演示前端 `http://localhost:15173`、RustFS Console `http://localhost:9001`。
+启动后地址（以 `python stack.py status` 为准）：API Gateway `http://localhost:15000`、
+RustFS Console `http://localhost:9001`、前端 `http://localhost:15173`。
 
 ## 数据库初始化与迁移
 

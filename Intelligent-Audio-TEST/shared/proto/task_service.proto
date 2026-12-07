@@ -1036,6 +1036,7 @@ message GetTestResultsByTaskAndCaseRequest {
 message UpdateTestResultStatusRequest {
   int32 result_id = 1;
   string execution_status = 2;  // pending/running/completed/stopped/failed
+  bool excluded = 3;            // true=逻辑删除（重提取/重跑替换的旧结果剔除，报告/聚合不再计入）
 }
 message UpdateTestResultOutcomeRequest {
   int32 result_id = 1;

@@ -30,6 +30,7 @@ from shared.utils.status_constants import (
     # 结果类型缺值哨兵（INT-1510 §8.2.2）：与写路径落库口径（NULL）配对的过滤值
     RESULT_TYPE_PENDING,
 )
+from shared.utils.status_utils import task_case_not_removed
 
 from task_service.core.time_utils import local_naive_to_utc_naive, utcnow
 from task_service.infrastructure.persistence.cherry_pick_repository import cherry_pick_repository
@@ -1060,7 +1061,10 @@ class CherryPickService:
         _vis_uid, _vis_admin = visibility_identity()
         session = get_db_session()
         try:
-            results = session.query(TestResult).filter(TestResult.id.in_(ids)).all()
+            results = session.query(TestResult).filter(
+                TestResult.id.in_(ids),
+                TestResult.excluded == 0,  # noqa: E712 — 软删结果不可再下单
+            ).all()
             task_ids = {r.task_id for r in results if r.task_id}
             if task_ids:
                 tasks = {t.id: t for t in session.query(Task).filter(
@@ -1179,7 +1183,8 @@ class CherryPickService:
             source_case_map: Dict[str, Any] = {}
             for tc in (session.query(TaskCase)
                        .filter(TaskCase.task_id.in_(list(source_task_ids)),
-                               TaskCase.test_case_id.in_(case_ids)).all()):
+                               TaskCase.test_case_id.in_(case_ids),
+                               task_case_not_removed(TaskCase)).all()):
                 # 同用例多来源：保留与所选结果最新任务对齐的行（简单口径：首个）
                 if tc.test_case_id not in source_case_map:
                     source_case_map[tc.test_case_id] = tc
@@ -1279,12 +1284,22 @@ class CherryPickService:
                 ))
 
             # 计数自洽：以容器任务自身 TaskCase 统计（对齐 merge_tasks 口径）
+            # （INT-305：移除留痕行不计入）
             session.flush()
-            container.total_cases = session.query(TaskCase).filter_by(task_id=task_id).count()
-            container.completed_cases = session.query(TaskCase).filter_by(
-                task_id=task_id, status=TaskCaseStatus.COMPLETED).count()
-            container.failed_cases = session.query(TaskCase).filter_by(
-                task_id=task_id, status=TaskCaseStatus.FAILED).count()
+            container.total_cases = session.query(TaskCase).filter(
+                TaskCase.task_id == task_id,
+                task_case_not_removed(TaskCase),
+            ).count()
+            container.completed_cases = session.query(TaskCase).filter(
+                TaskCase.task_id == task_id,
+                TaskCase.status == TaskCaseStatus.COMPLETED,
+                task_case_not_removed(TaskCase),
+            ).count()
+            container.failed_cases = session.query(TaskCase).filter(
+                TaskCase.task_id == task_id,
+                TaskCase.status == TaskCaseStatus.FAILED,
+                task_case_not_removed(TaskCase),
+            ).count()
 
             session.commit()
             return task_id
@@ -1402,7 +1417,10 @@ class CherryPickService:
                 TestResult.id, TestResult.result_type, TestResult.execution_status,
                 TestResult.created_at, TestResult.test_case_id,
                 TestResult.device_id, TestResult.api_id,
-            ).filter(TestResult.id.in_(ids)).all()
+            ).filter(
+                TestResult.id.in_(ids),
+                TestResult.excluded == 0,  # noqa: E712 — 软删结果按缺失处理
+            ).all()
             return {int(r[0]): {
                 'result_type': r[1] or RESULT_TYPE_PENDING,
                 'execution_status': r[2],
@@ -1491,7 +1509,8 @@ class CherryPickService:
         try:
             tc_rows = (session.query(TaskCase)
                        .filter(TaskCase.task_id.in_(source_task_ids),
-                               TaskCase.test_case_id.in_(case_ids)).all())
+                               TaskCase.test_case_id.in_(case_ids),
+                               task_case_not_removed(TaskCase)).all())
             seen: Dict[str, Dict[str, Any]] = {}
             for tc in tc_rows:
                 # 同用例多来源取首个完整路由行

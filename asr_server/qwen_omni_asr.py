@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """
 qwen_omni_asr.py
-基于第三方模型的 ASR 转写脚本（通过 yibuapi.com 代理）。
+基于第三方模型的 ASR 转写脚本（通过 az.gptplus5.com 代理）。
 
 音频通过 base64 编码发送，根据模型类型选择不同格式：
 - qwen3-asr-flash（纯 ASR）：input_audio + data URI（百炼 DashScope）
-- qwen3.8-omni-flash（omni）：image_url + data URI（第三方代理）
+- qwen3.5-omni-plus（omni）：image_url + data URI（第三方代理）
 - gemini 等非 Qwen 模型：input_audio + 纯 base64
 
 输出格式与本地 asr_server 一致：
@@ -23,8 +23,8 @@ qwen_omni_asr.py
 
 配置（从 asr_server/.env 读取）:
     QWEN_OMNI_API_KEY    API Key（必填）
-    QWEN_OMNI_API_BASE   接口地址（默认 https://yibuapi.com/v1）
-    QWEN_OMNI_MODEL      模型名（默认 qwen3.8-omni-flash）
+    QWEN_OMNI_API_BASE   接口地址（默认 https://az.gptplus5.com/v1）
+    QWEN_OMNI_MODEL      模型名（默认 gemini-3.7-flash）
     QWEN_OMNI_TIMEOUT    请求超时秒数（默认 300）
 """
 import os
@@ -53,8 +53,8 @@ if _env_path.exists():
 
 # ─── 配置 ───
 API_KEY = os.environ.get('QWEN_OMNI_API_KEY', '')
-API_BASE = os.environ.get('QWEN_OMNI_API_BASE', 'https://yibuapi.com/v1')
-MODEL = os.environ.get('QWEN_OMNI_MODEL', 'qwen3.8-omni-flash')
+API_BASE = os.environ.get('QWEN_OMNI_API_BASE', 'https://az.gptplus5.com/v1')
+MODEL = os.environ.get('QWEN_OMNI_MODEL', 'gemini-3.7-flash')
 TIMEOUT = int(os.environ.get('QWEN_OMNI_TIMEOUT', '300'))
 
 logging.basicConfig(

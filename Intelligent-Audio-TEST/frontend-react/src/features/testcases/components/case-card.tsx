@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { copyText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import {
   Tooltip,
@@ -250,9 +251,9 @@ export function CaseCard<T extends CaseCardItem>({
                   type='button'
                   className='text-muted-foreground hover:text-foreground font-mono text-xs truncate tabular-nums hover:underline'
                   title='点击复制用例 ID'
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(caseItem.id)
-                    toast.success('已复制')
+                  onClick={async () => {
+                    const ok = await copyText(caseItem.id)
+                    toast[ok ? 'success' : 'error'](ok ? '已复制' : '复制失败，请手动复制')
                   }}
                 >
                   {caseItem.id}

@@ -188,6 +188,8 @@ class TaskCaseResultsMixin:
                     "api_name": api_name,
                     "execution_status": result.execution_status,
                     "response_time": result.response_time,
+                    # 结果类型（realtime/final/recording/...；同设备多结果类型时前端据此分列）
+                    "result_type": result.result_type,
                     "algorithm_result": algo_result,
                     "asr_result": algo_result.get('asr_result'),
                     "translation_result": algo_result.get('translation_result'),
@@ -282,6 +284,8 @@ class TaskCaseResultsMixin:
                     "api_name": api_name,
                     "execution_status": result.execution_status,
                     "response_time": result.response_time,
+                    # 结果类型（realtime/final/recording/...；同设备多结果类型时前端据此分列）
+                    "result_type": result.result_type,
                     "algorithm_result": algo_result,
                     "asr_result": algo_result.get('asr_result'),
                     "translation_result": algo_result.get('translation_result'),
@@ -325,11 +329,17 @@ class TaskCaseResultsMixin:
 
         container_result_ids = resolve_container_result_ids(task_id)
         if container_result_ids:
-            q = session.query(TestResult).filter(TestResult.id.in_(container_result_ids))
+            q = session.query(TestResult).filter(
+                TestResult.id.in_(container_result_ids),
+                TestResult.excluded == 0,  # noqa: E712 — 软删结果不进入容器展示
+            )
             if case_id is not None:
                 q = q.filter(TestResult.test_case_id == case_id)
             return q.order_by(TestResult.id).all()
-        q = session.query(TestResult).filter(TestResult.task_id == task_id)
+        q = session.query(TestResult).filter(
+            TestResult.task_id == task_id,
+            TestResult.excluded == 0,  # noqa: E712 — 软删结果不进入任务结果列表
+        )
         if case_id is not None:
             q = q.filter(TestResult.test_case_id == case_id)
         return q.order_by(TestResult.id).all()

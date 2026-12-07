@@ -113,6 +113,18 @@ frontend-react/dist/
 *.opus
 *.amr
 *.wma
+# 递归排除各子目录下的音视频，避免驱动/资源目录把大文件带进镜像
+**/*.mp4
+**/*.wav
+**/*.mp3
+**/*.flac
+**/*.ogg
+**/*.m4a
+**/*.aac
+**/*.pcm
+**/*.opus
+**/*.amr
+**/*.wma
 
 # ===== Docs (not needed in image) =====
 doc/

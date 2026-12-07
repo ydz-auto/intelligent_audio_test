@@ -63,10 +63,13 @@ class CherryPickRepository:
 
     @staticmethod
     def _load_result(session, result_id: int):
-        """读取源结果 + 源任务（校验存在且未删除）。"""
+        """读取源结果 + 源任务（校验存在、未排除且未删除）。"""
         result = session.get(TestResult, int(result_id))
         if result is None:
             return None, None
+        # INT-305/重提取：excluded 行是逻辑删除的历史结果，不得再进入挑选候选
+        if result.excluded:
+            return result, None
         source_task = session.get(Task, result.task_id) if result.task_id else None
         if source_task is not None and source_task.deleted:
             return result, None

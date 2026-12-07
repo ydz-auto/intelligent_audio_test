@@ -42,6 +42,8 @@ export interface PickCaseCardProps {
   actions?: React.ReactNode
   /** 只读态（容器组成区 §5.5.3：不渲染勾选框，既成事实不可选择） */
   readOnly?: boolean
+  /** 缩进层级（用例节点/用例卡按树深度递进，避免层级被拍平） */
+  depth?: number
   /** 展开区（设备/结果类型子树） */
   children?: React.ReactNode
 }
@@ -62,67 +64,70 @@ export function PickCaseCard({
   badgeLeading,
   actions,
   readOnly = false,
+  depth = 0,
   children,
 }: PickCaseCardProps) {
   return (
-    <CaseCard
-      caseItem={{
-        // INT-1824 §8.2.8：用例查不到/已软删时只出「未知用例」，不裸显 UUID（截断前 8 位）
-        id:
-          caseId && name === UNKNOWN_CASE_NAME
-            ? `${caseId.slice(0, 8)}…`
-            : (caseId ?? name),
-        name,
-        tags,
-        algorithmType: algorithmType ?? null,
-        totalDuration,
-        rounds: rounds ?? undefined,
-      }}
-      selected={state === 'checked'}
-      algorithmLabels={algorithmLabels}
-      showCheckbox={false}
-      leading={
-        readOnly ? undefined : (
-          <Checkbox
-            checked={state === 'checked'}
-            indeterminate={state === 'indeterminate'}
-            onCheckedChange={(c) => onToggle(c)}
-            aria-label={`选择 ${name}`}
-            className='mt-1 shrink-0'
-          />
-        )
-      }
-      hideMeta
-      badgeLeading={
-        <>
-          <Badge
-            variant='secondary'
-            className='rounded-md px-1.5 font-mono text-[11px] tabular-nums'
-          >
-            {count} 条
-          </Badge>
-          {badgeLeading}
-        </>
-      }
-      actions={
-        <div className='flex items-center gap-0.5'>
-          {actions}
-          <Button
-            variant='ghost'
-            size='icon-xs'
-            aria-label={open ? '收起' : '展开'}
-            className='text-muted-foreground shrink-0'
-            onClick={onToggleOpen}
-          >
-            {open ? (
-              <ChevronDown aria-hidden='true' className='size-3.5' />
-            ) : (
-              <ChevronRight aria-hidden='true' className='size-3.5' />
-            )}
-          </Button>
-        </div>
-      }
-      expandedContent={open ? children : undefined}
-    />
+    <div style={depth > 0 ? { paddingInlineStart: depth * 14 } : undefined}>
+      <CaseCard
+        caseItem={{
+          // INT-1824 §8.2.8：用例查不到/已软删时只出「未知用例」，不裸显 UUID（截断前 8 位）
+          id:
+            caseId && name === UNKNOWN_CASE_NAME
+              ? `${caseId.slice(0, 8)}…`
+              : (caseId ?? name),
+          name,
+          tags,
+          algorithmType: algorithmType ?? null,
+          totalDuration,
+          rounds: rounds ?? undefined,
+        }}
+        selected={state === 'checked'}
+        algorithmLabels={algorithmLabels}
+        showCheckbox={false}
+        leading={
+          readOnly ? undefined : (
+            <Checkbox
+              checked={state === 'checked'}
+              indeterminate={state === 'indeterminate'}
+              onCheckedChange={(c) => onToggle(c)}
+              aria-label={`选择 ${name}`}
+              className='mt-1 shrink-0'
+            />
+          )
+        }
+        hideMeta
+        badgeLeading={
+          <>
+            <Badge
+              variant='secondary'
+              className='rounded-md px-1.5 font-mono text-[11px] tabular-nums'
+            >
+              {count} 条
+            </Badge>
+            {badgeLeading}
+          </>
+        }
+        actions={
+          <div className='flex items-center gap-0.5'>
+            {actions}
+            <Button
+              variant='ghost'
+              size='icon-xs'
+              aria-label={open ? '收起' : '展开'}
+              className='text-muted-foreground shrink-0'
+              onClick={onToggleOpen}
+            >
+              {open ? (
+                <ChevronDown aria-hidden='true' className='size-3.5' />
+              ) : (
+                <ChevronRight aria-hidden='true' className='size-3.5' />
+              )}
+            </Button>
+          </div>
+        }
+        expandedContent={open ? children : undefined}
+      />
+    </div>
   )
 }

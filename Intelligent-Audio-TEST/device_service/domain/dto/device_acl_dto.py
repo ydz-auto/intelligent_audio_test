@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, List, Optional
 
 
 @dataclass
@@ -15,6 +15,8 @@ class FieldMappingDTO:
     """字段映射 DTO"""
     code: Optional[str] = None
     source_param: Optional[str] = None
+    # 多对一映射的全部来源（首个即 source_param）；缺省时回退单值 source_param
+    source_params: Optional[List[str]] = None
     transform: Optional[str] = None
     component_type: Optional[str] = None
     dimension_id: Optional[int] = None

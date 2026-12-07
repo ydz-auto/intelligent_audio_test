@@ -68,6 +68,8 @@ export interface CaseResultForReviewDto {
   execution_status: string | null
   response_time: number | null
   error_message: string | null
+  /** 结果类型（realtime/final/recording/default；同设备多结果类型时用于区分） */
+  result_type?: string | null
   /** 结果行评估维度（INT-1688：用例详情弹窗维度列数据源） */
   dimensions?: CaseResultDimensionDto[] | null
   /** 设备侧 ASR 识别结果（旧 Vue TestCaseDetailModal asr_result 同源） */

@@ -53,14 +53,21 @@ class DeviceResultAclRepository:
             logger.error("convert_results 失败: %s", e)
             return all_results
 
-    def reextract_result(self, task_id: str, reevaluate_type: str = 'all') -> Dict[str, Any]:
-        """重新提取设备输出"""
+    def reextract_result(self, task_id: str, reevaluate_type: str = 'all',
+                         case_ids=None) -> Dict[str, Any]:
+        """重新提取设备输出
+
+        case_ids 非空时只重提取选中用例（设备侧按其圈定范围且忽略执行/评估状态过滤），
+        避免选择用例重评退化为整任务重提取。
+        """
         from shared.proto import device_service_pb2
         from shared.utils.status_constants import EvaluationStatus
         try:
             config = {
                 'evaluation_status': None if reevaluate_type == 'all' else EvaluationStatus.FAILED,
             }
+            if case_ids:
+                config['case_ids'] = [str(c) for c in case_ids]
             resp = self._get_stub().ReextractResult(
                 device_service_pb2.ReextractResultRequest(
                     task_id=str(task_id),
