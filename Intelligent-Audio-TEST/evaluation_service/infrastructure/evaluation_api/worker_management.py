@@ -9,6 +9,7 @@ from threading import Lock
 
 from evaluation_service.domain.services.endpoint_helpers import get_endpoint_url, get_endpoint_field
 from shared.constants.evaluation_dimension import is_llm_judge_dimension
+from shared.models.common_enums import RedisKeyPrefix
 
 
 class WorkerManagementMixin:
@@ -35,10 +36,16 @@ class WorkerManagementMixin:
         self.endpoint_workers = {}
         self.endpoint_workers_lock = Lock()
         self.stop_event = threading.Event()
+        # 端点 URL -> 预创建参数（启动恢复队列时复用正确超时/并发）
+        self._endpoint_worker_params = {}
 
         self._load_all_endpoint_configs()
 
         self.api_client.init_thread_pool()
+
+        # 端点 Worker 原本只在评估 dispatch 时懒创建，重启后 Redis 中残留的
+        # 待消费评估不会被消费（直到该端点再次有 dispatch）。启动时补建。
+        self._recover_pending_endpoint_queues()
 
         self._log(
             level='info',
@@ -126,9 +133,15 @@ class WorkerManagementMixin:
                         endpoint_url = get_endpoint_url(endpoint_item)
                         if endpoint_url:
                             timeout = get_endpoint_field(endpoint_item, 'max_timeout', 'maxTimeout', 30)
+                            # 并发参数配置化：预创建时也读取端点配置的并发数
+                            max_concurrent = get_endpoint_field(endpoint_item, 'max_process', 'maxProcess', self.api_client.default_max_concurrent)
+                            params_map = getattr(self, '_endpoint_worker_params', None)
+                            if params_map is not None:
+                                params_map[endpoint_url] = {
+                                    'max_timeout': timeout,
+                                    'max_concurrent': max_concurrent,
+                                }
                             if endpoint_url not in self.endpoint_workers:
-                                # 并发参数配置化：预创建时也读取端点配置的并发数
-                                max_concurrent = get_endpoint_field(endpoint_item, 'max_process', 'maxProcess', self.api_client.default_max_concurrent)
                                 worker = EndpointWorker(endpoint_url, self, max_timeout=timeout, max_concurrent=max_concurrent)
                                 self.endpoint_workers[endpoint_url] = worker
                                 worker.start()
@@ -140,6 +153,60 @@ class WorkerManagementMixin:
             self._log(level='error', content=f"加载维度配置失败: {str(e)}", category='system')
         finally:
             end_read_transaction()
+
+    def _recover_pending_endpoint_queues(self):
+        """启动时恢复 Redis 中仍有待消费条目的端点队列。
+
+        端点 Worker 只在评估 dispatch 时懒创建，服务重启后不会自动恢复，
+        重启前已入队但未消费的评估会滞留在 eval:queue:*，直到该端点再次
+        有 dispatch。启动时扫描非空队列并补建 Worker，让残留条目按正常
+        流程消费（终态用例条目由端点 Worker 的终态守卫丢弃）。
+        """
+        try:
+            from shared.utils.redis_pubsub import RedisPubSub
+            client = RedisPubSub().redis_client
+            client.ping()
+        except Exception as e:
+            self._log(level='WARNING', content=f"启动恢复评估队列跳过：Redis 不可用: {e}", category='system')
+            return
+
+        prefix = f"{RedisKeyPrefix.EVAL_QUEUE.value}:"
+        recovered = 0
+        try:
+            for key in client.scan_iter(match=f"{prefix}*", count=100):
+                key_str = key.decode('utf-8') if isinstance(key, bytes) else str(key)
+                endpoint_url = key_str[len(prefix):]
+                if not endpoint_url:
+                    continue
+                pending = client.llen(key_str)
+                if not pending:
+                    continue
+                with self.endpoint_workers_lock:
+                    if endpoint_url in self.endpoint_workers:
+                        continue
+                self._get_or_create_worker(endpoint_url, self._build_recovery_dim_data(endpoint_url))
+                recovered += 1
+                self._log(
+                    level='INFO',
+                    content=f"恢复端点待消费评估队列: {endpoint_url}, 待消费: {pending} 条",
+                    category='system'
+                )
+        except Exception as e:
+            self._log(level='error', content=f"启动恢复评估队列失败: {str(e)}", category='system')
+            return
+
+        if recovered:
+            self._log(level='info', content=f"启动恢复完成，共恢复 {recovered} 个端点Worker", category='system')
+
+    def _build_recovery_dim_data(self, endpoint_url):
+        """用预加载到的端点参数构造 dim_data，供 _get_or_create_worker 复用。"""
+        params = getattr(self, '_endpoint_worker_params', {}).get(endpoint_url) or {}
+        endpoint_item = {'url': endpoint_url}
+        if params.get('max_timeout'):
+            endpoint_item['max_timeout'] = params['max_timeout']
+        if params.get('max_concurrent'):
+            endpoint_item['max_process'] = params['max_concurrent']
+        return {'api_endpoints': [endpoint_item]}
 
     def reload_endpoint_configs(self):
         """热加载维度端点配置（订阅 DimensionConfigChanged 事件后调用）。
