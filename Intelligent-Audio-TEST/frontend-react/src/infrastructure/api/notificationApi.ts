@@ -66,29 +66,29 @@ function fallbackReportName(reportId: string): string {
   return `报告 #${reportId}`
 }
 
-/** 最近资源列表快照（id → name），用于名称解析前判存在性（INT-1227）。
+/** 最近资源列表快照（id → 条目），用于名称解析/通知归属判定前判存在性（INT-1227）。
  * 快照带 TTL：会话内新建的任务/报告也能在 miss 后补进；拉取失败保留旧快照，
  * 本次按未命中降级、下次解析重试。 */
 const NAME_SNAPSHOT_TTL_MS = 60_000
 
-function createNameSnapshotLoader(
-  load: () => Promise<Array<{ id: number; name: string }>>
-): () => Promise<Map<string, string> | null> {
-  let snapshot: Map<string, string> | null = null
+function createSnapshotLoader<T>(
+  load: () => Promise<Array<{ id: number; value: T }>>
+): (force?: boolean) => Promise<Map<string, T> | null> {
+  let snapshot: Map<string, T> | null = null
   let snapshotAt = 0
-  let loading: Promise<Map<string, string> | null> | null = null
+  let loading: Promise<Map<string, T> | null> | null = null
 
-  return async function loadSnapshot(): Promise<Map<string, string> | null> {
-    if (snapshot && Date.now() - snapshotAt < NAME_SNAPSHOT_TTL_MS) {
+  return async function loadSnapshot(force = false): Promise<Map<string, T> | null> {
+    if (!force && snapshot && Date.now() - snapshotAt < NAME_SNAPSHOT_TTL_MS) {
       return snapshot
     }
     if (loading) return loading
     loading = (async () => {
       try {
         const items = await load()
-        const map = new Map<string, string>()
+        const map = new Map<string, T>()
         for (const item of items) {
-          if (item.id != null) map.set(String(item.id), item.name.trim())
+          if (item.id != null) map.set(String(item.id), item.value)
         }
         snapshot = map
         snapshotAt = Date.now()
@@ -103,14 +103,28 @@ function createNameSnapshotLoader(
   }
 }
 
-/** 最近任务名快照（created_at 倒序前 100 条；活跃/执行中任务必在其中） */
-const loadTaskNames = createNameSnapshotLoader(async () => {
+/** 任务快照条目：名称 + 创建人/更新人（通知归属过滤与名称解析复用同一次列表请求） */
+interface TaskSnapshotEntry {
+  name: string
+  createdByUserId: number | null
+  updatedByUserId: number | null
+}
+
+/** 最近任务快照（created_at 倒序前 100 条；活跃/执行中任务必在其中） */
+const loadTaskSnapshot = createSnapshotLoader<TaskSnapshotEntry>(async () => {
   const { items } = await fetchTaskList({ perPage: 100 })
-  return items.map((item) => ({ id: item.id, name: item.name }))
+  return items.map((item) => ({
+    id: item.id,
+    value: {
+      name: item.name.trim(),
+      createdByUserId: item.createdByUserId ?? null,
+      updatedByUserId: item.updatedByUserId ?? null,
+    },
+  }))
 })
 
 /** 最近报告名快照（created_at 倒序前 100 条；name 空回退 task_name） */
-const loadReportNames = createNameSnapshotLoader(async () => {
+const loadReportSnapshot = createSnapshotLoader<string>(async () => {
   const data = await fetchReportList({
     page: 1,
     per_page: 100,
@@ -121,7 +135,7 @@ const loadReportNames = createNameSnapshotLoader(async () => {
   })
   return data.items.map((item) => ({
     id: item.id,
-    name: item.name.trim() || item.task_name.trim(),
+    value: item.name.trim() || item.task_name.trim(),
   }))
 })
 
@@ -135,8 +149,8 @@ const loadReportNames = createNameSnapshotLoader(async () => {
 export async function resolveTaskName(taskId: string): Promise<string> {
   const cached = taskNameCache.get(taskId)
   if (cached) return cached
-  const snapshot = await loadTaskNames()
-  const name = snapshot?.get(taskId)
+  const snapshot = await loadTaskSnapshot()
+  const name = snapshot?.get(taskId)?.name
   if (name) {
     taskNameCache.set(taskId, name)
     return name
@@ -148,13 +162,42 @@ export async function resolveTaskName(taskId: string): Promise<string> {
 export async function resolveReportName(reportId: string): Promise<string> {
   const cached = reportNameCache.get(reportId)
   if (cached) return cached
-  const snapshot = await loadReportNames()
+  const snapshot = await loadReportSnapshot()
   const name = snapshot?.get(reportId)
   if (name) {
     reportNameCache.set(reportId, name)
     return name
   }
   return fallbackReportName(reportId)
+}
+
+/** 任务归属判定负缓存：快照外任务（不存在/串扰）避免每次日志事件都强制刷新列表 */
+const taskOwnerMissCache = new Map<string, number>()
+const TASK_OWNER_MISS_TTL_MS = 30_000
+
+/**
+ * 任务日志通知归属判定：只发给任务创建人 / 更新人。
+ * 归属取最近任务列表快照的 created_by_user_id / updated_by_user_id（与名称解析
+ * 复用同一次 /tasks 请求，不额外发详情请求，避免 404 SEVERE）。
+ * 快照未命中时强制刷新一次列表（覆盖会话内新建任务），仍不存在按无权限处理。
+ */
+export async function isTaskOwnedByUser(
+  taskId: string,
+  userId: string | number | null | undefined
+): Promise<boolean> {
+  if (!taskId || userId == null || userId === '') return false
+  const uid = Number(userId)
+  if (!Number.isFinite(uid)) return false
+  let entry = (await loadTaskSnapshot())?.get(taskId)
+  if (!entry) {
+    const missedAt = taskOwnerMissCache.get(taskId) ?? 0
+    if (Date.now() - missedAt >= TASK_OWNER_MISS_TTL_MS) {
+      entry = (await loadTaskSnapshot(true))?.get(taskId)
+      if (!entry) taskOwnerMissCache.set(taskId, Date.now())
+    }
+  }
+  if (!entry) return false
+  return entry.createdByUserId === uid || entry.updatedByUserId === uid
 }
 
 /** 名称解析门控选项（INT-1289：application 层按 hasPermission 传入；

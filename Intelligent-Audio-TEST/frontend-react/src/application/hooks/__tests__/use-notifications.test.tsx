@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useNotifications } from '@/application/hooks/use-notifications'
 import { useSystemOptions } from '@/application/settings/use-system-options'
 import {
+  isTaskOwnedByUser,
   resolveNotificationNames,
   subscribeNotificationStream,
 } from '@/infrastructure/api/notificationApi'
@@ -24,10 +25,12 @@ vi.mock('@/application/settings/use-system-options', () => ({
 vi.mock('@/infrastructure/api/notificationApi', () => ({
   subscribeNotificationStream: vi.fn(),
   resolveNotificationNames: vi.fn(),
+  isTaskOwnedByUser: vi.fn(),
 }))
 
 const mockSubscribe = subscribeNotificationStream as Mock
 const mockResolveNames = resolveNotificationNames as Mock
+const mockIsTaskOwned = isTaskOwnedByUser as Mock
 const mockUseSystemOptions = useSystemOptions as Mock
 
 function makeUser(permissions: string[]) {
@@ -70,6 +73,8 @@ describe('useNotifications', () => {
     mockSubscribe.mockReturnValue(() => {})
     mockResolveNames.mockReset()
     mockResolveNames.mockResolvedValue(makeEvent())
+    mockIsTaskOwned.mockReset()
+    mockIsTaskOwned.mockResolvedValue(true)
   })
 
   it('P3-1：刷新后事件序号以持久已读基线起步，新事件正确计入未读', async () => {
@@ -150,5 +155,40 @@ describe('useNotifications', () => {
       expect.objectContaining({ taskId: '1', kind: 'task' }),
       { task: true, report: true }
     )
+  })
+
+  it('任务日志通知只发给创建人/更新人：非归属用户不入列表、不弹 toast', async () => {
+    useAuthStore.setState({
+      user: makeUser(['sse:read', 'task:read']),
+    })
+    mockIsTaskOwned.mockResolvedValue(false)
+    const { result } = renderHook(() => useNotifications())
+
+    const handlers = mockSubscribe.mock.calls[0][0]
+    act(() => {
+      handlers.onEvent(
+        makeEvent({ id: 'log:1:x', kind: 'error', dedupeKey: 'log:1' })
+      )
+    })
+
+    await waitFor(() => expect(mockIsTaskOwned).toHaveBeenCalledWith('1', '1'))
+    expect(result.current.notice).toHaveLength(0)
+  })
+
+  it('任务日志通知归属用户（创建人/更新人）正常入列表', async () => {
+    useAuthStore.setState({
+      user: makeUser(['sse:read', 'task:read']),
+    })
+    mockIsTaskOwned.mockResolvedValue(true)
+    const { result } = renderHook(() => useNotifications())
+
+    const handlers = mockSubscribe.mock.calls[0][0]
+    act(() => {
+      handlers.onEvent(
+        makeEvent({ id: 'log:1:x', kind: 'error', dedupeKey: 'log:1' })
+      )
+    })
+
+    await waitFor(() => expect(result.current.notice).toHaveLength(1))
   })
 })

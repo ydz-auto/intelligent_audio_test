@@ -118,6 +118,40 @@ describe('resolveTaskName（INT-1227 防 404）', () => {
   })
 })
 
+describe('isTaskOwnedByUser（任务日志通知归属）', () => {
+  it('创建人/更新人命中时返回 true，其他用户返回 false', async () => {
+    fetchTaskListMock.mockResolvedValue({
+      items: [
+        { id: 419, name: '真实任务A', createdByUserId: 7, updatedByUserId: 8 },
+      ],
+      total: 1,
+    })
+    const { isTaskOwnedByUser } = await importApi()
+    await expect(isTaskOwnedByUser('419', '7')).resolves.toBe(true)
+    await expect(isTaskOwnedByUser('419', '8')).resolves.toBe(true)
+    await expect(isTaskOwnedByUser('419', '9')).resolves.toBe(false)
+  })
+
+  it('快照未命中时强制刷新一次（覆盖会话内新建任务）', async () => {
+    fetchTaskListMock
+      .mockResolvedValueOnce({ items: [{ id: 1, name: '旧任务' }], total: 1 })
+      .mockResolvedValueOnce({
+        items: [{ id: 500, name: '新建任务N', createdByUserId: 7, updatedByUserId: null }],
+        total: 1,
+      })
+    const { isTaskOwnedByUser } = await importApi()
+    await expect(isTaskOwnedByUser('500', '7')).resolves.toBe(true)
+    expect(fetchTaskListMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('用户 id 缺失/非法时直接返回 false，不发列表请求', async () => {
+    const { isTaskOwnedByUser } = await importApi()
+    await expect(isTaskOwnedByUser('419', '')).resolves.toBe(false)
+    await expect(isTaskOwnedByUser('419', undefined)).resolves.toBe(false)
+    expect(fetchTaskListMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('resolveReportName（INT-1227 同款防 404）', () => {
   it('快照命中的真实报告解析为列表 name，不发 GET /reports/{id}', async () => {
     fetchReportListMock.mockResolvedValue({

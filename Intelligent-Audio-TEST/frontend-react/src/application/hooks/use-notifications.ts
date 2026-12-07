@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import {
+  isTaskOwnedByUser,
   resolveNotificationNames,
   subscribeNotificationStream,
 } from '@/infrastructure/api/notificationApi'
@@ -47,6 +48,7 @@ export function useNotifications() {
   const [sseStatus, setSseStatus] = useState<SseStatus>('connecting')
 
   const user = useAuthStore((s) => s.user)
+  const userId = user?.id
   const hasSseRead = hasPermission(user, 'sse:read')
   /** INT-1289：名称解析按资源读权限门控——无 task:read / report:read 不发 /tasks、/reports 快照请求 */
   const hasTaskRead = hasPermission(user, 'task:read')
@@ -71,39 +73,48 @@ export function useNotifications() {
     const off = subscribeNotificationStream({
       onStatusChange: (status) => setSseStatus(status),
       onEvent: (raw) => {
-        eventSeqRef.current += 1
-        const seq = eventSeqRef.current
-        const item: AppNotification = { ...raw, id: `${seq}:${raw.id}` }
-        // 按业务去重 key 替换旧行（同任务进度/同日志只保留最新一条，避免刷屏）；
-        // 无 dedupeKey 的事件按原追加语义插入
-        setNotice((prev) => {
-          if (raw.dedupeKey) {
-            const rest = prev.filter((n) => n.dedupeKey !== raw.dedupeKey)
-            return [item, ...rest].slice(0, MAX_NOTICE_ITEMS)
+        // 任务日志通知（ERROR/WARNING）只发给任务创建人/更新人，其他人静默丢弃
+        // （不入通知列表、不弹 toast）。归属判定复用最近任务列表快照。
+        const handleEvent = async () => {
+          if (raw.kind === 'error' && raw.taskId) {
+            if (!hasTaskRead) return
+            if (!(await isTaskOwnedByUser(raw.taskId, userId))) return
           }
-          return [item, ...prev].slice(0, MAX_NOTICE_ITEMS)
-        })
-        // 负责人 2026-10-28：新通知自动弹 toast（不必再点铃铛才看到）。
-        // 去重：进度类（kind=task）高频静默不弹；其余按 dedupeKey 同 key 只弹一次
-        if (item.kind !== 'task' && item.dedupeKey && !toastKeysRef.current.has(item.dedupeKey)) {
-          toastKeysRef.current.add(item.dedupeKey)
-          toast(item.title || '新通知', { description: item.content })
+          eventSeqRef.current += 1
+          const seq = eventSeqRef.current
+          const item: AppNotification = { ...raw, id: `${seq}:${raw.id}` }
+          // 按业务去重 key 替换旧行（同任务进度/同日志只保留最新一条，避免刷屏）；
+          // 无 dedupeKey 的事件按原追加语义插入
+          setNotice((prev) => {
+            if (raw.dedupeKey) {
+              const rest = prev.filter((n) => n.dedupeKey !== raw.dedupeKey)
+              return [item, ...rest].slice(0, MAX_NOTICE_ITEMS)
+            }
+            return [item, ...prev].slice(0, MAX_NOTICE_ITEMS)
+          })
+          // 负责人 2026-10-28：新通知自动弹 toast（不必再点铃铛才看到）。
+          // 去重：进度类（kind=task）高频静默不弹；其余按 dedupeKey 同 key 只弹一次
+          if (item.kind !== 'task' && item.dedupeKey && !toastKeysRef.current.has(item.dedupeKey)) {
+            toastKeysRef.current.add(item.dedupeKey)
+            toast(item.title || '新通知', { description: item.content })
+          }
+          // 名称解析不阻塞行渲染：先以 id 占位，解析完成局部更新；
+          // 无 task:read / report:read 时按权限跳过对应快照请求（INT-1289）
+          void resolveNotificationNames(item, {
+            task: hasTaskRead,
+            report: hasReportRead,
+          }).then((resolved) => {
+            if (resolved.title === item.title) return
+            setNotice((prev) =>
+              prev.map((n) => (n.id === item.id ? { ...n, title: resolved.title } : n))
+            )
+          })
         }
-        // 名称解析不阻塞行渲染：先以 id 占位，解析完成局部更新；
-        // 无 task:read / report:read 时按权限跳过对应快照请求（INT-1289）
-        void resolveNotificationNames(item, {
-          task: hasTaskRead,
-          report: hasReportRead,
-        }).then((resolved) => {
-          if (resolved.title === item.title) return
-          setNotice((prev) =>
-            prev.map((n) => (n.id === item.id ? { ...n, title: resolved.title } : n))
-          )
-        })
+        void handleEvent()
       },
     })
     return off
-  }, [hasSseRead, hasTaskRead, hasReportRead])
+  }, [hasSseRead, hasTaskRead, hasReportRead, userId])
 
   // ===== 公告页签：站点公告（site.notice）=====
   const { data: options, isLoading: optionsLoading } = useSystemOptions()
