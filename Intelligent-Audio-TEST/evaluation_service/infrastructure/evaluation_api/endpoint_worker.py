@@ -16,6 +16,13 @@ from shared.utils.round_data_utils import normalize_round_output
 
 logger = logging.getLogger(__name__)
 
+# 用例评估终态：Redis 队列中的历史条目若对应用例已终结，丢弃不执行
+_FINISHED_EVALUATION_STATUSES = frozenset({
+    EvaluationStatus.COMPLETED,
+    EvaluationStatus.FAILED,
+    EvaluationStatus.STOPPED,
+})
+
 
 class EndpointWorker(EvaluationLoggerMixin):
     """
@@ -151,6 +158,19 @@ class EndpointWorker(EvaluationLoggerMixin):
                     self.task_done()
                     continue
 
+                # 重启/失败残留守卫：用例评估已终结时，队列中的历史条目丢弃不执行，
+                # 避免重复评分已完成的用例、抢占在跑任务的评估容量
+                if _tc_id and self._is_case_eval_finished(task_id, _tc_id):
+                    self._log(
+                        level='INFO',
+                        content=f"用例评估已是终态，丢弃队列中的历史评估任务: "
+                                f"TaskID={task_id}, TestCaseID={_tc_id}",
+                        task_id=task_id,
+                        test_case_id=_tc_id
+                    )
+                    self.task_done()
+                    continue
+
                 # INT-81：评估判定日志按轮次目录归档（无轮次的整体评估归 shared）
                 from shared.logging import log_round
                 with log_round(task_data.get('round_number')):
@@ -225,6 +245,33 @@ class EndpointWorker(EvaluationLoggerMixin):
             except Exception as e:
                 self._log(level='ERROR', content=f"端点Worker循环异常: {str(e)}")
                 time.sleep(1)
+
+    def _is_case_eval_finished(self, task_id, test_case_id) -> bool:
+        """用例评估是否已处于终态（completed/failed/stopped）。
+
+        Redis 持久化队列在服务重启、任务失败后会残留历史条目；对应用例已终结
+        时继续执行只会重复评分并抢占在跑任务的评估容量，故消费前丢弃。
+        查询失败按未终态处理（宁可多执行，不误丢）。
+        """
+        try:
+            tc_rels = task_acl_repository.get_task_case_by_ids(
+                task_id=task_id, case_ids=[str(test_case_id)]
+            )
+        except Exception as e:
+            self._log(
+                level='WARNING',
+                content=f"查询用例评估状态失败，按未终态继续执行: {str(e)}",
+                task_id=task_id,
+                test_case_id=test_case_id
+            )
+            return False
+
+        statuses = {
+            str(getattr(r, 'evaluation_status', '') or '').strip().lower()
+            for r in (tc_rels or [])
+        }
+        statuses.discard('')
+        return bool(statuses) and statuses <= _FINISHED_EVALUATION_STATUSES
 
     def _execute_evaluation(self, task_id, result_id, test_case_id, algorithm_result,
                            representative_dim_data, group_items, algorithm_type='translation',

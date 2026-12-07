@@ -630,6 +630,65 @@ class TestWorkerConsumesCancelMark:
         assert executed == []
 
 
+class TestWorkerSkipsFinishedEvalCase:
+    """端点 worker 消费前守卫：用例评估已终态 → 队列残留条目丢弃不执行"""
+
+    @staticmethod
+    def _worker():
+        worker = EndpointWorker.__new__(EndpointWorker)
+        worker.endpoint_url = 'http://ep-a'
+        worker.eval_service = None
+        return worker
+
+    @pytest.mark.parametrize('status', [
+        EvaluationStatus.COMPLETED, EvaluationStatus.FAILED, EvaluationStatus.STOPPED,
+    ])
+    def test_finished_case_discarded(self, status):
+        worker = self._worker()
+        with patch(
+            'evaluation_service.infrastructure.evaluation_api.endpoint_worker'
+            '.task_acl_repository.get_task_case_by_ids',
+            return_value=[SimpleNamespace(evaluation_status=status)],
+        ):
+            assert worker._is_case_eval_finished(5, 'case-1') is True
+
+    @pytest.mark.parametrize('status', [
+        EvaluationStatus.QUEUED, EvaluationStatus.RUNNING,
+        EvaluationStatus.CALCULATING, EvaluationStatus.PENDING, None,
+    ])
+    def test_active_or_unknown_case_kept(self, status):
+        worker = self._worker()
+        with patch(
+            'evaluation_service.infrastructure.evaluation_api.endpoint_worker'
+            '.task_acl_repository.get_task_case_by_ids',
+            return_value=[SimpleNamespace(evaluation_status=status)],
+        ):
+            assert worker._is_case_eval_finished(5, 'case-1') is False
+
+    def test_mixed_relations_kept_when_any_active(self):
+        worker = self._worker()
+        rels = [
+            SimpleNamespace(evaluation_status=EvaluationStatus.COMPLETED),
+            SimpleNamespace(evaluation_status=EvaluationStatus.RUNNING),
+        ]
+        with patch(
+            'evaluation_service.infrastructure.evaluation_api.endpoint_worker'
+            '.task_acl_repository.get_task_case_by_ids',
+            return_value=rels,
+        ):
+            assert worker._is_case_eval_finished(5, 'case-1') is False
+
+    def test_query_failure_falls_back_to_execute(self):
+        worker = self._worker()
+        worker._log = MagicMock()
+        with patch(
+            'evaluation_service.infrastructure.evaluation_api.endpoint_worker'
+            '.task_acl_repository.get_task_case_by_ids',
+            side_effect=RuntimeError('grpc down'),
+        ):
+            assert worker._is_case_eval_finished(5, 'case-1') is False
+
+
 class TestProcessResultCancelCheck:
     """结果落库前核销：case 取消 → 结果丢弃不落库"""
 
@@ -758,6 +817,9 @@ class TestControlTaskStopCancelsEvaluation:
             def _emit_progress(self, task, force=False):
                 self.progress_emitted.append(task)
 
+            def _release_task_physical_locks(self, task_id):
+                pass
+
         return _Eng()
 
     def test_stop_invokes_cancel_with_evaluating_cases(self):
@@ -778,8 +840,10 @@ class TestControlTaskStopCancelsEvaluation:
             id='task-5', status=ExecutionStatus.RUNNING, completed_at=None)
         fake_session.get.side_effect = lambda cls, tid: (
             fake_task if cls.__name__ == 'Task' else None)
-        fake_session.query.return_value.filter.return_value.all.return_value = [
-            tc_evaluating, tc_done]
+        fake_session.query.return_value.filter.return_value.all.side_effect = [
+            [tc_evaluating, tc_done],   # 未完成用例查询
+            [('case-1',)],              # 评估中用例 ID 查询
+        ]
 
         cancel_calls = []
         progress_ts = SimpleNamespace(
@@ -828,8 +892,10 @@ class TestControlTaskStopCancelsEvaluation:
             id='task-5', status=ExecutionStatus.RUNNING, completed_at=None)
         fake_session.get.side_effect = lambda cls, tid: (
             fake_task if cls.__name__ == 'Task' else None)
-        fake_session.query.return_value.filter.return_value.all.return_value = [
-            tc_evaluating]
+        fake_session.query.return_value.filter.return_value.all.side_effect = [
+            [tc_evaluating],            # 未完成用例查询
+            [('case-1',)],              # 评估中用例 ID 查询
+        ]
 
         with patch('task_service.core.execution_engine.mixins.task_control.get_db_session',
                    return_value=fake_session), \
@@ -868,11 +934,13 @@ class TestControlTaskStopCancelsEvaluation:
             id='task-5', status=ExecutionStatus.RUNNING, completed_at=None)
         fake_session.get.side_effect = lambda cls, tid: (
             fake_task if cls.__name__ == 'Task' else None)
-        fake_session.query.return_value.filter.return_value.all.return_value = [
-            tc_evaluating]
 
         call_order = []
         fake_session.commit.side_effect = lambda: call_order.append('commit')
+        fake_session.query.return_value.filter.return_value.all.side_effect = [
+            [tc_evaluating],            # 未完成用例查询
+            [('case-1',)],              # 评估中用例 ID 查询
+        ]
 
         with patch('task_service.core.execution_engine.mixins.task_control.get_db_session',
                    return_value=fake_session),              patch('task_service.core.execution_engine.mixins.task_control.'
