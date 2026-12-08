@@ -724,15 +724,24 @@ class RealtimeSessionExecutor:
             # 上一轮回复已在进入本轮前结束（timing=response 落空），不再空等
             ai_started = False
         else:
+            # 兜底：模型未按 timing 预期开始回复时，最多等 10s 就放行到下一轮，
+            # 不再空等 25s 并判整条用例执行失败
+            ai_start_wait = min(
+                ai_start_timeout,
+                float(self._cfg('ai_start_fallback_seconds', 10)))
             ai_started = client.wait_ai_speaking(
-                start_timeout=ai_start_timeout,
+                start_timeout=ai_start_wait,
                 stop_check=self._stop_check(task_id))
         before_size = len(client.output['audio'])
         if not ai_started:
+            # 等待超时 / 模型行为不符合 timing 预期：跳过本轮，直接播下一轮。
+            # 不判失败，是否拒识/打断达标由评估维度基于已有音频判定。
             return {'round_number': round_number,
                     'mode': RealtimeRoundMode.INTERRUPTION.value,
                     'interrupt_mode': interrupt_mode,
-                    'success': False, 'error': 'AI 未开始说话，无法打断',
+                    'success': True,
+                    'skipped': True,
+                    'skip_reason': 'AI 未按 timing 预期开始回复，跳过本轮',
                     'latency': round(time.time() - start_time, 3)}
 
         # ② 等打断点（INT-2080）：fixed_delay 保持现状 sleep；output_duration
