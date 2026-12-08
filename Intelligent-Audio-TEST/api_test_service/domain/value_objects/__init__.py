@@ -90,10 +90,18 @@ class TestMetrics:
 
 # === API 配置值对象 re-export ===
 from api_test_service.domain.value_objects.api_config import APIConfig
+from api_test_service.domain.value_objects.round_execution_plan import (
+    InterruptSpec,
+    RoundExecutionPlan,
+    RoundObservation,
+)
 
 __all__ = [
     "APIEndpoint",
     "ConcurrencyConfig",
     "TestMetrics",
     "APIConfig",
+    "InterruptSpec",
+    "RoundExecutionPlan",
+    "RoundObservation",
 ]

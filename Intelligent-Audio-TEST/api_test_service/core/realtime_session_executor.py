@@ -55,6 +55,9 @@ from api_test_service.domain.services.realtime_pacing_service import (
     RealtimePacingContext,
     RealtimePacingService,
 )
+from api_test_service.domain.services.voice_llm_round_plan_builder import (
+    build_voice_llm_round_plan,
+)
 from api_test_service.infrastructure.acl import (
     AudioConfigAclRepositoryImpl,
     AudioRenderACLRepositoryImpl,
@@ -84,17 +87,6 @@ def _render_placeholders(value, context):
         for key, item in (context or {}).items():
             value = value.replace('{{' + str(key) + '}}', str(item))
     return value
-
-
-def _as_bool(value) -> bool:
-    """布尔兼容解析（bool / int / 'true'|'1' 三形态），与传输层同口径。"""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return value != 0
-    if isinstance(value, str):
-        return value.strip().lower() in ('true', '1', 'yes', 'y', '是')
-    return False
 
 
 def _is_quota_exceeded(detail) -> bool:
@@ -498,34 +490,8 @@ class RealtimeSessionExecutor:
     # ── 轮次执行 ──
     @staticmethod
     def _round_play_plan(round_config) -> dict:
-        """轮次播放计划：timing → 播放时机，is_reject → 是否要求模型回复。
-
-        逐轮参数可能平铺在 round_config，也可能只在 algorithm_params 列表里
-        （test_cases.algorithm_params 列经 api_executor 合并后的形态均兼容）。
-        """
-        rd = round_config or {}
-        params = {}
-        for item in (rd.get('algorithm_params') or []):
-            if isinstance(item, dict) and item.get('field_code'):
-                params.setdefault(item['field_code'], item.get('field_value'))
-
-        def _param(key, default=None):
-            if rd.get(key) is not None:
-                return rd.get(key)
-            return params.get(key, default)
-
-        timing = str(_param('timing') or '').strip().lower()
-        is_reject = _as_bool(_param('is_reject'))
-        play_during_reply = _as_bool(_param('play_during_reply')) or \
-            timing in ('response', '回复过程中', 'during_response', 'replying')
-        return {
-            'timing': timing,
-            'play_during_reply': play_during_reply,
-            # timing=silence：等上一轮回复完再播；timing=response：上一轮回复中播
-            'wait_prev_reply': not play_during_reply,
-            # 拒识轮不要求模型回复：沉默/停止由 reject_judge 判定，执行层不算失败
-            'expect_reply': not is_reject,
-        }
+        """轮次播放计划：由 voice_llm 计划构建器统一映射，执行器只消费结果。"""
+        return build_voice_llm_round_plan(round_config).to_legacy_dict()
 
     def _execute_round(self, client, api_config, round_config, round_number,
                        total_rounds, task_id, case_config,

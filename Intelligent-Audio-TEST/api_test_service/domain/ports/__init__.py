@@ -6,5 +6,6 @@ DDD 六边形Ports & Adapters：上层（application/core 执行链）只依赖�
 经注册表（vendor_adapter_registry）分发获取。
 """
 from api_test_service.domain.ports.api_vendor_adapter import ApiVendorAdapter
+from api_test_service.domain.ports.round_driver import RoundDriver
 
-__all__ = ['ApiVendorAdapter']
+__all__ = ['ApiVendorAdapter', 'RoundDriver']
