@@ -2,8 +2,87 @@
 """测试结果处理与评估提交"""
 import json
 import copy
+import logging
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import BoundedSemaphore, Lock
 
 from shared.models.common_enums import DeviceType
+from shared.utils.status_constants import EvaluationStatus
+
+logger = logging.getLogger(__name__)
+
+_EVAL_SUBMIT_WORKERS = max(int(os.environ.get('EVAL_SUBMIT_WORKERS', '8') or 8), 1)
+_EVAL_SUBMIT_MAX_PENDING = max(int(os.environ.get('EVAL_SUBMIT_MAX_PENDING', '2000') or 2000), 1)
+
+
+class _OrderedEvalSubmitter:
+    """评估提交线程池：按用例保序 + 积压上限反压
+
+    执行线程只负责入池，参数展开与 EvaluateCase 调用都在池内完成。
+    同一用例的逐轮评估与整体评估共用一条提交链，保证「先逐轮、后整体」：
+    整体评估会按轮 fan-out 逐轮判定，乱序会与显式逐轮提交重复。
+    """
+
+    def __init__(self, workers, max_pending):
+        self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix='eval-submit')
+        self._slots = BoundedSemaphore(max_pending)
+        self._tails = {}
+        self._lock = Lock()
+
+    def submit(self, key, fn, on_error=None):
+        self._slots.acquire()
+        with self._lock:
+            prev = self._tails.get(key)
+
+        def _run():
+            if prev is not None:
+                try:
+                    prev.result()
+                except Exception:
+                    pass
+            try:
+                fn()
+            except Exception as exc:
+                if on_error is not None:
+                    try:
+                        on_error(exc)
+                    except Exception:
+                        logger.warning("评估提交失败终态回写异常", exc_info=True)
+            finally:
+                self._slots.release()
+
+        future = self._pool.submit(_run)
+        with self._lock:
+            self._tails[key] = future
+
+        def _cleanup(_):
+            with self._lock:
+                if self._tails.get(key) is future:
+                    self._tails.pop(key, None)
+
+        future.add_done_callback(_cleanup)
+
+    def wait_idle(self, timeout=10.0):
+        """等待已入队提交全部完成，超时返回 False（测试/优雅停机用）。"""
+        deadline = time.monotonic() + timeout
+        while True:
+            with self._lock:
+                pending = [f for f in self._tails.values() if not f.done()]
+            if not pending:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            for fut in pending:
+                try:
+                    fut.wait(min(remaining, 0.2))
+                except Exception:
+                    pass
+
+
+_eval_submitter = _OrderedEvalSubmitter(_EVAL_SUBMIT_WORKERS, _EVAL_SUBMIT_MAX_PENDING)
 
 
 class EvaluationSubmitError(Exception):
@@ -105,7 +184,8 @@ class ResultsMixin:
                          case_config, case_reference_params, algorithm_type,
                          device_type=DeviceType.PHYSICAL.value, case_algorithm_params=None,
                          reference_params_col=None, round_number=None,
-                         algorithm_params_col=None, adjusted_reference_params=None, **kwargs):
+                         algorithm_params_col=None, adjusted_reference_params=None,
+                         tc_rel_id=None, **kwargs):
         """评估测试结果（通过 gRPC 调用 evaluation_service.EvaluateCase）
 
         adjusted_reference_params：执行期做时间轴对齐后得到的参考参数（可能按
@@ -141,57 +221,89 @@ class ResultsMixin:
         }
 
         algo_acl = self._get_algorithm_acl()
-        eval_params = algo_acl.extract_case_all_params(full_case_params)
-        if hasattr(eval_params, '__dict__'):
-            eval_params = dto_to_dict(eval_params)
-        eval_params = (eval_params.get('evaluation', {}) or {}) if isinstance(eval_params, dict) else {}
+        task_data_acl = self._get_task_data_acl()
 
-        eval_params['algorithm_type'] = algorithm_type
-        eval_params['device_type'] = device_type
-        if adjusted_reference_params_list:
-            eval_params['adjusted_reference_params'] = adjusted_reference_params_list
-        if round_number is not None:
-            eval_params['round_number'] = round_number
-        if reference_params_col is not None:
-            eval_params['reference_params_col'] = reference_params_col
-        # 按轮分组的 algorithm_params 列（[{round_number, params}]）原样透传，
-        # 供评估侧 _build_rounds_list 的 source='case' 映射按轮取 is_reject/timing/type。
-        # 不传则 rounds 缺逐轮 is_reject（空串被拒识裁判当 false），整例跳过、报告无评估明细。
-        if isinstance(algorithm_params_col, list) and any(
-            isinstance(item, dict) and 'round_number' in item for item in algorithm_params_col
-        ):
-            eval_params['algorithm_params_col'] = algorithm_params_col
-        elif isinstance(case_algorithm_params, list) and any(
-            isinstance(item, dict) and 'round_number' in item for item in case_algorithm_params
-        ):
-            eval_params['algorithm_params_col'] = case_algorithm_params
+        def _submit():
+            eval_params = algo_acl.extract_case_all_params(full_case_params)
+            if hasattr(eval_params, '__dict__'):
+                eval_params = dto_to_dict(eval_params)
+            eval_params = (eval_params.get('evaluation', {}) or {}) if isinstance(eval_params, dict) else {}
 
-        self._log(
-            level='DEBUG',
-            content=f"[_evaluate_result] 调用评估服务(通过ACL) task_id={task_id}, result_id={result_id}, eval_params={json.dumps(eval_params, ensure_ascii=False, indent=2)[:500]}",
-            task_id=task_id,
-            test_case_id=test_case_id
-        )
+            eval_params['algorithm_type'] = algorithm_type
+            eval_params['device_type'] = device_type
+            if adjusted_reference_params_list:
+                eval_params['adjusted_reference_params'] = adjusted_reference_params_list
+            if round_number is not None:
+                eval_params['round_number'] = round_number
+            if reference_params_col is not None:
+                eval_params['reference_params_col'] = reference_params_col
+            # 按轮分组的 algorithm_params 列（[{round_number, params}]）原样透传，
+            # 供评估侧 _build_rounds_list 的 source='case' 映射按轮取 is_reject/timing/type。
+            # 不传则 rounds 缺逐轮 is_reject（空串被拒识裁判当 false），整例跳过、报告无评估明细。
+            if isinstance(algorithm_params_col, list) and any(
+                isinstance(item, dict) and 'round_number' in item for item in algorithm_params_col
+            ):
+                eval_params['algorithm_params_col'] = algorithm_params_col
+            elif isinstance(case_algorithm_params, list) and any(
+                isinstance(item, dict) and 'round_number' in item for item in case_algorithm_params
+            ):
+                eval_params['algorithm_params_col'] = case_algorithm_params
 
-        # 通过 ACL 仓储调用 evaluation_service 的 EvaluateCase
-        # INT-169: 提交失败以专用异常上抛，executor 侧区分评估失败/执行失败口径
-        try:
-            self._get_task_data_acl().submit_evaluate_case(
+            self._log(
+                level='DEBUG',
+                content=f"[_evaluate_result] 调用评估服务(通过ACL) task_id={task_id}, result_id={result_id}, eval_params={json.dumps(eval_params, ensure_ascii=False, indent=2)[:500]}",
+                task_id=task_id,
+                test_case_id=test_case_id
+            )
+            task_data_acl.submit_evaluate_case(
                 task_id=task_id,
                 result_id=result_id,
                 test_case_id=test_case_id,
                 algorithm_result=algo_result,
                 **eval_params,
             )
-        except Exception as e:
-            raise EvaluationSubmitError(str(e)) from e
+            self._log(
+                level='INFO',
+                content=f"评估已提交: task_id={task_id}, result_id={result_id}",
+                task_id=task_id,
+                test_case_id=test_case_id
+            )
 
+        def _on_error(exc):
+            self._mark_evaluation_submit_failed(task_id, test_case_id, tc_rel_id, exc)
+
+        # 异步入队：执行线程不再为评估提交（参数展开 + EvaluateCase）阻塞；
+        # 同用例逐轮/整体提交按提交顺序串行，跨用例并行。
+        _eval_submitter.submit((str(task_id), str(test_case_id)), _submit, _on_error)
         self._log(
             level='INFO',
-            content=f"评估已提交: task_id={task_id}, result_id={result_id}",
+            content=f"评估提交已入队: task_id={task_id}, result_id={result_id}",
             task_id=task_id,
             test_case_id=test_case_id
         )
+
+    def _mark_evaluation_submit_failed(self, task_id, test_case_id, tc_rel_id, exc):
+        """评估提交失败收口：执行结果保持，仅补评估失败终态（对齐 INT-123/169）
+
+        异步提交后异常发生在提交线程，无法再向执行线程上抛，这里直接回写终态。
+        """
+        message = f"评估提交失败: {exc}"[:500]
+        self._log(level='ERROR', content=message, task_id=task_id, test_case_id=test_case_id)
+        try:
+            self._get_task_data_acl().update_task_case_status(
+                task_id=task_id,
+                case_id=str(test_case_id),
+                evaluation_status=EvaluationStatus.FAILED,
+                error_message=message,
+                tc_rel_id=tc_rel_id,
+            )
+        except Exception as status_err:
+            self._log(
+                level='WARNING',
+                content=f"评估失败终态回写失败: {status_err}",
+                task_id=task_id,
+                test_case_id=test_case_id
+            )
 
     def _process_results_base(self, task_id, test_case_id, all_results, case_config,
                               case_reference_params, algorithm_type,

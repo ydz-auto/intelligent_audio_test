@@ -344,11 +344,10 @@ class TestSessionExecutorFullChain:
         from api_test_service.core.session_context import SessionContext
 
         executor = APISessionExecutor(_ExecutorStub())
-        # 评估 ACL 桩：捕获提交入参
+        # 评估提交桩（异步入队）：捕获提交入参
         eval_calls = []
         monkeypatch.setattr(
-            se_mod, '_evaluation_acl',
-            SimpleNamespace(submit_evaluate_case=lambda **k: eval_calls.append(k)))
+            se_mod, 'submit_case_evaluation', lambda **k: eval_calls.append(k))
         # 算法参数提取桩
         monkeypatch.setattr(
             se_mod, '_algo_acl',
@@ -386,5 +385,5 @@ class TestSessionExecutorFullChain:
             'translation', aggregated, cfg.id, device_type='websocket_api')
         assert len(eval_calls) == 1
         assert eval_calls[0]['result_id'] == result_id
-        assert eval_calls[0]['eval_params']['device_type'] == 'websocket_api'
+        assert eval_calls[0]['device_type'] == 'websocket_api'
         assert eval_calls[0]['algorithm_result']['text_output'] == 'mock 请求-响应回复文本'

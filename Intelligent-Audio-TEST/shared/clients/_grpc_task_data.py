@@ -4,12 +4,19 @@
 封装跨服务提交评估、写入结果、更新 TaskCase 状态、任务/日志/分组查询等便捷函数，
 替代各服务直连 DB。
 """
+import os
+
 from shared.clients._grpc_stubs import (
     get_evaluation_service_stub,
     get_task_data_service_stub,
     get_task_config_service_stub,
     get_execution_service_stub,
 )
+
+# 评估提交出站 deadline：evaluation_service gRPC 线程池有限，提交方已改为
+# 执行线程外异步入队；仍给单次调用设上限，避免评估侧拥塞时提交线程无限期挂起
+_EVALUATE_CASE_TIMEOUT_SECONDS = float(
+    os.environ.get('EVAL_SUBMIT_TIMEOUT_SECONDS', '10') or 10)
 
 
 def submit_evaluate_case(task_id, result_id, test_case_id, algorithm_result, eval_params,
@@ -38,7 +45,7 @@ def submit_evaluate_case(task_id, result_id, test_case_id, algorithm_result, eva
         eval_params=_json.dumps(eval_params or {}, ensure_ascii=False, default=str),
         device_type=device_type or '',
     )
-    resp = stub.EvaluateCase(req)
+    resp = stub.EvaluateCase(req, timeout=_EVALUATE_CASE_TIMEOUT_SECONDS)
     if not resp.success:
         raise RuntimeError(f"EvaluateCase gRPC 调用失败: {resp.message}")
     return _json.loads(resp.data) if resp.data else {}

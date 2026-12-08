@@ -9,9 +9,9 @@
 锁定两部分：
 1. 评估侧：DimensionScore 实体补持久化主键 id（Repository 从 PO 加载时填充），
    recorder 幂等复用路径按主键复用/重置不再 AttributeError；
-2. 执行侧（对齐 INT-123 API 链口径）：_evaluate_result 提交失败以专用
-   EvaluationSubmitError 上抛；E2E 单轮/整体评估提交失败不中止执行链、
-   不判执行失败，收尾以 evaluation_status=FAILED 终态承载。
+2. 执行侧（对齐 INT-123 API 链口径）：_evaluate_result 的提交改为异步入队，
+   提交失败不再向执行线程上抛，由提交线程回写 evaluation_status=FAILED；
+   E2E 单轮/整体评估提交失败不中止执行链、不判执行失败。
 """
 import os
 from types import SimpleNamespace
@@ -31,7 +31,7 @@ from evaluation_service.infrastructure.persistence.evaluation_dimension_reposito
     _trd_po_to_entity,
 )
 from shared.infrastructure.base_executor import EvaluationSubmitError
-from shared.infrastructure.base_executor._results_mixin import ResultsMixin
+from shared.infrastructure.base_executor._results_mixin import ResultsMixin, _eval_submitter
 from shared.utils.status_constants import EvaluationStatus
 
 # 导入 evaluation_service 相关模块后清理残留的 scoped session（仓库既有测试同款兜底）
@@ -177,21 +177,28 @@ class _ResultsHost(ResultsMixin):
         self.logs.append(kwargs)
 
 
-class TestEvaluateResultWrapsSubmitFailure:
+class TestEvaluateResultSubmitAsync:
 
-    def test_submit_failure_raises_evaluation_submit_error(self):
-        """_evaluate_result 把提交异常包装为 EvaluationSubmitError（保留原始信息）"""
+    @staticmethod
+    def _wait():
+        assert _eval_submitter.wait_idle(5), '评估提交未在超时内完成'
+
+    def test_submit_failure_marks_evaluation_failed(self):
+        """提交失败不回抛执行线程，异步回写 evaluation_status=FAILED（保留原始信息）"""
         host = _ResultsHost(
             RuntimeError("EvaluateCase gRPC 调用失败: 'DimensionScore' object has no attribute 'id'"))
 
-        with pytest.raises(EvaluationSubmitError,
-                           match="EvaluateCase gRPC 调用失败: 'DimensionScore' object"):
-            host._evaluate_result(
-                task_id='t1', result_id=99, test_case_id='c1',
-                algo_result={'rounds': []}, case_config={},
-                case_reference_params=None, algorithm_type='voice_llm',
-                device_type='physical', round_number=0,
-            )
+        host._evaluate_result(
+            task_id='t1', result_id=99, test_case_id='c1',
+            algo_result={'rounds': []}, case_config={},
+            case_reference_params=None, algorithm_type='voice_llm',
+            device_type='physical', round_number=0,
+        )
+        self._wait()
+
+        kwargs = host._task_data_acl.update_task_case_status.call_args.kwargs
+        assert kwargs['evaluation_status'] == EvaluationStatus.FAILED
+        assert "EvaluateCase gRPC 调用失败: 'DimensionScore' object" in kwargs['error_message']
 
     def test_submit_success_not_wrapped(self):
         host = _ResultsHost(None)
@@ -201,7 +208,9 @@ class TestEvaluateResultWrapsSubmitFailure:
             case_reference_params=None, algorithm_type='voice_llm',
             device_type='physical', round_number=0,
         )
+        self._wait()
         host._task_data_acl.submit_evaluate_case.assert_called_once()
+        host._task_data_acl.update_task_case_status.assert_not_called()
 
 
 def _executor_host():

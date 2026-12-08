@@ -354,11 +354,11 @@ class TestExecutorFullChain:
         from api_test_service.core.session_context import SessionContext
 
         executor = APISessionExecutor(_ExecutorStub())
-        # 评估 ACL 桩：捕获提交入参
+        # 评估提交桩（异步入队）：捕获提交入参
         eval_calls = []
         monkeypatch.setattr(
-            'api_test_service.core.api_session_executor._evaluation_acl',
-            SimpleNamespace(submit_evaluate_case=lambda **k: eval_calls.append(k)))
+            'api_test_service.core.api_session_executor.submit_case_evaluation',
+            lambda **k: eval_calls.append(k))
         # 算法参数提取桩：extract_case_all_params → dto_to_dict 返回 evaluation 段
         monkeypatch.setattr(
             'api_test_service.core.api_session_executor._algo_acl',
@@ -395,7 +395,7 @@ class TestExecutorFullChain:
             'voice_llm', aggregated, cfg.id, device_type='http_api')
         assert len(eval_calls) == 1
         assert eval_calls[0]['result_id'] == result_id
-        assert eval_calls[0]['eval_params']['device_type'] == 'http_api'
+        assert eval_calls[0]['device_type'] == 'http_api'
 
     def test_ws_round_via_in_process_adapter(self, ws_stream_server, monkeypatch):
         """WS 流式传输全链（进程内适配器直构）：executor → ApiDriverAdapter(WS 流式) →
@@ -414,8 +414,7 @@ class TestExecutorFullChain:
         import api_test_service.core.api_session_executor as se_mod
 
         executor = APISessionExecutor(_ExecutorStub())
-        monkeypatch.setattr(se_mod, '_evaluation_acl',
-                            SimpleNamespace(submit_evaluate_case=lambda **k: None))
+        monkeypatch.setattr(se_mod, 'submit_case_evaluation', lambda **k: None)
         monkeypatch.setattr(se_mod, 'dto_to_dict',
                             lambda dto: {'evaluation': {}})
 

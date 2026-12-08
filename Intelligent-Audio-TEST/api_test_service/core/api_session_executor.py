@@ -33,18 +33,17 @@ from api_test_service.infrastructure.acl import (
     AudioConfigAclRepositoryImpl,
     AudioRenderACLRepositoryImpl,
     AlgorithmQueryAclRepositoryImpl,
-    EvaluationAclRepositoryImpl,
 )
 from api_test_service.infrastructure.persistence.api_rms_spl_repository import (
     ApiRmsSplRepositoryImpl,
 )
 from api_test_service.core.session_context import SessionContext
+from api_test_service.core.evaluation_submitter import submit_case_evaluation
 from api_test_service.infrastructure.adapters import vendor_adapter_registry
 
 # 跨服务出站 gRPC 经 ACL 仓储（返回 DTO），不返回 raw dict
 _task_data_acl = TaskDataAclRepositoryImpl()
 _algo_acl = AlgorithmQueryAclRepositoryImpl()
-_evaluation_acl = EvaluationAclRepositoryImpl()
 
 # 密钥链解析器（UC-0901 扩展流程 3a）：各级键名/环境变量名经
 # config_manager secrets 段配置，默认 case_config.api_key → meta.api_key
@@ -150,7 +149,8 @@ class APISessionExecutor:
                         self._submit_evaluation(task_id, result_id, test_case_id, case_name,
                                                case_config, case_algorithm_params,
                                                algorithm_type, aggregated, api_id,
-                                               device_type=data.get('device_type'))
+                                               device_type=data.get('device_type'),
+                                               tc_rel_id=tc_rel_id)
                     except Exception as eval_err:
                         self._finalize_evaluation_submit_failure(
                             task_id, test_case_id, api_id, eval_err, tc_rel_id)
@@ -257,47 +257,32 @@ class APISessionExecutor:
 
     def _submit_evaluation(self, task_id, result_id, test_case_id, case_name,
                            case_config, case_algorithm_params,
-                           algorithm_type, aggregated, api_id, device_type=None):
-        """提交多轮会话评估
+                           algorithm_type, aggregated, api_id, device_type=None,
+                           tc_rel_id=None):
+        """提交多轮会话评估（异步入队，不占执行线程）
 
-        通过 ACL 仓储调用 evaluation_service 的 EvaluationService.EvaluateCase。
+        评估入参展开与 EvaluateCase 均为跨服务同步调用，直接在会话收尾线程
+        执行会占死执行槽位；这里只入独立提交池，失败经 on_error 补
+        「执行保持、评估置 FAILED」终态（对齐 INT-123）。
         """
-        full_case_params = {
-            'algorithm_params': case_algorithm_params or {},
-            'reference_params': case_config.get('reference_params', {}),
-            'algorithm_type': algorithm_type,
-            # API 实例作用域：评估映射按本实例的策略 + 覆盖解析
-            'api_id': api_id,
-        }
-        all_params = dto_to_dict(_algo_acl.extract_case_all_params(full_case_params)) or {}
-        # 算法服务不可达时 ACL 回退 ExtractedCaseParamsDTO()（evaluation=None），
-        # 键存在但值为 None，get 默认值不生效 → 显式 None 兜底（INT-119）
-        eval_params = (all_params.get('evaluation') or {}) if isinstance(all_params, dict) else {}
-        if not eval_params:
-            # INT-118：评估参数提取为空（算法服务失败 / 该算法类型无 evaluation
-            # param mappings）显式告警，评估降级可观察，不再静默空参提交
-            self._log(level='WARNING', category='evaluation',
-                      content=f"用例 {case_name} 评估参数提取为空"
-                              f"（算法服务不可达或算法类型 {algorithm_type} 无 evaluation param mappings），"
-                              f"评估将以空参数提交",
-                      task_id=task_id, test_case_id=test_case_id, api_id=api_id)
         device_type = device_type or DeviceType.HTTP_API.value
-        eval_params['algorithm_type'] = algorithm_type
-        eval_params['device_type'] = device_type
-
-        # 通过 ACL 仓储调用 evaluation_service 的 EvaluateCase
-        _evaluation_acl.submit_evaluate_case(
+        submit_case_evaluation(
             task_id=task_id,
             result_id=result_id,
             test_case_id=test_case_id,
             algorithm_result=aggregated.get('algorithm_result', {}),
-            eval_params=eval_params,
+            case_algorithm_params=case_algorithm_params,
+            reference_params=case_config.get('reference_params', {}),
+            algorithm_type=algorithm_type,
             device_type=device_type,
+            api_id=api_id,
+            log=lambda level, msg: self._log(
+                level=level, category='evaluation',
+                content=f"API {api_id} 用例 {case_name} {msg}",
+                task_id=task_id, test_case_id=test_case_id, api_id=api_id),
+            on_error=lambda eval_err: self._finalize_evaluation_submit_failure(
+                task_id, test_case_id, api_id, eval_err, tc_rel_id),
         )
-
-        self._log(level='INFO', category='evaluation',
-                  content=f"API {api_id} 用例 {case_name} 多轮会话完成，已提交评估",
-                  task_id=task_id, api_id=api_id)
 
     def _update_tc_rel_running(self, tc_rel_id, utc_plus_8, task_id):
         """更新 TaskCase 状态为 running

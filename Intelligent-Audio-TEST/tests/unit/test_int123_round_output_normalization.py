@@ -230,10 +230,13 @@ def test_execute_eval_submit_failure_keeps_execution_completed(monkeypatch):
     algo_acl = MagicMock()
     algo_acl.extract_case_all_params.return_value = {'evaluation': {}}
     monkeypatch.setattr(mod, '_algo_acl', algo_acl)
-    eval_acl = MagicMock()
-    eval_acl.submit_evaluate_case.side_effect = RuntimeError(
-        "EvaluateCase gRPC 调用失败: 'str' object has no attribute 'get'")
-    monkeypatch.setattr(mod, '_evaluation_acl', eval_acl)
+
+    # 评估提交已改为异步池：用同步桩模拟「入池后提交失败」，触发 on_error 收口
+    def _fake_submit(**kwargs):
+        kwargs['on_error'](RuntimeError(
+            "EvaluateCase gRPC 调用失败: 'str' object has no attribute 'get'"))
+
+    monkeypatch.setattr(mod, 'submit_case_evaluation', _fake_submit)
 
     executor = _StubExecutor()
     ex = mod.APISessionExecutor(executor)

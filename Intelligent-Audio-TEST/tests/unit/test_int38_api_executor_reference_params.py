@@ -30,6 +30,12 @@ os.environ.setdefault('OSS_SECRET_KEY', 'test')
 import api_test_service.core.api_executor as api_executor_module
 from api_test_service.core.api_executor import APIExecutor
 from shared.infrastructure.base_executor import BaseExecutor
+from shared.infrastructure.base_executor._results_mixin import _eval_submitter
+
+
+def _wait_eval_submit():
+    """评估提交已改为执行线程外异步入队，断言前等待入队任务完成。"""
+    assert _eval_submitter.wait_idle(5), '评估提交未在超时内完成'
 
 
 def _make_executor(monkeypatch):
@@ -89,6 +95,7 @@ class TestInt38RunSingleApiEvaluateParams:
             ],
         }
         _run_single_api(executor, case_config)
+        _wait_eval_submit()
 
         # 评估提交恰好一次（原缺陷下 TypeError 在提交前抛出，永远到不了这里）
         assert task_acl.submit_evaluate_case.call_count == 1
@@ -101,15 +108,19 @@ class TestInt38RunSingleApiEvaluateParams:
 
         # extract_case_all_params 共被调两次：#1 来自真实 _evaluate_result
         # （list 已在基类入口转为 {code: value}），#2 来自 _log_single_api_result
-        # （日志路径，原始 list，本卡未改动）
-        full_case_params = algo_acl.extract_case_all_params.call_args_list[0].args[0]
-        assert full_case_params['reference_params'] == {
+        # （日志路径，原始 list，本卡未改动）。异步提交后调序不固定，按形态筛选。
+        converted = [
+            call.args[0] for call in algo_acl.extract_case_all_params.call_args_list
+            if isinstance(call.args[0].get('reference_params'), dict)
+        ]
+        assert converted[0]['reference_params'] == {
             'standard_text': '今天天气怎么样', 'speaker': '女声'}
 
     def test_missing_reference_params_falls_back_to_empty_dict(self, monkeypatch):
         """建议测试点 3：用例无 reference_params 时空 dict 兜底，评估照常提交。"""
         executor, algo_acl, task_acl = _make_executor(monkeypatch)
         _run_single_api(executor, {'algorithm_params': {'k': 'v'}})
+        _wait_eval_submit()
 
         assert task_acl.submit_evaluate_case.call_count == 1
         kwargs = task_acl.submit_evaluate_case.call_args.kwargs
@@ -117,17 +128,24 @@ class TestInt38RunSingleApiEvaluateParams:
         assert kwargs['result_id'] == 'result-1'
         assert kwargs['device_type'] == 'http_api'
 
-        full_case_params = algo_acl.extract_case_all_params.call_args[0][0]
-        assert full_case_params['reference_params'] == {}
+        empty_ref_calls = [
+            call.args[0] for call in algo_acl.extract_case_all_params.call_args_list
+            if call.args[0].get('reference_params') == {}
+        ]
+        assert empty_ref_calls, '提交路径未以空 dict 兜底 reference_params'
 
     def test_none_case_config_falls_back_to_empty_dict(self, monkeypatch):
         """调用点 case_config=None 防御分支：不抛 TypeError，评估照常提交。"""
         executor, algo_acl, task_acl = _make_executor(monkeypatch)
         _run_single_api(executor, None)
+        _wait_eval_submit()
 
         assert task_acl.submit_evaluate_case.call_count == 1
-        full_case_params = algo_acl.extract_case_all_params.call_args[0][0]
-        assert full_case_params['reference_params'] == {}
+        empty_ref_calls = [
+            call.args[0] for call in algo_acl.extract_case_all_params.call_args_list
+            if call.args[0].get('reference_params') == {}
+        ]
+        assert empty_ref_calls, 'case_config=None 时未以空 dict 兜底 reference_params'
 
     def test_call_site_kwargs_bind_against_base_signature(self, monkeypatch):
         """调用点实参必须对基类真实签名完成绑定——af2dbbd9 收紧签名后调用点

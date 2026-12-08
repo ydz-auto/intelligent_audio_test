@@ -205,7 +205,8 @@ class FinalizationMixin:
                         case_algorithm_params=data.get('case_algorithm_params'),
                         algorithm_params_col=data.get('algorithm_params_col'),
                         round_number=None,
-                        reference_params_col=data.get('reference_params_col')
+                        reference_params_col=data.get('reference_params_col'),
+                        tc_rel_id=row_id,
                     )
                 except EvaluationSubmitError as e:
                     self._record_eval_submit_failure(

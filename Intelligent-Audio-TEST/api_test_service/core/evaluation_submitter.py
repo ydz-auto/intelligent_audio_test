@@ -43,18 +43,28 @@ def submit_case_evaluation(**kwargs):
 
     ``EVAL_SUBMIT_WORKERS`` 控制并发提交数（默认 8）；积压超过
     ``EVAL_SUBMIT_MAX_PENDING``（默认 2000）时阻塞调用线程形成反压。
+    ``on_error``：可选回调，接收提交异常；异步后异常不再抛回执行线程，
+    调用方用它补「执行保持、评估置 FAILED」终态。
     """
+    on_error = kwargs.pop('on_error', None)
     _eval_submit_slots.acquire()
-    _eval_submit_pool.submit(_run_submit_case_evaluation, dict(kwargs))
+    _eval_submit_pool.submit(_run_submit_case_evaluation, dict(kwargs), on_error)
 
 
-def _run_submit_case_evaluation(kwargs):
+def _run_submit_case_evaluation(kwargs, on_error=None):
     try:
         _submit_case_evaluation_sync(**kwargs)
-    except Exception:
+    except Exception as exc:
         logger.warning(
             "提交评估失败：task_id=%s result_id=%s",
             kwargs.get('task_id'), kwargs.get('result_id'), exc_info=True)
+        if callable(on_error):
+            try:
+                on_error(exc)
+            except Exception:
+                logger.warning(
+                    "评估提交失败终态回写异常：task_id=%s result_id=%s",
+                    kwargs.get('task_id'), kwargs.get('result_id'), exc_info=True)
     finally:
         _eval_submit_slots.release()
 

@@ -456,6 +456,7 @@ class RoundsLoopMixin:
                     round_number=round_idx,
                     reference_params_col=data.get('reference_params_col'),
                     adjusted_reference_params=adjusted_reference_params,
+                    tc_rel_id=tc_rel_id,
                 )
             except EvaluationSubmitError as e:
                 self._record_eval_submit_failure(

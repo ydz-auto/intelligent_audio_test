@@ -359,7 +359,8 @@ class E2EAggregator:
                             device_type=DeviceType.PHYSICAL.value,
                             case_algorithm_params=case_algorithm_params,
                             algorithm_params_col=kwargs.get('algorithm_params_col'),
-                            round_number=item.get('round_number')
+                            round_number=item.get('round_number'),
+                            tc_rel_id=tc_rel_id,
                         )
 
                 if publish_event:

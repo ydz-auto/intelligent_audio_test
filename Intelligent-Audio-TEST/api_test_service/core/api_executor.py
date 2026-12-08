@@ -636,6 +636,7 @@ class APIExecutor(BaseExecutor):
                 device_type=device_type or DeviceType.HTTP_API.value,
                 case_algorithm_params=case_algorithm_params,
                 algorithm_params_col=algorithm_params_col,
+                tc_rel_id=tc_rel_id,
             )
             self._log(level='INFO', category='evaluation',
                       content=f"API {api_config.id} 用例 {case_name} 采集完成，已提交评估队列",
