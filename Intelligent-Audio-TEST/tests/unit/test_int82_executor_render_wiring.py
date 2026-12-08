@@ -268,7 +268,7 @@ class WsClientStub:
         self.chunks = []
         self.committed = False
         self.output = {'audio': bytearray(b'\x01\x02'), 'frame_results': [1, 2],
-                       'text': 'ok', 'latency_ms': 5, 'ai_complete': True,
+                       'text': 'ok', 'latency_ms': 5, 'ai_complete': False,
                        'barge_in_detected': True, 'barge_in_latency_ms': 10}
 
     def send_audio_chunk(self, chunk_b64):
@@ -281,6 +281,7 @@ class WsClientStub:
         pass
 
     def wait_ai_complete(self, start_timeout=None, end_timeout=None, stop_check=None):
+        self.output['ai_complete'] = True
         return True
 
     def wait_ai_speaking(self, start_timeout=None, stop_check=None):
