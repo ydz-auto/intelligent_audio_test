@@ -394,8 +394,13 @@ export function DailyTaskTable({
               const total = task.totalCases ?? 0
               const execFailed = task.executionFailedCases ?? 0
               const evalFailed = task.evaluationFailedCases ?? 0
+              const running = task.runningCases ?? 0
+              const evaluating = task.evaluatingCases ?? 0
+              const queued = task.queuedCases ?? 0
               const progress =
                 total > 0 ? Math.round((completed / total) * 100) : 0
+              const runningProgress =
+                total > 0 ? Math.round((running / total) * 100) : 0
               const execFailedProgress =
                 total > 0 ? Math.round((execFailed / total) * 100) : 0
               const evalFailedProgress =
@@ -490,21 +495,16 @@ export function DailyTaskTable({
                     </td>
                   )}
                   {col('progress') && (
-                    <td className='min-w-52 px-3 py-2'>
-                      <div
-                        className='flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4 whitespace-nowrap tabular-nums'
-                        title={`已完成 ${completed} · 执行失败 ${execFailed} · 评估失败 ${evalFailed} · 共 ${total} 条用例`}
-                      >
-                        <span className='text-primary'>{completed}</span>
-                        <span className='text-destructive'>{execFailed}</span>
-                        <span className='text-warning'>{evalFailed}</span>
-                      </div>
+                    <td
+                      className='min-w-52 px-3 py-2'
+                      title={`已完成 ${completed} · 执行中 ${running} · 评估中 ${evaluating} · 排队中 ${queued} · 执行失败 ${execFailed} · 评估失败 ${evalFailed} · 共 ${total} 条用例`}
+                    >
                       <Progress
                         value={progress}
+                        runningValue={runningProgress}
                         failedValue={execFailedProgress}
                         evaluationFailedValue={evalFailedProgress}
                         size='xs'
-                        className='mt-1'
                       />
                     </td>
                   )}

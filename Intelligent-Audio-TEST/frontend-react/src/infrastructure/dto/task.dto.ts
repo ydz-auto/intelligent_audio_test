@@ -34,9 +34,13 @@ export interface TaskListItemDto {
   device_count: number | null
   completed_cases: number | null
   failed_cases: number | null
-  /** 列表三色进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致） */
+  /** 列表进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致） */
   execution_failed_cases?: number | null
   evaluation_failed_cases?: number | null
+  /** 列表 hover 全量口径：执行中 / 评估中 / 排队中用例数 */
+  running_cases?: number | null
+  evaluating_cases?: number | null
+  queued_cases?: number | null
   tags: string[]
   created_at: string | null
   updated_at: string | null

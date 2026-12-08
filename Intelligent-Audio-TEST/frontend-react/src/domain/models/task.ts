@@ -49,9 +49,13 @@ export interface TaskListItem {
   deviceCount: number | null
   completedCases: number | null
   failedCases: number | null
-  /** 列表三色进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致） */
+  /** 列表进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致） */
   executionFailedCases?: number | null
   evaluationFailedCases?: number | null
+  /** 列表 hover 全量口径：执行中 / 评估中 / 排队中用例数 */
+  runningCases?: number | null
+  evaluatingCases?: number | null
+  queuedCases?: number | null
   /** API 数量（混合/API 任务派生，Vue 侧 task.deviceCount 之外补充） */
   apiCount: number | null
   tags: string[]
