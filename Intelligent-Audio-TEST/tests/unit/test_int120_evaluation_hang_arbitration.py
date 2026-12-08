@@ -594,6 +594,70 @@ class TestInt120ReevaluationAttemptAnchor:
         assert tc.evaluation_status == EvaluationStatus.FAILED
 
 
+class TestInt120ExecutionRetryAttemptAnchor:
+    """重新执行后，上一轮遗留的活跃行按本轮起点重新计时，不当拍误杀。
+
+    任务 494/516 事故「执行挂起超时：已运行 4710s（阈值 3600s）」：retry 只把
+    任务置回 pending，不清行上的 created_at/started_at；重新执行后被重新排队
+    的行若仍按旧锚点计时，会在本轮刚开跑时即被判超预算失败。执行侧与评估侧
+    共用同一「本轮尝试边界」：行锚点早于本轮开始时间 / 上一轮收尾时间时，
+    锚点钳到边界，预算从本轮起点重新起算。
+    """
+
+    @staticmethod
+    def _setup(monkeypatch, tc, **engine_kwargs):
+        eng = _Engine(**engine_kwargs)
+        session = _FakeSession(cases=[tc], task=_task_row())
+        monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
+        return eng, session
+
+    def test_queued_case_old_created_at_not_arbitrated_after_retry(self, monkeypatch):
+        """queued 行无 started_at、created_at 仍是上一轮：按本轮起点计时不仲裁。"""
+        from task_service.core.time_utils import utcnow
+
+        eng, session = self._setup(monkeypatch, _stuck_exec_case(age_seconds=7200),
+                                   test_case_wait_time=3000)
+        # 上一轮收尾于 10 分钟前；行 created_at（2h 前）早于本轮起点
+        session._task.completed_at = utcnow() - timedelta(seconds=600)
+
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=True,
+                                         silent_seconds=7200) is False
+        assert session.committed == 0
+
+    def test_running_case_old_started_at_not_arbitrated_after_retry(self, monkeypatch):
+        """running 行 started_at 仍是上一轮：按本轮起点计时不仲裁。"""
+        from task_service.core.time_utils import utcnow
+
+        tc = _stuck_exec_case(execution_status=ExecutionStatus.RUNNING, age_seconds=7200)
+        eng, session = self._setup(monkeypatch, tc, execution_hang_timeout=3600)
+        session._task.started_at = utcnow() - timedelta(seconds=1800)
+
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=True,
+                                         silent_seconds=7200) is False
+        assert tc.execution_status == ExecutionStatus.RUNNING
+
+    def test_requeued_case_arbitrated_after_fresh_budget(self, monkeypatch):
+        """钳到本轮起点后，本轮预算耗尽仍正常仲裁（不放过真正挂起）。"""
+        from task_service.core.time_utils import utcnow
+
+        clock = {'now': utcnow()}
+        monkeypatch.setattr(arbiter_mod, 'utcnow', lambda: clock['now'])
+        events = []
+        monkeypatch.setattr(redis_pubsub_mod, 'EventBus', lambda: _SpyEventBus(events))
+        eng, session = self._setup(monkeypatch, _stuck_exec_case(age_seconds=7200),
+                                   test_case_wait_time=3000)
+        # 本轮尝试起于 100s 前（_run_task 开跑时刷新 task.started_at）
+        session._task.started_at = clock['now'] - timedelta(seconds=100)
+
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=True,
+                                         silent_seconds=7100) is False
+
+        clock['now'] += timedelta(seconds=3000)  # 本轮排队预算耗尽
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=True,
+                                         silent_seconds=10100) is True
+        assert session.committed == 1
+
+
 # ── 幂等与异常安全 ───────────────────────────────────────────────────────
 
 

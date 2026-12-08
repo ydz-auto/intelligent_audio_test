@@ -190,14 +190,33 @@ class EvaluationArbiterMixin:
 
     # ---- 仲裁核心 ----
 
+    @staticmethod
+    def _task_attempt_boundary(task):
+        """本轮任务尝试起点：取「本轮开始时间」与「上一轮收尾时间」的较大者。
+
+        重新执行（retry）只把任务置回 pending，不清上一轮 started_at/
+        completed_at；新一轮真正开跑时 _run_task 会刷新 started_at。行锚点
+        早于该边界说明是上一轮遗留、本轮被重新排队的行，仲裁须按本轮起点
+        重新计时（对齐 _observe_eval_attempts 的评估侧重置口径）。
+        """
+        if task is None:
+            return None
+        boundary = task.started_at
+        if task.completed_at is not None and (
+                boundary is None or task.completed_at > boundary):
+            boundary = task.completed_at
+        return boundary
+
     def _case_hang_elapsed(self, tc, include_execution_stuck, now,
-                           eval_active_since=None):
+                           eval_active_since=None, attempt_boundary=None):
         """单用例挂起判定：返回 (已运行秒数, 预算秒数) 或 None（未超预算）。
 
         以用例自身时间戳为锚点，而非全局状态快照：
         - 执行中：started_at 起算 execution_hang_timeout；未开始（无
           started_at，仍在 pending/queued 排队）回落到 created_at 起算
-          test_case_wait_time；
+          test_case_wait_time；若锚点早于本轮任务尝试起点（重新执行后行
+          被重新排队，但 created_at 仍是上一轮的时间），按本轮起点重新
+          计时，避免重执行后当拍被判超时；
         - 评估中（执行已结束）：completed_at 起算 evaluation_hang_timeout；
           若观测到该行是「终态翻回活跃」（重评估/评估重试），优先用观测到的
           新一轮评估起点 eval_active_since（旧 completed_at 可能是数天前的，
@@ -210,6 +229,9 @@ class EvaluationArbiterMixin:
                 anchor, budget = tc.started_at, self.execution_hang_timeout
             else:
                 anchor, budget = tc.created_at, self.test_case_wait_time
+            if (attempt_boundary is not None and anchor is not None
+                    and anchor < attempt_boundary):
+                anchor = attempt_boundary
         elif tc.evaluation_status in ACTIVE_EVALUATION_STATUSES:
             anchor = eval_active_since or tc.completed_at or tc.started_at or tc.created_at
             budget = self.evaluation_hang_timeout
@@ -247,12 +269,7 @@ class EvaluationArbiterMixin:
         # 本轮任务尝试边界：重新执行把任务重置为 pending 时并不清上一轮
         # 收尾时间，行锚点早于「本轮开始时间 / 上一轮收尾时间」即说明是
         # 上一轮遗留、本轮被重新排队的行（不能拿旧锚点当拍判挂起）
-        attempt_boundary = None
-        if task is not None:
-            attempt_boundary = task.started_at
-            if task.completed_at is not None and (
-                    attempt_boundary is None or task.completed_at > attempt_boundary):
-                attempt_boundary = task.completed_at
+        attempt_boundary = self._task_attempt_boundary(task)
 
         observed = {}
         rows = session.query(TaskCase).filter(
@@ -318,11 +335,14 @@ class EvaluationArbiterMixin:
             )
             now = utcnow()
             eval_active_since = self._observe_eval_attempts(session, task_id, now)
+            # 本轮尝试边界：重新执行后遗留的活跃行按本轮起点重新计时
+            attempt_boundary = self._task_attempt_boundary(session.get(Task, task_id))
             hung_cases = []
             for tc in query.all():
                 aged = self._case_hang_elapsed(
                     tc, include_execution_stuck, now,
-                    eval_active_since=eval_active_since.get(tc.id))
+                    eval_active_since=eval_active_since.get(tc.id),
+                    attempt_boundary=attempt_boundary)
                 if aged is not None:
                     hung_cases.append((tc, aged[0], aged[1]))
             if not hung_cases:
