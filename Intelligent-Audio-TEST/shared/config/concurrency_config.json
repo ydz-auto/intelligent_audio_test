@@ -31,7 +31,8 @@
     "device_control_max_workers": 5,
     "audio_playback_max_workers": 12,
     "brpop_timeout": 5,
-    "running_reconcile_stale_seconds": 180
+    "running_reconcile_stale_seconds": 180,
+    "task_hang_watchdog_interval": 60
   },
   "grpc": {
     "report_service_workers": 10,

@@ -9,9 +9,11 @@ from shared.models.database import get_db_session
 from shared.utils.config_manager import config_manager
 from shared.utils.service_registry import RedisServiceRegistry
 from shared.utils.status_constants import (
-    TaskStatus, FINISHED_TASK_STATUSES, ExecutionStatus,
+    TaskStatus, FINISHED_TASK_STATUSES, TaskCaseStatus, FINISHED_CASE_STATUSES,
+    ExecutionStatus, EvaluationStatus,
+    ACTIVE_EXECUTION_STATUSES, ACTIVE_EVALUATION_STATUSES,
 )
-from shared.utils.status_utils import task_case_not_removed
+from shared.utils.status_utils import task_case_not_removed, derive_task_case_status
 from shared.utils.redis_pubsub import RedisPubSub, create_blocking_redis_client
 
 import logging
@@ -48,8 +50,15 @@ class SchedulerMixin:
             daemon=True
         )
         self.scheduler_thread.start()
+        # 定时体检线程：不依赖任务工作线程，兜底收敛孤儿任务的超预算用例
+        self.watchdog_thread = threading.Thread(
+            target=self._task_hang_watchdog_loop,
+            name="TaskHangWatchdog",
+            daemon=True
+        )
+        self.watchdog_thread.start()
         self._scheduler_initialized = True
-        self._log(level='INFO', content="任务调度器已启动（Redis 队列 + DB 兜底）")
+        self._log(level='INFO', content="任务调度器已启动（Redis 队列 + DB 兜底 + 定时体检）")
 
     def _start_scheduler(self):
         """启动后台调度线程，用于自动检查和启动 pending 状态的任务"""
@@ -61,6 +70,9 @@ class SchedulerMixin:
         self.scheduler_event.set()  # 唤醒调度器以便快速退出
         if self.scheduler_thread is not None and self.scheduler_thread.is_alive():
             self.scheduler_thread.join(timeout=5)
+        watchdog_thread = getattr(self, 'watchdog_thread', None)
+        if watchdog_thread is not None and watchdog_thread.is_alive():
+            watchdog_thread.join(timeout=5)
         self._log(level='INFO', content="任务调度器已停止")
 
     def trigger_scheduler_check(self):
@@ -406,6 +418,9 @@ class SchedulerMixin:
         对任何存活实例都不再可靠推进：
         - worker_instance_id 置 NULL（解除归属）；
         - 中间态（queued/running/...）回退 PENDING，交 DB 兜底调度重新拉起；
+        - 中间态任务的**用例行一并复位**：执行 queued/running、评估活跃的用例
+          回到 pending，否则任务虽被重新拉起，调度只挑 pending 用例，残留的
+          running/queued 行会永远等不到执行方（收尸只能靠 24h 仲裁）；
         - 终态任务保持不动（仅解除归属，不需重跑）。
         """
         alive_ids = self._get_alive_instance_ids()
@@ -420,15 +435,148 @@ class SchedulerMixin:
         try:
             local_db_session.query(Task).filter(Task.id.in_(ids)).update(
                 {Task.worker_instance_id: None}, synchronize_session=False)
-            local_db_session.query(Task).filter(
+            resettable_ids = [row[0] for row in local_db_session.query(Task.id).filter(
                 Task.id.in_(ids),
                 Task.status.notin_(FINISHED_TASK_STATUSES),
-            ).update({
-                Task.status: TaskStatus.PENDING,
-                Task.completed_at: None,
-            }, synchronize_session=False)
+            ).all()]
+            if resettable_ids:
+                local_db_session.query(Task).filter(
+                    Task.id.in_(resettable_ids),
+                ).update({
+                    Task.status: TaskStatus.PENDING,
+                    Task.completed_at: None,
+                }, synchronize_session=False)
+                # 用例行复位：只归零活跃态（执行 queued/running、评估活跃），
+                # 已终态的用例保持原结果，避免无辜重跑
+                case_reset_count = local_db_session.query(TaskCase).filter(
+                    TaskCase.task_id.in_(resettable_ids),
+                    task_case_not_removed(TaskCase),
+                    or_(
+                        TaskCase.execution_status.in_(ACTIVE_EXECUTION_STATUSES),
+                        TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES),
+                    ),
+                ).update({
+                    TaskCase.execution_status: ExecutionStatus.PENDING,
+                    TaskCase.evaluation_status: EvaluationStatus.PENDING,
+                    TaskCase.status: derive_task_case_status(
+                        ExecutionStatus.PENDING, EvaluationStatus.PENDING),
+                    TaskCase.started_at: None,
+                    TaskCase.completed_at: None,
+                    TaskCase.duration: None,
+                    TaskCase.error_message: None,
+                }, synchronize_session=False)
+            else:
+                case_reset_count = 0
             local_db_session.commit()
-            logger.info(f"[Scheduler] 孤儿收养完成，重置 {len(ids)} 个任务（归属实例已下线）")
+            logger.info(
+                f"[Scheduler] 孤儿收养完成，重置 {len(resettable_ids)} 个任务、"
+                f"{case_reset_count} 条用例（归属实例已下线）")
         except Exception as e:
             local_db_session.rollback()
             logger.error(f"[Scheduler] 孤儿收养失败: {e}")
+
+    # ---- 定时体检：无任务循环支撑的脏行兜底收敛 ----
+
+    def _task_hang_watchdog_loop(self):
+        """定时体检线程：周期扫描超预算活跃用例并收尾孤儿任务。
+
+        任务主循环内的挂起仲裁只在本地有工作线程时生效。归属实例已下线、
+        进程重启后无人持有的中间态任务没有引擎循环，超预算的活跃行会永久
+        残留（如需求 494：任务行 running 但 13 行 calculating 无人体检）。
+        本线程不依赖任务工作线程，按 task_hang_watchdog_interval 周期扫描。
+        """
+        interval = config_manager.get_value(
+            'execution_engine', 'task_hang_watchdog_interval', 60)
+        try:
+            interval = max(10, int(interval))
+        except (TypeError, ValueError):
+            interval = 60
+        while not self.scheduler_stop_event.wait(timeout=interval):
+            try:
+                self._scan_orphan_active_tasks()
+            except Exception as e:
+                logger.error(f"[Watchdog] 定时体检失败: {e}")
+            finally:
+                try:
+                    from shared.models.database import remove_db_session
+                    remove_db_session()
+                except Exception:
+                    logger.debug("体检线程清理 DB session 失败", exc_info=True)
+
+    def _scan_orphan_active_tasks(self):
+        """扫描归属本实例/未归属且无本地工作线程的中间态任务并触发仲裁。"""
+        local_db_session = get_db_session()
+        try:
+            my_instance_id = getattr(self, 'instance_id', None)
+            owner_cond = Task.worker_instance_id.is_(None)
+            if my_instance_id:
+                owner_cond = or_(owner_cond, Task.worker_instance_id == my_instance_id)
+            rows = local_db_session.query(Task.id).filter(
+                Task.status.in_([
+                    TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.EVALUATING,
+                    TaskStatus.REEVALUATE_QUEUED, TaskStatus.REEVALUATING,
+                ]),
+                Task.deleted == False,  # noqa: E712
+                owner_cond,
+            ).all()
+            candidate_ids = []
+            for (task_id,) in rows:
+                if task_id in self.workers and self.workers[task_id].is_alive():
+                    continue
+                with self.queue_lock:
+                    if any(t['id'] == task_id for t in self.task_queue):
+                        continue
+                stop_event = self.stop_flags.get(task_id)
+                if stop_event is not None and stop_event.is_set():
+                    continue
+                candidate_ids.append(task_id)
+        finally:
+            local_db_session.close()
+
+        for task_id in candidate_ids:
+            try:
+                self._arbitrate_hung_cases(
+                    task_id, include_execution_stuck=True,
+                    silent_seconds=0, publish_task_event=False)
+                self._finalize_orphan_task(task_id)
+            except Exception as e:
+                logger.error(f"[Watchdog] 任务 {task_id} 定时体检失败: {e}")
+
+    def _finalize_orphan_task(self, task_id):
+        """全部用例已终态时收尾孤儿任务；仍有未终态用例则留待下一轮观察。
+
+        仍未终态的用例通常是待执行/待评估行——交由 DB 兜底调度（中间态对账
+        回退 PENDING 后重新派发）处理，此处不越权判失败。
+        """
+        local_db_session = get_db_session()
+        try:
+            task = local_db_session.get(Task, task_id)
+            if task is None or task.status in FINISHED_TASK_STATUSES:
+                return
+            if task.status == TaskStatus.PAUSED:
+                return
+            not_removed = task_case_not_removed(TaskCase)
+            remaining = local_db_session.query(func.count(TaskCase.id)).filter(
+                TaskCase.task_id == task_id,
+                not_removed,
+                TaskCase.status.notin_(FINISHED_CASE_STATUSES),
+            ).scalar() or 0
+            if remaining > 0:
+                return
+            has_failed = local_db_session.query(func.count(TaskCase.id)).filter(
+                TaskCase.task_id == task_id,
+                not_removed,
+                TaskCase.status == TaskCaseStatus.FAILED,
+            ).scalar() or 0
+        finally:
+            local_db_session.close()
+
+        stop_event = self.stop_flags.get(task_id) or threading.Event()
+        self._finalize_task_status(task_id, task, stop_event)
+        if has_failed > 0:
+            self._publish_task_failed_event(task_id, include_execution_stuck=True)
+        self._log(
+            level='WARNING',
+            content=(f"定时体检收尾孤儿任务 {task_id}：用例已全部终态"
+                     f"（失败 {has_failed} 个），任务状态已收敛"),
+            task_id=task_id)

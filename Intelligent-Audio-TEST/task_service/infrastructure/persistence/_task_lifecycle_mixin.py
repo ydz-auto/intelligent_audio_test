@@ -19,6 +19,7 @@ from shared.utils.status_constants import (
     TaskStatus as SharedTaskStatus,
     TaskCaseStatus,
     ACTIVE_EVALUATION_STATUSES,
+    FINISHED_TASK_STATUSES,
     INTERRUPTED_TASK_STATUSES,
     INTERRUPTED_EXECUTION_STATUSES,
 )
@@ -29,6 +30,9 @@ logger = logging.getLogger(__name__)
 
 # 服务重启导致任务中断的错误提示（对齐 V9.7.10 旧版文案）
 _INTERRUPTED_ERROR_MESSAGE = '服务重启导致任务中断'
+
+# 终态任务下残留的活跃评估行（任务已完成但评估终态丢失）的清理文案
+_STALE_TERMINAL_EVAL_MESSAGE = '服务重启导致评估中断（任务已结束，评估结果未回写）'
 
 # INT-305：用例移除留痕（error_message 盖写；recount / 列表按此剔除软删行）
 _REMOVED_CASE_MESSAGE = '用例已被移除'
@@ -763,7 +767,8 @@ class TaskLifecycleMixin:
                 None 表示未启用归属（单实例/降级），此时处理全部未归属任务。
 
         Returns:
-            dict: {task, task_case_execution, task_case_evaluation, test_result}
+            dict: {task, task_case_execution, task_case_evaluation, test_result,
+                   terminal_stale_evaluation}
                   各表实际更新的行数
         """
         session = get_db_session()
@@ -784,60 +789,90 @@ class TaskLifecycleMixin:
             ).all()
             task_ids = [row[0] for row in interrupted_rows]
 
-            if not task_ids:
-                return {'task': 0, 'task_case_execution': 0,
-                        'task_case_evaluation': 0, 'test_result': 0}
+            task_count = case_exec_count = case_eval_count = result_count = 0
+            if task_ids:
+                # 2. 任务状态 → failed
+                # （Task 无 error_message 列，任务级失败原因仅落 TaskCase.error_message）
+                task_count = session.query(Task).filter(
+                    Task.id.in_(task_ids),
+                ).update({
+                    Task.status: SharedTaskStatus.FAILED,
+                    Task.completed_at: now,
+                }, synchronize_session=False)
 
-            # 2. 任务状态 → failed
-            # （Task 无 error_message 列，任务级失败原因仅落 TaskCase.error_message）
-            task_count = session.query(Task).filter(
-                Task.id.in_(task_ids),
-            ).update({
-                Task.status: SharedTaskStatus.FAILED,
-                Task.completed_at: now,
-            }, synchronize_session=False)
+                # 3. 用例执行中断 → execution_status failed（推导 status=failed）
+                case_exec_count = session.query(TaskCase).filter(
+                    TaskCase.task_id.in_(task_ids),
+                    TaskCase.execution_status.in_(INTERRUPTED_EXECUTION_STATUSES),
+                ).update({
+                    TaskCase.execution_status: ExecutionStatus.FAILED,
+                    TaskCase.status: TaskCaseStatus.FAILED,
+                    TaskCase.error_message: _INTERRUPTED_ERROR_MESSAGE,
+                    TaskCase.completed_at: now,
+                }, synchronize_session=False)
 
-            # 3. 用例执行中断 → execution_status failed（推导 status=failed）
-            case_exec_count = session.query(TaskCase).filter(
-                TaskCase.task_id.in_(task_ids),
-                TaskCase.execution_status.in_(INTERRUPTED_EXECUTION_STATUSES),
-            ).update({
-                TaskCase.execution_status: ExecutionStatus.FAILED,
-                TaskCase.status: TaskCaseStatus.FAILED,
-                TaskCase.error_message: _INTERRUPTED_ERROR_MESSAGE,
-                TaskCase.completed_at: now,
-            }, synchronize_session=False)
+                # 4. 用例评估中断 → evaluation_status failed（execution 保持 completed，status 推导为 failed）
+                # INT-161：已带真实失败原因/完成时间的用例（如执行已失败落库）不覆盖
+                # error_message / completed_at，仅补评估终态——启动恢复不得改写
+                # 非中间态用例的既有失败原因。
+                case_eval_count = session.query(TaskCase).filter(
+                    TaskCase.task_id.in_(task_ids),
+                    TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES),
+                ).update({
+                    TaskCase.evaluation_status: EvaluationStatus.FAILED,
+                    TaskCase.status: TaskCaseStatus.FAILED,
+                    TaskCase.error_message: case(
+                        (or_(TaskCase.error_message.is_(None), TaskCase.error_message == ''),
+                         _INTERRUPTED_ERROR_MESSAGE),
+                        else_=TaskCase.error_message,
+                    ),
+                    TaskCase.completed_at: case(
+                        (TaskCase.completed_at.is_(None), now),
+                        else_=TaskCase.completed_at,
+                    ),
+                }, synchronize_session=False)
 
-            # 4. 用例评估中断 → evaluation_status failed（execution 保持 completed，status 推导为 failed）
-            # INT-161：已带真实失败原因/完成时间的用例（如执行已失败落库）不覆盖
-            # error_message / completed_at，仅补评估终态——启动恢复不得改写
-            # 非中间态用例的既有失败原因。
-            case_eval_count = session.query(TaskCase).filter(
-                TaskCase.task_id.in_(task_ids),
-                TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES),
-            ).update({
-                TaskCase.evaluation_status: EvaluationStatus.FAILED,
-                TaskCase.status: TaskCaseStatus.FAILED,
-                TaskCase.error_message: case(
-                    (or_(TaskCase.error_message.is_(None), TaskCase.error_message == ''),
-                     _INTERRUPTED_ERROR_MESSAGE),
-                    else_=TaskCase.error_message,
-                ),
-                TaskCase.completed_at: case(
-                    (TaskCase.completed_at.is_(None), now),
-                    else_=TaskCase.completed_at,
-                ),
-            }, synchronize_session=False)
+                # 5. 测试结果执行中断 → execution_status failed
+                from task_service.infrastructure.persistence.models import TestResult
+                result_count = session.query(TestResult).filter(
+                    TestResult.task_id.in_(task_ids),
+                    TestResult.execution_status.in_(INTERRUPTED_EXECUTION_STATUSES),
+                ).update({
+                    TestResult.execution_status: ExecutionStatus.FAILED,
+                    TestResult.error_message: _INTERRUPTED_ERROR_MESSAGE,
+                }, synchronize_session=False)
 
-            # 5. 测试结果执行中断 → execution_status failed
-            from task_service.infrastructure.persistence.models import TestResult
-            result_count = session.query(TestResult).filter(
-                TestResult.task_id.in_(task_ids),
-                TestResult.execution_status.in_(INTERRUPTED_EXECUTION_STATUSES),
-            ).update({
-                TestResult.execution_status: ExecutionStatus.FAILED,
-                TestResult.error_message: _INTERRUPTED_ERROR_MESSAGE,
-            }, synchronize_session=False)
+            # 6. 终态任务下的「用例级中间态」兜底清理
+            # 任务已是 completed/failed/stopped，但用例还挂在活跃评估态（pending/
+            # queued/running/calculating），说明最后一条评估终态在停机/重启中丢失。
+            # 这类行不在步骤 1-5 的「任务中间态」范围内，不清理会被后续重跑带成
+            # 「幽灵计算中」行（494 事故：13 行 calculating 从 12-07 残留至今）。
+            # 冷启动时不存在在飞评估，终态任务上的活跃评估态一定是残留。
+            terminal_rows = session.query(Task.id).filter(
+                Task.deleted == False,  # noqa: E712
+                Task.status.in_(FINISHED_TASK_STATUSES),
+                ownership_filter,
+            ).all()
+            terminal_ids = [row[0] for row in terminal_rows]
+            stale_eval_count = 0
+            if terminal_ids:
+                stale_eval_count = session.query(TaskCase).filter(
+                    TaskCase.task_id.in_(terminal_ids),
+                    TaskCase.execution_status == ExecutionStatus.COMPLETED,
+                    TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES),
+                ).update({
+                    TaskCase.evaluation_status: EvaluationStatus.FAILED,
+                    TaskCase.status: TaskCaseStatus.FAILED,
+                    TaskCase.error_message: case(
+                        (or_(TaskCase.error_message.is_(None), TaskCase.error_message == ''),
+                         _STALE_TERMINAL_EVAL_MESSAGE),
+                        else_=TaskCase.error_message,
+                    ),
+                    TaskCase.completed_at: case(
+                        (TaskCase.completed_at.is_(None), now),
+                        else_=TaskCase.completed_at,
+                    ),
+                }, synchronize_session=False)
 
             session.commit()
             return {
@@ -845,6 +880,7 @@ class TaskLifecycleMixin:
                 'task_case_execution': case_exec_count,
                 'task_case_evaluation': case_eval_count,
                 'test_result': result_count,
+                'terminal_stale_evaluation': stale_eval_count,
             }
         except Exception:
             session.rollback()

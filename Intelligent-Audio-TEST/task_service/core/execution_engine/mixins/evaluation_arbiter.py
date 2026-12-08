@@ -210,7 +210,8 @@ class EvaluationArbiterMixin:
             return None
         return elapsed, budget
 
-    def _arbitrate_hung_cases(self, task_id, include_execution_stuck, silent_seconds):
+    def _arbitrate_hung_cases(self, task_id, include_execution_stuck, silent_seconds,
+                              publish_task_event=True):
         """挂起超时仲裁：超出自有时间预算的用例判 failed 终态并发布收敛事件。
 
         用例终态口径见 _finalize_hung_case；事件口径见 _publish_arbitration_events。
@@ -221,6 +222,9 @@ class EvaluationArbiterMixin:
             include_execution_stuck: False 仅仲裁评估挂起（执行已完成）；
                 True 连执行中超预算的用例一并收敛
             silent_seconds: 全局无进展时长（秒），仅用于日志/话术
+            publish_task_event: 是否同时发布任务级 TASK_FAILED。任务主循环
+                路径为 True（用例已收敛，任务随即收尾）；定时体检路径传
+                False（任务尚未收尾，由 _finalize_orphan_task 统一发事件）
 
         Returns:
             bool: 是否发生了仲裁（有挂起用例且写库成功）
@@ -246,7 +250,9 @@ class EvaluationArbiterMixin:
                          for tc, elapsed, budget in hung_cases]
             session.commit()
 
-            self._publish_arbitration_events(task_id, finalized, include_execution_stuck)
+            self._publish_arbitration_events(
+                task_id, finalized, include_execution_stuck,
+                publish_task_event=publish_task_event)
             self.refresh_task_counts_atomic(task_id)
 
             task = session.get(Task, task_id)
@@ -308,8 +314,9 @@ class EvaluationArbiterMixin:
         tc.status = derive_task_case_status(tc.execution_status, tc.evaluation_status)
         return reason
 
-    def _publish_arbitration_events(self, task_id, finalized, include_execution_stuck):
-        """发布仲裁收敛事件：逐用例 CASE_FAILED + 任务级 TASK_FAILED
+    def _publish_arbitration_events(self, task_id, finalized, include_execution_stuck,
+                                    publish_task_event=True):
+        """发布仲裁收敛事件：逐用例 CASE_FAILED（可选任务级 TASK_FAILED）
 
         payload 对齐 evaluation_service._apply_final_status /
         _update_task_status_and_notify 的既有字段，保持查询侧一致。
@@ -318,6 +325,8 @@ class EvaluationArbiterMixin:
         Args:
             finalized: [(TaskCase, reason)] 仲裁后的用例与原因标记
             include_execution_stuck: 是否含执行挂起（决定任务级事件原因标记）
+            publish_task_event: 是否发布任务级 TASK_FAILED（定时体检路径由
+                任务收尾方统一发布，此处传 False 避免提前宣告任务失败）
         """
         from shared.utils.redis_pubsub import EventBus, EventChannel, EventType
 
@@ -335,7 +344,14 @@ class EvaluationArbiterMixin:
                     'reason': reason,
                 },
             )
-        event_bus.publish(
+        if publish_task_event:
+            self._publish_task_failed_event(task_id, include_execution_stuck)
+
+    def _publish_task_failed_event(self, task_id, include_execution_stuck):
+        """发布任务级 TASK_FAILED 收敛事件（仲裁/体检收尾共用）"""
+        from shared.utils.redis_pubsub import EventBus, EventChannel, EventType
+
+        EventBus().publish(
             EventChannel.TASK_EVENTS,
             EventType.TASK_FAILED,
             {
