@@ -555,6 +555,11 @@ class SchedulerMixin:
                 return
             if task.status == TaskStatus.PAUSED:
                 return
+            if task.status in (TaskStatus.REEVALUATE_QUEUED, TaskStatus.REEVALUATING):
+                # 重评估任务由 evaluation_service 的 ReevaluationExecutor 收敛；
+                # 提交窗口内用例行可能仍是上一轮的 failed，task_service 不越权
+                # 提前把任务收尾为 failed（任务 494 事故）
+                return
             not_removed = task_case_not_removed(TaskCase)
             remaining = local_db_session.query(func.count(TaskCase.id)).filter(
                 TaskCase.task_id == task_id,

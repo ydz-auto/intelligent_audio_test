@@ -109,7 +109,8 @@ class _RealWaitEngine(TaskFinalizeMixin):
 
 
 def _hung_eval_case(case_id='tc-rel-1', test_case_id='case-1',
-                    evaluation_status=EvaluationStatus.RUNNING, age_seconds=0):
+                    evaluation_status=EvaluationStatus.RUNNING, age_seconds=0,
+                    error_message=None):
     """模拟执行已完成、评估挂起的 TaskCase 行（不入库，仅属性级）。"""
     from task_service.core.time_utils import utcnow
 
@@ -120,6 +121,7 @@ def _hung_eval_case(case_id='tc-rel-1', test_case_id='case-1',
     tc.execution_status = ExecutionStatus.COMPLETED
     tc.evaluation_status = evaluation_status
     tc.completed_at = utcnow() - timedelta(seconds=age_seconds)
+    tc.error_message = error_message
     return tc
 
 
@@ -482,6 +484,83 @@ class TestInt120ArbitrationEvents:
 
         task_events = [e for e in events if e[1] == 'task_failed']
         assert task_events[0][2]['reason'] == ARBITRATION_REASON_EXECUTION_HANG
+
+
+# ── 重评估新一轮评估锚点（任务 494 事故） ─────────────────────────────────
+
+
+class TestInt120ReevaluationAttemptAnchor:
+    """重评估/评估重试把终态行翻回活跃时，不按旧锚点当拍误杀。
+
+    任务 494：重评估把 10 行从 failed 置回 queued，但行上 completed_at/
+    created_at 仍是数天前的旧锚点，仲裁当拍判挂起把刚排队的结果误杀。
+    观测到「终态 → 活跃」翻转时，以观测时刻作为新一轮评估起点。
+    """
+
+    @staticmethod
+    def _setup(monkeypatch, tc, task_status=TaskStatus.RUNNING):
+        eng = _Engine(evaluation_hang_timeout=600)
+        task = _task_row()
+        task.status = task_status
+        session = _FakeSession(cases=[tc], task=task)
+        monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
+        return eng, session
+
+    def test_terminal_to_active_flip_uses_observation_anchor(self, monkeypatch):
+        tc = _hung_eval_case(age_seconds=7200,
+                             evaluation_status=EvaluationStatus.FAILED)
+        eng, session = self._setup(monkeypatch, tc)
+
+        # 第一拍：终态行不仲裁，同时把终态记入观测
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=0) is False
+
+        tc.evaluation_status = EvaluationStatus.QUEUED  # 重评估重新排队
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=0) is False
+        assert tc.evaluation_status == EvaluationStatus.QUEUED
+        assert session.committed == 0
+
+    def test_flipped_case_arbitrated_after_fresh_budget(self, monkeypatch):
+        clock = {'now': arbiter_mod.utcnow()}
+        monkeypatch.setattr(arbiter_mod, 'utcnow', lambda: clock['now'])
+        events = []
+        monkeypatch.setattr(redis_pubsub_mod, 'EventBus', lambda: _SpyEventBus(events))
+        tc = _hung_eval_case(age_seconds=7200,
+                             evaluation_status=EvaluationStatus.FAILED)
+        eng, session = self._setup(monkeypatch, tc)
+        eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                  silent_seconds=0)
+
+        tc.evaluation_status = EvaluationStatus.QUEUED
+        eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                  silent_seconds=0)
+
+        clock['now'] += timedelta(seconds=601)  # 新一轮评估预算耗尽
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=601) is True
+        assert tc.evaluation_status == EvaluationStatus.FAILED
+
+    def test_first_seen_active_with_history_error_gets_fresh_budget(self, monkeypatch):
+        """进程重启后首次观测：行上有历史错误说明是被重新排队的历史行。"""
+        tc = _hung_eval_case(age_seconds=7200,
+                             evaluation_status=EvaluationStatus.QUEUED,
+                             error_message='评估失败：维度服务超时')
+        eng, session = self._setup(monkeypatch, tc)
+
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=0) is False
+        assert tc.evaluation_status == EvaluationStatus.QUEUED
+
+    def test_first_seen_active_under_reevaluation_task_gets_fresh_budget(self, monkeypatch):
+        tc = _hung_eval_case(age_seconds=7200,
+                             evaluation_status=EvaluationStatus.QUEUED)
+        eng, session = self._setup(monkeypatch, tc,
+                                   task_status=TaskStatus.REEVALUATE_QUEUED)
+
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=0) is False
+        assert tc.evaluation_status == EvaluationStatus.QUEUED
 
 
 # ── 幂等与异常安全 ───────────────────────────────────────────────────────

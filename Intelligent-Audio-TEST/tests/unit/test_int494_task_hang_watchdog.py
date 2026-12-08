@@ -263,6 +263,18 @@ class TestFinalizeOrphanTask:
 
         assert eng.status_finalized == []
 
+    def test_reevaluating_task_skips_finalize(self, session_factory):
+        """重评估状态由 evaluation_service 收敛，体检不越权提前判 failed。"""
+        _seed_cases(session_factory, 14, TaskStatus.REEVALUATE_QUEUED, [
+            (ExecutionStatus.COMPLETED, EvaluationStatus.FAILED, TaskCaseStatus.FAILED),
+        ])
+        eng = _FinalizeEngine()
+
+        eng._finalize_orphan_task(14)
+
+        assert eng.status_finalized == []
+        assert eng.task_failed_events == []
+
 
 # ── 修复 3：仲裁事件开关 ─────────────────────────────────────────────────
 

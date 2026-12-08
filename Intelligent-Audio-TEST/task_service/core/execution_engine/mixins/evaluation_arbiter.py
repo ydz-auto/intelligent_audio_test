@@ -47,6 +47,14 @@ EXECUTION_HANG_ERROR_MESSAGE = (
     '执行引擎超时仲裁判定执行失败'
 )
 
+# 评估尝试观测缓存的任务数上限（超出按插入顺序淘汰最旧任务），
+# 避免长驻进程观测表无界增长
+EVAL_OBSERVE_MAX_TASKS = 500
+
+# 重评估由 evaluation_service 收敛（ReevaluationExecutor.maybe_finalize），
+# 其提交窗口内用例行可能仍是上一轮的 failed，task_service 不越权收尾
+REEVALUATION_TASK_STATUSES = (TaskStatus.REEVALUATE_QUEUED, TaskStatus.REEVALUATING)
+
 
 class EvaluationArbiterMixin:
     """忙等退避与评估挂起超时仲裁
@@ -182,14 +190,18 @@ class EvaluationArbiterMixin:
 
     # ---- 仲裁核心 ----
 
-    def _case_hang_elapsed(self, tc, include_execution_stuck, now):
+    def _case_hang_elapsed(self, tc, include_execution_stuck, now,
+                           eval_active_since=None):
         """单用例挂起判定：返回 (已运行秒数, 预算秒数) 或 None（未超预算）。
 
         以用例自身时间戳为锚点，而非全局状态快照：
         - 执行中：started_at 起算 execution_hang_timeout；未开始（无
           started_at，仍在 pending/queued 排队）回落到 created_at 起算
           test_case_wait_time；
-        - 评估中（执行已结束）：completed_at 起算 evaluation_hang_timeout。
+        - 评估中（执行已结束）：completed_at 起算 evaluation_hang_timeout；
+          若观测到该行是「终态翻回活跃」（重评估/评估重试），优先用观测到的
+          新一轮评估起点 eval_active_since（旧 completed_at 可能是数天前的，
+          直接按旧锚点会当拍误杀刚排队的新一轮评估）。
         """
         if tc.execution_status in ACTIVE_EXECUTION_STATUSES:
             if not include_execution_stuck:
@@ -199,7 +211,7 @@ class EvaluationArbiterMixin:
             else:
                 anchor, budget = tc.created_at, self.test_case_wait_time
         elif tc.evaluation_status in ACTIVE_EVALUATION_STATUSES:
-            anchor = tc.completed_at or tc.started_at or tc.created_at
+            anchor = eval_active_since or tc.completed_at or tc.started_at or tc.created_at
             budget = self.evaluation_hang_timeout
         else:
             return None
@@ -209,6 +221,59 @@ class EvaluationArbiterMixin:
         if elapsed < budget:
             return None
         return elapsed, budget
+
+    def _observe_eval_attempts(self, session, task_id, now):
+        """观测该任务用例行的评估状态变化，返回 {用例行 id: 新一轮评估起点}。
+
+        重评估/评估重试会把已终态行翻回 queued/running/pending，此时行上的
+        completed_at/created_at 仍是上一轮（可达数天前）的锚点，按旧锚点会在
+        当拍判挂起并误杀刚排队的新一轮评估（任务 494/510 事故）。判定规则：
+        - 终态 → 活跃：以本次观测时刻作为新一轮评估起点；
+        - 首次观测即活跃：仅当旧锚点已超预算、且行上有历史 error_message
+          或任务处于重评估状态（说明是被重新排队的历史行）时，按新一轮起算；
+          否则沿用库内锚点，进程重启后仍能及时收敛真正挂起的行；
+        - 持续活跃：沿用已记录的起点。
+        返回的起点只包含仍活跃且需要改锚的行；未命中的行沿用库内锚点。
+        """
+        cache = getattr(self, '_eval_attempt_observe', None)
+        if cache is None:
+            cache = {}
+            self._eval_attempt_observe = cache
+        previous = cache.get(task_id) or {}
+        task = session.get(Task, task_id)
+        in_reevaluation = (task is not None and task.status in REEVALUATION_TASK_STATUSES)
+
+        observed = {}
+        rows = session.query(TaskCase).filter(
+            TaskCase.task_id == task_id,
+            task_case_not_removed(TaskCase),
+        ).all()
+        for tc in rows:
+            if tc.evaluation_status not in ACTIVE_EVALUATION_STATUSES:
+                observed[tc.id] = (tc.evaluation_status, None)
+                continue
+            prev = previous.get(tc.id)
+            if prev is None:
+                db_anchor = tc.completed_at or tc.started_at or tc.created_at
+                over_budget = (db_anchor is not None and
+                               (now - db_anchor).total_seconds() >= self.evaluation_hang_timeout)
+                if over_budget and (tc.error_message or in_reevaluation):
+                    active_since = now
+                else:
+                    active_since = None
+            elif prev[0] not in ACTIVE_EVALUATION_STATUSES:
+                active_since = now
+            else:
+                active_since = prev[1]
+            observed[tc.id] = (tc.evaluation_status, active_since)
+
+        # 整体替换该任务的观测（行被删除时自然裁剪），并做 LRU 淘汰
+        cache.pop(task_id, None)
+        cache[task_id] = observed
+        while len(cache) > EVAL_OBSERVE_MAX_TASKS:
+            cache.pop(next(iter(cache)))
+        return {case_id: since for case_id, (_st, since) in observed.items()
+                if since is not None}
 
     def _arbitrate_hung_cases(self, task_id, include_execution_stuck, silent_seconds,
                               publish_task_event=True):
@@ -238,9 +303,12 @@ class EvaluationArbiterMixin:
                 | TaskCase.execution_status.in_(ACTIVE_EXECUTION_STATUSES),
             )
             now = utcnow()
+            eval_active_since = self._observe_eval_attempts(session, task_id, now)
             hung_cases = []
             for tc in query.all():
-                aged = self._case_hang_elapsed(tc, include_execution_stuck, now)
+                aged = self._case_hang_elapsed(
+                    tc, include_execution_stuck, now,
+                    eval_active_since=eval_active_since.get(tc.id))
                 if aged is not None:
                     hung_cases.append((tc, aged[0], aged[1]))
             if not hung_cases:
