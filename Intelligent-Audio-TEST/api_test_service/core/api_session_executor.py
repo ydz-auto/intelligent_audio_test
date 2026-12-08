@@ -22,6 +22,11 @@ from shared.models.common_enums import DeviceType
 from shared.utils.query_utils import now_cst
 from shared.utils.config_manager import config_manager
 from shared.utils.api_key_provider import resolver_from_config
+from api_test_service.application.api_round_driver import (
+    ApiRoundContext,
+    ApiRoundDriver,
+)
+from api_test_service.application.case_runner import CaseRunner, CaseRunHooks
 from api_test_service.application.round_render_service import RoundRenderService
 from api_test_service.domain.entities.api import resolve_audio_sample_rate
 from api_test_service.domain.services.api_rms_spl_service import ApiRmsSplService
@@ -202,58 +207,66 @@ class APISessionExecutor:
                     session, case_algorithm_params, algorithm_type,
                     round_results, case_config=None):
         """执行多轮循环，返回 all_rounds_success"""
-        all_rounds_success = True
         # 输出字段声明（INT-1747 / C2）：整例取一次，逐轮按同一份声明提取。
         # INT-1757（C6b）：按本 API 实例作用域取（api_id=api_config.id），
         # 同 algorithm_type 下两家 API 的输出声明互不覆盖。
         field_mappings = dto_to_dict(
             _algo_acl.get_field_mappings(
                 algorithm_type, api_id=getattr(api_config, 'id', None))) or {}
+        total_rounds = len(rounds)
 
-        for round_idx, round_config in enumerate(rounds):
-            if not isinstance(round_config, dict):
-                continue
-
-            self._executor._handle_control(task_id)
-            round_number = round_config.get('round_number', round_idx + 1)
-
-            self._executor.execution_engine.update_case_round_progress(
-                task_id, tc_rel_id, round_idx, len(rounds)
-            )
-
-            self._log(level='INFO', content=f"执行第 {round_number}/{len(rounds)} 轮",
-                      task_id=task_id, api_id=api_config.id)
-
-            round_result = self._send_round_request(
+        driver = ApiRoundDriver(
+            send_round=lambda round_config, round_number, total: self._send_round_request(
                 task_id=task_id, api_config=api_config,
                 api_specific_config=api_specific_config, session=session,
                 round_number=round_number, round_config=round_config,
                 case_algorithm_params=case_algorithm_params,
                 algorithm_type=algorithm_type, case_config=case_config,
-                total_rounds=len(rounds), field_mappings=field_mappings
-            )
+                total_rounds=total, field_mappings=field_mappings))
 
-            if round_result and not round_result.get('error'):
-                input_text = round_result.get('input', '')
+        def _before_round(round_idx, round_config, round_number):
+            self._executor._handle_control(task_id)
+            self._executor.execution_engine.update_case_round_progress(
+                task_id, tc_rel_id, round_idx, total_rounds)
+            self._log(level='INFO',
+                      content=f"执行第 {round_number}/{total_rounds} 轮",
+                      task_id=task_id, api_id=api_config.id)
+
+        def _finalize(ctx, result, observation):
+            round_number = ctx.round_number
+            if result and not result.get('error'):
                 # 会话上下文/历史消费的是轮次规范文本（INT-1746：output 已是
                 # 映射后的 dict，不能再当文本拼接）
-                output_text = round_result.get('answer_text', '')
-                session.add_history(round_number, input_text, output_text)
-                session.add_round_result(round_result)
-                round_results.append(round_result)
+                session.add_history(round_number, result.get('input', ''),
+                                    result.get('answer_text', ''))
+                session.add_round_result(result)
+                round_results.append(result)
                 self._log(level='INFO',
-                          content=f"第 {round_number} 轮完成, latency={round_result.get('latency', 0):.2f}s",
+                          content=f"第 {round_number} 轮完成, "
+                                  f"latency={result.get('latency', 0):.2f}s",
                           task_id=task_id, api_id=api_config.id)
             else:
-                error_msg = round_result.get('error', '未知错误') if round_result else '请求返回空结果'
-                self._log(level='ERROR', content=f"第 {round_number} 轮失败: {error_msg}",
+                error_msg = (result.get('error', '未知错误')
+                             if result else '请求返回空结果')
+                self._log(level='ERROR',
+                          content=f"第 {round_number} 轮失败: {error_msg}",
                           task_id=task_id, api_id=api_config.id)
-                round_results.append(round_result or {
-                    'round_number': round_number, 'error': error_msg, 'success': False
-                })
-                all_rounds_success = False
+                result = result or {
+                    'round_number': round_number, 'error': error_msg,
+                    'success': False}
+                round_results.append(result)
+            return result
 
-        return all_rounds_success
+        run = CaseRunner(driver).run_case(
+            rounds,
+            hooks=CaseRunHooks(
+                create_context=lambda round_idx, round_config, round_number,
+                plan, state: ApiRoundContext(
+                    round_config=round_config, round_number=round_number,
+                    total_rounds=total_rounds),
+                finalize=_finalize,
+                before_round=_before_round))
+        return run.all_success
 
     def _submit_evaluation(self, task_id, result_id, test_case_id, case_name,
                            case_config, case_algorithm_params,

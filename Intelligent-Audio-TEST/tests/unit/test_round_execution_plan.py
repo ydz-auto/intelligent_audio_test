@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""RoundExecutionPlan 一期单测：计划映射与旧 dict 兼容。
+"""RoundExecutionPlan 单测：计划映射与轮次模式判定。
 
-验证执行器不再自行解释 timing / is_reject / play_during_reply，
-同时 ``_round_play_plan`` 返回结构保持不变。
+验证执行器不再自行解释 timing / is_reject / play_during_reply；
+计划统一由 ``RoundExecutionPlan`` 值对象承载，旧 dict 兼容层已删除。
 """
 import os
 
@@ -57,29 +57,26 @@ class TestVoiceLlmRoundPlanBuilder:
         assert plan.play_during_reply is True
 
 
-class TestLegacyRoundPlayPlan:
-    def test_executor_plan_dict_is_unchanged(self):
-        legacy = RealtimeSessionExecutor._round_play_plan({
-            'timing': 'response',
-            'is_reject': False,
-        })
+class _ModeClient:
+    def __init__(self, mode):
+        self._mode = mode
 
-        assert legacy == {
-            'timing': 'response',
-            'play_during_reply': True,
-            'wait_prev_reply': False,
-            'expect_reply': True,
-        }
+    def resolve_round_mode(self, round_config):
+        return self._mode
 
-    def test_reject_plan_dict_is_unchanged(self):
-        legacy = RealtimeSessionExecutor._round_play_plan({
-            'timing': 'silence',
-            'is_reject': 'yes',
-        })
 
-        assert legacy == {
-            'timing': 'silence',
-            'play_during_reply': False,
-            'wait_prev_reply': True,
-            'expect_reply': False,
-        }
+class TestRoundModeResolution:
+    def test_plan_play_during_reply_forces_interruption(self):
+        plan = build_voice_llm_round_plan({'timing': 'response'})
+
+        assert RealtimeSessionExecutor._resolve_round_mode(
+            _ModeClient('normal'), {}, plan) == 'interruption'
+
+    def test_pending_reply_with_interrupt_mode_is_interruption(self):
+        assert RealtimeSessionExecutor._resolve_round_mode(
+            _ModeClient('interruption'), {}, None,
+            prev_reply_pending=True) == 'interruption'
+
+    def test_plain_round_is_normal(self):
+        assert RealtimeSessionExecutor._resolve_round_mode(
+            _ModeClient('normal'), {}, None) == 'normal'

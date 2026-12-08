@@ -41,15 +41,6 @@ class RoundExecutionPlan:
     observe_window_s: Optional[float] = None
     interrupt: Optional[InterruptSpec] = None
 
-    def to_legacy_dict(self) -> Dict[str, Any]:
-        """兼容现有执行器消费的四个字段，保证一期行为不变。"""
-        return {
-            "timing": self.timing,
-            "play_during_reply": self.play_during_reply,
-            "wait_prev_reply": self.wait_prev_reply,
-            "expect_reply": self.expect_reply,
-        }
-
 
 @dataclass
 class RoundObservation:

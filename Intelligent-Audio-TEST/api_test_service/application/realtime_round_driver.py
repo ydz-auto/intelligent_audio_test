@@ -26,6 +26,7 @@ from shared.models.common_enums import (
     RealtimeInterruptMode,
     RealtimeRoundMode,
 )
+from api_test_service.application.case_runner import run_round_sequence
 from api_test_service.domain.entities.api import resolve_audio_sample_rate
 from api_test_service.domain.services.voice_llm_round_plan_builder import (
     build_voice_llm_round_plan,
@@ -87,19 +88,9 @@ class RealtimeVoiceLlmRoundDriver:
     # ── 生命周期入口 ──
     def run(self, ctx: RealtimeRoundContext,
             plan: Optional[Any] = None) -> RoundObservation:
-        """按契约固定顺序执行一轮，返回本轮事实。"""
-        ctx.state.setdefault('start_time', time.time())
-        self.initialize(ctx)
+        """按 CaseRunner 的固定顺序执行一轮，返回本轮事实。"""
         exec_plan = self.coerce_plan(plan, ctx.round_config)
-        self.pre_process(ctx, exec_plan)
-        self.send(ctx, exec_plan)
-        self.wait_for_start(ctx, exec_plan)
-        self.interrupt(ctx, exec_plan)
-        self.wait_for_finish(ctx, exec_plan)
-        observation = self.collect(ctx, exec_plan)
-        self.post_process(ctx, observation)
-        self.teardown(ctx)
-        return observation
+        return run_round_sequence(self, ctx, exec_plan)
 
     # ── 契约方法 ──
     def initialize(self, case_context: Any) -> None:

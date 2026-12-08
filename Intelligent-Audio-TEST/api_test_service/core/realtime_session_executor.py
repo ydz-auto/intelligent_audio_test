@@ -43,6 +43,7 @@ from shared.utils.api_key_provider import (
     endpoint_rotation_key,
     resolver_from_config,
 )
+from api_test_service.application.case_runner import CaseRunner, CaseRunHooks
 from api_test_service.application.realtime_round_driver import (
     RealtimeRoundContext,
     RealtimeVoiceLlmRoundDriver,
@@ -58,8 +59,8 @@ from api_test_service.domain.services.realtime_pacing_service import (
     RealtimePacingContext,
     RealtimePacingService,
 )
-from api_test_service.domain.services.voice_llm_round_plan_builder import (
-    build_voice_llm_round_plan,
+from api_test_service.domain.value_objects.round_execution_plan import (
+    RoundExecutionPlan,
 )
 from api_test_service.infrastructure.acl import (
     AudioConfigAclRepositoryImpl,
@@ -232,37 +233,29 @@ class RealtimeSessionExecutor:
                 task_id, test_case_id, session_id, data, case_config, api_config,
                 url, headers, chunk_ms, session_cfg, first_frame)
 
-            round_results = []
             # 逐轮明细 + 原始帧：只供本地冷存 detail 文件，不写入 algorithm_result
             round_details = []
-            all_success = True
             session_ai_audio = bytearray()
             # 会话级时间轴素材：每轮用户输入/AI 音频的发送与到达时间戳
             timeline_rounds = []
             # INT-305：用例被移除（执行中删除）→ 本用例静默收敛
             _is_case_removed = getattr(self._executor, '_is_case_removed', None)
-            # 逐轮播放计划：timing=silence 等上一轮回复完再播；timing=response
-            # 在上一轮回复过程中播（上一轮不等回复完，由本轮打断分支接管）
-            round_plans = [self._round_play_plan(round_config)
-                           if isinstance(round_config, dict) else {}
-                           for round_config in rounds]
-            pending_reply = False
-            for round_idx, round_config in enumerate(rounds):
-                if not isinstance(round_config, dict):
-                    continue
+            hooks_state = {'pending_reply': False}
+
+            def _should_stop():
+                # 每轮开始前消费停止指令，并检查用例是否已被移除
                 self._executor._handle_control(task_id)
-                if _is_case_removed and _is_case_removed(task_id, test_case_id):
-                    self._log(level='INFO', content=f"用例 {case_name} 已被移除，中断会话轮次",
-                              task_id=task_id, test_case_id=test_case_id)
-                    return False
-                round_number = round_config.get('round_number', round_idx + 1)
+                return bool(_is_case_removed
+                            and _is_case_removed(task_id, test_case_id))
+
+            def _before_round(round_idx, round_config, round_number):
                 self._executor.execution_engine.update_case_round_progress(
                     task_id, tc_rel_id, round_idx, len(rounds))
-                # 轮次边界重置（连接跨轮保持，状态按轮归零，会话级音频由本执行器拼接）。
-                # timing=response 时上一轮的回复仍在流中，此处不得清零（否则本轮
-                # 既等不到已在播的回复，也丢失「打断前已播」音频）。
-                plan = round_plans[round_idx]
-                if not pending_reply:
+
+            def _create_context(round_idx, round_config, round_number, plan, state):
+                # 轮次边界重置（连接跨轮保持，状态按轮归零，会话级音频由本执行器
+                # 拼接）。timing=response 时上一轮回复仍在流中，此处不得清零。
+                if not state.get('pending_reply'):
                     client.reset_round_state()
                 else:
                     # 只清打断基线：上一轮回复音频/帧仍需保留；迟到的
@@ -270,25 +263,30 @@ class RealtimeSessionExecutor:
                     reset_barge = getattr(client, 'reset_barge_in_baseline', None)
                     if reset_barge is not None:
                         reset_barge()
-                next_plan = round_plans[round_idx + 1] \
-                    if round_idx + 1 < len(round_plans) else {}
-                try:
-                    result = self._execute_round(
-                        client, api_config, round_config, round_number,
-                        len(rounds), task_id, case_config,
-                        algorithm_type=algorithm_type, plan=plan,
-                        defer_reply=bool(next_plan.get('play_during_reply')),
-                        prev_reply_pending=pending_reply)
-                except Exception as e:
-                    import traceback
-                    self._log(level='ERROR',
-                              content=f"Realtime 第 {round_number} 轮异常: {e}\n"
-                                      f"{traceback.format_exc()}",
-                              task_id=task_id, api_id=api_id)
-                    result = {'round_number': round_number, 'success': False,
-                              'error': str(e)}
-                pending_reply = bool(result.get('reply_deferred'))
-                result.setdefault('round_number', round_number)
+                next_plan = None
+                next_idx = round_idx + 1
+                if next_idx < len(rounds) and isinstance(rounds[next_idx], dict):
+                    next_plan = self._round_driver().build_plan(rounds[next_idx])
+                return self._build_round_context(
+                    client, api_config, round_config, round_number, task_id,
+                    case_config, algorithm_type=algorithm_type, plan=plan,
+                    defer_reply=bool(next_plan and next_plan.play_during_reply),
+                    prev_reply_pending=bool(state.get('pending_reply')))
+
+            def _on_error(ctx, round_number, exc):
+                import traceback
+                self._log(level='ERROR',
+                          content=f"Realtime 第 {round_number} 轮异常: {exc}\n"
+                                  f"{traceback.format_exc()}",
+                          task_id=task_id, api_id=api_id)
+
+            def _finalize(ctx, result, observation):
+                if observation is not None:
+                    result = self._finalize_round_result(
+                        ctx, observation, api_config, ctx.round_config,
+                        algorithm_type)
+                    result.setdefault('round_number', ctx.round_number)
+                hooks_state['pending_reply'] = bool(result.get('reply_deferred'))
                 timeline = result.pop('_timeline', None)
                 if timeline:
                     timeline_rounds.append(timeline)
@@ -296,16 +294,29 @@ class RealtimeSessionExecutor:
                 # 回复被顺延到下一轮（timing=response）时音频累计不清零，这段
                 # 音频由下一轮统一收割，此处不重复累加，避免会话音频双计
                 if not result.get('reply_deferred'):
-                    session_ai_audio += round_output['audio']
+                    session_ai_audio.extend(round_output['audio'])
                 result['frame_count'] = len(round_output['frame_results'])
-                round_results.append(result)
                 # 逐轮明细快照：round result + 归一化帧 + 厂商原始事件（含音频 base64）
-                detail = dict(result)
-                detail['frames'] = round_output.get('frame_results', [])
-                detail['raw_events'] = client.raw_events()
-                round_details.append(detail)
-                if not result.get('success'):
-                    all_success = False
+                round_details.append(dict(
+                    result, frames=round_output.get('frame_results', []),
+                    raw_events=client.raw_events()))
+                return result
+
+            run = CaseRunner(self._round_driver()).run_case(
+                rounds,
+                hooks=CaseRunHooks(
+                    create_context=_create_context,
+                    finalize=_finalize,
+                    before_round=_before_round,
+                    on_error=_on_error,
+                    should_stop=_should_stop,
+                    state=hooks_state))
+            if run.stopped:
+                self._log(level='INFO', content=f"用例 {case_name} 已被移除，中断会话轮次",
+                          task_id=task_id, test_case_id=test_case_id)
+                return False
+            round_results = run.results
+            all_success = run.all_success
 
             aggregated = self._aggregate(round_results, bytes(session_ai_audio),
                                          api_config)
@@ -480,9 +491,30 @@ class RealtimeSessionExecutor:
 
     # ── 轮次执行 ──
     @staticmethod
-    def _round_play_plan(round_config) -> dict:
-        """轮次播放计划：由 voice_llm 计划构建器统一映射，执行器只消费结果。"""
-        return build_voice_llm_round_plan(round_config).to_legacy_dict()
+    def _resolve_round_mode(client, round_config, plan,
+                            prev_reply_pending=False) -> str:
+        """本轮模式：计划显式要求或上一轮回复仍在流中 → 打断轮，否则正常轮。"""
+        if isinstance(plan, RoundExecutionPlan):
+            play_during_reply = plan.play_during_reply
+        else:
+            play_during_reply = bool((plan or {}).get('play_during_reply'))
+        mode = client.resolve_round_mode(round_config)
+        if play_during_reply or (
+                prev_reply_pending and mode == RealtimeRoundMode.INTERRUPTION):
+            return RealtimeRoundMode.INTERRUPTION.value
+        return RealtimeRoundMode.NORMAL.value
+
+    def _build_round_context(self, client, api_config, round_config,
+                             round_number, task_id, case_config,
+                             algorithm_type=None, plan=None, defer_reply=False,
+                             prev_reply_pending=False) -> RealtimeRoundContext:
+        return RealtimeRoundContext(
+            client=client, api_config=api_config, round_config=round_config,
+            round_number=round_number, task_id=task_id, case_config=case_config,
+            algorithm_type=algorithm_type,
+            round_mode=self._resolve_round_mode(
+                client, round_config, plan, prev_reply_pending),
+            defer_reply=defer_reply)
 
     def _execute_round(self, client, api_config, round_config, round_number,
                        total_rounds, task_id, case_config,
@@ -499,14 +531,9 @@ class RealtimeSessionExecutor:
         """
         # INT-1299：轮次模式经传输对象 resolve_round_mode 归一化（默认 is_interruption，
         # 内部 _as_bool 类型兼容；厂商方言字段覆写），executor 不再自行 get 字段。
-        mode = client.resolve_round_mode(round_config)
-        play_during_reply = bool((plan or {}).get('play_during_reply'))
-        if play_during_reply or (
-                prev_reply_pending and mode == RealtimeRoundMode.INTERRUPTION):
-            mode = RealtimeRoundMode.INTERRUPTION
-        else:
-            mode = RealtimeRoundMode.NORMAL
-        if mode == RealtimeRoundMode.INTERRUPTION:
+        mode = self._resolve_round_mode(
+            client, round_config, plan, prev_reply_pending)
+        if mode == RealtimeRoundMode.INTERRUPTION.value:
             return self._execute_interruption_round(
                 client, api_config, round_config, round_number, task_id,
                 case_config, algorithm_type=algorithm_type, plan=plan)
