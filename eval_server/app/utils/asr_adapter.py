@@ -9,8 +9,9 @@ ASR 推理部署在独立的 ASR 主机上（asr_server.py），本机只负责�
 配置项（从 eval_server/.env 读取，由 app/config.py 自动加载到 os.environ）：
     ASR_SERVER_URL    远程 ASR 服务地址（默认 http://127.0.0.1:10095）
                       在 .env 中改为实际 ASR 主机 IP，例如 http://192.168.1.50:10095
-    ASR_TIMEOUT       请求超时秒数（默认 180）
-    ASR_MAX_RETRIES   超时/连接类错误的额外重试次数（默认 1，即最多尝试 2 次）
+    ASR_TIMEOUT       请求超时秒数（默认 180）；长音频会按时长自适应放大，
+                      见 ASR_TIMEOUT_PER_AUDIO_SECOND / ASR_TIMEOUT_MAX
+    ASR_MAX_RETRIES   超时/连接类错误的额外重试次数（默认 2，即最多尝试 3 次）
     ASR_RESAMPLE_ENABLE  上传前是否用 ffmpeg 转 16k 单声道（默认 true）
                       原始 48k 双声道 wav 经 SSH 隧道（~3Mbps）上传就要 30s+，
                       降采样后体积约 1/6，显著降低超时概率
@@ -48,8 +49,15 @@ ASR_TIMEOUT = int(os.environ.get("ASR_TIMEOUT", "180"))
 ASR_JSON_OUTPUT_DIR = os.environ.get("ASR_JSON_OUTPUT_DIR", "").strip()
 
 # 超时/连接断开后的额外重试次数（仅对网络类错误重试，HTTP 错误码不重试）
-ASR_MAX_RETRIES = int(os.environ.get("ASR_MAX_RETRIES", "1"))
+ASR_MAX_RETRIES = int(os.environ.get("ASR_MAX_RETRIES", "2"))
 ASR_RETRY_DELAY = float(os.environ.get("ASR_RETRY_DELAY", "2"))
+
+# 超时按时长自适应：长音频推理耗时随长度增长，固定 180s 对长录音偏紧。
+# effective = clamp(audio_duration * 系数 + 固定余量, ASR_TIMEOUT, ASR_TIMEOUT_MAX)
+ASR_TIMEOUT_PER_AUDIO_SECOND = float(
+    os.environ.get("ASR_TIMEOUT_PER_AUDIO_SECOND", "2"))
+ASR_TIMEOUT_MARGIN = float(os.environ.get("ASR_TIMEOUT_MARGIN", "60"))
+ASR_TIMEOUT_MAX = float(os.environ.get("ASR_TIMEOUT_MAX", "900"))
 
 # 上传前降采样：ASR 只用到 16k 单声道，原始 48k 双声道 wav 体积大 6 倍，
 # 经低带宽 SSH 隧道传输是超时的主要耗时来源
@@ -70,7 +78,7 @@ def _asr_runtime():
     return asr_settings(ASR_SERVER_URL, ASR_TIMEOUT)
 
 
-def _build_json_save_path(wav_path):
+def _build_json_save_path(wav_path, create_dir=True):
     """根据 wav 路径构造 ASR 结果 JSON 的保存路径。
 
     若 wav_path 中包含 ``pcm_case`` 目录层级，则提取
@@ -79,6 +87,8 @@ def _build_json_save_path(wav_path):
 
     若未配置 ``ASR_JSON_OUTPUT_DIR`` 或路径中无 ``pcm_case``，
     则回退到 wav 同目录同名 .json（旧行为）。
+
+    create_dir=False 时只计算路径、不创建目录（供只读复用场景）。
     """
     wav_path = os.path.normpath(wav_path)
     wav_basename = os.path.basename(wav_path)
@@ -110,7 +120,8 @@ def _build_json_save_path(wav_path):
         hierarchy_parts = [os.path.basename(os.path.dirname(wav_path))]
 
     save_dir = os.path.join(ASR_JSON_OUTPUT_DIR, *hierarchy_parts)
-    os.makedirs(save_dir, exist_ok=True)
+    if create_dir:
+        os.makedirs(save_dir, exist_ok=True)
     return os.path.join(save_dir, json_name)
 
 
@@ -122,6 +133,59 @@ def _save_asr_json(result, wav_path):
         json.dump(result, f, ensure_ascii=False, indent=2)
     logger.info(f"ASR 结果已保存: {json_path}")
     return json_path
+
+
+def load_asr_json(wav_path):
+    """读取已落盘的 ASR 结果 JSON（_save_asr_json 的产物）。
+
+    命中时调用方应直接复用其中的 text/chunks，避免同一条音频
+    在各维度/各轮重复远程调用 ASR。
+
+    Returns:
+        dict: {"text": ..., "chunks": [...]} 等字段；
+        None: 文件不存在、内容损坏、非 dict，或 JSON 早于 wav（视为过期）。
+    """
+    if not wav_path:
+        return None
+    try:
+        json_path = _build_json_save_path(wav_path, create_dir=False)
+    except Exception as e:
+        logger.warning(f"计算 ASR JSON 路径失败 {wav_path}: {e}")
+        return None
+    if not os.path.isfile(json_path):
+        return None
+    try:
+        # wav 被重写后旧 JSON 即过期（仅本地文件可比较 mtime，oss:// 跳过）
+        if os.path.isfile(wav_path) and \
+                os.path.getmtime(json_path) < os.path.getmtime(wav_path) - 1:
+            logger.warning(f"ASR JSON 早于 wav，视为过期: {json_path}")
+            return None
+        with open(json_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception as e:
+        logger.warning(f"读取 ASR JSON 失败 {json_path}: {e}")
+        return None
+    if not isinstance(data, dict):
+        return None
+    return data
+
+
+def _effective_timeout(wav_path, timeout):
+    """按音频时长放大 ASR 超时（长音频推理更慢），并设上限。
+
+    只对本地文件读取时长，oss:// 引用保持原始超时，避免额外下载开销。
+    """
+    try:
+        if not wav_path or not os.path.isfile(wav_path):
+            return timeout
+        from app.utils.audio_metadata import audio_metadata
+        duration = audio_metadata(wav_path).get('audio_duration_s') or 0
+    except Exception:
+        return timeout
+    if duration <= 0:
+        return timeout
+    dynamic = duration * ASR_TIMEOUT_PER_AUDIO_SECOND + ASR_TIMEOUT_MARGIN
+    return max(timeout, min(dynamic, ASR_TIMEOUT_MAX))
 
 
 # ─────────── 上传准备与请求 ───────────
@@ -193,6 +257,8 @@ def _post_wav(url, wav_path, timeout, label):
     resp = None
     elapsed = 0.0
     attempts = ASR_MAX_RETRIES + 1
+    timeout = _effective_timeout(wav_path, timeout)
+    logger.info(f"{label} 超时={timeout:.0f}s 重试={ASR_MAX_RETRIES} wav={wav_path}")
 
     for attempt in range(1, attempts + 1):
         with _asr_semaphore:

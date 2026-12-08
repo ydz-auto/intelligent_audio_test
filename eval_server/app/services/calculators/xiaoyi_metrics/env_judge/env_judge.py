@@ -34,9 +34,8 @@ from app.utils.audio_source import exists
 from app.services.calculators.xiaoyi_metrics.shared.llm_client import (
     call_llm as call_llm_api,
     parse_json,
-    get_asr_text,
     get_asr_text_with_status,
-    get_asr_chunks,
+    get_asr_chunks_with_status,
     get_llm_config,
     resolve_model,
 )
@@ -57,6 +56,14 @@ _QUERY_ASR_EMPTY_REASONS = {
     'silent': '用户音频未识别到有效语音（静音或仅噪声）',
     'json_missing': 'query ASR 结果未生成',
     'error': 'query ASR 读取异常',
+}
+
+# 模型回复 ASR 为空时的细分原因（同样避免把调用失败误报成“静音”）
+_MODEL_ASR_EMPTY_REASONS = {
+    'failed': '模型回复 ASR 调用失败（ASR 服务超时或远端断开）',
+    'silent': '模型回复音频未识别到有效语音（静音或仅噪声）',
+    'json_missing': '模型回复 ASR 结果未生成',
+    'error': '模型回复 ASR 读取异常',
 }
 
 
@@ -417,7 +424,17 @@ def _calculate_response_latency(played_audios, user_wav, ai_wav):
             result['user_question_start_ms'], result['user_question_end_ms'],
             result['ncc'])
     else:
-        user_words = valid_words(get_asr_chunks(user_wav))
+        user_chunks, user_status = get_asr_chunks_with_status(user_wav)
+        if user_status == 'failed':
+            result.update(
+                is_success=False,
+                message='评估异常：query ASR 调用失败（ASR 服务超时或远端断开）')
+            return result
+        if user_status == 'missing_file':
+            result.update(is_success=False,
+                          message='评估异常：用户音频文件缺失或不可读')
+            return result
+        user_words = valid_words(user_chunks)
         if not user_words:
             result.update(is_success=False, message='评估异常：query ASR为空')
             return result
@@ -452,7 +469,17 @@ def _calculate_response_latency(played_audios, user_wav, ai_wav):
         result['user_question_start_ms'] = round(question_start * 1000, 1)
         result['user_question_text'] = ''.join(c['text'] for c in question_words)
         result['user_question_end_ms'] = round(question_end * 1000, 1)
-    model_words = valid_words(get_asr_chunks(ai_wav))
+    model_chunks, model_status = get_asr_chunks_with_status(ai_wav)
+    if model_status == 'failed':
+        result.update(
+            is_success=False,
+            message='评估异常：模型回复 ASR 调用失败（ASR 服务超时或远端断开）')
+        return result
+    if model_status == 'missing_file':
+        result.update(is_success=False,
+                      message='评估异常：模型回复音频文件缺失或不可读')
+        return result
+    model_words = valid_words(model_chunks)
     if not model_words:
         result.update(is_success=False, message='评估异常：模型回复ASR为空')
         return result
@@ -573,12 +600,13 @@ def evaluate_env_judge(
 
     # 从 ai_wav 提取 ASR 文本（供参考）
     try:
-        answer_text = get_asr_text(ai_wav) or ''
+        answer_text, answer_status = get_asr_text_with_status(ai_wav)
     except Exception as exc:
         return evaluation_error(f'模型回复ASR获取失败: {exc}')
     result['ai_answer'] = answer_text
     if not answer_text.strip():
-        return evaluation_error('模型回复ASR为空')
+        return evaluation_error(
+            _MODEL_ASR_EMPTY_REASONS.get(answer_status, '模型回复ASR为空'))
 
     # Text overlap is diagnostic only; semantic correctness belongs to the judge.
     if script_type == 'semantic' and answer_text.strip():

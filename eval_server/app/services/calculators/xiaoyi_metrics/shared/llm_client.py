@@ -719,32 +719,36 @@ def get_asr_chunks(wav_path: str) -> Optional[List[Dict[str, Any]]]:
         return None
 
 
-def get_asr_text(wav_path: str) -> str:
-    """从 ASR 结果 JSON 文件中读取 text 字段。
+def get_asr_chunks_with_status(wav_path: str):
+    """同 get_asr_chunks，但额外返回状态字符串，避免把失败误判为静音。
 
-    wav_path 对应的 ASR JSON 由 asr_adapter._save_asr_json 落盘，
-    路径由 _build_json_save_path(wav_path) 决定。
-    若 JSON 不存在则先触发 ASR 调用生成 JSON。
-
-    支持本地路径与 oss:// 引用（引用存在性判断走对象存储 head）。
+    返回 (chunks, status)，status 取值：ok / silent / failed / missing_file
     """
-    from app.utils.audio_source import exists
-    if not wav_path or not exists(wav_path):
-        return ''
+    from .constants import AsrStatus
     try:
-        from app.utils.asr_adapter import _build_json_save_path
-        json_path = _build_json_save_path(wav_path)
-        if not os.path.isfile(json_path):
-            logger.info(f'[llm_client] ASR JSON 不存在，触发 ASR 生成: {wav_path}')
-            get_asr_chunks(wav_path)
-        if os.path.isfile(json_path):
-            with open(json_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-            return data.get('text', '')
-        logger.warning(f'[llm_client] ASR JSON 仍不存在: {json_path}')
+        from app.services.calculators.xiaoyi_metrics.turn_taking import (
+            _get_asr_chunks_with_status,
+        )
+        chunks, asr_status = _get_asr_chunks_with_status(wav_path)
     except Exception as e:
-        logger.warning(f'[llm_client] 读取 ASR JSON 失败: {wav_path}: {e}')
-    return ''
+        logger.warning(f'[llm_client] 用户侧 ASR 失败，时间线将缺用户段: {e}')
+        return None, 'failed'
+    mapping = {
+        AsrStatus.OK: 'ok',
+        AsrStatus.EMPTY: 'silent',
+        AsrStatus.FILE_MISSING: 'missing_file',
+        AsrStatus.FAILED: 'failed',
+    }
+    return chunks, mapping.get(asr_status, 'failed')
+
+
+def get_asr_text(wav_path: str) -> str:
+    """从 ASR 结果 JSON 读取 text；JSON 不存在时先触发 ASR 生成。
+
+    等价于 get_asr_text_with_status(wav_path)[0]，失败时返回 ''；
+    需要区分“调用失败 / 静音 / 文件缺失”的调用方请用带状态版本。
+    """
+    return get_asr_text_with_status(wav_path)[0]
 
 
 def get_asr_text_with_status(wav_path: str):
@@ -759,19 +763,21 @@ def get_asr_text_with_status(wav_path: str):
     if not wav_path or not exists(wav_path):
         return '', 'missing_file'
     try:
-        from app.utils.asr_adapter import _build_json_save_path
-        json_path = _build_json_save_path(wav_path)
-        asr_status = None
-        if not os.path.isfile(json_path):
-            logger.info(f'[llm_client] ASR JSON 不存在，触发 ASR 生成: {wav_path}')
-            from app.services.calculators.xiaoyi_metrics.turn_taking import (
-                _get_asr_chunks_with_status,
-            )
-            _chunks, asr_status = _get_asr_chunks_with_status(wav_path)
+        from app.utils.asr_adapter import load_asr_json
+        data = load_asr_json(wav_path)
+        if data is not None:
+            text = data.get('text', '') or ''
+            return text, ('ok' if text.strip() else 'silent')
 
-        if os.path.isfile(json_path):
-            with open(json_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
+        logger.info(f'[llm_client] ASR JSON 不存在，触发 ASR 生成: {wav_path}')
+        from app.services.calculators.xiaoyi_metrics.turn_taking import (
+            _get_asr_chunks_with_status,
+        )
+        _chunks, asr_status = _get_asr_chunks_with_status(wav_path)
+
+        # ASR 成功后 JSON 已落盘，优先按落盘文本返回
+        data = load_asr_json(wav_path)
+        if data is not None:
             text = data.get('text', '') or ''
             return text, ('ok' if text.strip() else 'silent')
 
@@ -781,7 +787,7 @@ def get_asr_text_with_status(wav_path: str):
             return '', 'silent'
         if asr_status == AsrStatus.FILE_MISSING:
             return '', 'missing_file'
-        logger.warning(f'[llm_client] ASR JSON 仍不存在: {json_path}')
+        logger.warning(f'[llm_client] ASR JSON 仍不存在: {wav_path}')
         return '', 'json_missing'
     except Exception as e:
         logger.warning(f'[llm_client] 读取 ASR JSON 失败: {wav_path}: {e}')

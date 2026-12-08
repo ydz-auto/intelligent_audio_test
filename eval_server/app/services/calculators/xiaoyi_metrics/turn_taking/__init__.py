@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 def _load_asr_chunks(wav_path, filter_punct=True):
-    """调用远程 ASR 并按状态返回 (chunks, AsrStatus)。
+    """优先复用已落盘 ASR JSON，未命中再调用远程 ASR，返回 (chunks, AsrStatus)。
 
     只有 AsrStatus.OK 时 chunks 非空；EMPTY 表示 ASR 成功但整段无词，
     可作为“该通道静默”的判定依据；FILE_MISSING / FAILED 不能推断静默。
@@ -35,17 +35,36 @@ def _load_asr_chunks(wav_path, filter_punct=True):
         logger.error(f"wav 文件不存在: {wav_path}")
         return None, AsrStatus.FILE_MISSING
 
-    from app.utils.asr_adapter import call_modelscope_asr_word, parse_result
+    from app.utils.asr_adapter import (
+        call_modelscope_asr_word, load_asr_json, parse_result,
+    )
+
+    def _filter(chunks):
+        if not filter_punct:
+            return chunks
+        return [
+            c for c in chunks
+            if isinstance(c, dict) and not is_punct_or_empty(c.get('text', ''))
+        ]
+
+    # 同一音频会被多个维度/多轮重复请求，已落盘 JSON 直接复用，避免重复远程调用
+    cached = load_asr_json(wav_path)
+    if cached is not None:
+        chunks = _filter(cached.get('chunks') or [])
+        if chunks:
+            logger.info(f"ASR(词级) 命中本地缓存: {wav_path}")
+            return chunks, AsrStatus.OK
+        if not (cached.get('text') or '').strip():
+            logger.warning(f"ASR(词级) 缓存为空: {wav_path}")
+            return None, AsrStatus.EMPTY
+        # 有文本但无可用词级时间戳，不能用于词级指标，也不能据此判断静默
+        logger.warning(f"ASR(词级) 缓存缺少词级时间戳: {wav_path}")
+        return None, AsrStatus.FAILED
 
     try:
         raw = call_modelscope_asr_word(wav_path)
         asr_result = parse_result(raw)
-        chunks = asr_result.get('chunks', [])
-        if filter_punct:
-            chunks = [
-                c for c in chunks
-                if isinstance(c, dict) and not is_punct_or_empty(c.get('text', ''))
-            ]
+        chunks = _filter(asr_result.get('chunks', []))
         if not chunks:
             logger.warning(f"ASR(词级) chunks 为空: {wav_path}")
             return None, AsrStatus.EMPTY

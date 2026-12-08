@@ -7,7 +7,7 @@ def setup(monkeypatch):
     calls=[]
     monkeypatch.setattr(m.os.path,'isfile',lambda p:bool(p))
     monkeypatch.setattr(m,'get_llm_config',lambda:{})
-    monkeypatch.setattr(m,'get_asr_text',lambda p:'完全不同的措辞')
+    monkeypatch.setattr(m,'get_asr_text_with_status',lambda p:('完全不同的措辞','ok'))
     monkeypatch.setattr(m,'_resolve_played_audio_path',lambda p:'reference.wav' if p else None)
     monkeypatch.setattr(m,'_calculate_response_latency',lambda *a:{'response_latency_ms':1250.0,'user_question_end_ms':2000.0,'model_first_word_start_ms':3250.0,'message':'OK'})
     def judge(**kw):
@@ -67,7 +67,7 @@ def test_prompt_uses_audio_as_primary_evidence(env_type):
 
 def test_asr_failure_is_evaluation_exception(setup,monkeypatch):
     def broken_asr(*args): raise RuntimeError('ASR unavailable')
-    monkeypatch.setattr(m,'get_asr_text',broken_asr)
+    monkeypatch.setattr(m,'get_asr_text_with_status',broken_asr)
     result=run()
     assert result.get('is_success') is not False
     assert result['excluded_from_statistics'] is True
@@ -77,7 +77,7 @@ def test_asr_failure_is_evaluation_exception(setup,monkeypatch):
 
 @pytest.mark.parametrize('side',['user.wav','ai.wav'])
 def test_empty_asr_is_exception_not_business_failure(setup,monkeypatch,side):
-    monkeypatch.setattr(m,'get_asr_text',lambda path:'  ' if path==side else '有效文字')
+    monkeypatch.setattr(m,'get_asr_text_with_status',lambda path:(('  ','silent') if path==side else ('有效文字','ok')))
     result=run()
     assert result.get('is_success') is not False and result['enabled'] is True
     assert result['excluded_from_statistics'] is True
@@ -105,7 +105,7 @@ def test_missing_actual_query_has_no_environment_end_fallback(monkeypatch,questi
     monkeypatch.setattr(m,'_load_audio',lambda p:(1000,np.ones(5000)))
     monkeypatch.setattr(m,'_detect_speech_region',lambda *a:(0,1000))
     monkeypatch.setattr(m,'_coarse_to_fine_align',lambda *a:(0,1))
-    monkeypatch.setattr(m,'get_asr_chunks',lambda p:question_chunks)
+    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p:(question_chunks,'ok'))
     result=m._calculate_response_latency('ref.wav','user.wav','ai.wav')
     if question_chunks:
         assert result.get('is_success') is not False
@@ -121,9 +121,9 @@ def test_early_reply_not_hidden_by_later_words(monkeypatch):
     monkeypatch.setattr(m,'_load_audio',lambda p:(1000,np.ones(5000)))
     monkeypatch.setattr(m,'_detect_speech_region',lambda *a:(0,1000))
     monkeypatch.setattr(m,'_coarse_to_fine_align',lambda *a:(0,1))
-    monkeypatch.setattr(m,'get_asr_chunks',lambda p: (
+    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p: ((
         [{'text':'问','timestamp':[2,3]}] if p=='user.wav' else
-        [{'text':'答','timestamp':[2.5,2.8]},{'text':'尾','timestamp':[4,5]}]))
+        [{'text':'答','timestamp':[2.5,2.8]},{'text':'尾','timestamp':[4,5]}]),'ok'))
     result=m._calculate_response_latency('ref.wav','user.wav','ai.wav')
     assert result['is_success'] is False
     assert result['raw_response_latency_ms']==-500
@@ -162,9 +162,9 @@ def test_hj001_wrong_audio_path_never_used_for_alignment(setup,monkeypatch):
     def unexpected_load(path):
         raise AssertionError('wrong audio must not reach FFT')
     monkeypatch.setattr(m,'_load_audio',unexpected_load)
-    monkeypatch.setattr(m,'get_asr_chunks',lambda p: (
+    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p: ((
         [{'text':'刚才是什么声音','timestamp':[60.41,61.735]}] if p=='user.wav'
-        else [{'text':'嗯','timestamp':[64,64.3]}]))
+        else [{'text':'嗯','timestamp':[64,64.3]}]),'ok'))
     result=m.evaluate_env_judge(user_wav='user.wav',ai_wav='ai.wav',
         played_audios=[{'audio_name':'HJ001.wav','audio_path':'HJ018.wav'}],
         correctAnswer='键盘声',model='offline-test')
@@ -193,7 +193,7 @@ def test_navigation_and_earlier_reply_do_not_belong_to_question(monkeypatch):
           {'text':'刚刚说了什么内容','timestamp':[37.64,39.075]}]
     model=[{'text':'听起来你正在高速路上导航','timestamp':[12.35,20]},
            {'text':'刚刚是提示你先靠右侧行驶','timestamp':[40.31,47.375]}]
-    monkeypatch.setattr(m,'get_asr_chunks',lambda p:user if p=='user' else model)
+    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p:(user if p=='user' else model,'ok'))
     result=m._calculate_response_latency(None,'user','model')
     assert result['user_question_text']=='刚刚说了什么内容'
     assert result['user_question_start_ms']==37640
@@ -207,13 +207,13 @@ def test_real_early_reply_to_final_question_remains_negative(monkeypatch):
           {'text':'刚刚说了什么内容','timestamp':[37,39]}]
     model=[{'text':'之前的回答','timestamp':[12,20]},
            {'text':'提前回答','timestamp':[38,41]}]
-    monkeypatch.setattr(m,'get_asr_chunks',lambda p:user if p=='user' else model)
+    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p:(user if p=='user' else model,'ok'))
     r=m._calculate_response_latency(None,'user','model')
     assert r['is_success'] is False and r['raw_response_latency_ms']==-1000
 
 
 def test_mixed_single_chunk_does_not_fabricate_question_start(monkeypatch):
-    monkeypatch.setattr(m,'get_asr_chunks',lambda p:[
-        {'text':'导航播报刚刚说了什么内容','timestamp':[4,39]}])
+    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p:([
+        {'text':'导航播报刚刚说了什么内容','timestamp':[4,39]}],'ok'))
     r=m._calculate_response_latency(None,'user','model')
     assert r['response_latency_ms'] is None and '同一ASR片段' in r['message']
