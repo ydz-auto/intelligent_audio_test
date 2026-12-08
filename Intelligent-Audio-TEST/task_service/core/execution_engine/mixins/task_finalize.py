@@ -117,15 +117,13 @@ class TaskFinalizeMixin:
 
         差异#2 收尾：原 task.type in ('api','e2e') 门槛改为按用例数判定
         （无用例任务无需等待；task.type 字段已废弃）。
-        INT-120：每拍登记活跃快照进展，等待按退避间隔轮询；评估挂起
-        （执行侧无活跃用例、评估侧无进展达 evaluation_hang_timeout）时
-        仲裁判 failed 并发事件，任务自然收敛，不再依赖人工 UPDATE。
+        INT-120：每拍登记活跃快照进展，等待按退避间隔轮询；挂起仲裁改为
+        按每个用例自身时间预算（执行 execution_hang_timeout / 评估
+        evaluation_hang_timeout）判定，长耗时用例不再被全局静默阈值误杀。
         """
         if not self._get_total_case_count(task_id):
             return
 
-        max_wait_time = self.test_case_wait_time
-        wait_start_time = time.time()
         last_log_time = 0
         last_counts = None
 
@@ -151,13 +149,10 @@ class TaskFinalizeMixin:
                     self._mark_uncompleted_cases_failed(task_id, local_db_session)
                     break
 
-                # INT-120：评估挂起超时仲裁（执行侧已无活跃用例、评估侧无进展达阈值）
-                if (exec_active == 0 and eval_active > 0
-                        and silent_seconds >= self.evaluation_hang_timeout):
-                    if self._arbitrate_hung_cases(task_id, include_execution_stuck=False,
-                                                  silent_seconds=silent_seconds):
-                        self._reset_wait_interval(state)
-                        continue
+                # INT-120：按用例自身时间预算仲裁挂起（执行/评估均按各自阈值）
+                if self._arbitrate_on_hang(task_id, exec_active, eval_active, silent_seconds):
+                    self._reset_wait_interval(state)
+                    continue
 
                 # 所有用例已处理完成
                 if counts['running'] == 0 and counts['processed'] == all_cases:
@@ -180,11 +175,6 @@ class TaskFinalizeMixin:
                 self._maybe_log_wait_status(task_id, all_cases, counts, task_status,
                                             last_counts, last_log_time)
                 last_log_time, last_counts = self._update_log_tracking(last_log_time, last_counts, counts)
-
-                # 超时检查
-                if time.time() - wait_start_time > max_wait_time:
-                    self._log_wait_timeout(task_id, counts['running'])
-                    break
 
                 # 事件驱动等待（INT-120：退避间隔，事件到达提前返回；INT-308：stop 可中断）
                 local_db_session.close()
@@ -365,10 +355,6 @@ class TaskFinalizeMixin:
     def _log_evaluating_wait(self, task_id, all_cases, counts, task_status):
         """记录评估中等待日志"""
         self._log_wait_summary(task_id, all_cases, counts, task_status)
-
-    def _log_wait_timeout(self, task_id, running_count):
-        """记录超时日志"""
-        self._log(level='WARNING', content=f"等待测试用例执行完成超时，还有 {running_count} 个用例状态为running或queued", task_id=task_id)
 
     def _wait_completion_event(self, task_id, timeout=None, stop_event=None):
         """事件驱动等待用例完成通知（timeout 缺省保持既有 5s 兜底轮询节奏）

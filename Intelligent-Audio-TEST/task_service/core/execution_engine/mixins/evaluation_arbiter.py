@@ -7,15 +7,17 @@
 - 退避：等待执行中/评估中用例时按递增间隔轮询（间隔自 wait_initial_interval
   倍增至 wait_max_interval），事件通知到达或活跃集合变化（有进展）即重置，
   正常路径等待仍以事件驱动为主，无感知劣化；
-- 仲裁：无进展达 evaluation_hang_timeout（默认 600s，配置化）且执行侧已无
-  活跃用例时，将评估挂起用例按 INT-107 终态口径判 failed
-  （evaluation_status=FAILED、status 推导 failed、原因写 error_message），
-  逐用例发布 CASE_EVENTS/CASE_FAILED，任务级发布 TASK_EVENTS/TASK_FAILED，
-  主循环下一轮即满足退出条件，任务由 _finalize_task_status 自然收敛，
-  无需人工干预；
-- 上限：无进展达 test_case_wait_time（执行等待上限）时，执行中挂起的用例
-  一并判 failed 收敛（口径同 _finalize_task_status 未完成用例兜底与
-  _finalize_dispatch_failure 的评估补写），忙等不再无限。
+- 仲裁：按「每个用例自身的时间预算」判定挂起，而不是「全局状态快照多久
+  没变」。执行与评估都是异步长耗时链路（单轮跑音可达小时级，评估排队+
+  计算可达 eval_max_wait_time），快照不变只说明没有用例换状态，不代表
+  用例已死；用固定 3600s/600s 的全局静默阈值会把合法长用例误判失败。
+  - 执行中：now - started_at ≥ execution_hang_timeout（24h；未开始执行的
+    pending/queued 用例回落到 now - created_at ≥ test_case_wait_time）；
+  - 评估中（执行已结束）：now - completed_at ≥ evaluation_hang_timeout；
+  命中后按 INT-107 终态口径判 failed（evaluation_status=FAILED、status 推导
+  failed、原因写 error_message），逐用例发布 CASE_EVENTS/CASE_FAILED，
+  任务级发布 TASK_EVENTS/TASK_FAILED，主循环下一轮即满足退出条件，
+  任务由 _finalize_task_status 自然收敛，无需人工干预。
 """
 import logging
 import time
@@ -37,11 +39,11 @@ ARBITRATION_REASON_EXECUTION_HANG = 'execution_hang_timeout'
 
 # 挂起判 failed 的原因话术（写入 task_case_relations.error_message）
 EVALUATION_HANG_ERROR_MESSAGE = (
-    '评估挂起超时：无进展 {silent_seconds}s 达到阈值 {timeout_seconds}s，'
+    '评估挂起超时：已 {silent_seconds}s 无终态更新（阈值 {timeout_seconds}s），'
     '执行引擎超时仲裁判定评估失败'
 )
 EXECUTION_HANG_ERROR_MESSAGE = (
-    '执行挂起超时：无进展 {silent_seconds}s 达到阈值 {timeout_seconds}s，'
+    '执行挂起超时：已运行 {silent_seconds}s（阈值 {timeout_seconds}s），'
     '执行引擎超时仲裁判定执行失败'
 )
 
@@ -50,8 +52,8 @@ class EvaluationArbiterMixin:
     """忙等退避与评估挂起超时仲裁
 
     依赖 ExecutionEngine 实例上的共享属性：
-    - evaluation_hang_timeout / wait_initial_interval / wait_max_interval /
-      test_case_wait_time（config_manager 加载，秒）
+    - evaluation_hang_timeout / execution_hang_timeout / wait_initial_interval /
+      wait_max_interval / test_case_wait_time（config_manager 加载，秒）
     - task_wait_states = {}（每任务等待状态，__new__ 初始化、清理时弹出）
     - _log / _emit_progress / _emit_alert / _wait_completion_event
     """
@@ -138,16 +140,15 @@ class EvaluationArbiterMixin:
         state['interval'] = min(state['interval'] * 2, self.wait_max_interval)
 
     def _arbitrate_on_hang(self, task_id, exec_active, eval_active, silent_seconds):
-        """按无进展时长触发两级仲裁，返回是否发生了仲裁"""
-        if exec_active == 0 and eval_active > 0 and silent_seconds >= self.evaluation_hang_timeout:
-            # 评估挂起：执行侧已全部完成，评估侧无进展达阈值
-            return self._arbitrate_hung_cases(
-                task_id, include_execution_stuck=False, silent_seconds=silent_seconds)
-        if (exec_active > 0 or eval_active > 0) and silent_seconds >= self.test_case_wait_time:
-            # 执行等待上限：执行中/评估中挂起用例一并收敛，忙等有上限
-            return self._arbitrate_hung_cases(
-                task_id, include_execution_stuck=True, silent_seconds=silent_seconds)
-        return False
+        """按「每用例时间预算」触发仲裁，返回是否发生了仲裁。
+
+        不再用全局静默时长当判据：评估是异步链路，长用例执行/评估期间
+        状态字段本来就长时间不变，全局静默阈值会误杀合法长用例。
+        """
+        if exec_active == 0 and eval_active == 0:
+            return False
+        return self._arbitrate_hung_cases(
+            task_id, include_execution_stuck=exec_active > 0, silent_seconds=silent_seconds)
 
     def _log_active_wait(self, task_id, exec_active, eval_active, silent_seconds, state):
         """等待日志：跟随 wait_max_interval 节流输出，不再每轮刷屏"""
@@ -181,8 +182,36 @@ class EvaluationArbiterMixin:
 
     # ---- 仲裁核心 ----
 
+    def _case_hang_elapsed(self, tc, include_execution_stuck, now):
+        """单用例挂起判定：返回 (已运行秒数, 预算秒数) 或 None（未超预算）。
+
+        以用例自身时间戳为锚点，而非全局状态快照：
+        - 执行中：started_at 起算 execution_hang_timeout；未开始（无
+          started_at，仍在 pending/queued 排队）回落到 created_at 起算
+          test_case_wait_time；
+        - 评估中（执行已结束）：completed_at 起算 evaluation_hang_timeout。
+        """
+        if tc.execution_status in ACTIVE_EXECUTION_STATUSES:
+            if not include_execution_stuck:
+                return None
+            if tc.started_at is not None:
+                anchor, budget = tc.started_at, self.execution_hang_timeout
+            else:
+                anchor, budget = tc.created_at, self.test_case_wait_time
+        elif tc.evaluation_status in ACTIVE_EVALUATION_STATUSES:
+            anchor = tc.completed_at or tc.started_at or tc.created_at
+            budget = self.evaluation_hang_timeout
+        else:
+            return None
+        if anchor is None:
+            return None
+        elapsed = (now - anchor).total_seconds()
+        if elapsed < budget:
+            return None
+        return elapsed, budget
+
     def _arbitrate_hung_cases(self, task_id, include_execution_stuck, silent_seconds):
-        """挂起超时仲裁：挂起用例判 failed 终态并发布收敛事件（INT-120）。
+        """挂起超时仲裁：超出自有时间预算的用例判 failed 终态并发布收敛事件。
 
         用例终态口径见 _finalize_hung_case；事件口径见 _publish_arbitration_events。
         仲裁后主循环下一轮即满足退出条件（无活跃用例），任务由
@@ -190,8 +219,8 @@ class EvaluationArbiterMixin:
 
         Args:
             include_execution_stuck: False 仅仲裁评估挂起（执行已完成）；
-                True 连执行中挂起的用例一并收敛（执行等待上限路径）
-            silent_seconds: 已无进展时长（秒）
+                True 连执行中超预算的用例一并收敛
+            silent_seconds: 全局无进展时长（秒），仅用于日志/话术
 
         Returns:
             bool: 是否发生了仲裁（有挂起用例且写库成功）
@@ -204,19 +233,17 @@ class EvaluationArbiterMixin:
                 TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES)
                 | TaskCase.execution_status.in_(ACTIVE_EXECUTION_STATUSES),
             )
-            if not include_execution_stuck:
-                query = session.query(TaskCase).filter(
-                    TaskCase.task_id == task_id,
-                    task_case_not_removed(TaskCase),
-                    TaskCase.execution_status == ExecutionStatus.COMPLETED,
-                    TaskCase.evaluation_status.in_(ACTIVE_EVALUATION_STATUSES),
-                )
-            hung_cases = query.all()
+            now = utcnow()
+            hung_cases = []
+            for tc in query.all():
+                aged = self._case_hang_elapsed(tc, include_execution_stuck, now)
+                if aged is not None:
+                    hung_cases.append((tc, aged[0], aged[1]))
             if not hung_cases:
                 return False
 
-            finalized = [(tc, self._finalize_hung_case(tc, silent_seconds))
-                         for tc in hung_cases]
+            finalized = [(tc, self._finalize_hung_case(tc, elapsed, budget))
+                         for tc, elapsed, budget in hung_cases]
             session.commit()
 
             self._publish_arbitration_events(task_id, finalized, include_execution_stuck)
@@ -227,12 +254,14 @@ class EvaluationArbiterMixin:
                 # 计数已由 refresh_task_counts_atomic 原子刷新，此处仅取对象发事件
                 self._emit_alert(
                     task_id,
-                    f"任务 {task_id} 检测到 {len(hung_cases)} 个用例挂起超时"
-                    f"（无进展 {int(silent_seconds)}s），已仲裁为 failed 并收敛任务")
+                    f"任务 {task_id} 检测到 {len(hung_cases)} 个用例超出时间预算"
+                    f"（执行 {int(self.execution_hang_timeout)}s / 评估 "
+                    f"{int(self.evaluation_hang_timeout)}s），已仲裁为 failed 并收敛任务")
                 self._emit_progress(task)
             self._log(level='WARNING', content=(
-                f"挂起超时仲裁：任务 {task_id} {len(hung_cases)} 个用例无进展 "
-                f"{int(silent_seconds)}s 达到阈值，已判 failed 并发布收敛事件"), task_id=task_id)
+                f"挂起超时仲裁：任务 {task_id} {len(hung_cases)} 个用例超出自身时间预算"
+                f"（全局无进展 {int(silent_seconds)}s），已判 failed 并发布收敛事件"),
+                task_id=task_id)
             return True
         except Exception as e:
             try:
@@ -244,7 +273,7 @@ class EvaluationArbiterMixin:
         finally:
             session.close()
 
-    def _finalize_hung_case(self, tc, silent_seconds):
+    def _finalize_hung_case(self, tc, silent_seconds, timeout_seconds=None):
         """单个挂起用例判 failed 终态，返回仲裁原因标记（纯逻辑，便于单测）。
 
         - 执行挂起：execution_status=FAILED（口径同 _finalize_task_status
@@ -266,13 +295,15 @@ class EvaluationArbiterMixin:
                 tc.evaluation_status = EvaluationStatus.FAILED
             tc.error_message = EXECUTION_HANG_ERROR_MESSAGE.format(
                 silent_seconds=int(silent_seconds),
-                timeout_seconds=int(self.test_case_wait_time))
+                timeout_seconds=int(timeout_seconds
+                                    if timeout_seconds is not None else self.execution_hang_timeout))
             reason = ARBITRATION_REASON_EXECUTION_HANG
         else:
             tc.evaluation_status = EvaluationStatus.FAILED
             tc.error_message = EVALUATION_HANG_ERROR_MESSAGE.format(
                 silent_seconds=int(silent_seconds),
-                timeout_seconds=int(self.evaluation_hang_timeout))
+                timeout_seconds=int(timeout_seconds
+                                    if timeout_seconds is not None else self.evaluation_hang_timeout))
             reason = ARBITRATION_REASON_EVALUATION_HANG
         tc.status = derive_task_case_status(tc.execution_status, tc.evaluation_status)
         return reason

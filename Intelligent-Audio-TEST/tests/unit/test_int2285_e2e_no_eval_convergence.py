@@ -178,6 +178,7 @@ class _WaitHost(TaskFinalizeMixin, EvaluationArbiterMixin):
 
     def __init__(self):
         self.test_case_wait_time = 3600       # 收敛路径不应触发超时
+        self.execution_hang_timeout = 86400   # 单用例执行预算（本例无执行中用例）
         self.wait_initial_interval = 0.1
         self.wait_max_interval = 0.2
         self.evaluation_hang_timeout = 3600   # 收敛路径不应触发仲裁
@@ -245,21 +246,34 @@ def task_db(monkeypatch):
 class TestTaskConvergencePredicate:
     """引擎侧收敛判定与聚合器写入值对齐（缺陷方向 / 修复方向各一条）。"""
 
-    def test_evaluation_pending_keeps_task_running(self, task_db):
-        """缺陷现场：exec=completed 但 eval=pending → status=evaluating，任务不收敛。"""
+    def test_pending_evaluation_arbitrated_by_case_budget(self, task_db):
+        """缺陷方向：exec=completed 但 eval=pending 永不回调，不再是无限挂起。
+
+        INT-120 起按「单用例评估预算」仲裁：超出 evaluation_hang_timeout 的
+        挂起用例判 failed（评估侧），用例落终态后等待循环退出，主循环下一轮
+        由 _finalize_task_status 收敛任务 failed。本用例把预算压到 0.5s 验证。
+        """
         task_id = 2285001
         task_db.append(task_id)
         _seed(task_id, ExecutionStatus.COMPLETED, EvaluationStatus.PENDING)
 
         host = _WaitHost()
+        host.evaluation_hang_timeout = 0.5   # 单用例评估预算压到 0.5s
         host._update_post_loop_status(task_id)
         assert _db_task_status(task_id) == 'running'
 
-        host.test_case_wait_time = 1.5      # 等待超时上限压到 1.5s
         started = time.time()
         host._wait_for_cases_completion(task_id, None, threading.Event())
-        assert time.time() - started >= 1.5
-        assert _db_task_status(task_id) == 'running', '修复前：等待循环超时退出，任务仍 running'
+        assert time.time() - started < 5.0, '超预算评估应被仲裁后退出等待，不得无限挂起'
+
+        session = get_db_session()
+        try:
+            cases = session.query(TaskCase).filter(TaskCase.task_id == task_id).all()
+            assert cases
+            assert all(c.evaluation_status == EvaluationStatus.FAILED for c in cases)
+            assert all('评估挂起超时' in (c.error_message or '') for c in cases)
+        finally:
+            session.close()
 
     def test_evaluation_completed_converges_task(self, task_db):
         """修复后写入 completed/completed → 任务立即收敛 completed，不再空转等待。"""

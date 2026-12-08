@@ -11,14 +11,14 @@ task_case_relations 永久停留 evaluating 时，执行引擎忙等循环暴露
 - 忙等退避：等待间隔自 wait_initial_interval 倍增至 wait_max_interval，
   活跃集合变化（有进展）即重置；事件通知到达提前返回，正常路径无劣化；
 - 等待日志跟随 wait_max_interval 节流：挂起场景同 logger 5 分钟 < 20 条；
-- 评估挂起超时仲裁：无进展达 evaluation_hang_timeout（默认 600s，
-  配置化）且执行侧已无活跃用例时，挂起用例按 INT-107 终态口径判
+- 挂起超时仲裁（按每用例自身时间预算，非全局静默阈值）：执行中用例
+  now - started_at ≥ execution_hang_timeout（未开始执行的 pending/queued
+  回落到 created_at ≥ test_case_wait_time）、执行已完成用例
+  now - completed_at ≥ evaluation_hang_timeout 时，按 INT-107 终态口径判
   failed（evaluation_status=FAILED、status 推导 failed、原因写
   error_message），逐用例发布 CASE_EVENTS/CASE_FAILED、任务级发布
   TASK_EVENTS/TASK_FAILED，主循环下一轮自然退出、任务收敛，无需人工干预；
-- 执行等待上限：无进展达 test_case_wait_time 时执行中挂起用例一并判
-  failed 收敛（评估未启动补写 COMPLETED，同 _finalize_dispatch_failure
-  口径；已启动置 FAILED），忙等不再无限。
+  长耗时用例（小时级执行/评估）不会被全局静默阈值误杀。
 
 本文件覆盖（纯单测，不触真实 DB/Redis）：
 - 退避语义：间隔倍增封顶、快照变化重置、事件等待收到当前间隔；
@@ -66,9 +66,11 @@ from task_service.infrastructure.persistence.models import Task, TaskCase
 class _Engine(EvaluationArbiterMixin):
     """与 ExecutionEngine 同构的最小组合（仅仲裁 Mixin，等待点打桩）。"""
 
-    def __init__(self, evaluation_hang_timeout=600, test_case_wait_time=3000):
+    def __init__(self, evaluation_hang_timeout=600, execution_hang_timeout=86400,
+                 test_case_wait_time=3000):
         self.utc_plus_8 = timezone(timedelta(hours=8))
         self.evaluation_hang_timeout = evaluation_hang_timeout
+        self.execution_hang_timeout = execution_hang_timeout
         self.test_case_wait_time = test_case_wait_time
         self.wait_initial_interval = 2
         self.wait_max_interval = 30
@@ -107,27 +109,39 @@ class _RealWaitEngine(TaskFinalizeMixin):
 
 
 def _hung_eval_case(case_id='tc-rel-1', test_case_id='case-1',
-                    evaluation_status=EvaluationStatus.RUNNING):
+                    evaluation_status=EvaluationStatus.RUNNING, age_seconds=0):
     """模拟执行已完成、评估挂起的 TaskCase 行（不入库，仅属性级）。"""
+    from task_service.core.time_utils import utcnow
+
     tc = TaskCase()
     tc.id = case_id
     tc.task_id = 'task-1'
     tc.test_case_id = test_case_id
     tc.execution_status = ExecutionStatus.COMPLETED
     tc.evaluation_status = evaluation_status
+    tc.completed_at = utcnow() - timedelta(seconds=age_seconds)
     return tc
 
 
 def _stuck_exec_case(case_id='tc-rel-2', test_case_id='case-2',
                      execution_status=ExecutionStatus.QUEUED,
-                     evaluation_status=EvaluationStatus.PENDING):
-    """模拟执行中挂起的 TaskCase 行（不入库，仅属性级）。"""
+                     evaluation_status=EvaluationStatus.PENDING, age_seconds=0):
+    """模拟执行中挂起的 TaskCase 行（不入库，仅属性级）。
+
+    QUEUED/PENDING 无 started_at（未真正开跑）→ 按 created_at 计；
+    RUNNING 有 started_at → 按 execution_hang_timeout 计。
+    """
+    from task_service.core.time_utils import utcnow
+
     tc = TaskCase()
     tc.id = case_id
     tc.task_id = 'task-1'
     tc.test_case_id = test_case_id
     tc.execution_status = execution_status
     tc.evaluation_status = evaluation_status
+    tc.created_at = utcnow() - timedelta(seconds=age_seconds)
+    if execution_status == ExecutionStatus.RUNNING:
+        tc.started_at = utcnow() - timedelta(seconds=age_seconds)
     return tc
 
 
@@ -136,15 +150,6 @@ def _task_row():
     task.id = 'task-1'
     task.status = TaskStatus.RUNNING
     return task
-
-
-def _advance_silent(eng, seconds, task_id='task-1'):
-    """把无进展时钟回拨 seconds 秒（先拍注册快照，避免快照变化重置计时）。"""
-    state = eng._get_wait_state(task_id)
-    if state['snapshot'] is None:
-        state['snapshot'] = eng._active_cases_snapshot(task_id)
-    state['progress_at'] = _time.time() - seconds
-    return state
 
 
 class _FakeQuery:
@@ -228,9 +233,9 @@ class TestInt120WaitBackoff:
         eng = _Engine(evaluation_hang_timeout=600)
         eng._active_cases_snapshot = lambda task_id: ((1, 'completed', 'running'),)
         monkeypatch.setattr(arbiter_mod, 'get_db_session',
-                            lambda: _FakeSession(cases=[_hung_eval_case()], task=_task_row()))
+                            lambda: _FakeSession(cases=[_hung_eval_case(age_seconds=601)],
+                                                 task=_task_row()))
 
-        _advance_silent(eng, 601)
         eng._wait_active_cases_with_backoff('task-1')
 
         assert eng.wait_calls == []  # 仲裁拍不等待
@@ -271,12 +276,11 @@ class TestInt120ArbitrationTriggers:
 
     def test_evaluation_hang_at_timeout_triggers_arbitration(self, monkeypatch):
         eng = _Engine(evaluation_hang_timeout=600)
-        cases = [_hung_eval_case()]
+        cases = [_hung_eval_case(age_seconds=601)]
         session = _FakeSession(cases=cases, task=_task_row())
         monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
         eng._active_cases_snapshot = lambda task_id: ((1, 'completed', 'running'),)
 
-        _advance_silent(eng, 601)
         eng._wait_active_cases_with_backoff('task-1')
 
         assert session.committed == 1
@@ -287,45 +291,78 @@ class TestInt120ArbitrationTriggers:
 
     def test_no_arbitration_below_timeout(self, monkeypatch):
         eng = _Engine(evaluation_hang_timeout=600)
-        session = _FakeSession(cases=[_hung_eval_case()], task=_task_row())
+        session = _FakeSession(cases=[_hung_eval_case(age_seconds=100)], task=_task_row())
         monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
         eng._active_cases_snapshot = lambda task_id: ((1, 'completed', 'running'),)
 
-        eng._wait_active_cases_with_backoff('task-1')  # silent ≈ 0
+        eng._wait_active_cases_with_backoff('task-1')  # 用例自身仅 100s
 
         assert session.committed == 0
         assert eng.counts_refreshed == []
         assert eng.wait_calls  # 继续正常退避等待
 
-    def test_no_arbitration_while_execution_active(self, monkeypatch):
-        """执行侧仍有活跃用例时，评估挂起不提前仲裁（等执行等待上限兜底）。"""
+    def test_evaluation_hang_arbitrated_while_other_cases_executing(self, monkeypatch):
+        """评估挂起按用例自身预算仲裁：其他用例仍在执行不影响该用例判定。"""
         eng = _Engine(evaluation_hang_timeout=600, test_case_wait_time=3000)
-        cases = [_hung_eval_case(), _stuck_exec_case()]
+        eval_case = _hung_eval_case(age_seconds=601)
+        exec_case = _stuck_exec_case(execution_status=ExecutionStatus.RUNNING,
+                                     evaluation_status=EvaluationStatus.PENDING,
+                                     age_seconds=10)
+        cases = [eval_case, exec_case]
         session = _FakeSession(cases=cases, task=_task_row())
         monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
         eng._active_cases_snapshot = lambda task_id: (
-            (1, 'completed', 'running'), (2, 'queued', 'pending'))
+            (1, 'completed', 'running'), (2, 'running', 'pending'))
 
-        _advance_silent(eng, 601)  # 超评估阈值，未超执行阈值
         eng._wait_active_cases_with_backoff('task-1')
 
-        assert session.committed == 0
-        assert eng.counts_refreshed == []
+        assert session.committed == 1
+        assert eval_case.evaluation_status == EvaluationStatus.FAILED
+        assert exec_case.execution_status == ExecutionStatus.RUNNING  # 未超执行预算，不动
 
     def test_execution_wait_limit_converges_all_stuck(self, monkeypatch):
-        """无进展达执行等待上限（test_case_wait_time）：执行中挂起一并收敛。"""
+        """未开始执行（queued 无 started_at）超 test_case_wait_time 一并收敛。"""
         eng = _Engine(test_case_wait_time=3000)
-        cases = [_stuck_exec_case(), _hung_eval_case()]
+        cases = [_stuck_exec_case(age_seconds=3001),
+                 _hung_eval_case(age_seconds=3001)]
         session = _FakeSession(cases=cases, task=_task_row())
         monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
         eng._active_cases_snapshot = lambda task_id: (
             (2, 'queued', 'pending'), (1, 'completed', 'running'))
 
-        _advance_silent(eng, 3001)
         eng._wait_active_cases_with_backoff('task-1')
 
         assert session.committed == 1
         assert all(tc.status == TaskCaseStatus.FAILED for tc in cases)
+
+    def test_long_running_case_not_killed_before_own_budget(self, monkeypatch):
+        """合法长用例（执行数小时）不被全局静默阈值误杀（回归 3600s 误杀）。"""
+        eng = _Engine(test_case_wait_time=3600, execution_hang_timeout=86400)
+        long_case = _stuck_exec_case(execution_status=ExecutionStatus.RUNNING,
+                                     evaluation_status=EvaluationStatus.PENDING,
+                                     age_seconds=5 * 3600)
+        session = _FakeSession(cases=[long_case], task=_task_row())
+        monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
+        eng._active_cases_snapshot = lambda task_id: ((2, 'running', 'pending'),)
+
+        eng._wait_active_cases_with_backoff('task-1')
+
+        assert session.committed == 0
+        assert long_case.execution_status == ExecutionStatus.RUNNING
+
+    def test_long_evaluation_not_killed_before_own_budget(self, monkeypatch):
+        """异步长评估（如 1.5h 计算）不被 600s 全局静默阈值误杀。"""
+        eng = _Engine(evaluation_hang_timeout=14400)
+        eval_case = _hung_eval_case(evaluation_status=EvaluationStatus.CALCULATING,
+                                    age_seconds=90 * 60)
+        session = _FakeSession(cases=[eval_case], task=_task_row())
+        monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
+        eng._active_cases_snapshot = lambda task_id: ((1, 'completed', 'calculating'),)
+
+        eng._wait_active_cases_with_backoff('task-1')
+
+        assert session.committed == 0
+        assert eval_case.evaluation_status == EvaluationStatus.CALCULATING
 
 
 # ── 终态口径（_finalize_hung_case） ──────────────────────────────────────
@@ -406,8 +443,9 @@ class TestInt120ArbitrationEvents:
         events = []
         monkeypatch.setattr(redis_pubsub_mod, 'EventBus', lambda: _SpyEventBus(events))
         eng = _Engine(evaluation_hang_timeout=600)
-        cases = [_hung_eval_case(),
-                 _hung_eval_case('tc-rel-3', 'case-3', EvaluationStatus.CALCULATING)]
+        cases = [_hung_eval_case(age_seconds=601),
+                 _hung_eval_case('tc-rel-3', 'case-3', EvaluationStatus.CALCULATING,
+                                 age_seconds=601)]
         session = _FakeSession(cases=cases, task=_task_row())
         monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
 
@@ -435,7 +473,8 @@ class TestInt120ArbitrationEvents:
         events = []
         monkeypatch.setattr(redis_pubsub_mod, 'EventBus', lambda: _SpyEventBus(events))
         eng = _Engine(test_case_wait_time=3000)
-        session = _FakeSession(cases=[_stuck_exec_case()], task=_task_row())
+        session = _FakeSession(cases=[_stuck_exec_case(age_seconds=3001)],
+                               task=_task_row())
         monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
 
         eng._arbitrate_hung_cases('task-1', include_execution_stuck=True,
@@ -468,7 +507,7 @@ class TestInt120ArbitrationSafety:
         events = []
         monkeypatch.setattr(redis_pubsub_mod, 'EventBus', lambda: _SpyEventBus(events))
         eng = _Engine()
-        session = _FakeSession(cases=[_hung_eval_case()], task=_task_row(),
+        session = _FakeSession(cases=[_hung_eval_case(age_seconds=601)], task=_task_row(),
                                commit_error=RuntimeError('db down'))
         monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
 
@@ -559,14 +598,16 @@ class TestInt120ConfigWiring:
     def test_concurrency_config_contains_arbiter_keys(self):
         from shared.utils.config_manager import config_manager
 
-        assert config_manager.get_value('execution_engine', 'evaluation_hang_timeout') == 600
+        assert config_manager.get_value('execution_engine', 'execution_hang_timeout') == 86400
+        assert config_manager.get_value('execution_engine', 'evaluation_hang_timeout') == 14400
         assert config_manager.get_value('execution_engine', 'wait_initial_interval') == 2
         assert config_manager.get_value('execution_engine', 'wait_max_interval') == 30
 
     def test_engine_instance_loads_arbiter_config(self):
         from task_service.core.execution_engine import execution_engine
 
-        assert execution_engine.evaluation_hang_timeout == 600
+        assert execution_engine.execution_hang_timeout == 86400
+        assert execution_engine.evaluation_hang_timeout == 14400
         assert execution_engine.wait_initial_interval == 2
         assert execution_engine.wait_max_interval == 30
         assert execution_engine.task_wait_states == {}

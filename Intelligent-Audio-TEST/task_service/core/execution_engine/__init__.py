@@ -64,9 +64,13 @@ class ExecutionEngine(SchedulerMixin, ProgressMixin, TaskControlMixin, CaseExecu
                 cls._instance.test_case_wait_time = config_manager.get_value('execution_engine', 'test_case_wait_time', 11400)  # 等待测试用例执行完成的超时时间（秒）
                 cls._instance.max_queue_size = config_manager.get_value('execution_engine', 'max_queue_size', 100)  # 任务队列最大长度
 
-                # INT-120：忙等退避与评估挂起超时仲裁参数（秒，配置化）
+                # INT-120：忙等退避与挂起超时仲裁参数（秒，配置化）
+                # 仲裁按「每用例自身运行时长」判定，不用全局静默阈值：
+                # 长用例 pre_process→post_process 可达数小时，评估是异步长耗时链路
+                cls._instance.execution_hang_timeout = config_manager.get_value(
+                    'execution_engine', 'execution_hang_timeout', 86400)  # 单用例执行上限（默认 24h）
                 cls._instance.evaluation_hang_timeout = config_manager.get_value(
-                    'execution_engine', 'evaluation_hang_timeout', 600)  # 评估无进展超时阈值（默认 ≥10 分钟，兼顾长耗时真实评估）
+                    'execution_engine', 'evaluation_hang_timeout', 14400)  # 单用例评估上限（默认 4h）
                 cls._instance.wait_initial_interval = config_manager.get_value(
                     'execution_engine', 'wait_initial_interval', 2)  # 忙等退避初始间隔（秒）
                 cls._instance.wait_max_interval = config_manager.get_value(

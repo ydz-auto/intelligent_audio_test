@@ -17,18 +17,12 @@ from shared.utils.status_constants import (
     EvaluationStatus,
 )
 from shared.utils.query_utils import now_cst
-from api_test_service.infrastructure.acl import (
-    TaskDataAclRepositoryImpl,
-    AlgorithmQueryAclRepositoryImpl,
-    EvaluationAclRepositoryImpl,
-)
+from api_test_service.infrastructure.acl import TaskDataAclRepositoryImpl
 
 logger = logging.getLogger(__name__)
 
 # 跨服务出站 gRPC 经 ACL 仓储（返回 DTO），不返回 raw dict
 _task_data_acl = TaskDataAclRepositoryImpl()
-_algo_acl = AlgorithmQueryAclRepositoryImpl()
-_evaluation_acl = EvaluationAclRepositoryImpl()
 
 
 class APIResultProcessor:
@@ -175,53 +169,6 @@ class APIResultProcessor:
             )
 
         return result_id
-
-    def evaluate_test_result(self, task_id, result_id, test_case_id, case_name, case_config,
-                             algo_result_dict, algorithm_type='translation', device_type=None,
-                             api_id=None):
-        """评估测试结果 — 使用统一字段映射
-
-        迁移后通过 gRPC 调用 task_service 的 ExecutionService.EvaluateCase。
-        """
-        self._log(level='INFO', category='evaluation',
-                  content=f"开始评估API用例: {case_name}",
-                  task_id=task_id, test_case_id=test_case_id)
-
-        self._executor._handle_control(task_id)
-
-        algorithm_result = algo_result_dict if algo_result_dict else {}
-        case_params = case_config or {}
-        algorithm_params = case_params.get('algorithm_params', case_params)
-        reference_params = case_params.get('reference_params', {})
-
-        full_case_params = {
-            'algorithm_params': algorithm_params,
-            'reference_params': reference_params,
-            'algorithm_type': algorithm_type,
-            # API 实例作用域：评估映射按本实例的策略 + 覆盖解析
-            'api_id': api_id,
-        }
-
-        all_params = dto_to_dict(_algo_acl.extract_case_all_params(full_case_params)) or {}
-        # 算法服务不可达时 ACL 回退 ExtractedCaseParamsDTO()（evaluation=None），
-        # 键存在但值为 None，get 默认值不生效 → 显式 None 兜底（INT-119）
-        eval_params = (all_params.get('evaluation') or {}) if isinstance(all_params, dict) else {}
-
-        # 通过 ACL 仓储调用 evaluation_service 的 EvaluateCase
-        _evaluation_acl.submit_evaluate_case(
-            task_id=task_id,
-            result_id=result_id,
-            test_case_id=test_case_id,
-            algorithm_result=algorithm_result,
-            eval_params={**eval_params, 'algorithm_type': algorithm_type,
-                         'device_type': device_type},
-            device_type=device_type,
-        )
-
-        self._log(level='INFO', category='evaluation',
-                  content=f"评估API用例已入队: {case_name}",
-                  task_id=task_id, test_case_id=test_case_id)
-        return True
 
     @staticmethod
     def _write_reference_snapshot(task_id, test_case_id, api_id, algorithm_type,
