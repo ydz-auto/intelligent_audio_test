@@ -229,9 +229,11 @@ class EvaluationArbiterMixin:
         completed_at/created_at 仍是上一轮（可达数天前）的锚点，按旧锚点会在
         当拍判挂起并误杀刚排队的新一轮评估（任务 494/510 事故）。判定规则：
         - 终态 → 活跃：以本次观测时刻作为新一轮评估起点；
-        - 首次观测即活跃：仅当旧锚点已超预算、且行上有历史 error_message
-          或任务处于重评估状态（说明是被重新排队的历史行）时，按新一轮起算；
-          否则沿用库内锚点，进程重启后仍能及时收敛真正挂起的行；
+        - 首次观测即活跃：仅当旧锚点已超预算、且行上有历史 error_message、
+          任务处于重评估状态，或行锚点早于本轮任务尝试起点（重新执行把
+          失败行翻回活跃并清空了 error_message，锚点仍是上一轮）时，
+          按新一轮起算；否则沿用库内锚点，进程重启后仍能及时收敛真正
+          挂起的行；
         - 持续活跃：沿用已记录的起点。
         返回的起点只包含仍活跃且需要改锚的行；未命中的行沿用库内锚点。
         """
@@ -242,6 +244,15 @@ class EvaluationArbiterMixin:
         previous = cache.get(task_id) or {}
         task = session.get(Task, task_id)
         in_reevaluation = (task is not None and task.status in REEVALUATION_TASK_STATUSES)
+        # 本轮任务尝试边界：重新执行把任务重置为 pending 时并不清上一轮
+        # 收尾时间，行锚点早于「本轮开始时间 / 上一轮收尾时间」即说明是
+        # 上一轮遗留、本轮被重新排队的行（不能拿旧锚点当拍判挂起）
+        attempt_boundary = None
+        if task is not None:
+            attempt_boundary = task.started_at
+            if task.completed_at is not None and (
+                    attempt_boundary is None or task.completed_at > attempt_boundary):
+                attempt_boundary = task.completed_at
 
         observed = {}
         rows = session.query(TaskCase).filter(
@@ -257,7 +268,10 @@ class EvaluationArbiterMixin:
                 db_anchor = tc.completed_at or tc.started_at or tc.created_at
                 over_budget = (db_anchor is not None and
                                (now - db_anchor).total_seconds() >= self.evaluation_hang_timeout)
-                if over_budget and (tc.error_message or in_reevaluation):
+                requeued_in_attempt = (
+                    attempt_boundary is not None and db_anchor is not None
+                    and db_anchor < attempt_boundary)
+                if over_budget and (tc.error_message or in_reevaluation or requeued_in_attempt):
                     active_since = now
                 else:
                     active_since = None

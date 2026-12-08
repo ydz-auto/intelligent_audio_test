@@ -562,6 +562,37 @@ class TestInt120ReevaluationAttemptAnchor:
                                          silent_seconds=0) is False
         assert tc.evaluation_status == EvaluationStatus.QUEUED
 
+    def test_first_seen_requeued_after_retry_gets_fresh_budget(self, monkeypatch):
+        """retry 重置（error_message 已清空）后首次观测：行锚点早于本轮尝试
+        边界（本轮开始时间 / 上一轮收尾时间）→ 视为重新排队，按新一轮起算。"""
+        from task_service.core.time_utils import utcnow
+
+        tc = _hung_eval_case(age_seconds=7200,
+                             evaluation_status=EvaluationStatus.PENDING)
+        eng, session = self._setup(monkeypatch, tc, task_status=TaskStatus.QUEUED)
+        # 上一轮收尾于 1h 前；行锚点（2h 前）早于边界 → 本轮重新排队的行
+        session._task.completed_at = utcnow() - timedelta(seconds=3600)
+
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=0) is False
+        assert tc.evaluation_status == EvaluationStatus.PENDING
+
+    def test_first_seen_active_after_attempt_boundary_still_arbitrated(self, monkeypatch):
+        """行锚点晚于本轮任务尝试起点（本轮真正挂起的行）仍按库锚点仲裁。"""
+        from task_service.core.time_utils import utcnow
+
+        events = []
+        monkeypatch.setattr(redis_pubsub_mod, 'EventBus', lambda: _SpyEventBus(events))
+        tc = _hung_eval_case(age_seconds=7200,
+                             evaluation_status=EvaluationStatus.QUEUED)
+        eng, session = self._setup(monkeypatch, tc)
+        # 本轮尝试起于 1 天前，行锚点（2h 前）晚于边界 → 不是重新排队的老行
+        session._task.started_at = utcnow() - timedelta(days=1)
+
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=7201) is True
+        assert tc.evaluation_status == EvaluationStatus.FAILED
+
 
 # ── 幂等与异常安全 ───────────────────────────────────────────────────────
 
