@@ -479,9 +479,12 @@ class Storage:
         return (os.environ.get('STORAGE_LOCAL_CACHE_ENABLED') or '').strip().lower() in (
             '1', 'true', 'yes', 'on')
 
+    def _local_cache_write_enabled(self) -> bool:
+        return (os.environ.get('STORAGE_LOCAL_CACHE_WRITE') or '').strip().lower() in (
+            '1', 'true', 'yes', 'on')
+
     def _write_local_cache(self, category: str, key: str, data: bytes) -> None:
-        enabled = (os.environ.get('STORAGE_LOCAL_CACHE_WRITE') or '').strip().lower()
-        if enabled not in ('1', 'true', 'yes', 'on'):
+        if not self._local_cache_write_enabled():
             return
         path = self._cache_path(category, key)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -495,15 +498,27 @@ class Storage:
 
         未配置 STORAGE_SERVER_FETCH_URL 时返回 None；HTTP 失败抛异常，由调用方
         回落到直连 OSS，避免代理故障导致播放不可用。
+
+        网关对取流端点做鉴权（AUTH_MODE=dev/prod）：优先用
+        STORAGE_SERVER_FETCH_TOKEN（长效 access token）；未配置时改用绑定对象
+        路径的短效媒体签名 token（各服务共享 MEDIA_TOKEN_SECRET），执行机因此
+        无需持有网关登录凭据即可取流。
         """
         base = self._server_fetch_base()
         if not base:
             return None
-        query = urllib.parse.urlencode({'path': f'oss://{category}/{key}'})
-        req = urllib.request.Request(f'{base}/api/v1/audios/download?{query}')
+        object_path = f'oss://{category}/{key}'
+        params = {'path': object_path}
+        headers = {}
         token = os.environ.get('STORAGE_SERVER_FETCH_TOKEN', '')
         if token:
-            req.add_header('Authorization', f'Bearer {token}')
+            headers['Authorization'] = f'Bearer {token}'
+        else:
+            from shared.infrastructure.media_token import sign_media_token
+            params['token'] = sign_media_token(object_path)
+        query = urllib.parse.urlencode(params)
+        req = urllib.request.Request(
+            f'{base}/api/v1/audios/download?{query}', headers=headers)
         with urllib.request.urlopen(req, timeout=300) as resp:
             return resp.read()
 
@@ -690,6 +705,23 @@ class Storage:
             cache = self._cache_path(category, key)
             if os.path.isfile(cache):
                 return open(cache, 'rb')
+            # 未命中且允许写缓存：回源一次并永久落盘（先写临时文件再原子替换，
+            # 避免并发读看到半截文件），后续请求直接命中本地。
+            if self._local_cache_write_enabled():
+                os.makedirs(os.path.dirname(cache), exist_ok=True)
+                tmp = f'{cache}.tmp-{os.getpid()}-{threading.get_ident()}'
+                try:
+                    self._oss.download_file(category, key, tmp)
+                    os.replace(tmp, cache)
+                    return open(cache, 'rb')
+                except Exception as e:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                    _warn_oss_throttled(
+                        f'load_stream 回源落缓存失败，改为直读流: {e}',
+                        category=category)
 
         if self._local_backend():
             for src in (self._cache_path(category, key),

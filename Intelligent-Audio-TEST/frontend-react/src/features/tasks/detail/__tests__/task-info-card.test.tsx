@@ -69,6 +69,15 @@ describe('TaskInfoCard 创建人', () => {
   })
 })
 
+describe('TaskInfoCard 任务 ID', () => {
+  it('展示任务 ID 并提供复制按钮', () => {
+    render(<TaskInfoCard detail={makeDetail({ id: 588 })} />)
+
+    expect(screen.getByText(/任务 ID：588/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '复制任务 ID' })).toBeInTheDocument()
+  })
+})
+
 describe('TaskInfoCard 标签行', () => {
   it('空标签行带「标签」标签名，并显示空态「—」', () => {
     render(<TaskInfoCard detail={makeDetail({ tags: [] })} />)

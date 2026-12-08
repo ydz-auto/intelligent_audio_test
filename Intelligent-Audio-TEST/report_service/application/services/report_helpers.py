@@ -11,7 +11,9 @@
 本模块不包含导出（Excel/ZIP）相关逻辑，该部分仍由 api_gateway 负责。
 """
 
+import json
 import logging
+import threading
 
 from shared.models.common_enums import FieldType, TaskStatus
 from shared.utils.log_handler import log_not_emit
@@ -21,6 +23,7 @@ from report_service.application.services.report_query_builder import ReportQuery
 
 # 复用 grpc_clients 中已定义的 gRPC helper，避免重复实现
 from report_service.infrastructure.clients.grpc_clients import (
+    _grpc_algo_normalize_algorithm_params,
     _grpc_get_audio,
     _grpc_get_audios_by_ids,
     _grpc_get_playback_device,
@@ -32,6 +35,162 @@ from report_service.infrastructure.clients.grpc_clients import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 批量查询单次请求的 id 上限（避免大任务一次带上千 id）
+_BATCH_LOOKUP_CHUNK = 200
+
+
+def _id_key(value):
+    """id 归一：批量查询返回的键可能是 int/str，统一按 int 对齐。"""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return value
+
+
+class ReportLookupCache:
+    """单次报告生成内共享的只读 gRPC 查询缓存（线程安全）。
+
+    逐用例组装会对同一批音频、播放设备、算法参数反复调用
+    audio_service / device_service / algorithm_service（真实大任务实测
+    GetAudio、NormalizeAlgorithmParams 各 1300+ 次、播放设备批量查询 600+ 次）。
+    这些值在一次生成内稳定且只读，先按用例配置批量预取，未命中的再补取，
+    把 RPC 次数降到「唯一 id 数」量级。
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._audios = {}
+        self._playback_devices = {}
+        self._devices = {}
+        self._normalized = {}
+
+    # ── 通用批量预取 ──────────────────────────────────────────────
+    def _prefetch(self, store, ids, fetch):
+        """批量拉取缺失 id 并写入 store；fetch 成功时把未返回的 id 记为 None。"""
+        keys = []
+        for value in ids:
+            if value in (None, ''):
+                continue
+            key = _id_key(value)
+            if key not in keys:
+                keys.append(key)
+        missing = []
+        with self._lock:
+            for key in keys:
+                if key not in store:
+                    missing.append(key)
+        for start in range(0, len(missing), _BATCH_LOOKUP_CHUNK):
+            chunk = missing[start:start + _BATCH_LOOKUP_CHUNK]
+            try:
+                fetched = fetch(chunk) or {}
+            except Exception:
+                logger.debug('报告批量查询失败 ids=%s', chunk, exc_info=True)
+                continue
+            with self._lock:
+                for key, value in fetched.items():
+                    store[_id_key(key)] = value
+                # 整片空返回可能是对端静默失败，不标记为「确实不存在」，
+                # 留给逐条回退确认，避免一次失败丢掉整批音频/设备。
+                if fetched:
+                    for key in chunk:
+                        store.setdefault(key, None)
+        return True
+
+    # ── 音频 ──────────────────────────────────────────────────────
+    def prefetch_audios(self, audio_ids):
+        self._prefetch(self._audios, audio_ids, _grpc_get_audios_by_ids)
+
+    def get_audio(self, audio_id):
+        key = _id_key(audio_id)
+        with self._lock:
+            if key in self._audios:
+                return self._audios[key]
+        self._prefetch(self._audios, [key], _grpc_get_audios_by_ids)
+        with self._lock:
+            if key in self._audios:
+                return self._audios[key]
+        # 批量查询降级（异常）时回退单条查询
+        audio = _grpc_get_audio(key)
+        with self._lock:
+            self._audios[key] = audio
+        return audio
+
+    # ── 设备 / 播放设备 ───────────────────────────────────────────
+    def prefetch_playback_devices(self, device_ids):
+        self._prefetch(self._playback_devices, device_ids,
+                       _grpc_get_playback_devices_by_ids)
+
+    def prefetch_devices(self, device_ids):
+        self._prefetch(self._devices, device_ids, _grpc_get_devices_by_ids)
+
+    def _device_names(self, store, device_ids, fetch):
+        ids = list(device_ids)
+        self._prefetch(store, ids, fetch)
+        with self._lock:
+            names = {}
+            for did in ids:
+                key = _id_key(did)
+                names[key] = (store.get(key) or {}).get('name')
+            return names
+
+    def get_playback_device_names(self, device_ids):
+        return self._device_names(
+            self._playback_devices, device_ids, _grpc_get_playback_devices_by_ids)
+
+    def get_device_names(self, device_ids):
+        return self._device_names(self._devices, device_ids, _grpc_get_devices_by_ids)
+
+    # ── 算法参数规范化 ────────────────────────────────────────────
+    def normalize_algorithm_params(self, algorithm_params):
+        try:
+            key = json.dumps(algorithm_params, sort_keys=True,
+                             ensure_ascii=False, default=str)
+        except Exception:
+            return _grpc_algo_normalize_algorithm_params(algorithm_params)
+        with self._lock:
+            if key in self._normalized:
+                return self._normalized[key]
+        value = _grpc_algo_normalize_algorithm_params(algorithm_params)
+        with self._lock:
+            self._normalized[key] = value
+        return value
+
+    # ── 构造 ──────────────────────────────────────────────────────
+    @classmethod
+    def from_test_cases(cls, test_cases, mode='task'):
+        """按用例配置收集音频/播放设备 id 并批量预取。"""
+        cache = cls()
+        dev_id_key = 'device_id' if mode == 'compare' else 'playback_device_id'
+        audio_ids = []
+        device_ids = []
+        for test_case in test_cases or []:
+            config = (test_case.get('config') if isinstance(test_case, dict)
+                      else getattr(test_case, 'config', None)) or {}
+            for round_item in config.get('rounds') or []:
+                if not isinstance(round_item, dict):
+                    continue
+                for audio_cfg in round_item.get('audios') or []:
+                    if not isinstance(audio_cfg, dict):
+                        continue
+                    if audio_cfg.get('audio_id'):
+                        audio_ids.append(audio_cfg['audio_id'])
+                    dev_id = audio_cfg.get(dev_id_key)
+                    if dev_id not in (None, ''):
+                        device_ids.append(dev_id)
+                if mode != 'compare':
+                    bg_noise = round_item.get('backgroundNoise') or {}
+                    if bg_noise.get('audio_id'):
+                        audio_ids.append(bg_noise['audio_id'])
+                    noise_dev = bg_noise.get(dev_id_key)
+                    if noise_dev not in (None, ''):
+                        device_ids.append(noise_dev)
+        cache.prefetch_audios(audio_ids)
+        if mode == 'compare':
+            cache.prefetch_devices(device_ids)
+        else:
+            cache.prefetch_playback_devices(device_ids)
+        return cache
 
 # 报告音频项的播放地址：指向网关已挂载的音频流端点
 # （GET /api/v1/audios/{id}/stream 返 JSON 预签名 URL，前端以该 URL 播放）。
@@ -73,13 +232,15 @@ class ReportHelpers:
 
     # 公共函数：构建报告音频列表（统一 task 和 compare 两种模式）
     @staticmethod
-    def _build_audios_list(test_case, mode='task'):
+    def _build_audios_list(test_case, mode='task', lookup_cache=None):
         """
         构建 audios_list，支持两种字段命名模式：
         - mode='task':  使用 playback_device_id / playbackDeviceName
         - mode='compare': 使用 device_id / device_name / audio_type
+
+        lookup_cache: ReportLookupCache，传入时音频/设备/算法参数走生成级缓存，
+        避免逐用例重复打 gRPC（逐条回退保持原行为）。
         """
-        from report_service.infrastructure.clients.grpc_clients import _grpc_algo_normalize_algorithm_params
         from shared.utils.testcase_helpers import get_algorithm_params_dict_for_columns
 
         config = (test_case.get('config') if isinstance(test_case, dict) else test_case.config) or {}
@@ -128,7 +289,11 @@ class ReportHelpers:
         # 通过 gRPC 批量查询设备（Device 或 PlaybackDevice）
         devices = {}
         if all_device_ids:
-            if is_compare:
+            if lookup_cache is not None:
+                devices = (lookup_cache.get_device_names(list(all_device_ids))
+                           if is_compare
+                           else lookup_cache.get_playback_device_names(list(all_device_ids)))
+            elif is_compare:
                 dev_map = _grpc_get_devices_by_ids(list(all_device_ids))
                 devices = {k: v.get('name') for k, v in dev_map.items()}
             else:
@@ -148,7 +313,9 @@ class ReportHelpers:
             for audio_cfg in round_item.get('audios', []):
                 audio_id = audio_cfg.get('audio_id')
                 if audio_id:
-                    audio = _grpc_get_audio(audio_id)
+                    audio = (lookup_cache.get_audio(audio_id)
+                             if lookup_cache is not None
+                             else _grpc_get_audio(audio_id))
                     if audio:
                         speakers_map[audio.get('id')] = ReportHelpers._collect_audio_speakers(audio)
                         dev_id = audio_cfg.get(dev_id_key)
@@ -175,7 +342,9 @@ class ReportHelpers:
             # 噪声
             background_noise = round_item.get('backgroundNoise') or {}
             if background_noise.get('audio_id'):
-                noise_audio = _grpc_get_audio(background_noise['audio_id'])
+                noise_audio = (lookup_cache.get_audio(background_noise['audio_id'])
+                               if lookup_cache is not None
+                               else _grpc_get_audio(background_noise['audio_id']))
                 if noise_audio:
                     noise_item = {
                         "id": noise_audio.get('id'),
@@ -219,7 +388,9 @@ class ReportHelpers:
             if not round_algo_params:
                 round_algo_params = legacy_algo_params
             _overlap_params = (
-                _grpc_algo_normalize_algorithm_params(round_algo_params)
+                (lookup_cache.normalize_algorithm_params(round_algo_params)
+                 if lookup_cache is not None
+                 else _grpc_algo_normalize_algorithm_params(round_algo_params))
                 if round_algo_params else {}
             )
             try:

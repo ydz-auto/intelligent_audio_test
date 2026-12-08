@@ -1,6 +1,6 @@
 /**
  * 日常任务表格（09_任务域.md §3.6，DataTablePage 骨架的轻量语义表格实现）。
- * 列：选择/任务名称/执行状态/评估状态/用例进度/设备·API/标签/创建时间/操作。
+ * 列：选择/任务名称/任务 ID/执行状态/评估状态/用例进度/设备·API/标签/创建时间/操作。
  * 单元格 `py-2`、字号 13px；数值列 mono tabular-nums；回收站行 DISABLED_ROW（muted 底 + 左标线）。
  * INT-932：排序头为客户端排序（后端 /tasks TaskListQuery 无 sort 参数，FEAT 见后端）；
  * 服务端 sortBy/sortOrder 落地后切换为 URL 化参数。
@@ -11,6 +11,7 @@ import { useNavigate } from '@tanstack/react-router'
 
 import { usePermissions } from '@/application/hooks/use-permissions'
 import { UserDisplayName } from '@/components/common/user-display-name'
+import { CopyButton } from '@/components/copy-button'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -44,6 +45,7 @@ import { MERGE_TYPE_LABELS } from '@/features/tasks/cherry-pick/constants'
 /** 列显隐选项（视图下拉，§3.5；任务类型概念已移除——INT-1241，不再有「类型」列） */
 const COLUMN_OPTIONS = [
   { key: 'name', label: '任务名称' },
+  { key: 'id', label: '任务 ID' },
   { key: 'execution', label: '执行状态' },
   { key: 'evaluation', label: '评估状态' },
   { key: 'progress', label: '用例进度' },
@@ -58,6 +60,7 @@ type ColumnKey = (typeof COLUMN_OPTIONS)[number]['key']
 
 const DEFAULT_VISIBLE: ColumnKey[] = [
   'name',
+  'id',
   'execution',
   'evaluation',
   'progress',
@@ -339,7 +342,7 @@ export function DailyTaskTable({
       </div>
 
       <div className='overflow-x-auto'>
-        <table className='w-full min-w-[860px] text-[13px]'>
+        <table className='w-full min-w-[920px] text-[13px]'>
           <thead>
             <tr className='bg-[var(--table-header)] text-xs'>
               <th className='w-11 px-3 py-2'>
@@ -354,6 +357,7 @@ export function DailyTaskTable({
                   <SortableHeader label='任务名称' sort={sort} onSort={handleSort} />
                 </th>
               )}
+              {col('id') && <th className='px-3 py-2 text-left font-medium'>任务 ID</th>}
               {col('execution') && (
                 <th className='px-3 py-2 text-left font-medium'>
                   <SortableHeader label='执行状态' sort={sort} onSort={handleSort} />
@@ -472,6 +476,19 @@ export function DailyTaskTable({
                       </button>
                     </td>
                   )}
+                  {col('id') && (
+                    <td className='px-3 py-2'>
+                      <span className='bg-muted text-muted-foreground inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs tabular-nums'>
+                        {task.id}
+                        <CopyButton
+                          value={String(task.id)}
+                          aria-label='复制任务 ID'
+                          successTooltip='任务 ID 已复制'
+                          className='-mr-1 size-4 [&_svg]:size-2.5'
+                        />
+                      </span>
+                    </td>
+                  )}
                   {col('execution') && (
                     <td className='px-3 py-2'>
                       {disabled ? (
@@ -499,12 +516,19 @@ export function DailyTaskTable({
                       className='min-w-52 px-3 py-2'
                       title={`已完成 ${completed} · 执行中 ${running} · 评估中 ${evaluating} · 排队中 ${queued} · 执行失败 ${execFailed} · 评估失败 ${evalFailed} · 共 ${total} 条用例`}
                     >
+                      <div className='flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-4 whitespace-nowrap tabular-nums'>
+                        <span className='text-primary'>{completed}</span>
+                        <span className='text-info'>{running}</span>
+                        <span className='text-destructive'>{execFailed}</span>
+                        <span className='text-warning'>{evalFailed}</span>
+                      </div>
                       <Progress
                         value={progress}
                         runningValue={runningProgress}
                         failedValue={execFailedProgress}
                         evaluationFailedValue={evalFailedProgress}
                         size='xs'
+                        className='mt-1'
                       />
                     </td>
                   )}

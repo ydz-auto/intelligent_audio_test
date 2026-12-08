@@ -701,7 +701,7 @@ class TestComparisonChainDegradationMarking:
         def _fake_batch(result_ids):
             return _dim_results_map(with_raw=False), {}
 
-        def _fake_compressed(base_map, result_ids, output_params_by_dim=None):
+        def _fake_compressed(base_map, result_ids, output_params_by_dim=None, aux_extractor=None):
             captured['compressed'] = True
             captured['result_ids'] = list(result_ids)
             return _dim_results_map(with_raw=False), {}
@@ -733,7 +733,7 @@ class TestComparisonChainDegradationMarking:
         def _fake_batch(result_ids):
             return {}, {}
 
-        def _fake_compressed(base_map, result_ids, output_params_by_dim=None):
+        def _fake_compressed(base_map, result_ids, output_params_by_dim=None, aux_extractor=None):
             captured['compressed'] = True
             return base_map, {}
 

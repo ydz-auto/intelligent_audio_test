@@ -35,6 +35,7 @@ from report_service.infrastructure.clients.grpc_clients import (
 )
 from report_service.infrastructure.persistence.report_repository import report_repository
 from shared.infrastructure.user_context import capture_identity, run_with_identity
+from shared.domain.algorithm_result_builder import collect_dimension_aux_entries
 from shared.models.common_enums import ReportStatus, TaskStatus
 from shared.utils.log_handler import log_and_emit
 from shared.utils.query_utils import now_cst
@@ -668,11 +669,36 @@ class ReportTaskGenerator:
         # INT-2381：改为逐块拉取 + 块内提取标量，原始响应不再整份常驻（峰值只与单块相关）。
         from report_service.domain.services.aggregation_strategies import needs_raw_response
         aggregation_coverage = {}
+        aux_params_map = ReportDataBuilder._load_aux_params_map(all_dimensions, dim_results_map)
+        aux_entries_by_result = None
+        # 加权聚合分支已把全部结果数据读入内存（data_by_id），
+        # 这里透传给用例组装复用，避免同一次生成内重复读存储。
+        preloaded_result_data = None
         if any(needs_raw_response(_dim_statistic_method(d)) for d in all_dimensions):
+            aux_extractor = None
+            if aux_params_map:
+                # 同一次 body 拉取里顺带提取 aux 明细，避免 build_case_data 再全量拉一遍
+                data_by_id, resource_by_id = ReportDataBuilder._build_aux_lookup(results, task)
+                preloaded_result_data = data_by_id
+                aux_entries_by_result = {}
+
+                def _collect_aux_entries(chunk_rows):
+                    for rid, rows in (chunk_rows or {}).items():
+                        if not rows:
+                            continue
+                        entries = collect_dimension_aux_entries(
+                            aux_params_map, rows, data_by_id.get(rid),
+                            resource_by_id.get(rid, ''))
+                        if entries:
+                            aux_entries_by_result[rid] = entries
+
+                aux_extractor = _collect_aux_entries
+
             dim_results_map, aggregation_coverage = (
                 ReportDataBuilder._get_dimension_results_compressed(
                     dim_results_map, res_ids,
-                    ReportDataBuilder._load_raw_field_params(all_dimensions)))
+                    ReportDataBuilder._load_raw_field_params(all_dimensions),
+                    aux_extractor=aux_extractor))
 
         test_cases, test_case_ids = ReportDataBuilder._get_task_test_cases(task_ids_for_query)
         devices_list, apis_list, device_ids, api_ids = ReportDataBuilder._get_task_resources(task_ids_for_query)
@@ -754,7 +780,10 @@ class ReportTaskGenerator:
         )
 
         cases = ReportDataBuilder._build_case_data(
-            test_cases, results, all_dimensions, dim_results_map, task
+            test_cases, results, all_dimensions, dim_results_map, task,
+            aux_params_map=aux_params_map,
+            aux_entries_by_result=aux_entries_by_result,
+            result_data_by_id=preloaded_result_data,
         )
 
         case_categories_list, case_tags_list = ReportQueryBuilder.extract_case_categories_and_tags(test_cases)

@@ -116,6 +116,11 @@ class ReevaluationExecutor:
         # 队列统一存 int；归一失败抛 ValueError 由调用方返回明确失败
         task_id = to_int_id('task_id', task_id)
         options = options or {}
+        # 重执行链路（task_service retry）：重执行已把用例评估状态重置为 pending，
+        # 按状态收集会得到空集，因此下发显式用例清单；同时任务状态由执行引擎负责，
+        # 这里不得改写（否则 retry 与重评互相覆盖任务状态）。
+        explicit_case_ids = [str(c) for c in (options.get('explicit_case_ids') or [])]
+        manage_task_status = options.get('manage_task_status', True) is not False
         # 范围模式（failed_only/selected）归一为收集阶段类型（failed/all）
         reevaluate_type = normalize_reevaluate_type(reevaluate_type, options.get('mode'))
         # INT-302/F2：selected 空集拒绝（与 task_service retry 400 语义对齐）——
@@ -125,7 +130,8 @@ class ReevaluationExecutor:
             return False, "选择用例重评估时 case_ids 不能为空"
         # 执行未成功的用例不参与重评：范围内没有任何执行成功的用例时直接拒绝，
         # 避免任务被改成 reevaluate_queued/revaluating 后零提交悬挂
-        reject_reason = self._executed_case_gate(task_id, options.get('case_ids'))
+        reject_reason = self._executed_case_gate(
+            task_id, explicit_case_ids or options.get('case_ids'))
         if reject_reason:
             return False, reject_reason
         with self.reevaluation_lock:
@@ -145,11 +151,15 @@ class ReevaluationExecutor:
                     'case_ids': [str(c) for c in (options.get('case_ids') or [])],
                     'dimension_ids': [int(d) for d in (options.get('dimension_ids') or [])],
                     'mode': options.get('mode') or REEVALUATE_SCOPE_ALL,
+                    'explicit_case_ids': explicit_case_ids,
+                    'manage_task_status': manage_task_status,
                 },
             })
 
             # P1.4: 通过 gRPC 更新 Task 状态为 reevaluate_queued
-            task_acl_repository.update_task_status(task_id, TaskStatus.REEVALUATE_QUEUED)
+            # 重执行链路（manage_task_status=False）由执行引擎负责任务状态，此处跳过
+            if manage_task_status:
+                task_acl_repository.update_task_status(task_id, TaskStatus.REEVALUATE_QUEUED)
 
         # 重新评估前清理旧评估任务（方案A+B，INT-174）：
         # A. 从在途评估注册表按 task_id 摘除旧条目 —— 旧评估结果到达时被幂等忽略，
@@ -318,8 +328,12 @@ class ReevaluationExecutor:
 
         for task_info in started:
             task_id = task_info['task_id']
+            # INT-302：范围选择随队列项透传（旧队列项无此键，回退整任务语义）
+            reeval_options = task_info.get('options') or {}
             # P1.4: 通过 gRPC 更新 Task 状态为 reevaluating
-            task_acl_repository.update_task_status(task_id, TaskStatus.REEVALUATING)
+            # 重执行链路（manage_task_status=False）由执行引擎负责任务状态，此处跳过
+            if reeval_options.get('manage_task_status', True) is not False:
+                task_acl_repository.update_task_status(task_id, TaskStatus.REEVALUATING)
 
             log_and_emit('INFO', 'reevaluator',
                          f"开始执行重新评估: task_id={task_id}",
@@ -327,8 +341,6 @@ class ReevaluationExecutor:
 
             # evaluation_service 本地线程执行重新评估
             import threading
-            # INT-302：范围选择随队列项透传（旧队列项无此键，回退整任务语义）
-            reeval_options = task_info.get('options') or {}
             thread = threading.Thread(
                 target=self._run_reevaluation,
                 args=(task_id, task_info['reextract_device_output'],
@@ -346,6 +358,8 @@ class ReevaluationExecutor:
         reeval_options = reeval_options or {}
         scope_case_ids = [str(c) for c in (reeval_options.get('case_ids') or [])]
         scope_dimension_ids = [int(d) for d in (reeval_options.get('dimension_ids') or [])]
+        explicit_case_ids = [str(c) for c in (reeval_options.get('explicit_case_ids') or [])]
+        manage_task_status = reeval_options.get('manage_task_status', True) is not False
         success = False
         submitted_count = 0
 
@@ -378,7 +392,12 @@ class ReevaluationExecutor:
                 test_results = [r for r in test_results if str(r.test_case_id) in case_id_set]
 
             # 2. 收集需要重新评估的用例
-            if reevaluate_type == REEVALUATE_TYPE_ALL:
+            if explicit_case_ids:
+                # 重执行链路：按显式清单收集（用例评估状态已被重执行重置，不能按状态判定）
+                cases_to_reevaluate = self._collect_cases_explicit(
+                    task_id, test_results, explicit_case_ids, reextract_device_output
+                )
+            elif reevaluate_type == REEVALUATE_TYPE_ALL:
                 cases_to_reevaluate = self._collect_reevaluation_cases_all(
                     task_id, test_results, reextract_device_output
                 )
@@ -402,14 +421,17 @@ class ReevaluationExecutor:
                              f"没有需要重新评估的用例: task_id={task_id}, test_results_count={len(test_results)}",
                              task_id=task_id)
                 # 零收集也要清掉未重评用例残留的 ACTIVE 评估态（上次取消/重提取遗留的
-                # queued/running），否则任务会被判为仍在评估、永远不收敛
-                self._finalize_unselected_case_statuses(task_id, set())
+                # queued/running），否则任务会被判为仍在评估、永远不收敛；
+                # 显式清单模式（重执行链路）只负责本次范围内用例，不替其他链路收敛
+                if not explicit_case_ids:
+                    self._finalize_unselected_case_statuses(task_id, set())
                 success = True
                 return
 
             # 将不满足重新评估条件的用例的评估状态标记为已完成，避免状态不一致
             reevaluated_case_ids = {c['test_case_id'] for c in cases_to_reevaluate}
-            self._finalize_unselected_case_statuses(task_id, reevaluated_case_ids)
+            if not explicit_case_ids:
+                self._finalize_unselected_case_statuses(task_id, reevaluated_case_ids)
 
             # 收集阶段可能耗时，停止发生在收集期间时不再提交新的评估
             if self._is_task_stopped(task_id):
@@ -419,9 +441,14 @@ class ReevaluationExecutor:
                 return
 
             # 3. 提交用例进行重新评估（INT-302：dimension_ids 随用例提交下传评估入口）
+            failed_case_ids = []
             submitted_count = self._submit_cases_for_reevaluation(
                 task_id, cases_to_reevaluate, reevaluate_type,
-                dimension_ids=scope_dimension_ids or None)
+                dimension_ids=scope_dimension_ids or None,
+                failed_case_ids=failed_case_ids)
+            if explicit_case_ids and failed_case_ids:
+                # 逐用例提交失败的用例直接收口为评估失败，避免重执行任务悬挂在评估中
+                self._mark_cases_evaluation_failed(task_id, failed_case_ids)
 
             success = True
             log_and_emit('INFO', 'reevaluator',
@@ -436,7 +463,8 @@ class ReevaluationExecutor:
                          task_id=task_id)
 
         finally:
-            self._on_complete(task_id, success, submitted_cases=submitted_count)
+            self._on_complete(task_id, success, submitted_cases=submitted_count,
+                              manage_task_status=manage_task_status)
 
     def _reextract_device_output(self, task_id, reevaluate_type, case_ids=None):
         """通过 ACL 仓储重新提取设备输出（case_ids 非空时仅重提选中用例）"""
@@ -518,6 +546,60 @@ class ReevaluationExecutor:
             test_results, full_data_map, task_case_map, reextract_device_output
         )
 
+    def _collect_cases_explicit(self, task_id, test_results, case_ids, reextract_device_output):
+        """按显式用例清单收集重评用例（重执行链路专用）。
+
+        与 all/failed 收集不同：不依赖 TaskCase.evaluation_status 判定——重执行
+        已把评估状态重置为 pending，按状态收集会得到空集，范围以调用方清单为准。
+        同一用例可能有多条结果，与旧逐用例重评口径一致每个用例只取一条。
+        """
+        wanted = {str(c) for c in case_ids}
+        selected, seen = [], set()
+        for result in test_results:
+            tc_id = str(result.test_case_id)
+            if tc_id not in wanted or tc_id in seen:
+                continue
+            seen.add(tc_id)
+            selected.append(result)
+        if not selected:
+            return []
+
+        full_data_map = {}
+        task_case_map = {}
+        for result in selected:
+            tc_id = str(result.test_case_id)
+            full_data = load_full_result_data(result.result_data, result.result_data_path) or {}
+            full_data_map[tc_id] = full_data
+            full_data_map[str(result.id)] = full_data
+
+            algo_result = reevaluation_service.deserialize_algorithm_result(
+                result.algorithm_result or {}
+            )
+            self._remap_fields_from_raw(algo_result, full_data, result.test_case_id, result.id)
+            result.algorithm_result = algo_result
+
+            tc_rels = task_acl_repository.get_task_case_by_ids(task_id=task_id, case_ids=[tc_id])
+            task_case_map[tc_id] = tc_rels[0] if tc_rels else None
+
+        cases = reevaluation_service.collect_cases_all(
+            selected, full_data_map, task_case_map, reextract_device_output
+        )
+        return [c for c in cases if str(c['test_case_id']) in wanted]
+
+    def _mark_cases_evaluation_failed(self, task_id, case_ids):
+        """把重评提交失败的用例收口为评估失败（不带 tc_rel_id，命中同用例所有路由行）。"""
+        for case_id in {str(c) for c in case_ids}:
+            try:
+                task_acl_repository.update_task_case_status(
+                    task_id=task_id,
+                    case_id=case_id,
+                    evaluation_status=EvaluationStatus.FAILED,
+                )
+            except Exception as e:
+                log_and_emit('WARNING', 'reevaluator',
+                             f"标记用例评估失败异常: case_id={case_id}, err={e}",
+                             task_id=task_id, test_case_id=case_id)
+
     def _remap_fields_from_raw(self, algo_result, full_data, test_case_id, result_id=None):
         """从 raw_results 重新映射字段（Infrastructure 编排，涉及 ACL 仓储 + field_mapper）"""
         raw_results_list = full_data.get('raw_results_list') if full_data else None
@@ -559,13 +641,16 @@ class ReevaluationExecutor:
             )
 
     def _submit_cases_for_reevaluation(self, task_id, cases_to_reevaluate, reevaluate_type=REEVALUATE_TYPE_ALL,
-                                       dimension_ids=None):
+                                       dimension_ids=None, failed_case_ids=None):
         """提交用例进行重新评估
 
         P1.4: Task/TestCase 通过 gRPC 读
 
         INT-302：dimension_ids 非空时按维度过滤评估范围（对齐既有
         dimension_filter_ids 口径，None=不过滤）。
+
+        failed_case_ids：传入列表时收集提交失败的用例 ID（重执行链路用于把
+        提交失败的用例收口为评估失败，避免任务悬挂在评估中）。
 
         Returns:
             int: 实际提交了评估的用例数（0=零提交，无任何评估在途）
@@ -637,6 +722,8 @@ class ReevaluationExecutor:
                 log_and_emit('ERROR', 'reevaluator',
                              f"重新评估用例失败: {str(e)}, traceback: {traceback.format_exc()}",
                              task_id=task_id, test_case_id=test_case_id)
+                if failed_case_ids is not None:
+                    failed_case_ids.append(str(test_case_id))
         return submitted_count
 
     def _reevaluate_multi_round(self, task_id, result, test_case_id, algorithm_result, device_type, algorithm_type,
@@ -1344,7 +1431,7 @@ class ReevaluationExecutor:
                 algorithm_result=algo,
             )
 
-    def _on_complete(self, task_id, success, submitted_cases=None):
+    def _on_complete(self, task_id, success, submitted_cases=None, manage_task_status=True):
         """重新评估提交阶段完成回调（INT-174）。
 
         这里只代表"评估任务已全部提交"，评估本身仍在后台计算：
@@ -1363,6 +1450,19 @@ class ReevaluationExecutor:
             self._submitting_tasks.discard(task_id)
             if not success:
                 self._release_running_task(task_id)
+
+        if not manage_task_status:
+            # 重执行链路（task_service retry）：任务状态与终态由执行引擎负责回写，
+            # 这里只释放重评队列槽位，避免两套状态机互相覆盖。
+            with self.reevaluation_lock:
+                self._release_running_task(task_id)
+            log_and_emit('INFO', 'reevaluator',
+                         f"重执行链路重评提交完成（任务状态由执行引擎负责）: "
+                         f"task_id={task_id}, success={success}, "
+                         f"提交用例={submitted_cases or 0}",
+                         task_id=task_id)
+            self._check_queue()
+            return
 
         # 任务已被停止：禁止把 stopped 覆盖回 running/failed（停止是终态，优先于
         # 重评提交结果），并释放本任务占用的重评槽位

@@ -134,9 +134,13 @@ class TaskQueryService:
                         device_count=item.get('device_count', len(devices)),
                         completed_cases=item.get('completed_cases'),
                         failed_cases=item.get('failed_cases'),
-                        # 列表三色进度：执行失败 / 评估失败按用例口径拆分
+                        # 列表进度：执行失败 / 评估失败按用例口径拆分
                         execution_failed_cases=item.get('execution_failed_cases'),
                         evaluation_failed_cases=item.get('evaluation_failed_cases'),
+                        # 列表 hover 全量口径：执行中 / 评估中 / 排队中用例数
+                        running_cases=item.get('running_cases'),
+                        evaluating_cases=item.get('evaluating_cases'),
+                        queued_cases=item.get('queued_cases'),
                         tags=item.get('tags', []),
                         created_at=item.get('created_at'),
                         updated_at=item.get('updated_at'),

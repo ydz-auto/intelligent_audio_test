@@ -146,6 +146,7 @@ export function mapSseEventToNotification(event: SseEvent): AppNotification | nu
         createdAt: updatedAt,
         read: false,
         taskId: asString(data?.task_id) || undefined,
+        testCaseId: asString(data?.test_case_id) || undefined,
       }
     }
     default:

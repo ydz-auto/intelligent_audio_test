@@ -115,7 +115,7 @@ describe('waitForReportGenerated', () => {
     vi.useFakeTimers()
     const promise = waitForReportGenerated({ taskId: 1042 }, { timeoutMs: 1_000 })
     vi.advanceTimersByTime(1_000)
-    await expect(promise).rejects.toThrow('报告生成超时，请稍后重试')
+    await expect(promise).rejects.toThrow('报告生成超时')
     expect(unsubscribe).toHaveBeenCalled()
   })
 })

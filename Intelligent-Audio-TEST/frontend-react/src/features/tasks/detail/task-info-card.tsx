@@ -7,6 +7,7 @@
  */
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { CopyButton } from '@/components/copy-button'
 import { StatusBadge } from '@/features/dashboard/components/ui/status-badge'
 import type { TaskDetailData } from '@/domain/models/task'
 import {
@@ -69,6 +70,17 @@ export function TaskInfoCard({
             pulse={evalMeta.pulse}
           />
           {headerExtra}
+        </div>
+        <div className='mt-1'>
+          <span className='bg-muted text-muted-foreground inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-xs tabular-nums'>
+            任务 ID：{detail.id}
+            <CopyButton
+              value={String(detail.id)}
+              aria-label='复制任务 ID'
+              successTooltip='任务 ID 已复制'
+              className='-mr-1 size-5 [&_svg]:size-3'
+            />
+          </span>
         </div>
         <div className='text-muted-foreground text-xs tabular-nums'>
           创建时间 {formatDateTime(detail.createdAt)} · 创建人 {creatorLabel}

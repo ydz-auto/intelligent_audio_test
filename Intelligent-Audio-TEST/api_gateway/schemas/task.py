@@ -75,9 +75,13 @@ class TaskListItem(APIModel):
     device_count: Optional[int] = Field(None)
     completed_cases: Optional[int] = Field(None)
     failed_cases: Optional[int] = Field(None)
-    # 列表三色进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致）
+    # 列表进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致）
     execution_failed_cases: Optional[int] = Field(None)
     evaluation_failed_cases: Optional[int] = Field(None)
+    # 列表 hover 全量口径：执行中 / 评估中 / 排队中用例数
+    running_cases: Optional[int] = Field(None)
+    evaluating_cases: Optional[int] = Field(None)
+    queued_cases: Optional[int] = Field(None)
     tags: List[str] = Field(default_factory=list)
     created_at: Optional[str] = Field(None)
     updated_at: Optional[str] = Field(None)

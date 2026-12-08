@@ -58,6 +58,11 @@ def _get_report_helpers():
     return ReportHelpers
 
 
+def _get_lookup_cache_cls():
+    from report_service.application.services.report_helpers import ReportLookupCache
+    return ReportLookupCache
+
+
 class ReportCompareHelpers:
     """对比报告查询辅助方法集合。
 
@@ -227,6 +232,10 @@ class ReportCompareHelpers:
         res_ids_all = [r.get('id') if isinstance(r, dict) else r.id for r in results]
         dim_results_map, _ = ReportQueryBuilder.get_dimension_results_batch(res_ids_all)
 
+        # 生成级只读查询缓存：音频/设备/算法参数按唯一 id 批量预取一次
+        ReportLookupCache = _get_lookup_cache_cls()
+        lookup_cache = ReportLookupCache.from_test_cases(test_cases, mode='compare')
+
         cases = []
 
         for test_case in test_cases:
@@ -251,7 +260,8 @@ class ReportCompareHelpers:
                 )
                 case_metrics[resource] = dim_values
 
-            audios_list = ReportHelpers._build_audios_list(test_case, mode='compare')
+            audios_list = ReportHelpers._build_audios_list(
+                test_case, mode='compare', lookup_cache=lookup_cache)
 
             tc_name = test_case.get('name') if isinstance(test_case, dict) else test_case.name
             tc_desc = (test_case.get('description') if isinstance(test_case, dict) else test_case.description) or ""

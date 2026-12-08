@@ -152,6 +152,29 @@ describe('isTaskOwnedByUser（任务日志通知归属）', () => {
   })
 })
 
+describe('resolveNotificationNames（任务日志写明任务/用例）', () => {
+  it('ERROR/WARNING 通知正文前缀任务名与用例 id，重复解析不叠加', async () => {
+    fetchTaskListMock.mockResolvedValue({
+      items: [{ id: 419, name: '某任务A', createdByUserId: 7, updatedByUserId: null }],
+      total: 1,
+    })
+    const { resolveNotificationNames } = await importApi()
+    const item = makeTaskItem({
+      id: 'log:1',
+      kind: 'error',
+      title: '[WARNING] Evaluation',
+      content: 'body_template 占位符无值未注入',
+      testCaseId: 'case-1',
+    })
+    const resolved = await resolveNotificationNames(item, { task: true })
+    expect(resolved.content).toBe(
+      '任务：某任务A · 用例：case-1 — body_template 占位符无值未注入'
+    )
+    const again = await resolveNotificationNames(resolved, { task: true })
+    expect(again.content).toBe(resolved.content)
+  })
+})
+
 describe('resolveReportName（INT-1227 同款防 404）', () => {
   it('快照命中的真实报告解析为列表 name，不发 GET /reports/{id}', async () => {
     fetchReportListMock.mockResolvedValue({

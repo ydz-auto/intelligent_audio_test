@@ -9,6 +9,8 @@ from __future__ import annotations
 import json as _json
 import logging
 import os as _os
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List
 
 import grpc
@@ -19,6 +21,7 @@ from report_service.domain.repositories.acl.evaluation_acl_repository import (
     EvaluationDataAclRepository,
 )
 from shared.utils.aggregation_gate import heavy_include_body_aggregation
+from shared.infrastructure.user_context import capture_identity, run_with_identity
 from shared.utils.dto_utils import dict_to_dto, dict_list_to_dto
 from shared.config.query_constants import QueryConstants
 
@@ -43,6 +46,12 @@ logger = logging.getLogger(__name__)
 # 但峰值越高，调大前先按 §3.9.1 的实测表复测。
 _DIM_RESULT_BODY_CHUNK_SIZE = max(
     int(_os.getenv('REPORT_DIM_RESULT_BODY_CHUNK_SIZE', '1')), 1)
+
+# 带 body 分块的并发拉取数。默认 1（串行）保持 INT-2436 的内存约束与 INT-2379 C6
+# 的「同一时刻只有一块原始响应在途」护栏：chunk=1 时峰值 ≈ 单条原始响应（402 实测
+# 约 +44MB/条），并发 N 会线性放大到 N 条。大内存环境可显式调大换取更短耗时。
+_DIM_RESULT_BODY_CONCURRENCY = max(
+    int(_os.getenv('REPORT_DIM_RESULT_BODY_CONCURRENCY', '1')), 1)
 
 
 def _attach(dto, payload):
@@ -119,34 +128,64 @@ class EvaluationDataAclRepositoryImpl(EvaluationDataAclRepository):
         INT-2381：改为生成器形态——调用方拿到一块即可提取标量并释放，原始响应
         不再整份常驻；峰值只与 _DIM_RESULT_BODY_CHUNK_SIZE 单块相关。
         """
-        def _iter():
-            for start in range(0, len(requested), _DIM_RESULT_BODY_CHUNK_SIZE):
-                chunk = requested[start:start + _DIM_RESULT_BODY_CHUNK_SIZE]
-                failed_chunks = []
-                dropped_ids = []
+        def _fetch(start, chunk):
+            failed_chunks = []
+            dropped_ids = []
+            try:
+                part = self._call_with_shrink(
+                    chunk, True, dropped_ids=dropped_ids)
+            except Exception as e:  # noqa: BLE001 —— 重试一次后再收口
+                logger.warning(
+                    "get_dimension_results_with_body chunk [%s:%s] failed, "
+                    "retrying once: %s", start, start + len(chunk), e)
                 try:
                     part = self._call_with_shrink(
                         chunk, True, dropped_ids=dropped_ids)
-                except Exception as e:  # noqa: BLE001 —— 重试一次后再收口
+                except Exception as e2:  # noqa: BLE001
                     logger.warning(
-                        "get_dimension_results_with_body chunk [%s:%s] failed, "
-                        "retrying once: %s", start, start + len(chunk), e)
-                    try:
-                        part = self._call_with_shrink(
-                            chunk, True, dropped_ids=dropped_ids)
-                    except Exception as e2:  # noqa: BLE001
-                        logger.warning(
-                            "get_dimension_results_with_body chunk [%s:%s] failed "
-                            "after retry: %s", start, start + len(chunk), e2)
-                        failed_chunks.append((start, start + len(chunk), str(e2)))
-                        part = {}
-                covered_ids = [rid for rid in chunk if rid in part]
-                yield part, {
-                    'requested_ids': chunk,
-                    'covered_ids': covered_ids,
-                    'failed_chunks': failed_chunks,
-                    'dropped_ids': list(dropped_ids),
-                }
+                        "get_dimension_results_with_body chunk [%s:%s] failed "
+                        "after retry: %s", start, start + len(chunk), e2)
+                    failed_chunks.append((start, start + len(chunk), str(e2)))
+                    part = {}
+            covered_ids = [rid for rid in chunk if rid in part]
+            return part, {
+                'requested_ids': chunk,
+                'covered_ids': covered_ids,
+                'failed_chunks': failed_chunks,
+                'dropped_ids': list(dropped_ids),
+            }
+
+        def _iter():
+            if _DIM_RESULT_BODY_CONCURRENCY <= 1 or len(requested) <= 1:
+                for start in range(0, len(requested), _DIM_RESULT_BODY_CHUNK_SIZE):
+                    chunk = requested[start:start + _DIM_RESULT_BODY_CHUNK_SIZE]
+                    yield _fetch(start, chunk)
+                return
+
+            # 有界并发：按序消费，在途最多 N 块，峰值内存不随总结果数增长。
+            # contextvars 不跨线程，需显式透传身份，出站 gRPC 才带 x-user-id。
+            chunks = [
+                (start, requested[start:start + _DIM_RESULT_BODY_CHUNK_SIZE])
+                for start in range(0, len(requested), _DIM_RESULT_BODY_CHUNK_SIZE)
+            ]
+            identity = capture_identity()
+            with ThreadPoolExecutor(max_workers=_DIM_RESULT_BODY_CONCURRENCY) as pool:
+                in_flight = deque()
+                chunk_iter = iter(chunks)
+                for _ in range(_DIM_RESULT_BODY_CONCURRENCY):
+                    item = next(chunk_iter, None)
+                    if item is None:
+                        break
+                    start, chunk = item
+                    in_flight.append(pool.submit(
+                        run_with_identity, identity, _fetch, start, chunk))
+                while in_flight:
+                    yield in_flight.popleft().result()
+                    item = next(chunk_iter, None)
+                    if item is not None:
+                        start, chunk = item
+                        in_flight.append(pool.submit(
+                            run_with_identity, identity, _fetch, start, chunk))
 
         if not use_gate:
             yield from _iter()

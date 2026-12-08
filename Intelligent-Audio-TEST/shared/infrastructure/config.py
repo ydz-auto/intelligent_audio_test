@@ -224,6 +224,10 @@ class BaseConfig:
     # 空串 = 回落 OSS_ENDPOINT（宿主/单机部署零行为变化）；跨机访问要改成局域网 IP
     # 或公开域名，不要写死 127.0.0.1。
     OSS_PUBLIC_ENDPOINT: str = _get_env('OSS_PUBLIC_ENDPOINT', '')
+    # 下载代理（仅「本机主栈 + 云端薄壳」形态）：COS 读取经云端 CONNECT 代理
+    # （ssh 隧道 → 云端内网），计服务器内网流量而非 COS 桶公网下行。只作用于
+    # 下载类操作，上传/HEAD 仍直连。空串 = 直连 OSS（方案甲/生产零行为变化）。
+    OSS_DOWNLOAD_PROXY_URL: str = _get_env('OSS_DOWNLOAD_PROXY_URL', '')
     # 执行机 audio_agent 禁止直连 OSS（音频只经服务器取流），凭据可缺省
     OSS_ACCESS_KEY: str = _get_env(
         'OSS_ACCESS_KEY', required=STORAGE_BACKEND != 'local' and not is_audio_agent_role())

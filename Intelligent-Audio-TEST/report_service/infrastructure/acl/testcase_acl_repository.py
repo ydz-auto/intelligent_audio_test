@@ -298,8 +298,18 @@ class TestCaseConfigAclRepositoryImpl(TestCaseConfigAclRepository):
 
         budget = self._lookup_budget_seconds()
         deadline = time.monotonic() + budget
-        new_missing_ids, timed_out_ids = self._fetch_adaptive(
+        # 大任务（600+ 用例）先用服务端批量通道分片取（单片 ≤200），
+        # 把逐条 GetTestCaseDetail 的 600+ 次 RPC 降到 ~4 次；
+        # 批量失败/超时/未返回的 id 再回落到自适应单条取数。
+        batch_missing_ids, batch_leftover = self._fetch_batched(
             to_query, result_map, deadline, identity)
+        new_missing_ids = list(batch_missing_ids)
+        timed_out_ids = []
+        if batch_leftover:
+            adaptive_missing, adaptive_timeout = self._fetch_adaptive(
+                batch_leftover, result_map, deadline, identity)
+            new_missing_ids.extend(adaptive_missing)
+            timed_out_ids.extend(adaptive_timeout)
 
         incomplete_ids.extend(timed_out_ids)
         if incomplete_ids:
@@ -337,6 +347,64 @@ class TestCaseConfigAclRepositoryImpl(TestCaseConfigAclRepository):
         if budget is None:
             return cap
         return min(budget, cap) if cap > 0 else budget
+
+    def _fetch_batched(self, to_query, result_map: Dict[str, TestCaseDTO],
+                       deadline: float, identity):
+        """按 ID 分片批量取详情（单片 ≤200，复用 INT-2313 批量通道）。
+
+        服务端 GetTestCasesByIds 与 GetTestCaseDetail 同一装配口径（含行级可见性），
+        单次返回 200 条。返回 (缺失 id, 需回退单条取数的 id)；
+        成功命中的用例直接写入 result_map 与缓存。
+        """
+        from shared.clients.grpc_clients import get_testcase_config_service_stub
+        from shared.proto import task_service_pb2 as task_pb
+        from shared.utils.grpc_json import loads as _loads
+
+        missing_ids = []
+        leftover = []
+        base_timeout = max(float(Config.TESTCASE_ACL_LOOKUP_TIMEOUT_SECONDS), 0.1)
+        stub = get_testcase_config_service_stub()
+        chunk_size = 200
+        for start in range(0, len(to_query), chunk_size):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                leftover.extend(to_query[start:])
+                break
+            chunk = to_query[start:start + chunk_size]
+            try:
+                resp = stub.GetTestCasesByIds(
+                    task_pb.GetTestCasesByIdsRequest(ids=chunk),
+                    timeout=min(base_timeout * 5, remaining),
+                )
+            except Exception as e:
+                logger.warning(
+                    "GetTestCasesByIds 批量取数失败（%d 条），回退单条: %s",
+                    len(chunk), e)
+                leftover.extend(chunk)
+                continue
+            if not resp.success:
+                logger.warning(
+                    "GetTestCasesByIds 批量取数未成功（%d 条）：%s，回退单条",
+                    len(chunk), resp.message)
+                leftover.extend(chunk)
+                continue
+            returned = set()
+            for raw in resp.test_cases:
+                payload = _loads(raw, {}) if raw else {}
+                if not isinstance(payload, dict) or payload.get('id') is None:
+                    continue
+                tc_id = str(payload['id'])
+                returned.add(tc_id)
+                _cache_put(tc_id, payload, identity)
+                result_map[tc_id] = _attach(dict_to_dto(payload, TestCaseDTO), payload)
+                _governor.on_success()
+            missing_set = {str(i) for i in resp.missing_ids}
+            missing_ids.extend(tc_id for tc_id in chunk if tc_id in missing_set)
+            # 既没返回也没标缺失的（服务端静默丢弃）回退单条确认
+            leftover.extend(
+                tc_id for tc_id in chunk
+                if tc_id not in returned and tc_id not in missing_set)
+        return missing_ids, leftover
 
     def _fetch_adaptive(self, to_query, result_map: Dict[str, TestCaseDTO],
                         deadline: float, identity):

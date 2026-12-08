@@ -73,11 +73,13 @@ describe('mapSseEventToNotification', () => {
     const error = mapSseEventToNotification(
       makeEvent('task_log', {
         task_id: 5,
+        test_case_id: 'c-1',
         log_payload: { level: 'ERROR', module: 'api', content: '请求失败', time: '2026-10-18T16:00:00Z' },
       })
     )
     expect(error?.kind).toBe('error')
     expect(error?.content).toBe('请求失败')
+    expect(error?.testCaseId).toBe('c-1')
 
     const info = mapSseEventToNotification(
       makeEvent('task_log', {

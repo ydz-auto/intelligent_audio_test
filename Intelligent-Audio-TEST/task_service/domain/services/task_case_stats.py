@@ -14,7 +14,6 @@
 from typing import Dict, Iterable, List, Optional
 
 from shared.utils.status_constants import (
-    ACTIVE_EXECUTION_STATUSES,
     EvaluationStatus,
     ExecutionStatus,
     FINISHED_CASE_STATUSES,
@@ -42,9 +41,17 @@ def _fmt(dt) -> Optional[str]:
 
 
 def _aggregate_execution(exec_statuses: List[str]) -> str:
-    """多行执行状态 → 用例级执行状态（执行中优先，便于显示"执行中"）"""
-    if any(s in ACTIVE_EXECUTION_STATUSES for s in exec_statuses):
+    """多行执行状态 → 用例级执行状态（活跃态优先，但保留「排队中」语义）
+
+    RUNNING 只由真正拿锁开始执行的行走位（e2e 拿锁后才置 RUNNING），QUEUED
+    是等调度/等设备锁。若把 QUEUED 一并折叠成 RUNNING，同一 SN 上多个排队
+    用例会同时显示「执行中」——物理单设备不可能并发执行，故 QUEUED 必须原样
+    保留为「排队中」，仅真实 RUNNING 行才聚合为执行中。
+    """
+    if any(s == ExecutionStatus.RUNNING for s in exec_statuses):
         return ExecutionStatus.RUNNING
+    if any(s == ExecutionStatus.QUEUED for s in exec_statuses):
+        return ExecutionStatus.QUEUED
     if all(s in (ExecutionStatus.COMPLETED, ExecutionStatus.SKIPPED) for s in exec_statuses):
         return ExecutionStatus.COMPLETED
     if any(s == ExecutionStatus.FAILED for s in exec_statuses):

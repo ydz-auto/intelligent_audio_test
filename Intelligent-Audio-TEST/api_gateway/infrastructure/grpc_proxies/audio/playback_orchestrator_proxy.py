@@ -33,7 +33,14 @@ class _PlaybackOrchestratorProxy:
                 return None
             return json.loads(resp.data)
 
-        return _grpc_call(_call, default_return=None, error_msg_prefix="预览播放编排失败")
+        # 预览失败必须上抛：调用方若拿到 None 会误判为「用例未配置有效的干声音频」，
+        # 把「播放服务不可达」伪装成用例数据问题，排查方向被带偏。
+        try:
+            return _grpc_call(_call, error_msg_prefix="预览播放编排失败", reraise=True)
+        except Exception as e:
+            raise RuntimeError(
+                "音频播放服务不可达（执行机 audio_agent 未就绪，请检查服务注册或 AUDIO_AGENT_HOST 配置）"
+            ) from e
 
     def play_round(self, round_config=None, task_id=None, case_config=None,
                    test_case_id=None, round_number=None, **kwargs):

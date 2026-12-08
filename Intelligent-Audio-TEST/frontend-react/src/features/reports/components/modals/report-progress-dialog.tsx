@@ -8,6 +8,7 @@
  */
 import { CheckCircle2, LoaderCircle, XCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -19,7 +20,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { fetchReportProgress } from '@/infrastructure/api/reports-api'
-import { waitForReportGenerated } from '@/application/reports/use-report-compare'
+import { waitForReportGenerated, ReportWaitTimeoutError } from '@/application/reports/use-report-compare'
 
 interface ReportProgressDialogProps {
   open: boolean
@@ -143,6 +144,12 @@ export function ReportProgressDialog({
         setProgress(100)
       } catch (err) {
         if (cancelled) return
+        if (err instanceof ReportWaitTimeoutError) {
+          // 前端不再等待，但后端仍在生成：不显示红色「生成失败」
+          toast.info('报告仍在后台生成，完成后可在报告列表查看')
+          onOpenChange(false)
+          return
+        }
         setStatus('failed')
         setError(err instanceof Error ? err.message : '报告生成失败')
       }
@@ -167,6 +174,12 @@ export function ReportProgressDialog({
       })
       .catch((err) => {
         if (cancelled) return
+        if (err instanceof ReportWaitTimeoutError) {
+          // 前端不再等待，但后端仍在生成：不显示红色「生成失败」
+          toast.info('报告仍在后台生成，完成后可在报告列表查看')
+          onOpenChange(false)
+          return
+        }
         setStatus('failed')
         setError(err instanceof Error ? err.message : '报告生成失败')
       })

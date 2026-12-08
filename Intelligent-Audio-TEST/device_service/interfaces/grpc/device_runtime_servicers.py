@@ -173,6 +173,198 @@ def serialized_device_step(func):
     return wrapper
 
 
+# ==================== 同 SN 用例会话门 ====================
+# 单步互斥只能保证「同一时刻只有一个步骤在跑」，挡不住「上一用例还没收尾，下一
+# 用例已经 initialize」。驱动是进程单例，录屏状态挂在实例字段上（_recording /
+# _record_file_name / _record_device_path 等），initialize 会重置这些字段——上一
+# 用例的末轮 get_results / teardown 尚未完成时，录屏会被下一用例顶掉，末轮采集
+# 拿到空结果（实测：task_service 侧 600s RPC 超时放弃并派发下一用例，而 e2e 服务
+# 端上一用例仍在跑，两用例交错后 12 个维度全部空路径 ASR）。
+#
+# 因此按「设备 SN + (task_id, test_case_id)」建用例会话：initialize 占用，
+# teardown 释放；其它动作只刷新活跃时间；不同用例的 initialize 必须等上一用例
+# teardown。等待发生在步骤锁之外（本装饰器在 @serialized_device_step 外层），
+# 避免持锁等待造成死锁。
+_CASE_SESSION_IDLE_GRACE_SECONDS = 60.0
+# teardown 只在用例交接窗口短暂等待会话，拿不到即跳过（不阻塞用例收尾）。
+_CASE_TEARDOWN_SESSION_WAIT_SECONDS = 5.0
+_case_session_cond = threading.Condition()
+_case_sessions = {}  # device_sn -> {'key','task_id','test_case_id','since','last_active'}
+
+
+def _peek_case_identity(request):
+    """轻量解析 device_config / request，取用例会话身份 (task_id, test_case_id)。"""
+    task_id = getattr(request, 'task_id', None)
+    try:
+        config = _loads(request.device_config, {})
+    except Exception:
+        return task_id, None
+    if isinstance(config, list):
+        first = config[0] if config and isinstance(config[0], dict) else {}
+        return task_id or first.get('task_id'), first.get('test_case_id')
+    if isinstance(config, dict):
+        return task_id or config.get('task_id'), config.get('test_case_id')
+    return task_id, None
+
+
+def _case_session_key(task_id, test_case_id):
+    return (str(task_id or ''), str(test_case_id or ''))
+
+
+_case_session_idle_timeout_cache = None
+
+
+def _case_session_idle_timeout():
+    """会话空闲回收阈值：覆盖一次最长同步步骤（全局 E2E 同步超时）+ 余量。"""
+    global _case_session_idle_timeout_cache
+    if _case_session_idle_timeout_cache is None:
+        try:
+            from shared.infrastructure.config import BaseConfig
+            sync_timeout = float(getattr(BaseConfig, 'GRPC_E2E_SYNC_TIMEOUT_SECONDS', 600))
+        except Exception:  # 配置不可用时按默认同步超时兜底，不因观测失败阻断步骤
+            sync_timeout = 600.0
+        _case_session_idle_timeout_cache = sync_timeout + _CASE_SESSION_IDLE_GRACE_SECONDS
+    return _case_session_idle_timeout_cache
+
+
+def _case_session_wait_deadline(context):
+    """等待用例门收敛到调用方剩余 deadline 之内，留余量把超时消息送达。"""
+    remaining = _caller_time_remaining(context)
+    if remaining is None:
+        return None
+    return time.monotonic() + max(1.0, remaining - _CALLER_DEADLINE_RESPONSE_MARGIN_SECONDS)
+
+
+def _reap_stale_case_session_locked(device_sn, now):
+    session = _case_sessions.get(device_sn)
+    if not session:
+        return
+    idle_seconds = now - float(session.get('last_active') or now)
+    if idle_seconds > _case_session_idle_timeout():
+        logger.warning("设备 %s 用例会话空闲 %.0fs 已回收（task=%s test_case=%s），"
+                       "避免上一用例异常退出后长期占用设备",
+                       device_sn, idle_seconds, session.get('task_id'), session.get('test_case_id'))
+        _case_sessions.pop(device_sn, None)
+        _case_session_cond.notify_all()
+
+
+def _acquire_case_session(device_sn, key, task_id, test_case_id, context, max_wait=None):
+    """占用设备用例会话；被其他用例占用时等待其 teardown，成功返回 True。
+
+    max_wait 用于 teardown 这类「拿不到就跳过」的场景：只在交接窗口短暂等待，
+    避免为已结束的用例白占 gRPC 工作线程。
+    """
+    deadline = _case_session_wait_deadline(context)
+    if max_wait is not None:
+        local_deadline = time.monotonic() + max(0.0, float(max_wait))
+        deadline = local_deadline if deadline is None else min(deadline, local_deadline)
+    with _case_session_cond:
+        while True:
+            now = time.monotonic()
+            _reap_stale_case_session_locked(device_sn, now)
+            session = _case_sessions.get(device_sn)
+            if not session or session.get('key') == key:
+                _case_sessions[device_sn] = {
+                    'key': key,
+                    'task_id': str(task_id or ''),
+                    'test_case_id': str(test_case_id or ''),
+                    'since': now,
+                    'last_active': now,
+                }
+                return True
+            if deadline is not None and now >= deadline:
+                return False
+            wait_seconds = 1.0 if deadline is None else min(1.0, max(0.05, deadline - now))
+            _case_session_cond.wait(wait_seconds)
+
+
+def _touch_case_session(device_sn, key):
+    with _case_session_cond:
+        session = _case_sessions.get(device_sn)
+        if session and session.get('key') == key:
+            session['last_active'] = time.monotonic()
+
+
+def _release_case_session(device_sn, key):
+    with _case_session_cond:
+        session = _case_sessions.get(device_sn)
+        if session and session.get('key') == key:
+            _case_sessions.pop(device_sn, None)
+            _case_session_cond.notify_all()
+
+
+def _release_task_case_sessions(task_id=None, device_sns=None):
+    """任务级清理：释放指定任务（或指定设备）持有的用例会话。
+
+    DestroyDriver / 停止任务走的是驱动清理而非 CreateDriver teardown，若不放行，
+    设备会在空闲回收阈值内一直处于「被上一用例占用」，新任务 initialize 只能失败。
+    """
+    task_key = str(task_id or '')
+    with _case_session_cond:
+        released = []
+        for sn, session in list(_case_sessions.items()):
+            if device_sns is not None and sn not in device_sns:
+                continue
+            if task_key and session.get('task_id') != task_key:
+                continue
+            released.append(sn)
+        for sn in released:
+            _case_sessions.pop(sn, None)
+        if released:
+            _case_session_cond.notify_all()
+            logger.info("任务 %s 清理释放设备用例会话: %s", task_key or '-', released)
+
+
+def case_scoped_device_step(func):
+    """同 SN 用例级会话门：initialize 占用、teardown 释放、跨用例 initialize 等待。
+
+    必须放在 @serialized_device_step 外层——用例门等待期间不能持有步骤锁。
+    """
+    @functools.wraps(func)
+    def wrapper(self, request, context=None):
+        action, device_sn = _peek_action_and_device_sn(request)
+        if not device_sn or action not in _SERIALIZED_ACTIONS:
+            return func(self, request, context)
+        task_id, test_case_id = _peek_case_identity(request)
+        key = _case_session_key(task_id, test_case_id)
+        if action == 'initialize':
+            if not _acquire_case_session(device_sn, key, task_id, test_case_id, context):
+                holder = _case_sessions.get(device_sn) or {}
+                message = (f"设备 {device_sn} 正在执行其他用例"
+                           f"（task={holder.get('task_id') or '-'}"
+                           f" test_case={holder.get('test_case_id') or '-'}），"
+                           f"initialize 等待其收尾超时，请稍后重试")
+                logger.warning("%s", message)
+                return e2e_pb.CreateDriverResponse(success=False, message=message, data="")
+            try:
+                resp = func(self, request, context)
+            except Exception:
+                _release_case_session(device_sn, key)
+                raise
+            if resp is not None and not getattr(resp, 'success', True):
+                _release_case_session(device_sn, key)
+            return resp
+        if action == 'teardown':
+            # teardown 也要持门再执行：避免在「上一用例刚释放、下一用例刚占用」的
+            # 窗口里把共享驱动拆掉。同 key 可直接重入（正常路径），结束后释放；
+            # 其它用例仍占用时短暂等待后跳过（驱动是共享单例，拆掉会伤到在用用例）。
+            if not _acquire_case_session(device_sn, key, task_id, test_case_id, context,
+                                         max_wait=_CASE_TEARDOWN_SESSION_WAIT_SECONDS):
+                message = f"设备 {device_sn} 正在执行其他用例，已跳过本次 teardown"
+                logger.warning("%s", message)
+                return e2e_pb.CreateDriverResponse(success=True, message=message, data="")
+            try:
+                return func(self, request, context)
+            finally:
+                _release_case_session(device_sn, key)
+        _touch_case_session(device_sn, key)
+        try:
+            return func(self, request, context)
+        finally:
+            _touch_case_session(device_sn, key)
+    return wrapper
+
+
 # ==================== DeviceServiceServicer ====================
 
 class DeviceServiceServicer(e2e_grpc.DeviceServiceServicer):
@@ -188,6 +380,7 @@ class DeviceServiceServicer(e2e_grpc.DeviceServiceServicer):
             self._factory = device_driver_factory
         return self._factory
 
+    @case_scoped_device_step
     @serialized_device_step
     def CreateDriver(self, request, context=None):
         """创建设备驱动 / 分发设备操作
@@ -386,6 +579,9 @@ class DeviceServiceServicer(e2e_grpc.DeviceServiceServicer):
             # 兜底: 即使 cleanup 中途异常,也确保 _task_device_map 条目被移除并关闭连接。
             # cleanup_devices 幂等(task_id 不存在时直接返回),重复调用安全。
             self.factory.cleanup_devices(task_id)
+            # 任务被停止/销毁时驱动已清理，同步释放该任务持有的用例会话，
+            # 否则同设备新任务 initialize 会被空闲回收阈值长时间挡住。
+            _release_task_case_sessions(task_id=task_id)
 
     def RegisterTaskEvents(self, request, context=None):
         """注册任务事件回调"""

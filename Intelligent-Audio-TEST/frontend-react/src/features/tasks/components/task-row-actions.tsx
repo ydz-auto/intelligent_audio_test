@@ -17,7 +17,10 @@ import { toast } from 'sonner'
 
 import { usePermissions } from '@/application/hooks/use-permissions'
 import { useTaskActions } from '@/application/tasks/use-task-actions'
-import { waitForReportGenerated } from '@/application/reports/use-report-compare'
+import {
+  ReportWaitTimeoutError,
+  waitForReportGenerated,
+} from '@/application/reports/use-report-compare'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -319,7 +322,12 @@ export function TaskRowActions({
         void navigate({ to: '/report/$reportId', params: { reportId: String(reportId) } })
       } catch (waitError) {
         toast.dismiss(loadingId)
-        toast.error(waitError instanceof Error ? waitError.message : '报告生成失败，请稍后重试')
+        if (waitError instanceof ReportWaitTimeoutError) {
+          // 超时只代表前端不再等，后端任务仍在生成：不误报失败
+          toast.info('报告仍在后台生成，完成后可在任务详情查看')
+        } else {
+          toast.error(waitError instanceof Error ? waitError.message : '报告生成失败，请稍后重试')
+        }
       }
     } catch (error) {
       controller.abort()
@@ -354,7 +362,13 @@ export function TaskRowActions({
         void navigate({ to: '/report/$reportId', params: { reportId: String(newReportId) } })
       } catch (waitError) {
         toast.dismiss(loadingId)
-        toast.error(waitError instanceof Error ? waitError.message : '报告重新生成失败，请稍后重试')
+        if (waitError instanceof ReportWaitTimeoutError) {
+          // 超时只代表前端不再等，后端任务仍在生成：不误报失败
+          toast.info('报告仍在后台重新生成，完成后可在任务详情查看')
+          setRegenConfirm(null)
+        } else {
+          toast.error(waitError instanceof Error ? waitError.message : '报告重新生成失败，请稍后重试')
+        }
       }
     } catch (error) {
       controller.abort()

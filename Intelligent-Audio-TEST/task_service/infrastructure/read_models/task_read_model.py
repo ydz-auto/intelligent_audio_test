@@ -445,11 +445,15 @@ class TaskReadModel(
             # INT-1233：无用例级 device_type 行（含无 task_case_relations 的历史任务）
             # 按任务级设备/API 关系回退派生（与 read model device_types 输出同口径）。
             device_types_map = fetch_task_device_types(session, page_task_ids) if page_task_ids else {}
-            # 列表三色进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致）——
+            # 列表进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致）——
             # 执行失败=execution_status='failed'；评估失败=执行未失败但 evaluation_status='failed'，
             # 两类互斥，避免同一批用例被重复计数（合并口径 failed_cases 仍作为失败总量）。
+            # 同时派生执行中 / 评估中 / 排队中用例数（列表 hover 全量口径 + 四段进度条）。
             exec_failed_map: Dict[int, int] = {}
             eval_failed_map: Dict[int, int] = {}
+            running_map: Dict[int, int] = {}
+            evaluating_map: Dict[int, int] = {}
+            queued_map: Dict[int, int] = {}
             if page_task_ids and not deleted:
                 _fail_rows = (
                     session.query(
@@ -468,8 +472,17 @@ class TaskReadModel(
                 for _tid, _exec_st, _eval_st, _cnt in _fail_rows:
                     if _exec_st == 'failed':
                         exec_failed_map[_tid] = exec_failed_map.get(_tid, 0) + _cnt
-                    elif _eval_st == 'failed':
+                        continue
+                    if _eval_st == 'failed':
                         eval_failed_map[_tid] = eval_failed_map.get(_tid, 0) + _cnt
+                        continue
+                    if _exec_st == 'running':
+                        running_map[_tid] = running_map.get(_tid, 0) + _cnt
+                    elif _exec_st in ('pending', 'queued'):
+                        queued_map[_tid] = queued_map.get(_tid, 0) + _cnt
+                    elif (_exec_st == 'completed'
+                          and _eval_st in ('pending', 'queued', 'running', 'calculating')):
+                        evaluating_map[_tid] = evaluating_map.get(_tid, 0) + _cnt
             # INT-141：当前用户对本页任务的收藏集合（is_favorite 标记）
             favorite_ids = set()
             if user_id and page_task_ids:
@@ -556,6 +569,9 @@ class TaskReadModel(
                     'failed_cases': task.failed_cases,
                     'execution_failed_cases': exec_failed_map.get(task.id, 0),
                     'evaluation_failed_cases': eval_failed_map.get(task.id, 0),
+                    'running_cases': running_map.get(task.id, 0),
+                    'evaluating_cases': evaluating_map.get(task.id, 0),
+                    'queued_cases': queued_map.get(task.id, 0),
                     'tags': [tag.name for tag in task.tags],
                     'created_at': task.created_at.isoformat() if task.created_at else None,
                     'updated_at': task.updated_at.isoformat() if task.updated_at else None,

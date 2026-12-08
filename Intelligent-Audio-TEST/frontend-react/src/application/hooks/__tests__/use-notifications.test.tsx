@@ -72,7 +72,7 @@ describe('useNotifications', () => {
     mockSubscribe.mockReset()
     mockSubscribe.mockReturnValue(() => {})
     mockResolveNames.mockReset()
-    mockResolveNames.mockResolvedValue(makeEvent())
+    mockResolveNames.mockImplementation(async (item: AppNotification) => item)
     mockIsTaskOwned.mockReset()
     mockIsTaskOwned.mockResolvedValue(true)
   })

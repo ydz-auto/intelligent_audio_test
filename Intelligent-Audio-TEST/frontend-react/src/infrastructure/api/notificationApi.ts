@@ -218,17 +218,27 @@ export async function resolveNotificationNames(
   item: AppNotification,
   options?: ResolveNameOptions
 ): Promise<AppNotification> {
+  let resolved = item
   if (item.taskId && item.kind === 'task' && options?.task !== false) {
     const name = await resolveTaskName(item.taskId)
     if (name && !name.startsWith('任务 #')) {
-      return { ...item, title: name }
+      resolved = { ...resolved, title: name }
+    }
+  }
+  // 任务日志通知：正文前缀写明「哪个任务 / 哪个用例」（前缀幂等，重复解析不叠加）
+  if (item.taskId && item.kind === 'error' && options?.task !== false) {
+    const name = await resolveTaskName(item.taskId)
+    const caseLabel = item.testCaseId ? ` · 用例：${item.testCaseId}` : ''
+    const prefix = `任务：${name}${caseLabel} — `
+    if (!item.content.startsWith(prefix)) {
+      resolved = { ...resolved, content: `${prefix}${item.content}` }
     }
   }
   if (item.reportId && item.kind === 'report' && options?.report !== false) {
     const name = await resolveReportName(item.reportId)
     if (name && !name.startsWith('报告 #')) {
-      return { ...item, title: name }
+      resolved = { ...resolved, title: name }
     }
   }
-  return item
+  return resolved
 }

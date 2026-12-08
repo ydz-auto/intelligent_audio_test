@@ -5,6 +5,11 @@
 - _build_case_basic_info / _build_case_metrics / _build_case_data: 用例级数据组装
 - _get_reference_params: 参考参数读取（result_data / 独立列 / config 兼容）
 """
+import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+from shared.infrastructure.user_context import capture_identity, run_with_identity
 from shared.utils.result_data_store import load_full_result_data
 from shared.utils.testcase_helpers import select_adjusted_reference_params
 from shared.domain.algorithm_result_builder import (
@@ -13,12 +18,23 @@ from shared.domain.algorithm_result_builder import (
     apply_audio_file_fallback,
 )
 
-from report_service.application.services.report_helpers import ReportHelpers
+from report_service.application.services.report_helpers import (
+    ReportHelpers, ReportLookupCache)
 from report_service.infrastructure.clients.grpc_clients import (
     _grpc_algo_get_reference_params_for_report,
     _grpc_get_dimension_params,
     _dim_id, _dim_name, _dim_type_and_parent,
 )
+
+logger = logging.getLogger(__name__)
+
+# 用例级组装（每用例 5~10 次 gRPC：GetTestCaseDetail/GetAudio/Normalize/
+# GetReferenceParams）串行时 646 条用例约 10 分钟，是报告生成耗时的大头之一。
+# 该阶段只读、无共享写状态，按用例并发组装后按原顺序回填，安全且显著缩短耗时。
+# 并发只放大对外部服务（task/algorithm/audio）的读 QPS，不额外留存大对象；
+# 内存敏感或下游吃紧时可设为 1 回退串行。
+_CASE_BUILD_CONCURRENCY = max(
+    int(os.getenv('REPORT_CASE_BUILD_CONCURRENCY', '4')), 1)
 
 
 def _obj_get(obj, key, default=None):
@@ -31,12 +47,15 @@ class ReportDataCaseMixin:
 
     @staticmethod
     def _build_case_basic_info(tc, results, task, aux_params_map=None, dim_results_map=None,
-                               aux_entries_by_result=None):
+                               aux_entries_by_result=None, lookup_cache=None,
+                               result_data_by_id=None):
         """构建用例基本信息。"""
         case_results = results
 
-        audios_list = ReportHelpers._build_audios_list(tc, mode='task')
-        reference_params_dict = ReportDataCaseMixin._get_reference_params(tc, case_results)
+        audios_list = ReportHelpers._build_audios_list(
+            tc, mode='task', lookup_cache=lookup_cache)
+        reference_params_dict = ReportDataCaseMixin._get_reference_params(
+            tc, case_results, result_data_by_id=result_data_by_id)
 
         tc_id = tc.get('id') if isinstance(tc, dict) else tc.id
         tc_name = tc.get('name') if isinstance(tc, dict) else tc.name
@@ -79,7 +98,11 @@ class ReportDataCaseMixin:
             # 优先读取预提取的 algorithm_results（存在 result_data 里）
             result_data_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
             result_data_path = result.get('result_data_path') if isinstance(result, dict) else getattr(result, 'result_data_path', None)
-            result_data = load_full_result_data(result_data_raw, result_data_path)
+            # 同一次用例组装内复用已加载的全量结果数据（每条结果只读一次存储）
+            if result_data_by_id is not None and r_id in result_data_by_id:
+                result_data = result_data_by_id[r_id]
+            else:
+                result_data = load_full_result_data(result_data_raw, result_data_path)
             if not isinstance(result_data, dict):
                 result_data = None
 
@@ -220,7 +243,8 @@ class ReportDataCaseMixin:
                 item['label'] = f'{pc} (整体)'
 
     @staticmethod
-    def _build_case_metrics(tc, results, all_dimensions, dim_results_map, task):
+    def _build_case_metrics(tc, results, all_dimensions, dim_results_map, task,
+                            result_data_by_id=None):
         """构建用例指标数据，返回 metrics_list。
 
         直接按维度结果行构建指标并保留 round_number；多轮场景 metric key
@@ -244,7 +268,10 @@ class ReportDataCaseMixin:
             # 从 result_data 补充 eval_data 中的维度值
             result_data_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
             result_data_path = result.get('result_data_path') if isinstance(result, dict) else getattr(result, 'result_data_path', None)
-            result_data = load_full_result_data(result_data_raw, result_data_path)
+            if result_data_by_id is not None and r_id in result_data_by_id:
+                result_data = result_data_by_id[r_id]
+            else:
+                result_data = load_full_result_data(result_data_raw, result_data_path)
             eval_data_dim_values = {}
             if result_data and isinstance(result_data, dict):
                 eval_data = result_data.get('evaluation_data') or result_data.get('eval_data') or {}
@@ -364,7 +391,37 @@ class ReportDataCaseMixin:
         return aux_map
 
     @staticmethod
-    def _extract_aux_entries_batch(results, task, aux_params_map):
+    def _load_aux_params_map(all_dimensions, dim_results_map):
+        """批量查询 aux 参数（维度名由 all_dimensions 补齐）。"""
+        all_dim_ids = set()
+        for drs in (dim_results_map.values() if dim_results_map else []):
+            for dr in drs:
+                dim_id = dr.get('dimension_id') if isinstance(dr, dict) else getattr(dr, 'dimension_id', None)
+                if dim_id is not None:
+                    all_dim_ids.add(dim_id)
+        dim_id_to_name = {_dim_id(d): _dim_name(d) for d in (all_dimensions or [])}
+        return ReportDataCaseMixin._get_aux_params_batch(
+            list(all_dim_ids), dim_id_to_name)
+
+    @staticmethod
+    def _build_aux_lookup(results, task):
+        """构建 aux 提取所需的 result_id -> 结果数据 / 资源名 映射。"""
+        resource_by_id = {
+            (r.get('id') if isinstance(r, dict) else r.id):
+                ReportHelpers.get_resource_name(r, task, use_time_prefix=False)
+            for r in results
+        }
+        data_by_id = {}
+        for r in results:
+            rid = r.get('id') if isinstance(r, dict) else r.id
+            rd_raw = r.get('result_data') if isinstance(r, dict) else r.result_data
+            rd_path = r.get('result_data_path') if isinstance(r, dict) else getattr(r, 'result_data_path', None)
+            rd = load_full_result_data(rd_raw, rd_path)
+            data_by_id[rid] = rd if isinstance(rd, dict) else None
+        return data_by_id, resource_by_id
+
+    @staticmethod
+    def _extract_aux_entries_batch(results, task, aux_params_map, aux_lookup=None):
         """逐块拉取带 body 的维度结果，块内提取 aux 参数条目（评估结果明细块）。
 
         返回 {result_id: [entry, ...]}；原始响应块内即弃，峰值仅与单块相关
@@ -382,18 +439,10 @@ class ReportDataCaseMixin:
         if not result_ids:
             return {}
 
-        resource_by_id = {
-            (r.get('id') if isinstance(r, dict) else r.id):
-                ReportHelpers.get_resource_name(r, task, use_time_prefix=False)
-            for r in results
-        }
-        data_by_id = {}
-        for r in results:
-            rid = r.get('id') if isinstance(r, dict) else r.id
-            rd_raw = r.get('result_data') if isinstance(r, dict) else r.result_data
-            rd_path = r.get('result_data_path') if isinstance(r, dict) else getattr(r, 'result_data_path', None)
-            rd = load_full_result_data(rd_raw, rd_path)
-            data_by_id[rid] = rd if isinstance(rd, dict) else None
+        data_by_id, resource_by_id = (
+            aux_lookup if aux_lookup is not None
+            else ReportDataCaseMixin._build_aux_lookup(results, task)
+        )
 
         entries_by_result = {}
         try:
@@ -412,7 +461,9 @@ class ReportDataCaseMixin:
         return entries_by_result
 
     @staticmethod
-    def _build_case_data(test_cases, results, all_dimensions, dim_results_map, task):
+    def _build_case_data(test_cases, results, all_dimensions, dim_results_map, task,
+                         aux_params_map=None, aux_entries_by_result=None,
+                         result_data_by_id=None):
         results_by_case = {}
         for result in results:
             tc_id = result.get('test_case_id') if isinstance(result, dict) else result.test_case_id
@@ -421,51 +472,84 @@ class ReportDataCaseMixin:
             results_by_case[tc_id].append(result)
 
         # 批量查询 aux 参数（维度名由 all_dimensions 补齐，GetDimensionParams 不下发）
-        all_dim_ids = set()
-        for drs in (dim_results_map.values() if dim_results_map else []):
-            for dr in drs:
-                dim_id = dr.get('dimension_id') if isinstance(dr, dict) else getattr(dr, 'dimension_id', None)
-                if dim_id is not None:
-                    all_dim_ids.add(dim_id)
-        dim_id_to_name = {_dim_id(d): _dim_name(d) for d in (all_dimensions or [])}
-        aux_params_map = ReportDataCaseMixin._get_aux_params_batch(
-            list(all_dim_ids), dim_id_to_name)
+        if aux_params_map is None:
+            aux_params_map = ReportDataCaseMixin._load_aux_params_map(
+                all_dimensions, dim_results_map)
 
         # 维度明细块（评估结果）补充提取：逐块拉取带 body 的维度结果，块内提取
         # aux 参数条目后即弃原始响应（INT-2381 内存约束），供快照/实时路径合并
-        aux_entries_by_result = ReportDataCaseMixin._extract_aux_entries_batch(
-            results, task, aux_params_map)
+        # aux_entries_by_result 非 None 时表示同一批 body 已在加权聚合拉取时提取，
+        # 不再重复全量拉取。
+        if aux_entries_by_result is None:
+            aux_entries_by_result = ReportDataCaseMixin._extract_aux_entries_batch(
+                results, task, aux_params_map)
 
-        cases = []
+        # 生成级只读查询缓存：音频/播放设备/算法参数按唯一 id 批量预取一次，
+        # 避免逐用例重复调用 audio/device/algorithm 服务
+        # （真实大任务实测 GetAudio / NormalizeAlgorithmParams 各 1300+ 次）。
+        lookup_cache = ReportLookupCache.from_test_cases(test_cases, mode='task')
 
-        for test_case in test_cases:
+        def _build_one(test_case):
             tc_id = test_case.get('id') if isinstance(test_case, dict) else test_case.id
             case_results = results_by_case.get(tc_id, [])
+
+            # 每条结果的全量数据只读一次存储，同一用例内复用给
+            # 基本信息 / 指标 / 参考参数三处（此前各读一次）。
+            case_result_data = {}
+            for result in case_results:
+                rid = result.get('id') if isinstance(result, dict) else result.id
+                if result_data_by_id is not None and rid in result_data_by_id:
+                    case_result_data[rid] = result_data_by_id[rid]
+                    continue
+                rd_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
+                rd_path = (result.get('result_data_path') if isinstance(result, dict)
+                           else getattr(result, 'result_data_path', None))
+                case_result_data[rid] = load_full_result_data(rd_raw, rd_path)
 
             case_obj = ReportDataCaseMixin._build_case_basic_info(
                 test_case, case_results, task,
                 aux_params_map=aux_params_map, dim_results_map=dim_results_map,
                 aux_entries_by_result=aux_entries_by_result,
+                lookup_cache=lookup_cache, result_data_by_id=case_result_data,
             )
 
-            metrics_list = ReportDataCaseMixin._build_case_metrics(
-                test_case, case_results, all_dimensions, dim_results_map, task
+            case_obj["metrics"] = ReportDataCaseMixin._build_case_metrics(
+                test_case, case_results, all_dimensions, dim_results_map, task,
+                result_data_by_id=case_result_data,
             )
-            case_obj["metrics"] = metrics_list
+            return case_obj
 
-            cases.append(case_obj)
+        concurrency = min(_CASE_BUILD_CONCURRENCY, len(test_cases))
+        if concurrency <= 1:
+            cases = [_build_one(tc) for tc in test_cases]
+        else:
+            # 身份（x-user-id）不随线程传播，显式带入每个用例组装任务（INT-1572）
+            identity = capture_identity()
+            ordered = [None] * len(test_cases)
+            with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                futures = [
+                    (idx, pool.submit(run_with_identity, identity, _build_one, tc))
+                    for idx, tc in enumerate(test_cases)
+                ]
+                for idx, future in futures:
+                    ordered[idx] = future.result()
+            cases = ordered
 
         return cases
 
     @staticmethod
-    def _get_reference_params(test_case, case_results):
+    def _get_reference_params(test_case, case_results, result_data_by_id=None):
         # 多设备参考：逐结果取「该设备/结果类型对齐后的参考」并按资源键分组，
         # 不再只取首个非空结果（否则多设备用例只有第一台设备的参考生效）。
         adjusted_by_device = {}
         for result in case_results:
-            result_data_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
-            result_data_path = result.get('result_data_path') if isinstance(result, dict) else getattr(result, 'result_data_path', None)
-            result_data = load_full_result_data(result_data_raw, result_data_path)
+            r_id = result.get('id') if isinstance(result, dict) else result.id
+            if result_data_by_id is not None and r_id in result_data_by_id:
+                result_data = result_data_by_id[r_id]
+            else:
+                result_data_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
+                result_data_path = result.get('result_data_path') if isinstance(result, dict) else getattr(result, 'result_data_path', None)
+                result_data = load_full_result_data(result_data_raw, result_data_path)
             if not (result_data and isinstance(result_data, dict)):
                 continue
             result_type = result.get('result_type') if isinstance(result, dict) else getattr(result, 'result_type', None)

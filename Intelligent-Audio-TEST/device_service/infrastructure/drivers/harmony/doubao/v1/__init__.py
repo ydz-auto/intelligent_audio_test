@@ -444,18 +444,8 @@ class DoubaoChat(Xiaoyilivechat):
             # 第1步:进入导航栏
             driver.touch((105,231))
             driver.wait(1)
-            # 进入设置界面
-            driver.touch((959,2552))
-            driver.wait(1)
-            # 开启新话题
-
-            driver.swipe(UiParam.UP, 30, side=UiParam.LEFT)
-            driver.wait(1)
-            driver.touch((BY.text("开启新话题")))
-            driver.wait(1)
-            driver.touch((105,234))
-            driver.wait(1)
-            driver.touch((990,266))
+            # 开启新对话
+            driver.touch((BY.text("新对话")))
             # 第2步: 点击"删除聊天记录"(或"删除对话记录",豆包不同版本文案可能不同)
         except Exception as e:
             if is_rpc_not_running_error(e):

@@ -459,9 +459,11 @@ class TestReevaluateDimensionSelection:
                       options={'case_ids': ['c1', 'c2'], 'dimension_ids': [7], 'mode': 'selected'})
             ex.submit(2, reextract_device_output=False, reevaluate_type='all')
         assert ex.reevaluation_queue[0]['options'] == {
-            'case_ids': ['c1', 'c2'], 'dimension_ids': [7], 'mode': 'selected'}
+            'case_ids': ['c1', 'c2'], 'dimension_ids': [7], 'mode': 'selected',
+            'explicit_case_ids': [], 'manage_task_status': True}
         assert ex.reevaluation_queue[1]['options'] == {
-            'case_ids': [], 'dimension_ids': [], 'mode': 'all'}
+            'case_ids': [], 'dimension_ids': [], 'mode': 'all',
+            'explicit_case_ids': [], 'manage_task_status': True}
 
     def test_submit_selected_empty_case_ids_rejected(self):
         """F2：selected 且空 case_ids → 拒绝（不入队、不动任务状态，与 retry 400 对齐）"""
@@ -608,3 +610,71 @@ class TestGatewayRetrySelection:
 
         assert http_code == 200
         assert captured['data'] is None
+
+
+# ==================== 5. 重执行链路：批量后台重评（提交不再阻塞） ====================
+
+class TestRetryReevaluateBatchSubmit:
+    """retry 的评估失败用例重评改为一次任务级提交（原逐用例同步 RPC 会阻塞到分钟级）"""
+
+    def test_trigger_reevaluate_sends_single_batch_rpc(self):
+        from task_service.application.task.task_lifecycle_service import TaskLifecycleService
+        lc = TaskLifecycleService()
+        cases = [_tc('c1', eval_st=EvaluationStatus.FAILED),
+                 _tc('c2', eval_st=EvaluationStatus.FAILED)]
+
+        with patch('shared.clients.grpc_clients.submit_reevaluate',
+                   return_value={'success': True, 'message': 'ok'}) as submit:
+            lc._trigger_reevaluate(5, cases)
+
+        submit.assert_called_once()
+        kwargs = submit.call_args.kwargs
+        assert kwargs['task_id'] == 5
+        assert kwargs['reextract_device_output'] is False
+        assert kwargs['reevaluate_type'] == 'failed'
+        assert kwargs['options']['case_ids'] == ['c1', 'c2']
+        # 显式清单：重执行已重置评估状态，评估侧不能按状态收集
+        assert kwargs['options']['explicit_case_ids'] == ['c1', 'c2']
+        # 任务状态由执行引擎负责，重评侧不得改写
+        assert kwargs['options']['manage_task_status'] is False
+
+    def test_trigger_reevaluate_submit_failure_marks_cases_failed(self):
+        from task_service.application.task.task_lifecycle_service import TaskLifecycleService
+        lc = TaskLifecycleService()
+        cases = [_tc('c1'), _tc('c2')]
+
+        with patch('shared.clients.grpc_clients.submit_reevaluate',
+                   side_effect=RuntimeError('eval_service 不可达')), \
+             patch('task_service.application.task.task_lifecycle_service.task_repository') as repo:
+            lc._trigger_reevaluate(5, cases)
+
+        marked = repo.bulk_mark_evaluation_failed.call_args.args[1]
+        assert [m[0] for m in marked] == ['c1', 'c2']
+        assert all('重新评估触发失败' in m[1] for m in marked)
+
+    def test_submit_explicit_cases_skips_task_status(self):
+        ex = ReevaluationExecutor()
+        with patch.object(reexec_module.task_acl_repository, 'update_task_status') as upd, \
+             patch.object(ex, '_cancel_previous_evaluations'), \
+             patch.object(ex, '_check_queue'):
+            ok, _ = ex.submit(
+                1, reextract_device_output=False, reevaluate_type='failed',
+                options={'mode': 'failed_only', 'case_ids': ['c1'],
+                         'explicit_case_ids': ['c1'], 'manage_task_status': False})
+
+        assert ok is True
+        upd.assert_not_called()
+        opts = ex.reevaluation_queue[-1]['options']
+        assert opts['explicit_case_ids'] == ['c1']
+        assert opts['manage_task_status'] is False
+
+    def test_on_complete_non_managed_skips_task_status(self):
+        ex = ReevaluationExecutor()
+        ex._running_task_ids.add(1)
+        with patch.object(ex, '_check_queue'), \
+             patch('evaluation_service.infrastructure.evaluation_mixin.'
+                   'update_task_status_with_retry') as upd:
+            ex._on_complete(1, True, submitted_cases=2, manage_task_status=False)
+
+        upd.assert_not_called()
+        assert 1 not in ex._running_task_ids

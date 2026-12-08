@@ -21,3 +21,13 @@ services:
       RESULT_DUAL_WRITE_CATEGORIES: "case_result,ref_params,audios"
       STORAGE_LOCAL_CACHE_ENABLED: "true"
       STORAGE_LOCAL_CACHE_WRITE: "true"
+
+  # 网关同样挂载同一宿主缓存目录：浏览器取流/执行机预下载都先查本地，
+  # 未命中回源一次后永久落盘，后续请求不再产生 COS 下行。
+  api_gateway:
+    volumes:
+      - ${AUDIO_CACHE_HOST_DIR:-D:/00_static/static}:/app/storage/static
+    environment:
+      LOCAL_STORAGE_ROOT: /app/storage/static
+      STORAGE_LOCAL_CACHE_ENABLED: "true"
+      STORAGE_LOCAL_CACHE_WRITE: "true"

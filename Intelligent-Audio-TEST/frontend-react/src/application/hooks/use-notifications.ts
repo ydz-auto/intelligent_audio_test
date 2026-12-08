@@ -76,18 +76,21 @@ export function useNotifications() {
         // 任务日志通知（ERROR/WARNING）只发给任务创建人/更新人，其他人静默丢弃
         // （不入通知列表、不弹 toast）。归属判定复用最近任务列表快照。
         const handleEvent = async () => {
+          let base = raw
           if (raw.kind === 'error' && raw.taskId) {
             if (!hasTaskRead) return
             if (!(await isTaskOwnedByUser(raw.taskId, userId))) return
+            // 归属已确认：先解析任务名/用例，保证通知列表与 toast 都写明「哪个任务、哪个用例」
+            base = await resolveNotificationNames(raw, { task: true, report: hasReportRead })
           }
           eventSeqRef.current += 1
           const seq = eventSeqRef.current
-          const item: AppNotification = { ...raw, id: `${seq}:${raw.id}` }
+          const item: AppNotification = { ...base, id: `${seq}:${base.id}` }
           // 按业务去重 key 替换旧行（同任务进度/同日志只保留最新一条，避免刷屏）；
           // 无 dedupeKey 的事件按原追加语义插入
           setNotice((prev) => {
-            if (raw.dedupeKey) {
-              const rest = prev.filter((n) => n.dedupeKey !== raw.dedupeKey)
+            if (base.dedupeKey) {
+              const rest = prev.filter((n) => n.dedupeKey !== base.dedupeKey)
               return [item, ...rest].slice(0, MAX_NOTICE_ITEMS)
             }
             return [item, ...prev].slice(0, MAX_NOTICE_ITEMS)
@@ -98,15 +101,18 @@ export function useNotifications() {
             toastKeysRef.current.add(item.dedupeKey)
             toast(item.title || '新通知', { description: item.content })
           }
-          // 名称解析不阻塞行渲染：先以 id 占位，解析完成局部更新；
-          // 无 task:read / report:read 时按权限跳过对应快照请求（INT-1289）
+          // 任务日志通知前面已同步解析完毕，其余类型不阻塞行渲染：
+          // 先以 id 占位，解析完成局部更新（无 task:read / report:read 时跳过快照请求，INT-1289）
+          if (base.kind === 'error' && base.taskId) return
           void resolveNotificationNames(item, {
             task: hasTaskRead,
             report: hasReportRead,
           }).then((resolved) => {
-            if (resolved.title === item.title) return
+            if (resolved.title === item.title && resolved.content === item.content) return
             setNotice((prev) =>
-              prev.map((n) => (n.id === item.id ? { ...n, title: resolved.title } : n))
+              prev.map((n) =>
+                n.id === item.id ? { ...n, title: resolved.title, content: resolved.content } : n
+              )
             )
           })
         }

@@ -201,6 +201,30 @@ class OSSClient:
             region_name=BaseConfig.OSS_REGION,
         )
 
+        # 下载代理客户端（仅「本机主栈 + 云端薄壳」形态）：COS 下载经云端 CONNECT
+        # 代理（ssh 隧道 → 云端内网）拉取，计服务器内网流量而非桶公网下行。
+        # 只作用于下载（get_object / download_file），上传与管理操作仍直连。
+        # 未配置时复用主客户端（方案甲/生产零行为变化）。
+        proxy_url = (getattr(BaseConfig, 'OSS_DOWNLOAD_PROXY_URL', '') or '').strip()
+        if proxy_url:
+            logger.info('OSS 下载经代理 %s（上传/HEAD 仍直连）', proxy_url)
+            self._download_client = boto3.client(
+                's3',
+                endpoint_url=endpoint,
+                aws_access_key_id=access_key,
+                aws_secret_access_key=secret_key,
+                config=_build_config(
+                    style,
+                    retries={'max_attempts': 3, 'mode': 'standard'},
+                    connect_timeout=5,
+                    read_timeout=60,
+                    proxies={'http': proxy_url, 'https': proxy_url},
+                ),
+                region_name=BaseConfig.OSS_REGION,
+            )
+        else:
+            self._download_client = self._client
+
         # 单桶模式：OSS_BUCKET_NAME 非空时，所有 category 共用此桶，
         # key 统一拼成 {OSS_KEY_PREFIX}/{category}/{key}。
         # 不配置则回退到多桶模式（向后兼容）。
@@ -341,7 +365,7 @@ class OSSClient:
         bucket = self._bucket(category)
         full_key = self._full_key(category, key)
         os.makedirs(os.path.dirname(local_path), exist_ok=True)
-        self._client.download_file(bucket, full_key, local_path)
+        self._download_client.download_file(bucket, full_key, local_path)
         return local_path
 
     def download_bytes(self, category: str, key: str) -> bytes:
@@ -349,7 +373,7 @@ class OSSClient:
         self._ensure_init()
         bucket = self._bucket(category)
         full_key = self._full_key(category, key)
-        obj = self._client.get_object(Bucket=bucket, Key=full_key)
+        obj = self._download_client.get_object(Bucket=bucket, Key=full_key)
         return obj['Body'].read()
 
     def download_stream(self, category: str, key: str) -> BinaryIO:
@@ -357,7 +381,7 @@ class OSSClient:
         self._ensure_init()
         bucket = self._bucket(category)
         full_key = self._full_key(category, key)
-        obj = self._client.get_object(Bucket=bucket, Key=full_key)
+        obj = self._download_client.get_object(Bucket=bucket, Key=full_key)
         return obj['Body']
 
     def get_size(self, category: str, key: str) -> int | None:

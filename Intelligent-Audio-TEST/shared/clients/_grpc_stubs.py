@@ -42,13 +42,17 @@ def get_e2e_execution_service_stub():
 _AUDIO_AGENT_ADDR_TTL_SECONDS = 10.0
 _audio_agent_addr_cache = {}  # lab_name -> (expire_monotonic, addr)
 
-# AUDIO_AGENT_HOST 为回环地址说明当前进程就跑在执行机上，应直连本地 agent；
-# 注册表里的广播地址（如 10.0.0.9）只对服务器容器可达。
+# 以下地址说明配置本身就是「执行机可达地址」，应直连静态地址：
+# - 回环地址：当前进程就跑在执行机上；
+# - Docker 宿主别名：容器内可通过该别名访问宿主端口映射（方案乙网关就是这种配置）。
+# 注册表里的广播地址（如 10.0.0.9）只对云端/远端可达，本机容器用别名更可靠。
 _LOCAL_AGENT_HOSTS = ('127.0.0.1', 'localhost', '::1', '[::1]')
+_DOCKER_HOST_ALIASES = ('host.docker.internal', 'gateway.docker.internal', 'host.containers.internal')
+_DIRECT_AGENT_HOSTS = _LOCAL_AGENT_HOSTS + _DOCKER_HOST_ALIASES
 
 
 def _is_local_agent_addr(addr: str) -> bool:
-    return addr.rsplit(':', 1)[0].strip('[]') in _LOCAL_AGENT_HOSTS
+    return addr.rsplit(':', 1)[0].strip('[]') in _DIRECT_AGENT_HOSTS
 
 
 def _pick_fresh_instance(registry, service_name: str, lab_name: str = None):
@@ -71,9 +75,10 @@ def _pick_fresh_instance(registry, service_name: str, lab_name: str = None):
 def resolve_audio_agent_addr(lab_name: str = None) -> str:
     """解析执行机 audio_agent 地址（多 lab 路由）。
 
-    当前进程就在执行机上（AUDIO_AGENT_HOST 为回环地址）时直接用静态地址，
-    避免命中注册表里给服务器容器用的广播地址；否则优先 Redis 注册表中
-    心跳未过期的 `audio_agent` 实例（按 lab_name 过滤），未命中回退
+    当前进程已能直达 agent（AUDIO_AGENT_HOST 为回环地址或 Docker 宿主别名
+    host.docker.internal 等）时直接用静态地址，避免命中注册表里给云端/远端
+    用的广播地址（如 10.0.0.9）导致本机不可达；否则优先 Redis 注册表中心跳
+    未过期的 `audio_agent` 实例（按 lab_name 过滤），未命中回退
     AUDIO_AGENT_HOST:AUDIO_AGENT_GRPC_PORT。结果按 lab 短缓存 10s（§7.5）。
     """
     key = lab_name or ''

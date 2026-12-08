@@ -28,12 +28,24 @@ export interface ReportGeneratedWaitKey {
 }
 
 /**
+ * 等待超时（区别于后端 success=false 的失败）：大任务报告生成是后台异步的，
+ * 前端放弃等待不代表生成失败——调用方据此提示「仍在后台生成」而不是报「生成失败」。
+ */
+export class ReportWaitTimeoutError extends Error {
+  constructor(message = '报告生成超时') {
+    super(message)
+    this.name = 'ReportWaitTimeoutError'
+  }
+}
+
+/**
  * 等待报告生成完成（异步生成链路事件契约）：
  * - taskId → 订阅 report_generated，匹配 data.taskId === taskId
  * - reportKey → 订阅 secondary_compare_generated，匹配 data.reportIds 升序 === reportKey 升序
  * 成功 resolve 真实 reportId；失败（success=false）/超时 reject。
- * 超时 180s 对齐 V9.7.10 Vue historyReports.ts handleBatchCompare；signal.abort 立即取消
- * （进度弹窗关闭时解绑，避免 SSE 连接泄漏）。
+ * 超时默认 600s：大任务（数百条结果）的后台生成可能要数分钟，过早放弃会让用户
+ * 误以为失败；超时以 ReportWaitTimeoutError 区分（生成仍在后台继续）。
+ * signal.abort 立即取消（进度弹窗关闭时解绑，避免 SSE 连接泄漏）。
  * onOpen：SSE 订阅连接建立（status=open）后回调——调用方在 onOpen 前不提交 POST，
  * 杜绝 <1s 快速失败/完成时事件早于订阅连接到达的竞态。
  */
@@ -41,7 +53,7 @@ export function waitForReportGenerated(
   key: ReportGeneratedWaitKey,
   options: { timeoutMs?: number; signal?: AbortSignal; onOpen?: () => void } = {}
 ): Promise<number> {
-  const { timeoutMs = 180_000, signal, onOpen } = options
+  const { timeoutMs = 600_000, signal, onOpen } = options
   const isTaskKey = typeof key.taskId === 'number' && key.taskId > 0
   const reportKeyStr = (key.reportKey ?? [])
     .map(Number)
@@ -59,11 +71,11 @@ export function waitForReportGenerated(
       unsubscribe?.()
     }
 
-    function fail(message: string): void {
+    function fail(message: string, reason?: Error): void {
       if (settled) return
       settled = true
       cleanup()
-      reject(new Error(message))
+      reject(reason ?? new Error(message))
     }
 
     function succeed(reportId: number): void {
@@ -85,7 +97,10 @@ export function waitForReportGenerated(
       signal.addEventListener('abort', onAbort, { once: true })
     }
 
-    timeoutId = setTimeout(() => fail('报告生成超时，请稍后重试'), timeoutMs)
+    timeoutId = setTimeout(
+      () => fail('报告生成超时', new ReportWaitTimeoutError()),
+      timeoutMs
+    )
 
     unsubscribe = subscribeSharedSse({
       channels: [SSE_EVENT_CHANNELS.REPORT_EVENTS],

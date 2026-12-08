@@ -43,14 +43,15 @@ export function ContainerReportCard({ taskId }: { taskId: number }) {
   })
   const report = reportsQuery.data
 
-  // 出现报告即停止轮询；60s 仍未出现按「暂无报告」收尾（后端异步可能更久，刷新可再查）
+  // 出现报告即停止轮询；超时上限放宽到 10 分钟（后端异步生成大任务可能数分钟），
+  // 仍未出现则收尾为「暂无报告」，可刷新再查。
   useEffect(() => {
     if (!generating) return
     if (report) {
       setGenerating(false)
       return
     }
-    const timer = window.setTimeout(() => setGenerating(false), 60_000)
+    const timer = window.setTimeout(() => setGenerating(false), 600_000)
     return () => window.clearTimeout(timer)
   }, [generating, report])
 
@@ -58,7 +59,8 @@ export function ContainerReportCard({ taskId }: { taskId: number }) {
     setPending(true)
     try {
       await generateTaskReport({ task_id: taskId })
-      toast.success('报告生成成功')
+      // 后端是异步生成（status=generating），此时仅表示已受理，不能提示「成功」
+      toast.info('报告已提交生成，完成后自动显示')
       setGenerating(true)
       await reportsQuery.refetch()
     } catch (err) {

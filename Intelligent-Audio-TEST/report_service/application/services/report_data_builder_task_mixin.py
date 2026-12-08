@@ -209,7 +209,8 @@ class ReportDataTaskMixin:
         return params_by_dim
 
     @staticmethod
-    def _get_dimension_results_compressed(base_map, result_ids, output_params_by_dim=None):
+    def _get_dimension_results_compressed(
+            base_map, result_ids, output_params_by_dim=None, aux_extractor=None):
         """逐块拉取带 body 的维度结果，块内提取标量后立即释放原始响应（INT-2381）。
 
         旧的「整份 body map 常驻 + 行级合并」在真实任务 402/407 上峰值 ~2.7GB
@@ -225,6 +226,9 @@ class ReportDataTaskMixin:
             result_ids: 本次参与聚合的 result_id 列表
             output_params_by_dim: {dimension_id: [output_param, ...]}，加权维度需要
                 提取的 field_path 来源；缺省时用加权策略默认路径 errors / length
+            aux_extractor: 可选回调，每块合并后、原始响应释放前调用（入参
+                {result_id: [row, ...]}），用于在同一次拉取里顺带提取 aux 明细，
+                避免 aux 侧再全量拉一遍（报告生成耗时减半）
 
         Returns:
             (compressed_map, coverage)
@@ -252,6 +256,13 @@ class ReportDataTaskMixin:
                          if rid in compressed]
             sub_base = {rid: compressed[rid] for rid in chunk_ids}
             merged, stats = merge_body_into_base(sub_base, chunk_map)
+
+            # 原始响应尚在行内：先让调用方提取 aux 明细，再压缩释放
+            if aux_extractor is not None:
+                try:
+                    aux_extractor(merged)
+                except Exception as _e:  # noqa: BLE001 —— 明细失败不影响主链路
+                    logger.warning("aux extractor failed on chunk: %s", _e)
 
             for rid, rows in merged.items():
                 for row in rows:

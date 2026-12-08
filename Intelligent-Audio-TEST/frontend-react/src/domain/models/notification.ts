@@ -22,6 +22,8 @@ export type AppNotification = {
   kind?: NotificationKind
   /** 关联任务/报告 id（名称解析与跳转用） */
   taskId?: string
+  /** 关联用例 id（任务日志通知写明「哪个用例」） */
+  testCaseId?: string
   reportId?: string
   /** 业务去重 key（同 key 事件只保留最新一条；use-notifications 按此替换旧行） */
   dedupeKey?: string
