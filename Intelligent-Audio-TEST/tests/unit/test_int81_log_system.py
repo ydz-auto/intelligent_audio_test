@@ -72,28 +72,28 @@ class TestPathBuilder:
             service_name='e2e_test_service', device_id=7, round_value=2,
             process_id=4321)
         normalized = path.replace(os.sep, '/')
-        assert normalized == 'business/101/7/2/execution.e2e_test_service.4321.log'
+        assert normalized == 'business/101/common/7/2/execution.e2e_test_service.4321.log'
 
     def test_api_path_fallback_shared_scope(self):
         path = self.builder.build_rel_path(
             task_id=5, log_type=BusinessLogType.EXECUTION,
             service_name='api_test_service', api_id=33, process_id=4321)
         normalized = path.replace(os.sep, '/')
-        assert normalized == 'business/5/33/shared/execution.api_test_service.4321.log'
+        assert normalized == 'business/5/common/33/shared/execution.api_test_service.4321.log'
 
     def test_common_segment_when_no_device_no_api(self):
         path = self.builder.build_rel_path(
             task_id=9, log_type=BusinessLogType.EVALUATION, service_name='evaluation_service',
             process_id=4321)
         normalized = path.replace(os.sep, '/')
-        assert normalized == 'business/9/common/shared/evaluation.evaluation_service.4321.log'
+        assert normalized == 'business/9/common/common/shared/evaluation.evaluation_service.4321.log'
 
     def test_evaluation_id_precedes_round(self):
         path = self.builder.build_rel_path(
             task_id=9, log_type=BusinessLogType.EVALUATION, service_name='s',
             device_id=1, evaluation_id=77, round_value=2, process_id=4321)
         normalized = path.replace(os.sep, '/')
-        assert normalized == 'business/9/1/77/evaluation.s.4321.log'
+        assert normalized == 'business/9/common/1/77/evaluation.s.4321.log'
 
     def test_process_id_makes_filenames_replica_unique(self):
         """同一服务两个写入进程（不同 PID）路径不同：多副本共享卷互不冲突。"""
@@ -151,7 +151,7 @@ class TestBusinessWriter:
         writer = BusinessLogFileWriter(settings=_make_settings(log_root),
                                        service_name='e2e_test_service', process_id=4321)
         rel = writer.write(self._entry())
-        assert rel.replace(os.sep, '/') == 'business/101/7/2/execution.e2e_test_service.4321.log'
+        assert rel.replace(os.sep, '/') == 'business/101/TC-1/7/2/execution.e2e_test_service.4321.log'
         import json
         line = json.loads(open(os.path.join(log_root, rel), 'rb').read().decode('utf-8'))
         assert line['task_id'] == 101 and line['round'] == 2
@@ -179,7 +179,7 @@ class TestBusinessWriter:
         total_lines = 6
         for i in range(total_lines):
             writer.write(self._entry(content=f'line {i} with some padding text here'))
-        base = os.path.join(log_root, 'business', '101', '7', '2')
+        base = os.path.join(log_root, 'business', '101', 'TC-1', '7', '2')
         names = sorted(os.listdir(base))
         # 超限切分：-NNN 序号文件，序号从 001 递增；活跃文件可能存在（末条未触发切分时）
         assert any(name.endswith('-001.log') for name in names)
@@ -216,7 +216,7 @@ class TestBusinessWriter:
         writer.write(self._entry(category='evaluation'))
         rel = writer.write(self._entry(category='audio', content='device line'))
         assert rel.replace(os.sep, '/').endswith('device.svc.4321.log')
-        eval_file = os.path.join(log_root, 'business', '101', '7', '2', 'evaluation.svc.4321.log')
+        eval_file = os.path.join(log_root, 'business', '101', 'TC-1', '7', '2', 'evaluation.svc.4321.log')
         assert os.path.exists(eval_file)
 
     def test_prod_env_drops_debug_entries(self, log_root, monkeypatch):
@@ -255,7 +255,7 @@ class TestBusinessWriter:
                          task_id=701, device_id=1, round=1)
             from shared.logging import resolve_service_name
             deadline = time.time() + 3
-            biz_file = os.path.join(log_root, 'business', '701', '1', '1',
+            biz_file = os.path.join(log_root, 'business', '701', 'common', '1', '1',
                                     f'execution.{resolve_service_name()}.{process_identity()}.log')
             while time.time() < deadline and not os.path.exists(biz_file):
                 time.sleep(0.05)
@@ -342,7 +342,7 @@ class TestBusinessReader:
         files = reader.load_file_bytes(task_id=101, device_id=7)
         rels = sorted(rel for rel, _ in files)
         # 设备 7 只有轮次 2 的执行/评估日志（设备 8 的设备日志不在此范围）
-        assert rels == ['7/2/evaluation.svc.4321.log', '7/2/execution.svc.4321.log']
+        assert rels == ['common/7/2/evaluation.svc.4321.log', 'common/7/2/execution.svc.4321.log']
         for _rel, content in files:
             assert b'task_id' in content
 
@@ -352,6 +352,24 @@ class TestBusinessReader:
         first = reader.read_entries(task_id=101)
         second = reader.read_entries(task_id=101)
         assert [item['id'] for item in first] == [item['id'] for item in second]
+
+    def test_read_scoped_by_test_case_dir(self, log_root):
+        """按用例检索只扫描该用例目录（business/{task}/{case}/...）。"""
+        writer = BusinessLogFileWriter(settings=_make_settings(log_root), service_name='svc',
+                                       process_id=4321)
+        for case_id, content in (('TC-A', 'case a line'), ('TC-B', 'case b line')):
+            writer.write(dict(task_id=303, test_case_id=case_id, device_id=1, round=1,
+                              category='execution', content=content, level='INFO',
+                              time='2026-10-10T12:00:01+08:00'))
+        reader = BusinessLogReader(root_dir=log_root)
+
+        items = reader.read_entries(task_id=303, test_case_id='TC-A')
+        assert [item['content'] for item in items] == ['case a line']
+
+        files = reader.list_log_files(task_id=303, test_case_id='TC-A')
+        assert files
+        assert all('TC-A' in path.replace(os.sep, '/') for path in files)
+        assert not any('TC-B' in path.replace(os.sep, '/') for path in files)
 
 
 # ---------- 服务运行日志双条件轮转 ----------

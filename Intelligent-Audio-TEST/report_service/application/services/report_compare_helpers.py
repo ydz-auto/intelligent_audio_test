@@ -268,6 +268,11 @@ class ReportCompareHelpers:
             group = test_case.get('group') if isinstance(test_case, dict) else getattr(test_case, 'group', None)
             category = (group.get('name') if isinstance(group, dict) else getattr(group, 'name', None)) if group else "未分类"
             tc_tags_raw = (test_case.get('tags') if isinstance(test_case, dict) else getattr(test_case, 'tags', [])) or []
+            # gRPC 契约 tags 为字符串名列表（INT-2100 路线 A），兼容 dict/ORM tag 对象
+            tag_names = [
+                t if isinstance(t, str) else (t.get('name') if isinstance(t, dict) else getattr(t, 'name', None))
+                for t in tc_tags_raw
+            ]
             tc_algo_type = test_case.get('algorithm_type') if isinstance(test_case, dict) else getattr(test_case, 'algorithm_type', None)
 
             case_obj = {
@@ -275,7 +280,7 @@ class ReportCompareHelpers:
                 "name": tc_name,
                 "description": tc_desc,
                 "category": category,
-                "tags": [{"name": (t.get('name') if isinstance(t, dict) else getattr(t, 'name', None))} for t in tc_tags_raw],
+                "tags": [{"name": name} for name in tag_names if name],
                 "metrics": case_metrics,
                 "results": [],
                 "audios": audios_list,

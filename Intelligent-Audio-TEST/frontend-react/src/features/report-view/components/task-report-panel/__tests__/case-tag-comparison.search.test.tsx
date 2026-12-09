@@ -56,13 +56,29 @@ function makeReport(): ReportDetailData {
   }
 }
 
-function renderPanel() {
+function renderPanel(report: ReportDetailData = makeReport()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <CaseTagComparison report={makeReport()} />
+      <CaseTagComparison report={report} />
     </QueryClientProvider>
   )
+}
+
+/** 报告快照 all_case_tags 混入未参与对比的标签（真实报告 511：快照 156 个，矩阵仅 1 个） */
+function makeReportWithUncomparableTag(): ReportDetailData {
+  const report = makeReport()
+  const comparable = report.summary.tag_metric_data[0].tags.map((tag) => ({
+    tag_id: tag.tag_id,
+    tag_name: tag.tag_name,
+    category_id: tag.category_id,
+    category_name: tag.category_name,
+  }))
+  report.summary.all_case_tags = [
+    ...comparable,
+    { tag_id: '99', tag_name: '未参与对比的标签', category_id: '3', category_name: '未使用分类' },
+  ]
+  return report
 }
 
 describe('按用例标签对比-标签筛选搜索', () => {
@@ -142,5 +158,16 @@ describe('按用例标签对比-标签筛选搜索', () => {
     })
     expect(screen.getByRole('checkbox', { name: '多轮对话' })).toBeChecked()
     expect(screen.getByText('已选 2')).toBeInTheDocument()
+  })
+
+  it('报告快照含未参与对比的标签时筛选卡只展示有对比数据的标签', () => {
+    renderPanel(makeReportWithUncomparableTag())
+
+    // 矩阵内 4 个标签正常展示
+    expect(screen.getByRole('checkbox', { name: '单轮拒识' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: '断句错误' })).toBeInTheDocument()
+    // 仅在 all_case_tags 快照里、矩阵无数据的标签与分类不展示
+    expect(screen.queryByRole('checkbox', { name: '未参与对比的标签' })).not.toBeInTheDocument()
+    expect(screen.queryByText('未使用分类', { selector: 'p' })).not.toBeInTheDocument()
   })
 })

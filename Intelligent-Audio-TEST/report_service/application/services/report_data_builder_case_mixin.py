@@ -63,6 +63,11 @@ class ReportDataCaseMixin:
         group = tc.get('group') if isinstance(tc, dict) else getattr(tc, 'group', None)
         category = (group.get('name') if isinstance(group, dict) else getattr(group, 'name', None)) if group else "未分类"
         tc_tags = (tc.get('tags') if isinstance(tc, dict) else getattr(tc, 'tags', [])) or []
+        # gRPC 契约 tags 为字符串名列表（INT-2100 路线 A），兼容 dict/ORM tag 对象
+        tag_names = [
+            t if isinstance(t, str) else (t.get('name') if isinstance(t, dict) else getattr(t, 'name', None))
+            for t in tc_tags
+        ]
         tc_algo_type = tc.get('algorithm_type') if isinstance(tc, dict) else getattr(tc, 'algorithm_type', None)
 
         case_obj = {
@@ -70,7 +75,7 @@ class ReportDataCaseMixin:
             "name": tc_name,
             "description": tc_desc,
             "category": category,
-            "tags": [{"name": (t.get('name') if isinstance(t, dict) else getattr(t, 'name', None))} for t in tc_tags],
+            "tags": [{"name": name} for name in tag_names if name],
             "metrics": [],
             "results": [],
             "audios": audios_list,

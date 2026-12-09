@@ -175,10 +175,10 @@ class TestAuditEmitRouting:
         # 不入库（审计除外）
         assert not _wait_for(lambda: len(captured) >= 1, timeout=1.5), \
             '业务日志不应再写 logs 表'
-        # 落业务文件：logs/business/{task}/{device}/{round}/execution.{service}.{hostname}-{pid}.log
+        # 落业务文件：logs/business/{task}/{case}/{device}/{round}/execution.{service}.{hostname}-{pid}.log
         from shared.logging import resolve_service_name
         identity = f'{socket.gethostname()}-{os.getpid()}'
-        biz_file = (tmp_path / 'logs' / 'business' / '55' / '3' / '2'
+        biz_file = (tmp_path / 'logs' / 'business' / '55' / 'TC-9' / '3' / '2'
                     / f'execution.{resolve_service_name()}.{identity}.log')
         assert biz_file.exists(), '业务日志未按路径模板落文件'
         import json as _json

@@ -2,10 +2,12 @@
 """业务日志路径模板（INT-81）。
 
 路径规则（唯一权威实现，写入/读取两侧共用）：
-    business/{task_id}/{device_id|api_id|common}/{evaluation_id|round|shared}/{log_type}.{service_name}[.{hostname}-{pid}][-NNN].log
+    business/{task_id}/{test_case_id|common}/{device_id|api_id|common}/{evaluation_id|round|shared}/{log_type}.{service_name}[.{hostname}-{pid}][-NNN].log
 
-- 第二段：被测设备ID（E2E/设备日志）或 API 定义ID（API 用例日志），缺省 common
-- 第三段：评估ID或轮次号，缺省 shared（任务级日志不区分轮次）
+- 第二段：用例ID，缺省 common（任务级日志无用例上下文）；按用例检索时
+  只需扫描该用例目录，不必扫描整个任务的日志文件
+- 第三段：被测设备ID（E2E/设备日志）或 API 定义ID（API 用例日志），缺省 common
+- 第四段：评估ID或轮次号，缺省 shared（任务级日志不区分轮次）
 - 文件名：写入侧带进程标识 {log_type}.{service_name}.{hostname}-{pid}.log
   —— service_name 只区分服务不区分副本；进程标识（shared.logging.identity）
   同宿主多进程靠 PID 区分、容器多副本（副本内 PID namespace 独立、入口
@@ -38,7 +40,7 @@ class BusinessLogPathBuilder:
     """业务日志相对路径构建（相对 LOG_ROOT_DIR）。"""
 
     def build_rel_path(self, *, task_id, log_type: BusinessLogType, service_name: str,
-                       device_id=None, api_id=None,
+                       test_case_id=None, device_id=None, api_id=None,
                        evaluation_id=None, round_value=None,
                        process_id=None) -> str:
         """构建业务日志相对路径。
@@ -47,6 +49,7 @@ class BusinessLogPathBuilder:
             task_id: 任务ID（必填，业务日志的根键）
             log_type: 业务日志类型枚举
             service_name: 写入方服务名
+            test_case_id: 用例ID（无用例上下文的任务级日志缺省 common）
             device_id: 被测设备ID（优先于 api_id）
             api_id: API 定义ID（无设备上下文的 API 用例日志）
             evaluation_id: 评估ID（优先于 round_value）
@@ -58,6 +61,8 @@ class BusinessLogPathBuilder:
         if task_id is None or str(task_id).strip() == '':
             raise ValueError('business log path requires task_id')
         task_seg = self.sanitize_segment(task_id)
+        case_seg = (self.sanitize_segment(test_case_id) if test_case_id not in (None, '')
+                    else COMMON_SEGMENT)
         target_seg = (self.sanitize_segment(device_id) if device_id not in (None, '')
                       else self.sanitize_segment(api_id) if api_id not in (None, '')
                       else COMMON_SEGMENT)
@@ -68,24 +73,26 @@ class BusinessLogPathBuilder:
         if process_id is not None:
             stem = f'{stem}.{self.sanitize_segment(process_id)}'
         filename = f'{stem}.log'
-        return os.path.join(BUSINESS_DIR, task_seg, target_seg, scope_seg, filename)
+        return os.path.join(BUSINESS_DIR, task_seg, case_seg, target_seg, scope_seg, filename)
 
-    def build_log_type_scope_dir(self, *, task_id, device_id=None, api_id=None,
-                                 evaluation_id=None, round_value=None) -> Optional[str]:
+    def build_log_type_scope_dir(self, *, task_id, test_case_id=None, device_id=None,
+                                 api_id=None, evaluation_id=None, round_value=None) -> Optional[str]:
         """构建到轮次/评估层级的目录（不含文件名），缺 task_id 返回 None。
 
-        读取侧按 task/device/evaluation 检索时用它收敛扫描范围。
+        读取侧按 task/case/device/evaluation 检索时用它收敛扫描范围。
         """
         if task_id is None or str(task_id).strip() == '':
             return None
         task_seg = self.sanitize_segment(task_id)
+        case_seg = (self.sanitize_segment(test_case_id) if test_case_id not in (None, '')
+                    else COMMON_SEGMENT)
         target_seg = (self.sanitize_segment(device_id) if device_id not in (None, '')
                       else self.sanitize_segment(api_id) if api_id not in (None, '')
                       else COMMON_SEGMENT)
         scope_seg = (self.sanitize_segment(evaluation_id) if evaluation_id not in (None, '')
                      else self.sanitize_segment(round_value) if round_value not in (None, '')
                      else SHARED_SEGMENT)
-        return os.path.join(BUSINESS_DIR, task_seg, target_seg, scope_seg)
+        return os.path.join(BUSINESS_DIR, task_seg, case_seg, target_seg, scope_seg)
 
     def build_task_dir(self, task_id) -> str:
         """任务根目录（全量检索入口）。"""

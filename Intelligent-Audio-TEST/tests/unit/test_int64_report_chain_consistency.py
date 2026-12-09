@@ -196,3 +196,20 @@ class TestQueryChainEqualsReportChain:
             report = _report_chain_metric_data()
         assert report['打断成功率'] == 60.0
         assert report['打断成功率'] != 150.0
+
+
+class TestStringTagsFromGrpc:
+    """INT-2100 路线 A：gRPC 用例 tags 为字符串名列表时，标签矩阵不得退化成 default_tag。"""
+
+    def test_string_tags_grouped_by_name(self):
+        test_cases_map = {
+            '101': {'group': {'id': 1, 'name': 'g1'}, 'tags': ['拒识', '回归']},
+            '102': {'group': {'id': 1, 'name': 'g1'}, 'tags': ['回归']},
+        }
+        with patch.object(metrics_mod, '_grpc_get_dimension_params', return_value=_NO_PARAMS), \
+                patch.object(metrics_mod, '_grpc_list_testcases_by_ids', return_value=test_cases_map):
+            core = MetricsMixin.calculate_core_metrics(
+                results=_results(), all_dimensions=_dims(), resources=[],
+                dim_results_map=_dim_results_map(), tasks_map=None, use_time_prefix=False,
+            )
+        assert set(core['tag_metric_data'].keys()) == {'拒识', '回归'}

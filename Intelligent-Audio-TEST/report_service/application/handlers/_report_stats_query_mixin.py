@@ -282,7 +282,7 @@ class ReportStatsQueryMixin:
                     zf, task_ids_to_search, case_id, found_any, selected, written)
 
                 if ReportStatsQueryMixin._write_business_log_files(
-                        zf, task_ids_to_search, device_id, selected, written):
+                        zf, task_ids_to_search, device_id, case_id, selected, written):
                     found_any = True
 
                 full_data = {}
@@ -359,12 +359,13 @@ class ReportStatsQueryMixin:
                     logger.debug("清理日志 ZIP 临时文件失败: %s", tmp_path, exc_info=True)
 
     @staticmethod
-    def _write_business_log_files(zf, task_ids_to_search: list, device_id,
+    def _write_business_log_files(zf, task_ids_to_search: list, device_id, case_id,
                                   files=None, written=None) -> bool:
         """将任务的业务日志文件（INT-81 路径体系）写入 ZIP，返回是否写入文件。
 
         INT-1062：files 为逻辑文件名筛选（business_logs/{rel}），缺省整包；
         written 非空时记录实际写入的逻辑名（供按选打包缺文件 404 判定）。
+        业务日志按 task_id/test_case_id 分层存储，这里按用例收敛目录。
         """
         from shared.logging import BusinessLogReader
 
@@ -373,7 +374,8 @@ class ReportStatsQueryMixin:
         wrote_any = False
         for task_id in task_ids_to_search:
             try:
-                files_ = reader.load_file_bytes(task_id=task_id, device_id=device_id)
+                files_ = reader.load_file_bytes(
+                    task_id=task_id, test_case_id=case_id, device_id=device_id)
             except Exception:
                 logger.debug("收集业务日志文件失败 task_id=%s", task_id, exc_info=True)
                 continue
@@ -514,7 +516,7 @@ class ReportStatsQueryMixin:
         for task_id in task_ids_to_search:
             try:
                 log_metas = reader.list_log_files_with_meta(
-                    task_id=task_id, device_id=device_id)
+                    task_id=task_id, test_case_id=case_id, device_id=device_id)
             except Exception:
                 logger.debug("枚举业务日志文件失败 task_id=%s", task_id, exc_info=True)
                 continue

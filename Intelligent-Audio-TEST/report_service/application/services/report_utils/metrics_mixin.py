@@ -36,6 +36,13 @@ def _dim_name(dim):
     return getattr(dim, 'name', None)
 
 
+def _tag_name(tag):
+    """读取标签名：gRPC 契约 tags 为字符串名列表（INT-2100 路线 A），兼容 dict/ORM。"""
+    if isinstance(tag, str):
+        return tag
+    return tag.get('name') if isinstance(tag, dict) else getattr(tag, 'name', None)
+
+
 def _dim_weight(dim):
     """从维度对象读取 weight。"""
     if isinstance(dim, dict):
@@ -170,7 +177,7 @@ class MetricsMixin:
             tc_tags = (test_case.get('tags') if isinstance(test_case, dict) else getattr(test_case, 'tags', [])) or []
             tags = []
             for tag in tc_tags:
-                tag_name = tag.get('name') if isinstance(tag, dict) else getattr(tag, 'name', None)
+                tag_name = _tag_name(tag)
                 if tag_name:
                     tags.append(tag_name)
             if not tags:
@@ -178,7 +185,7 @@ class MetricsMixin:
 
             for tag in tc_tags:
                 cat_id = tag.get('category_id') if isinstance(tag, dict) else getattr(tag, 'category_id', None)
-                tag_name = tag.get('name') if isinstance(tag, dict) else getattr(tag, 'name', None)
+                tag_name = _tag_name(tag)
                 if cat_id and tag_name:
                     tag_category_map[tag_name] = cat_id
 

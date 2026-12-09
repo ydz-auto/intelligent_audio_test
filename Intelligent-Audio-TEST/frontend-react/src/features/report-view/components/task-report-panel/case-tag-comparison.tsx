@@ -99,17 +99,24 @@ export function CaseTagComparison({
 
   const showTags = useMemo(() => filteredTags, [filteredTags])
 
-  /** 关键词过滤标签分组（分类名整体命中保留整组；否则仅保留命中标签，无命中分类隐藏） */
+  /** 报告内实际有对比数据的标签（矩阵行键）：报告快照 `all_case_tags` 可达上百个，
+   *  其中未参与对比的标签即使勾选也筛不出行，不应全部铺在筛选卡里。 */
+  const comparableTags = useMemo(() => new Set(Object.keys(matrix)), [matrix])
+
+  /** 关键词过滤标签分组（仅保留有对比数据的标签；分类名整体命中保留整组；无命中分类隐藏） */
   const filteredTagGroups = useMemo(() => {
     const kw = tagKeyword.trim().toLowerCase()
-    if (!kw) return tagGroups
-    return tagGroups.flatMap(([category, tags]) => {
-      const categoryHit = category.toLowerCase().includes(kw)
-      const matched = tags.filter((tag) => tag.tag_name.toLowerCase().includes(kw))
-      if (!categoryHit && matched.length === 0) return []
-      return [[category, categoryHit ? tags : matched] as const]
-    })
-  }, [tagGroups, tagKeyword])
+    return tagGroups
+      .flatMap(([category, tags]) => {
+        const inScope = tags.filter((tag) => comparableTags.has(tag.tag_name))
+        if (inScope.length === 0) return []
+        const categoryHit = category.toLowerCase().includes(kw)
+        if (!kw || categoryHit) return [[category, inScope] as const]
+        const matched = inScope.filter((tag) => tag.tag_name.toLowerCase().includes(kw))
+        if (matched.length === 0) return []
+        return [[category, matched] as const]
+      })
+  }, [tagGroups, tagKeyword, comparableTags])
 
   /** 矩阵行按分类分区（INT-504：组头=分类名，组内每标签独立均值；无分类兜底「其他」） */
   const matrixSections = useMemo(() => {
@@ -171,7 +178,7 @@ export function CaseTagComparison({
           {filteredTagGroups.length === 0 ? (
             <p className='text-muted-foreground py-2 text-center text-xs'>无匹配标签</p>
           ) : (
-            <div className='mt-2 space-y-2'>
+            <div className='mt-2 max-h-48 space-y-2 overflow-y-auto pe-1'>
               {filteredTagGroups.map(([category, tags]) => (
                 <div key={category}>
                   <p className='text-muted-foreground text-xs font-medium'>{category}</p>

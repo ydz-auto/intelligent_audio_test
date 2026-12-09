@@ -62,6 +62,12 @@ RECENT_LOG_LIMIT = 20
 # 避免大任务（上万行文件）在每次进度推送时全量扫描日志文件
 BUSINESS_LOG_TAIL_CHUNK_BYTES = 16 * 1024
 
+# 进度事件单次最多回读的日志文件数：日志按 任务/用例 分层后，同一任务的
+# 文件数随用例数增长（用例 × 设备 × 轮次 × 类型），进度推送按推送频率触发，
+# 不能每次都回读全部文件；按 mtime 取最新 N 个即可覆盖全局最新记录
+# （正在写入的文件 mtime 最新）。
+PROGRESS_LOG_MAX_FILES = 100
+
 # INT-133：不存在任务的进度推送抑制窗口（秒）。窗口内对同一 task_id 的
 # 重复推送静默跳过（不查库、不打日志），过期后放行一轮重新核实；
 # 仍在则再记一次 WARNING 并续期。经环境变量可覆盖。
@@ -262,9 +268,11 @@ def _build_logs_from_business_files(task_id_int) -> Optional[list]:
     时以文件为准，读到空列表也不回落（避免把「本任务确实没有日志」误判为
     历史任务而重复读库）。
 
-    取数：枚举任务下全部日志文件，逐文件只回读其最新 RECENT_LOG_LIMIT 条
-    （任一文件最多贡献 20 条，故全局最新 20 条必在该并集中），按 time 倒序
-    取前 20 再反转为正序——与 DB 路径输出顺序一致，level 统一小写。
+    取数：枚举任务下的日志文件（按 mtime 取最新的 PROGRESS_LOG_MAX_FILES 个，
+    按用例分层后文件数随用例数增长，避免每次推送回读全量），逐文件只回读其
+    最新 RECENT_LOG_LIMIT 条（任一文件最多贡献 20 条，故全局最新 20 条必在
+    该并集中），按 time 倒序取前 20 再反转为正序——与 DB 路径输出顺序一致，
+    level 统一小写。
     """
     from shared.logging import BusinessLogReader, get_log_settings
 
@@ -272,6 +280,13 @@ def _build_logs_from_business_files(task_id_int) -> Optional[list]:
     files = reader.list_log_files(task_id=task_id_int)
     if not files:
         return None
+    if len(files) > PROGRESS_LOG_MAX_FILES:
+        def _mtime(path):
+            try:
+                return os.path.getmtime(path)
+            except OSError:
+                return 0.0
+        files = sorted(files, key=_mtime, reverse=True)[:PROGRESS_LOG_MAX_FILES]
 
     root_dir = get_log_settings().root_dir
     candidates = []  # (time, rel_path, offset, record)

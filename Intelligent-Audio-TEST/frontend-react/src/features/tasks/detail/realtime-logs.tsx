@@ -77,7 +77,30 @@ export function RealtimeLogs({
   /** 任务运行中：开启 /ws/logs 实时订阅，task_log 增量插入日志卡（INT-1906） */
   active?: boolean
 }) {
-  const logsQuery = useTaskLogs(taskId, true, active ? 10_000 : undefined)
+  // 大任务日志文件很大（单任务可达数百 MB），/logs 首轮扫描可能要数秒；
+  // 改为日志卡进入视口后再发请求，避免详情页一打开就同步扫全量日志。
+  const [logsVisible, setLogsVisible] = useState(false)
+  const cardRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const el = cardRef.current
+    if (logsVisible || !el) return
+    // 不支持 IntersectionObserver 的环境（如测试）退回立即加载
+    if (typeof IntersectionObserver === 'undefined') {
+      setLogsVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setLogsVisible(true)
+      },
+      { rootMargin: '200px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [logsVisible])
+
+  const logsQuery = useTaskLogs(taskId, logsVisible, active ? 10_000 : undefined)
   const [manual, setManual] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const [levelFilter, setLevelFilter] = useState<LogLevelFilter>('all')
@@ -228,7 +251,7 @@ export function RealtimeLogs({
     .join('')
 
   return (
-    <Card size='sm' className='gap-3 py-3'>
+    <Card ref={cardRef} size='sm' className='gap-3 py-3'>
       <CardHeader className='px-4'>
         <CardTitle className='flex items-center gap-2 text-sm font-medium'>
           <ScrollText aria-hidden='true' className='text-muted-foreground size-4' />
@@ -336,7 +359,9 @@ export function RealtimeLogs({
           }}
         >
           {filteredLogs.length === 0 ? (
-            <p className='text-muted-foreground'>暂无日志</p>
+            <p className='text-muted-foreground'>
+              {logsQuery.isLoading ? '日志加载中…' : '暂无日志'}
+            </p>
           ) : (
             <div className='flex flex-col'>
               {filteredLogs.map((entry) => (

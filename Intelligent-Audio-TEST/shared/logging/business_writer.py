@@ -65,6 +65,7 @@ class BusinessLogFileWriter:
             task_id=entry.get('task_id'),
             log_type=log_type,
             service_name=self._service_name,
+            test_case_id=entry.get('test_case_id'),
             device_id=entry.get('device_id'),
             api_id=entry.get('api_id'),
             evaluation_id=entry.get('evaluation_id'),

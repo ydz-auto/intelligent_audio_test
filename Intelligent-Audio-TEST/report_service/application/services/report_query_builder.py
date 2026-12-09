@@ -379,7 +379,8 @@ def _tc_has_any_tag(tc, tag_set):
     """判断 TestCase 是否有任意一个 tag 在 tag_set 中。"""
     tags = _tc_get_tags(tc)
     for tag in tags:
-        tag_name = tag.get('name') if isinstance(tag, dict) else getattr(tag, 'name', None)
+        # gRPC 契约 tags 为字符串名列表（INT-2100 路线 A），兼容 dict/ORM tag 对象
+        tag_name = tag if isinstance(tag, str) else (tag.get('name') if isinstance(tag, dict) else getattr(tag, 'name', None))
         if tag_name and tag_name in tag_set:
             return True
     return False

@@ -172,7 +172,9 @@ export function ReportOverviewCard({ report, filter }: ReportOverviewCardProps) 
                     {row.name}
                   </td>
                   {resources.map((resource) => {
-                    if (row.isGroupHeader) return <td key={resource} />
+                    // 只有独立分组标题行（无指标名）不展示值；主维度行虽兼作组标题
+                    // （isGroupHeader 加粗）仍必须展示自身取值。
+                    if (!row.metricName) return <td key={resource} />
                     const value = getAverageValue(row.metricName, resource, metricData)
                     const unit = getMetricUnit(summary.all_metrics, row.metricName)
                     return (

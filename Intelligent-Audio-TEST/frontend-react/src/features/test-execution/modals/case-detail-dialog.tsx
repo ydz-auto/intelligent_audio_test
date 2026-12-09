@@ -226,6 +226,12 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
   /** 触顶翻页并发闸（logsQuery.isFetching 下一帧才生效） */
   const logLoadingRef = useRef(false)
   const logScrollRef = useRef<HTMLDivElement>(null)
+  const logSectionRef = useRef<HTMLElement>(null)
+  /**
+   * 日志区进入视口后才拉日志：大任务 /logs 首轮需要逐行扫描数百 MB 日志文件（可达数秒），
+   * 弹窗一打开就请求会明显拖慢用例详情；改为滚动到日志区再按需加载。
+   */
+  const [logSectionVisible, setLogSectionVisible] = useState(false)
   /** 加载更早页前的滚动快照，prepend 后按高度差补偿保持视口 */
   const logPrependRef = useRef<{ top: number; height: number } | null>(null)
   // 轮次 Tab 选中态绑定 caseId：换用例即失配 → 复位到第一个有数据的 Tab（P3，V9.7.10 :1317-1328）
@@ -254,9 +260,30 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
   const logsQuery = useQuery({
     queryKey: ['test-execution', 'case-logs', taskId, caseId, logPage],
     queryFn: () => fetchCaseLogs(taskId, caseId, logPage),
-    enabled: open,
+    enabled: open && logSectionVisible,
     staleTime: 15_000,
   })
+  useEffect(() => {
+    if (!open) {
+      setLogSectionVisible(false)
+      return
+    }
+    const el = logSectionRef.current
+    if (logSectionVisible || !el) return
+    // 不支持 IntersectionObserver 的环境（如测试）退回立即加载
+    if (typeof IntersectionObserver === 'undefined') {
+      setLogSectionVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setLogSectionVisible(true)
+      },
+      { rootMargin: '200px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [open, logSectionVisible, detailQuery.data])
   // 日志分页到达：每页反转成旧→新后 prepend（更早的页在上方），按 id 去重；
   // 换用例先清空基线。首屏/换用例滚到底部展示最新，prepend 时补偿高度保持视口。
   useEffect(() => {
@@ -786,7 +813,7 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
             </section>
 
             {/* ②执行日志（分页 100 条/页，向上滚动触顶自动加载更早日志；展示序旧→新） */}
-            <section>
+            <section ref={logSectionRef}>
               <div className='mb-2 flex items-center justify-between'>
                 <h4 className='flex items-center gap-1.5 text-sm font-semibold'>
                   <ScrollText aria-hidden='true' className='text-muted-foreground size-4' />

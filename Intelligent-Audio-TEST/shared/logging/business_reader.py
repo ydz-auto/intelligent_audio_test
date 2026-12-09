@@ -68,14 +68,20 @@ class BusinessLogReader:
 
     # ---- 文件枚举 ----
 
-    def list_log_files(self, *, task_id, device_id=None, api_id=None,
+    def list_log_files(self, *, task_id, test_case_id=None, device_id=None, api_id=None,
                        evaluation_id=None, round_value=None,
                        log_type: Optional[BusinessLogType] = None) -> List[str]:
         """枚举命中路径范围的日志文件绝对路径（含切分文件）。
 
-        路径段按调用方显式给定的条件逐级收敛：给 device/api 收敛第二段，
-        给 evaluation/round 收敛第三段；仅给轮次不给设备时扫描任务下全部
-        设备目录中匹配轮次的文件。
+        新布局按 任务ID/用例ID/设备(API)ID/评估(轮次) 逐级存储：
+        business/{task}/{test_case_id|common}/{device_id|api_id}/{evaluation_id|round}/
+
+        路径段按调用方显式给定的条件逐级收敛：给 test_case_id 且该用例目录
+        存在时只扫描该目录（不再扫描整个任务的日志文件）；给 device/api 收敛
+        被测对象段，给 evaluation/round 收敛轮次段。
+
+        兼容旧布局（business/{task}/{device}/{scope}/，路径不含用例段）：
+        用例目录不存在时回退到任务根目录扫描，记录级仍按 test_case_id 过滤。
         """
         if task_id in (None, ''):
             return []
@@ -84,6 +90,9 @@ class BusinessLogReader:
         if not os.path.isdir(abs_root):
             return []
 
+        case_seg = None
+        if test_case_id not in (None, ''):
+            case_seg = self._path_builder.sanitize_segment(test_case_id)
         target_seg = None
         if device_id not in (None, ''):
             target_seg = self._path_builder.sanitize_segment(device_id)
@@ -95,24 +104,40 @@ class BusinessLogReader:
         elif round_value not in (None, ''):
             scope_seg = self._path_builder.sanitize_segment(round_value)
 
-        abs_scan = os.path.join(abs_root, target_seg) if target_seg else abs_root
+        abs_scan = abs_root
+        base_root = abs_root
+        if case_seg:
+            case_dir = os.path.join(abs_root, case_seg)
+            if os.path.isdir(case_dir):
+                # 新布局：按用例收敛，只扫这一个用例目录
+                abs_scan = case_dir
+                base_root = case_dir
         if not os.path.isdir(abs_scan):
             return []
 
         type_prefix = f'{log_type.value}.' if log_type is not None else None
         files: List[str] = []
         for root, _dirs, names in os.walk(abs_scan):
+            rel_parts = os.path.relpath(root, base_root).split(os.sep)
+            # 从任务根扫描时，目录可能是 [case, target, scope]（新布局）
+            # 或 [target, scope]（旧布局）：用例过滤只匹配用例段
+            if case_seg and base_root == abs_root:
+                if len(rel_parts) < 2:
+                    continue
+                if len(rel_parts) >= 3 and rel_parts[-3] != case_seg:
+                    continue
+            # 被测对象段/轮次段恒为目录路径的最后两段（新布局仅多一个用例段）
+            if target_seg is not None and \
+                    (len(rel_parts) < 2 or rel_parts[-2] != target_seg):
+                continue
+            if scope_seg is not None and \
+                    (len(rel_parts) < 2 or rel_parts[-1] != scope_seg):
+                continue
             for name in sorted(names):
                 if not name.endswith('.log'):
                     continue
                 if type_prefix is not None and not name.startswith(type_prefix):
                     continue
-                rel_parts = os.path.relpath(root, abs_root).split(os.sep)
-                # 过滤第三段：轮次/评估目录位于 设备段 之后（从设备目录起扫描时为首段）
-                if scope_seg is not None:
-                    scope_idx = 0 if target_seg else 1
-                    if len(rel_parts) <= scope_idx or rel_parts[scope_idx] != scope_seg:
-                        continue
                 files.append(os.path.join(root, name))
         # 切分序号升序（-001 在前），活跃文件（无序号）最后
         files.sort(key=lambda p: (self._path_builder.split_index_of(os.path.basename(p)), p))
@@ -329,9 +354,9 @@ class BusinessLogReader:
             cap = 0
         items: List[dict] = []
         for file_path in self.list_log_files(
-                task_id=task_id, device_id=device_id, api_id=api_id,
-                evaluation_id=evaluation_id, round_value=round_value,
-                log_type=log_type):
+                task_id=task_id, test_case_id=test_case_id, device_id=device_id,
+                api_id=api_id, evaluation_id=evaluation_id,
+                round_value=round_value, log_type=log_type):
             if cap and len(items) >= cap:
                 break
             file_items = []
@@ -365,15 +390,15 @@ class BusinessLogReader:
             'per_page': per_page,
         }
 
-    def load_file_bytes(self, *, task_id, device_id=None, api_id=None,
+    def load_file_bytes(self, *, task_id, test_case_id=None, device_id=None, api_id=None,
                         evaluation_id=None, round_value=None,
                         log_type: Optional[BusinessLogType] = None) -> List[tuple]:
         """收集命中路径范围的日志文件（相对路径, 字节内容），供打包下载。"""
         results = []
         for file_path in self.list_log_files(
-                task_id=task_id, device_id=device_id, api_id=api_id,
-                evaluation_id=evaluation_id, round_value=round_value,
-                log_type=log_type):
+                task_id=task_id, test_case_id=test_case_id, device_id=device_id,
+                api_id=api_id, evaluation_id=evaluation_id,
+                round_value=round_value, log_type=log_type):
             rel = os.path.relpath(file_path, os.path.join(self._root_dir, self._path_builder.build_task_dir(task_id)))
             try:
                 with open(file_path, 'rb') as handle:
@@ -382,8 +407,8 @@ class BusinessLogReader:
                 continue
         return results
 
-    def list_log_files_with_meta(self, *, task_id, device_id=None, api_id=None,
-                                 evaluation_id=None, round_value=None,
+    def list_log_files_with_meta(self, *, task_id, test_case_id=None, device_id=None,
+                                 api_id=None, evaluation_id=None, round_value=None,
                                  log_type: Optional[BusinessLogType] = None) -> List[dict]:
         """枚举命中路径范围的日志文件元数据（相对路径/大小/mtime）。
 
@@ -394,9 +419,9 @@ class BusinessLogReader:
         task_base = os.path.join(self._root_dir, self._path_builder.build_task_dir(task_id))
         results = []
         for file_path in self.list_log_files(
-                task_id=task_id, device_id=device_id, api_id=api_id,
-                evaluation_id=evaluation_id, round_value=round_value,
-                log_type=log_type):
+                task_id=task_id, test_case_id=test_case_id, device_id=device_id,
+                api_id=api_id, evaluation_id=evaluation_id,
+                round_value=round_value, log_type=log_type):
             rel = os.path.relpath(file_path, task_base)
             try:
                 st = os.stat(file_path)

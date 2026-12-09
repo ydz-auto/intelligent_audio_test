@@ -175,7 +175,7 @@ class TestTwoProcessConcurrency:
         count = 60
         pids, _ = _run_two_workers(root, 'business', count)
 
-        biz_dir = os.path.join(root, BUSINESS_DIR, '9001', '1', '1')
+        biz_dir = os.path.join(root, BUSINESS_DIR, '9001', 'common', '1', '1')
         names = os.listdir(biz_dir)
         # 每个写入进程持有独立文件族（进程标识进文件名，活跃或切分形态均算）
         pid_files = {n for n in names
@@ -355,7 +355,7 @@ class TestDeviceCategoryTaskScopedRouting:
                      category='device', task_id=301, device_id=9, round=1)
         assert not _wait_for(lambda: len(captured) >= 1, timeout=1.5), \
             "category='device' 业务日志被审计类别改道入库"
-        biz_file = (logs_root / 'business' / '301' / '9' / '1'
+        biz_file = (logs_root / 'business' / '301' / 'common' / '9' / '1'
                     / f'device.{resolve_service_name()}.{process_identity()}.log')
         assert _wait_for(biz_file.exists), '设备交互业务日志未落业务文件'
         entry = json.loads(biz_file.read_text(encoding='utf-8').splitlines()[0])
@@ -635,7 +635,7 @@ print('OK')
         count = 60
         self._run_two_replicas(root, 'business', count)
 
-        biz_dir = os.path.join(root, BUSINESS_DIR, '9002', '1', '1')
+        biz_dir = os.path.join(root, BUSINESS_DIR, '9002', 'common', '1', '1')
         names = os.listdir(biz_dir)
         family_a = [n for n in names
                     if f'.{self._REPLICA_A}-1.log' in n or f'.{self._REPLICA_A}-1-' in n]
