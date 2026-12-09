@@ -189,6 +189,23 @@ def normalize_summary_metrics(summary: dict, dimension_lookup: Optional[Callable
     if 'allMetrics' in normalized:
         normalized['allMetrics'] = filtered_all_metrics_items
     normalized['metric_data'] = ReportUtils.flatten_metric_data(summary.get('metric_data'), category_id_to_name, metric_name_to_id)
+    # 用例分组维度的指标平均：合并进 metric_data 每个 resource 条目（保留 metrics 全局值，
+    # 额外带 categories），「用例分组」对比表直接用真实分组值，不再由前端广播全局值兜底。
+    metric_data_by_category = summary.get('metric_data_by_category')
+    if metric_data_by_category:
+        category_entries = ReportUtils.flatten_metric_data(metric_data_by_category, category_id_to_name, metric_name_to_id)
+        categories_by_resource = {
+            str(entry.get('resource')): entry.get('categories')
+            for entry in category_entries
+            if isinstance(entry, dict) and entry.get('categories')
+        }
+        for entry in normalized['metric_data']:
+            if not isinstance(entry, dict):
+                continue
+            categories = categories_by_resource.get(str(entry.get('resource')))
+            if categories and 'categories' not in entry:
+                entry['categories'] = categories
+    normalized.pop('metric_data_by_category', None)
     normalized['tag_metric_data'] = ReportUtils.flatten_tag_metric_data(summary.get('tag_metric_data'), tag_id_to_name, metric_name_to_id)
     normalized['case_type_stats'] = ReportUtils.flatten_case_type_stats(summary.get('case_type_stats'), category_id_to_name, metric_name_to_id)
 

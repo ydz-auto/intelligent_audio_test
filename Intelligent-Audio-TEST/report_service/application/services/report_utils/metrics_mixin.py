@@ -292,8 +292,11 @@ class MetricsMixin:
                         tag_agg_items.setdefault(dim_name, {}).setdefault(tag, {}).setdefault(resource, []).extend(items)
 
         # 9. 计算平均值 (Metric Data & Tag Metric Data)
-        # metric_data 改为 resource 级别全局平均（不按 category 分组，与 device_stats 口径一致）
+        # metric_data 保持 resource 级别全局平均（与 device_stats 口径一致）；
+        # metric_data_by_category 另外算按用例分组的平均，供「用例分组」对比表使用，
+        # 避免前端在缺少分组数据时把全局值广播到每个分组（各分组显示相同数值）。
         metric_data = ReportUtils._calculate_resource_averages(resource_accumulator)
+        category_metric_data = ReportUtils._calculate_averages(category_accumulator)
         tag_metric_data = ReportUtils._calculate_averages(tag_accumulator)
 
         # 9.1 对非 average 维度，用策略类聚合替换简单平均
@@ -313,6 +316,9 @@ class MetricsMixin:
                 metric_data, resource_agg_items, dim_statistic_method, dim_name_to_output_params,
                 dim_agg_denominator, degraded_out=aggregation_degraded)
             ReportUtils._apply_aggregation_strategies(
+                category_metric_data, category_agg_items, dim_statistic_method, dim_name_to_output_params,
+                dim_agg_denominator, degraded_out=aggregation_degraded)
+            ReportUtils._apply_aggregation_strategies(
                 tag_metric_data, tag_agg_items, dim_statistic_method, dim_name_to_output_params,
                 dim_agg_denominator, degraded_out=aggregation_degraded)
 
@@ -327,6 +333,7 @@ class MetricsMixin:
 
         return {
             "metric_data": metric_data,
+            "metric_data_by_category": category_metric_data,
             "tag_metric_data": tag_metric_data,
             "tag_category_metric_data": tag_category_metric_data,
             "raw_data": raw_data,

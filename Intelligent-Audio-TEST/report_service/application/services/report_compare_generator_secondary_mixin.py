@@ -94,6 +94,7 @@ class ReportSecondaryDataMixin:
             all_metrics, core_metrics.get('aggregation_degraded') or {})
 
         metric_data = core_metrics['metric_data']
+        metric_data_by_category = core_metrics.get('metric_data_by_category') or {}
         tag_metric_data = core_metrics['tag_metric_data']
         raw_data = core_metrics['raw_data']
         case_type_stats = core_metrics['case_type_stats']
@@ -147,6 +148,7 @@ class ReportSecondaryDataMixin:
             "all_metrics": all_metrics,
             "dim_results_map": dim_results_map,
             "metric_data": metric_data,
+            "metric_data_by_category": metric_data_by_category,
             "tag_metric_data": tag_metric_data,
             "raw_data": raw_data,
             "case_type_stats": case_type_stats,
@@ -178,6 +180,7 @@ class ReportSecondaryDataMixin:
             "all_metrics": data_dict["all_metrics"],
             "raw_data": data_dict["raw_data"],
             "metric_data": data_dict["metric_data"],
+            "metric_data_by_category": data_dict.get("metric_data_by_category") or {},
             "tag_metric_data": data_dict["tag_metric_data"],
             "case_type_stats": data_dict["case_type_stats"],
             "device_stats": data_dict["device_stats"],

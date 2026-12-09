@@ -308,3 +308,6 @@ Intelligent-Audio-TEST/docker/eval-out/
 
 # 一次性数据备份（非交付物）
 /备份_软删前用例_*.json
+
+# 部署前数据库备份（*.dump 体积大，运行产物不入库）
+Intelligent-Audio-TEST/backups/

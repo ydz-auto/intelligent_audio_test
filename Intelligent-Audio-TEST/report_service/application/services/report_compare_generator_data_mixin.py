@@ -165,6 +165,7 @@ class ReportCompareDataMixin:
             all_metrics, core_metrics.get('aggregation_degraded') or {})
 
         metric_data = core_metrics['metric_data']
+        metric_data_by_category = core_metrics.get('metric_data_by_category') or {}
         tag_metric_data = core_metrics['tag_metric_data']
         raw_data = core_metrics['raw_data']
         case_type_stats = core_metrics['case_type_stats']
@@ -219,6 +220,7 @@ class ReportCompareDataMixin:
             "resources": resources,
             "all_metrics": all_metrics,
             "metric_data": metric_data,
+            "metric_data_by_category": metric_data_by_category,
             "tag_metric_data": tag_metric_data,
             "raw_data": raw_data,
             "case_type_stats": case_type_stats,
@@ -264,6 +266,7 @@ class ReportCompareDataMixin:
             "resource_headers": data_dict["resource_headers"],
             "all_metrics": data_dict["all_metrics"],
             "metric_data": data_dict["metric_data"],
+            "metric_data_by_category": data_dict.get("metric_data_by_category") or {},
             "tag_metric_data": data_dict["tag_metric_data"],
             "raw_data": data_dict["raw_data"],
             "device_stats": data_dict["device_stats"],
