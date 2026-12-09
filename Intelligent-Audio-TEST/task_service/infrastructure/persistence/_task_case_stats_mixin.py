@@ -54,8 +54,13 @@ class TaskCaseStatsMixin:
         finally:
             session.close()
 
-    def update_status(self, task_id: int, status: str) -> Optional[dict]:
-        """更新 Task 的 status，返回 {task_id, old_status, new_status} 或 None。"""
+    def update_status(self, task_id: int, status: str,
+                      updated_by_user_id: Optional[int] = None) -> Optional[dict]:
+        """更新 Task 的 status，返回 {task_id, old_status, new_status} 或 None。
+
+        updated_by_user_id 非空时同步刷新更新人（如重新评估提交人）；后台线程
+        回写状态时无操作人上下文，保持原更新人不变。
+        """
         session = get_db_session()
         try:
             task = session.get(Task, task_id)
@@ -72,6 +77,8 @@ class TaskCaseStatsMixin:
                     'ignored': True,
                 }
             task.status = status
+            if updated_by_user_id is not None:
+                task.updated_by_user_id = updated_by_user_id
             # 重新评估完成时自动更新计数和时间戳
             if old_status == SharedTaskStatus.REEVALUATING and status in (SharedTaskStatus.COMPLETED, SharedTaskStatus.FAILED):
                 task.reevaluation_count = (task.reevaluation_count or 0) + 1

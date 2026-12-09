@@ -236,7 +236,16 @@ class TaskDataServiceServicer(task_grpc.TaskDataServiceServicer):
     def UpdateTaskStatus(self, request, context=None):
         """更新 Task 的 status"""
         try:
-            result = task_repository.update_status(request.task_id, request.status)
+            # 重新评估提交由用户发起：同步把更新人切到提交人（INT-141 身份透传）；
+            # 后台线程回写状态时无身份，不传操作人，保持原更新人不变
+            from shared.infrastructure.user_context import get_current_user_id
+            from shared.utils.status_constants import TaskStatus as SharedTaskStatus
+            operator_id = None
+            if request.status == SharedTaskStatus.REEVALUATE_QUEUED:
+                operator_id = get_current_user_id()
+            result = task_repository.update_status(
+                request.task_id, request.status,
+                updated_by_user_id=operator_id)
             if result is None:
                 return self._resp(False, f'Task {request.task_id} not found')
             return self._resp(True, 'ok', result)
