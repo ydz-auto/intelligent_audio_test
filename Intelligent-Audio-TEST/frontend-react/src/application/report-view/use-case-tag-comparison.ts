@@ -96,16 +96,20 @@ export function useCaseTagComparison(report: ReportDetailData) {
 
   const matrix: MetricMatrix = remoteMatrix ?? baseMatrix
 
-  /** 可筛选标签（快照基线矩阵 key；不随筛选结果收缩筛选项） */
+  /**
+   * 可筛选标签（对齐 V9.7.10：取全量标签 allTags，而非仅快照矩阵键）。
+   * 旧报告快照 tag_metric_data 退化（只剩 default_tag）时，仍能选到 all_case_tags
+   * 里的真实标签；真实数值由「应用筛选」走后端聚合返回。
+   */
   const comparableTags = useMemo(
-    () => new Set(Object.keys(baseMatrix)),
-    [baseMatrix]
+    () => new Set(allTags.map((tag) => tag.tag_name).filter(Boolean)),
+    [allTags]
   )
 
   const filteredTags = useMemo(() => {
-    const all = Object.keys(matrix)
-    if (appliedTags.length > 0) return appliedTags.filter((tag) => all.includes(tag))
-    return all
+    // 已筛选：按所选标签输出行（值缺失显示 —，对齐 V9.7.10）；否则输出矩阵现有行
+    if (appliedTags.length > 0) return appliedTags
+    return Object.keys(matrix)
   }, [matrix, appliedTags])
 
   const availableMetrics = useMemo(

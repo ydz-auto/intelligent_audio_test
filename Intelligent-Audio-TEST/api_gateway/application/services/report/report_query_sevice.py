@@ -362,16 +362,21 @@ class ReportQueryService:
             return error_response(f'参数错误: {str(e)}', 400)
 
         try:
+            from api_gateway.config.config import Config
             stub = report_config_service.stub
-            resp = stub.GetCaseAverages(report_pb.GetCaseAveragesRequest(
-                data=_dumps({
-                    'task_id': req.task_id,
-                    'report_id': req.report_id,
-                    'category': req.category or '',
-                    'tags': req.tags or [],
-                    'categories': req.categories or [],
-                    'include_untagged': req.include_untagged or False,
-                })))
+            # 大任务聚合需逐条取维度原始响应，超过客户端默认 60s deadline，
+            # 显式放宽（与 GenerateCompareReport 同一原因，INT-1406）。
+            resp = stub.GetCaseAverages(
+                report_pb.GetCaseAveragesRequest(
+                    data=_dumps({
+                        'task_id': req.task_id,
+                        'report_id': req.report_id,
+                        'category': req.category or '',
+                        'tags': req.tags or [],
+                        'categories': req.categories or [],
+                        'include_untagged': req.include_untagged or False,
+                    })),
+                timeout=Config.GRPC_REPORT_CASE_AVERAGES_TIMEOUT_SECONDS)
             if not resp.success:
                 return error_response(resp.message or '查询失败')
             data = _loads(resp.data, {}) or {}

@@ -177,6 +177,13 @@ class Config(BaseConfig):
     GRPC_REPORT_COMPARE_TIMEOUT_SECONDS: int = _get_int(
         'GRPC_REPORT_COMPARE_TIMEOUT_SECONDS', 600)
 
+    # ===== 用例平均值聚合（报告分组/标签筛选）=====
+    # 大任务（数百条用例）需逐条取维度原始响应（REPORT_DIM_RESULT_BODY_CHUNK_SIZE
+    # 保守为 1，串行 RPC），实测 >60s → DEADLINE_EXCEEDED → 网关 400；
+    # 与对比报告同因，此处显式放宽该调用。
+    GRPC_REPORT_CASE_AVERAGES_TIMEOUT_SECONDS: int = _get_int(
+        'GRPC_REPORT_CASE_AVERAGES_TIMEOUT_SECONDS', 300)
+
     @classmethod
     def validate(cls):
         """启动校验必填项 + AUTH_MODE 枚举合法性（INT-180：非法取值启动即自曝，

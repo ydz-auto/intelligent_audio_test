@@ -76,11 +76,12 @@ export function useCaseCategoryComparison(report: ReportDetailData) {
   }, [summary, allMetrics, remoteMatrix])
 
   const filteredGroups = useMemo(() => {
-    const all = Object.keys(matrix)
+    // 行集合对齐 V9.7.10：未筛选时用报告分组全集（快照 matrix 缺分类时也能列出分组）
+    const all = groupKeys.length > 0 ? groupKeys : Object.keys(matrix)
     if (appliedGroups.length > 0) return appliedGroups
     if (appliedKeyword) return all.filter((g) => g.includes(appliedKeyword))
     return all
-  }, [matrix, appliedGroups, appliedKeyword])
+  }, [matrix, groupKeys, appliedGroups, appliedKeyword])
 
   const availableMetrics = useMemo(
     () => allMetrics.map((m) => m.name),

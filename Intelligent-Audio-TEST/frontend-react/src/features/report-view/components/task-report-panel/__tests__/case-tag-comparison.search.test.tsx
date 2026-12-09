@@ -160,14 +160,15 @@ describe('按用例标签对比-标签筛选搜索', () => {
     expect(screen.getByText('已选 2')).toBeInTheDocument()
   })
 
-  it('报告快照含未参与对比的标签时筛选卡只展示有对比数据的标签', () => {
+  it('报告快照含未参与对比的标签时筛选卡仍可选中（对齐 V9.7.10 全量标签）', () => {
     renderPanel(makeReportWithUncomparableTag())
 
     // 矩阵内 4 个标签正常展示
     expect(screen.getByRole('checkbox', { name: '单轮拒识' })).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: '断句错误' })).toBeInTheDocument()
-    // 仅在 all_case_tags 快照里、矩阵无数据的标签与分类不展示
-    expect(screen.queryByRole('checkbox', { name: '未参与对比的标签' })).not.toBeInTheDocument()
-    expect(screen.queryByText('未使用分类', { selector: 'p' })).not.toBeInTheDocument()
+    // 仅在 all_case_tags 快照里、矩阵无数据的标签也必须可勾选：
+    // 旧报告快照 tag_metric_data 退化（只剩 default_tag）时，真实数值由「应用筛选」后端聚合返回
+    expect(screen.getByRole('checkbox', { name: '未参与对比的标签' })).toBeInTheDocument()
+    expect(screen.getByText('未使用分类', { selector: 'p' })).toBeInTheDocument()
   })
 })

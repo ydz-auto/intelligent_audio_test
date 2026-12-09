@@ -101,8 +101,8 @@ export function CaseTagComparison({
 
   const showTags = useMemo(() => filteredTags, [filteredTags])
 
-  /** 关键词过滤标签分组（仅保留有对比数据的标签；分类名整体命中保留整组；无命中分类隐藏）。
-   *  comparableTags 取自快照基线矩阵，筛选后不收缩筛选项。 */
+  /** 关键词过滤标签分组（分类名整体命中保留整组；无命中分类隐藏）。
+   *  comparableTags 取自全量标签（all_case_tags 等），筛选后不收缩筛选项。 */
   const filteredTagGroups = useMemo(() => {
     const kw = tagKeyword.trim().toLowerCase()
     return tagGroups

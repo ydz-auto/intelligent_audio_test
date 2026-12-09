@@ -115,9 +115,12 @@ export function useCaseRoundTabs(
       roundNumber: r.roundNumber,
     }))
     for (const p of Object.values(caseItem.referenceParams ?? {})) {
+      // __by_device__ 展平聚合对象没有 code 字段，跳过
+      if (!('code' in p)) continue
       list.push({ paramCode: p.code, roundNumber: (p as { round_number?: number }).round_number })
     }
     for (const p of Object.values(caseItem.caseParams ?? {})) {
+      if (!('code' in p)) continue
       list.push({ paramCode: p.code, roundNumber: (p as { round_number?: number }).round_number })
     }
     return list
