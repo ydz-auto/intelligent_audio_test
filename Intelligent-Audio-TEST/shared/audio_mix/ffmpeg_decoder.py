@@ -87,3 +87,27 @@ def decode_to_float32(pcm: bytes, suffix: str = '.bin') -> Optional[Tuple[bytes,
             os.unlink(path)
         except OSError:
             pass
+
+
+def transcode_to_pcm16(src_path: str, dst_path: str) -> bool:
+    """把任意可解码音频转成 16bit PCM WAV（保留源采样率/声道数）。
+
+    用于标准库 `wave` 无法解析的 WAV（WAVE_FORMAT_IEEE_FLOAT=3 / EXTENSIBLE）。
+    成功返回 True，ffmpeg 不可用或转码失败返回 False。
+    """
+    if not available():
+        return False
+    try:
+        proc = subprocess.run(
+            [_FFMPEG, '-v', 'error', '-nostdin', '-y', '-i', src_path,
+             '-map', '0:a:0', '-acodec', 'pcm_s16le', '-f', 'wav', dst_path],
+            capture_output=True, timeout=_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    try:
+        return os.path.getsize(dst_path) > 0
+    except OSError:
+        return False

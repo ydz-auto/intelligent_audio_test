@@ -249,35 +249,37 @@ class EnginePlaybackMixin:
 
         log_and_emit('DEBUG', 'audio_engine', f"[stop_task_audio] task_id_key={task_id_key}, active_players keys={list(self.active_players.keys()) if hasattr(self, 'active_players') else 'N/A'}", category='audio')
 
-        if task_id_key in self.active_players:
-            log_and_emit('DEBUG', 'audio_engine', f"[stop_task_audio] Found active_players[{task_id_key}], keys={list(self.active_players[task_id_key].keys())}", category='audio')
+        # 取本地引用：完成回调 _cleanup_after_done 可能并发删除整个 task 条目，
+        # 继续用 self.active_players[task_id_key] 会抛 KeyError（音已播完却被判失败）
+        players = self.active_players.get(task_id_key)
+        if players is not None:
+            log_and_emit('DEBUG', 'audio_engine', f"[stop_task_audio] Found active_players[{task_id_key}], keys={list(players.keys())}", category='audio')
 
             if player_type:
                 player_type = str(player_type)
                 if player_type.endswith('*'):
                     prefix = player_type[:-1]
-                    for p_type in list(self.active_players[task_id_key].keys()):
+                    for p_type in list(players.keys()):
                         if p_type.startswith(prefix):
-                            self.active_players[task_id_key][p_type]["stop_event"].set()
-                            del self.active_players[task_id_key][p_type]
-                    if not self.active_players[task_id_key]:
-                        del self.active_players[task_id_key]
-                elif player_type in self.active_players[task_id_key]:
-                    self.active_players[task_id_key][player_type]["stop_event"].set()
-                    del self.active_players[task_id_key][player_type]
-                    if not self.active_players[task_id_key]:
-                        del self.active_players[task_id_key]
+                            entry = players.pop(p_type, None)
+                            if entry:
+                                entry["stop_event"].set()
+                elif player_type in players:
+                    entry = players.pop(player_type, None)
+                    if entry:
+                        entry["stop_event"].set()
                 else:
-                    for p_type in list(self.active_players[task_id_key].keys()):
+                    for p_type in list(players.keys()):
                         if 'noise' in p_type.lower():
-                            self.active_players[task_id_key][p_type]["stop_event"].set()
-                            del self.active_players[task_id_key][p_type]
-                    if not self.active_players[task_id_key]:
-                        del self.active_players[task_id_key]
+                            entry = players.pop(p_type, None)
+                            if entry:
+                                entry["stop_event"].set()
             else:
-                for p_type in list(self.active_players[task_id_key].keys()):
-                    self.active_players[task_id_key][p_type]["stop_event"].set()
-                del self.active_players[task_id_key]
+                for entry in list(players.values()):
+                    entry["stop_event"].set()
+                players.clear()
+            if not players and self.active_players.get(task_id_key) is players:
+                self.active_players.pop(task_id_key, None)
 
     def stop_task_audio_by_pattern(self, task_id_pattern, player_type_pattern=None):
         """根据任务ID模式停止音频播放"""

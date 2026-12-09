@@ -10,6 +10,7 @@ import wave
 import math
 import threading
 import time
+import tempfile
 import numpy as np
 import os
 import traceback
@@ -21,6 +22,7 @@ from shared.utils.log_handler import log_and_emit
 from shared.utils.config_manager import config_manager
 from shared.infrastructure.storage import storage
 from shared.audio_mix.format_adapter import AudioFormatAdapter
+from shared.audio_mix import ffmpeg_decoder
 
 logger = logging.getLogger(__name__)
 
@@ -358,6 +360,25 @@ class PyAudioDriver(AudioDriver):
     #                    play_multi 子方法                                #
     # ------------------------------------------------------------------ #
 
+    @staticmethod
+    def _transcode_to_pcm(file_path):
+        """把 wave 无法解析的音频转成 16bit PCM 临时 WAV，返回临时路径；失败返回 None。
+
+        `wave` 只认 WAVE_FORMAT_PCM：浮点 WAV（format=3）与 EXTENSIBLE 会抛
+        `unknown format: 3`，此前会直接跳过该文件导致整轮无声。
+        """
+        if not ffmpeg_decoder.available():
+            return None
+        fd, dst = tempfile.mkstemp(suffix='.wav', prefix='play_pcm_')
+        os.close(fd)
+        if ffmpeg_decoder.transcode_to_pcm16(file_path, dst):
+            return dst
+        try:
+            os.remove(dst)
+        except OSError:
+            pass
+        return None
+
     def _load_audio_files(self, audio_configs):
         """打开音频文件并提取元数据。
 
@@ -413,7 +434,18 @@ class PyAudioDriver(AudioDriver):
                 continue
 
             try:
-                wf = wave.open(file_path, 'rb')
+                try:
+                    wf = wave.open(file_path, 'rb')
+                except (wave.Error, EOFError) as fmt_err:
+                    # 浮点/EXTENSIBLE WAV：wave 只认 PCM，交给 ffmpeg 转 s16 再打开
+                    pcm_path = self._transcode_to_pcm(file_path)
+                    if not pcm_path:
+                        raise
+                    downloaded_temp_sources.append(pcm_path)
+                    wf = wave.open(pcm_path, 'rb')
+                    log_and_emit('WARNING', 'audio_engine',
+                                 f"[play_multi] wave 无法解析 {file_path}（{fmt_err}），已转 PCM 播放: {pcm_path}",
+                                 category='audio')
                 audio_offset = config.get('offset', 0)
                 if audio_offset > 0:
                     try:
@@ -821,6 +853,11 @@ class PyAudioDriver(AudioDriver):
         """
         _play_entry_t0 = time.monotonic()
         if not audio_configs or len(audio_configs) < 1:
+            # 无音频可播也算「已开始/已结束」，否则调用方会空等 started 事件超时
+            if playback_started_event:
+                playback_started_event.set()
+            if playback_finished_event:
+                playback_finished_event.set()
             return
 
         # WASAPI 需要线程内 COM 初始化，线程池工作线程默认不初始化
@@ -840,6 +877,11 @@ class PyAudioDriver(AudioDriver):
         # 1. 加载音频文件
         loaded = self._load_audio_files(audio_configs)
         if not loaded:
+            # 所有文件都没打开时也必须置位事件：否则 play_round 会空等 60s 起播超时
+            if playback_started_event:
+                playback_started_event.set()
+            if playback_finished_event:
+                playback_finished_event.set()
             return
         (audio_files, audio_channels, audio_gains, audio_file_channels,
          audio_file_rates, audio_is_noise, audio_loops, audio_delays,
