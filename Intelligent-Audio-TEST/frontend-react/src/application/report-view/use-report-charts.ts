@@ -126,6 +126,15 @@ export function buildDistributionChartData(
   }
 }
 
+/** 表格/分布图不消费系列；分布图不消费系列，表格不消费分布（长报告下避免无谓重算） */
+const EMPTY_SERIES: ChartSeriesData = { labels: [], datasets: [] }
+const EMPTY_DISTRIBUTION: DistributionChartData = {
+  rawData: {},
+  labels: {},
+  stats: null,
+  deviceStats: [],
+}
+
 export function useReportCharts(
   matrix: MetricMatrix,
   groups: string[],
@@ -134,11 +143,17 @@ export function useReportCharts(
   type: DisplayType
 ) {
   const series = useMemo(
-    () => createGroupChartData(matrix, groups, resources, metric, type),
+    () =>
+      type === 'table' || type === 'distribution'
+        ? EMPTY_SERIES
+        : createGroupChartData(matrix, groups, resources, metric, type),
     [matrix, groups, resources, metric, type]
   )
   const distribution = useMemo(
-    () => buildDistributionChartData(matrix, groups, resources, metric),
+    () =>
+      type === 'distribution'
+        ? buildDistributionChartData(matrix, groups, resources, metric)
+        : EMPTY_DISTRIBUTION,
     [matrix, groups, resources, metric]
   )
   return { series, distribution }

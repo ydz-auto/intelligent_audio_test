@@ -41,6 +41,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from shared.models.database import utc8now
@@ -231,12 +232,16 @@ def _to_bytes(value) -> bytes:
 
 # ------------------------------------------------------------------ 键序还原
 
+@lru_cache(maxsize=4096)
 def _jsonb_key_sort_key(key: str):
     """jsonb 对象键的排序键：先比 UTF-8 字节长度，再按字节 memcmp。
 
     这是 PG ``jsonb`` 的存储序（``lengthCompareJsonbString``）：等长键按
     原始字节比，多字节 UTF-8 键同样按字节而非码点比。python ``sorted(bytes)``
     即字节 memcmp 序，两者一致。
+
+    键名在快照 payload 里高度重复（指标名 / 轮次键），缓存排序键避免每次
+    解引用都重复 UTF-8 编码（大报告可省数百毫秒 CPU）。
     """
     raw = str(key).encode('utf-8')
     return (len(raw), raw)

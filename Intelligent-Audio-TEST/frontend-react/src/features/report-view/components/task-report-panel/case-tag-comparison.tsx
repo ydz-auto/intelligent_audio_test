@@ -58,7 +58,8 @@ export function CaseTagComparison({
     applyFilters,
     resetFilters,
   } = useCaseTagComparison(report)
-  const resources = getValidResources(report.summary)
+  /** 稳定引用：每次渲染新建数组会让每个维度矩阵重算图表数据 */
+  const resources = useMemo(() => getValidResources(report.summary), [report.summary])
   /** 评估维度三级树（分类 → 主维度 → 子维度；只影响展示，不改筛选请求） */
   const taxonomy = useReportFilterTaxonomy(
     availableMetrics,
