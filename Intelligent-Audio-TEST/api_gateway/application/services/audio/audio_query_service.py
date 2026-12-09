@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from fastapi.responses import Response, StreamingResponse
 
 from api_gateway.infrastructure.request_adapter import request
@@ -38,13 +39,20 @@ _AUDIO_EXT_CONTENT_TYPES = {
 }
 
 
-def _iter_stream(stream, chunk_size: int = 64 * 1024):
-    """分块读取可读流（本地文件 / OSS StreamingBody 通用），供流式响应边读边发。"""
+def _iter_stream(stream, chunk_size: int = 64 * 1024, limit: int | None = None):
+    """分块读取可读流（本地文件 / OSS StreamingBody 通用），供流式响应边读边发。
+
+    limit 非空时最多输出 limit 字节（Range 206 响应只发请求区间）。
+    """
+    remaining = limit
     try:
-        while True:
-            chunk = stream.read(chunk_size)
+        while remaining is None or remaining > 0:
+            read_size = chunk_size if remaining is None else min(chunk_size, remaining)
+            chunk = stream.read(read_size)
             if not chunk:
                 break
+            if remaining is not None:
+                remaining -= len(chunk)
             yield chunk
     finally:
         close = getattr(stream, 'close', None)
@@ -53,6 +61,46 @@ def _iter_stream(stream, chunk_size: int = 64 * 1024):
                 close()
             except Exception:
                 pass
+
+
+def _parse_byte_range(range_header: str, size: int):
+    """解析单段 Range（bytes=start-end / start- / -suffix）。
+
+    返回 (start, end) 闭区间；语法非法返回 None（按无 Range 处理，回 200 全量）；
+    可满足性由调用方按 size 再校验。多段 Range 只取第一段（浏览器 <audio> 均为单段）。
+    """
+    value = (range_header or '').strip()
+    match = re.match(r'^bytes=(\d*)-(\d*)$', value.split(',')[0].strip(), re.IGNORECASE)
+    if not match:
+        return None
+    start_raw, end_raw = match.groups()
+    if not start_raw and not end_raw:
+        return None
+    if not start_raw:
+        suffix = int(end_raw)
+        if suffix <= 0:
+            return None
+        start = max(0, size - suffix)
+        end = size - 1
+    else:
+        start = int(start_raw)
+        end = int(end_raw) if end_raw else size - 1
+    if start >= size:
+        return None
+    end = min(end, size - 1)
+    if end < start:
+        return None
+    return start, end
+
+
+def _skip_stream(stream, count: int, chunk_size: int = 64 * 1024) -> None:
+    """跳过不可 seek 流的前 count 字节（OSS StreamingBody 无 seek）。"""
+    remaining = count
+    while remaining > 0:
+        chunk = stream.read(min(chunk_size, remaining))
+        if not chunk:
+            break
+        remaining -= len(chunk)
 
 
 def _parse_query_params(model_cls, multi_keys=()):
@@ -396,9 +444,50 @@ class AudioQueryService:
             storage_path = (oss_key if oss_key.startswith(('oss://', 'local://'))
                             else storage.build_path('audios', oss_key))
             size = storage.get_size(storage_path)
-        headers = {'Cache-Control': 'private, max-age=0'}
+        headers = {'Cache-Control': 'private, max-age=0', 'Accept-Ranges': 'bytes'}
         if size:
             headers['Content-Length'] = str(size)
+
+        # Range 支持（206）：<audio>/<video> 拖动进度条时浏览器发 Range 请求，
+        # 服务端不回 206 会被判定为不可 seek（进度条拖不动/回跳），
+        # 故按请求区间回 206 + Content-Range，只发该段字节。
+        range_header = request.headers.get('range') or request.headers.get('Range')
+        if range_header and size:
+            byte_range = _parse_byte_range(range_header, size)
+            if byte_range is None:
+                # 起点超出文件大小 → 416；其余非法写法按 RFC 忽略，回 200 全量
+                start_match = re.match(
+                    r'^bytes=(\d+)-', range_header.strip(), re.IGNORECASE
+                )
+                if start_match and int(start_match.group(1)) >= size:
+                    return Response(
+                        status_code=416,
+                        headers={
+                            'Content-Range': f'bytes */{size}',
+                            'Accept-Ranges': 'bytes',
+                        },
+                    )
+            else:
+                start, end = byte_range
+                length = end - start + 1
+                seek = getattr(stream, 'seek', None)
+                if callable(seek):
+                    try:
+                        stream.seek(start)
+                    except Exception:
+                        stream.seek(0)
+                        _skip_stream(stream, start)
+                else:
+                    _skip_stream(stream, start)
+                headers['Content-Range'] = f'bytes {start}-{end}/{size}'
+                headers['Content-Length'] = str(length)
+                return StreamingResponse(
+                    _iter_stream(stream, limit=length),
+                    status_code=206,
+                    media_type=_AUDIO_EXT_CONTENT_TYPES[ext],
+                    headers=headers,
+                )
+
         return StreamingResponse(
             _iter_stream(stream),
             media_type=_AUDIO_EXT_CONTENT_TYPES[ext],

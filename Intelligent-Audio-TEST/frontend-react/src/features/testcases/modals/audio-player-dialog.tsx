@@ -628,7 +628,9 @@ export function AudioPlayerPanel(props: AudioPlayerPanelProps) {
         min={0}
         max={maxDuration}
         step={0.1}
-        value={sliderValue}
+        /* 传数组而非标量：Slider 按 value 数组长度渲染 Thumb，标量会多渲染一个幽灵 Thumb，
+           base-ui 轨道点击按“最近 Thumb”取到越界索引，点击进度条无法定位 */
+        value={[sliderValue]}
         aria-label='播放进度'
         disabled={totalDuration <= 0 && isBackend}
         onValueChange={(value) => {
