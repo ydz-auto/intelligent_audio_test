@@ -22,6 +22,7 @@
 """
 import json
 import os
+import re
 import logging
 from difflib import SequenceMatcher
 from typing import Any, Dict, Optional
@@ -295,11 +296,15 @@ def _envelope(audio, win):
     return np.convolve(np.abs(audio), kernel, mode='same')
 
 
-def _locate_by_envelope(ref, signal, sr):
+def _locate_by_envelope(ref, signal, sr, expected_start_s=None, tolerance_s=1.0):
     """用幅度包络互相关在 signal 中定位 ref 的起止偏移，再做样本级细化。
 
     现场录音相对播放音频存在反相（原始波形相关为负），因此用包络做粗定位、
     再用绝对相关细化，避免把正确的对齐位置判成不可信。
+
+    选峰使用能量归一化的 NCC，而不是未归一化的互相关：否则背景音乐等
+    高能量片段会靠更大的包络能量压过真实问句位置（表现为时延虚高数十秒）。
+    传入 expected_start_s 时只在锚点附近搜索，可用 ASR 问句时间戳排除误匹配。
 
     Returns:
         (offset_samples, envelope_ncc)
@@ -309,17 +314,30 @@ def _locate_by_envelope(ref, signal, sr):
     sig_env = _envelope(signal, win)
     corr = fftconvolve(sig_env, ref_env[::-1], mode='full')
     valid = corr[len(ref_env) - 1:len(sig_env)]
-    est = int(np.argmax(valid))
-    seg = sig_env[est:est + len(ref_env)]
-    den = float(np.linalg.norm(seg) * np.linalg.norm(ref_env))
-    ncc = float(np.dot(seg, ref_env)) / den if den > 0 else 0.0
+    if len(valid) == 0:
+        return 0, 0.0
+
+    # 滑窗平方和，把互相关归一化成 NCC 后再选峰
+    cum = np.concatenate(([0.0], np.cumsum(sig_env ** 2)))
+    seg_energy = cum[len(ref_env):len(ref_env) + len(valid)] - cum[:len(valid)]
+    denom = np.sqrt(np.maximum(seg_energy, 1e-12)) * np.linalg.norm(ref_env)
+    ncc_curve = valid / denom
+
+    lo, hi = 0, len(ncc_curve)
+    if expected_start_s is not None:
+        lo = max(0, int((expected_start_s - tolerance_s) * sr))
+        hi = min(len(ncc_curve), int((expected_start_s + tolerance_s) * sr) + 1)
+        if hi <= lo:
+            lo, hi = 0, len(ncc_curve)
+    est = lo + int(np.argmax(ncc_curve[lo:hi]))
+    ncc = float(ncc_curve[est])
 
     # 样本级细化：±30ms 内取绝对相关性最大处
     margin = max(1, int(sr * 0.03))
-    hi = min(len(signal) - len(ref), est + margin)
+    refine_hi = min(len(signal) - len(ref), est + margin)
     ref_norm = float(np.linalg.norm(ref))
     best_off, best_val = est, 0.0
-    for offset in range(max(0, est - margin), hi + 1):
+    for offset in range(max(0, est - margin), refine_hi + 1):
         seg = signal[offset:offset + len(ref)]
         value = abs(float(np.dot(seg, ref)))
         norm = float(np.linalg.norm(seg)) * ref_norm
@@ -329,12 +347,46 @@ def _locate_by_envelope(ref, signal, sr):
     return best_off, ncc
 
 
+def _question_anchor_start_s(user_wav):
+    """从用户通道 ASR 中取“刚才/刚刚…什么”问句的起始时间（秒）。
+
+    ASR 不可用或未命中问句锚点时返回 None，此时退化为全量 NCC 选峰。
+    """
+    try:
+        chunks, status = get_asr_chunks_with_status(user_wav)
+    except Exception as exc:
+        logger.warning(f'[env_judge] 问句锚点 ASR 获取失败: {exc}')
+        return None
+    if status != 'ok' or not chunks:
+        return None
+    text = ''.join(str(c.get('text') or '') for c in chunks if isinstance(c, dict))
+    anchors = list(re.finditer(r'(?:刚才|刚刚|方才|刚)(?=[^。！？?]*(?:什么|啥|哪))', text))
+    if not anchors:
+        return None
+    target = anchors[-1].start()
+    consumed = 0
+    for chunk in chunks:
+        if not isinstance(chunk, dict):
+            continue
+        chunk_text = str(chunk.get('text') or '')
+        if consumed + len(chunk_text) > target:
+            ts = chunk.get('timestamp')
+            if (isinstance(ts, (list, tuple)) and len(ts) == 2
+                    and isinstance(ts[0], (int, float)) and not isinstance(ts[0], bool)):
+                return float(ts[0])
+            return None
+        consumed += len(chunk_text)
+    return None
+
+
 def _locate_question_window(played_audios, user_wav):
     """用 played_audios 与 user_wav 对齐，定位本轮用户问句在录音中的起止时间。
 
     用户通道录音会混入模型回复的扬声器回声，按 query ASR 末词取问句结束会把回声
     算进去，算出负时延。本轮被播放的用户问句音频是干净音源，将其对齐回录音
     时间线即可得到真实问句窗口。多段 played_audios 取对齐后结束最晚的一段。
+    ASR 能定位到问句锚点时，只在该时间附近搜索对齐峰值，避免误匹配到高能量
+    背景音乐段。
 
     Returns:
         (start_s, end_s, ncc)；对齐失败或可信度不足返回 (None, None, None)
@@ -351,6 +403,7 @@ def _locate_question_window(played_audios, user_wav):
         if not paths or not user_wav:
             return None, None, None
         sr_user, user_audio = _load_audio(user_wav)
+        anchor_start_s = _question_anchor_start_s(user_wav)
         best = None
         for path in paths:
             try:
@@ -362,7 +415,8 @@ def _locate_question_window(played_audios, user_wav):
                 if len(ref) < sr_user * 0.3:
                     logger.warning(f'[env_judge] played_audio 有效语音过短: {path}')
                     continue
-                offset, ncc = _locate_by_envelope(ref, user_audio, sr_user)
+                offset, ncc = _locate_by_envelope(
+                    ref, user_audio, sr_user, expected_start_s=anchor_start_s)
                 if ncc < _MIN_ALIGN_NCC:
                     logger.warning(
                         f'[env_judge] played_audio 对齐可信度不足 ncc={ncc:.4f}: {path}')
