@@ -125,6 +125,29 @@ def _hung_eval_case(case_id='tc-rel-1', test_case_id='case-1',
     return tc
 
 
+def _physical_eval_case(case_id='tc-rel-9', test_case_id='case-9',
+                        evaluation_status=EvaluationStatus.RUNNING,
+                        created_age_seconds=0):
+    """模拟 physical 用例行：执行完成，但 started_at/completed_at 均为空。
+
+    任务 517 事故数据形态：执行结果已落库（执行成功），行上仅 created_at
+    有值，而 created_at 是任务创建时间，可能早于本轮开跑数小时。
+    """
+    from task_service.core.time_utils import utcnow
+
+    tc = TaskCase()
+    tc.id = case_id
+    tc.task_id = 'task-1'
+    tc.test_case_id = test_case_id
+    tc.execution_status = ExecutionStatus.COMPLETED
+    tc.evaluation_status = evaluation_status
+    tc.started_at = None
+    tc.completed_at = None
+    tc.created_at = utcnow() - timedelta(seconds=created_age_seconds)
+    tc.error_message = None
+    return tc
+
+
 def _stuck_exec_case(case_id='tc-rel-2', test_case_id='case-2',
                      execution_status=ExecutionStatus.QUEUED,
                      evaluation_status=EvaluationStatus.PENDING, age_seconds=0):
@@ -656,6 +679,74 @@ class TestInt120ExecutionRetryAttemptAnchor:
         assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=True,
                                          silent_seconds=10100) is True
         assert session.committed == 1
+
+
+# ── physical 行缺执行时间戳时的评估锚点（任务 517 事故） ──────────────────
+
+
+class TestInt120PhysicalEvaluationAnchor:
+    """physical 行无 completed_at/started_at 时，评估锚点不得回落到 created_at。
+
+    任务 517：任务 14:54 创建、18:50 才启动；两行 physical 用例行 created_at
+    已是约 4h 前，首次观测时距预算还差 248s 没能改锚，4 分钟后即按
+    created_at 撞满 14400s 预算，被判「评估挂起超时」，而真实执行（18:51、
+    18:54 结果落库）与评估均成功。修复后锚点回落到本轮任务尝试起点。
+    """
+
+    @staticmethod
+    def _setup(monkeypatch, tc, task_started_age_seconds):
+        from task_service.core.time_utils import utcnow
+
+        clock = {'now': utcnow()}
+        monkeypatch.setattr(arbiter_mod, 'utcnow', lambda: clock['now'])
+        eng = _Engine(evaluation_hang_timeout=14400)
+        task = _task_row()
+        task.started_at = clock['now'] - timedelta(seconds=task_started_age_seconds)
+        session = _FakeSession(cases=[tc], task=task)
+        monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
+        return eng, session, clock
+
+    def test_created_at_budget_exhausted_after_startup_not_arbitrated(self, monkeypatch):
+        """启动前排队 14000s：跨过 created_at 的 4h 线也不误杀。"""
+        tc = _physical_eval_case(created_age_seconds=14000)
+        eng, session, clock = self._setup(monkeypatch, tc, task_started_age_seconds=0)
+
+        # 首拍：距 created_at 14000s，未超 14400s，不改锚
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=0) is False
+
+        clock['now'] += timedelta(seconds=500)  # 距 created_at 已 14500s
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=49) is False
+        assert tc.evaluation_status == EvaluationStatus.RUNNING
+        assert session.committed == 0
+
+    def test_arbitrated_after_budget_from_attempt_start(self, monkeypatch):
+        """锚点回落到本轮起点后，本轮真实评估耗尽预算仍正常仲裁。"""
+        events = []
+        monkeypatch.setattr(redis_pubsub_mod, 'EventBus', lambda: _SpyEventBus(events))
+        tc = _physical_eval_case(created_age_seconds=14000)
+        eng, session, clock = self._setup(monkeypatch, tc, task_started_age_seconds=0)
+
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=0) is False
+
+        clock['now'] += timedelta(seconds=14401)  # 本轮评估预算耗尽
+        assert eng._arbitrate_hung_cases('task-1', include_execution_stuck=False,
+                                         silent_seconds=14401) is True
+        assert tc.evaluation_status == EvaluationStatus.FAILED
+        assert session.committed == 1
+
+    def test_no_attempt_boundary_falls_back_to_created_at(self):
+        """任务未起跑（无边界）时仍用 created_at 兜底，不放过真挂起。"""
+        eng = _Engine(evaluation_hang_timeout=600)
+        tc = _physical_eval_case(created_age_seconds=601)
+
+        result = eng._case_hang_elapsed(tc, False, arbiter_mod.utcnow(),
+                                        attempt_boundary=None)
+
+        assert result is not None
+        assert result[1] == 600
 
 
 # ── 幂等与异常安全 ───────────────────────────────────────────────────────

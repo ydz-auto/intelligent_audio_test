@@ -218,6 +218,9 @@ class EvaluationArbiterMixin:
           被重新排队，但 created_at 仍是上一轮的时间），按本轮起点重新
           计时，避免重执行后当拍被判超时；
         - 评估中（执行已结束）：completed_at 起算 evaluation_hang_timeout；
+          该列为空（physical 用例行常态）时依次回落到 started_at、本轮任务
+          尝试起点，最后才用 created_at（任务 517：created_at 早于开跑 4h，
+          曾把启动前的排队等待算成评估耗时导致误杀）；
           若观测到该行是「终态翻回活跃」（重评估/评估重试），优先用观测到的
           新一轮评估起点 eval_active_since（旧 completed_at 可能是数天前的，
           直接按旧锚点会当拍误杀刚排队的新一轮评估）。
@@ -233,7 +236,13 @@ class EvaluationArbiterMixin:
                     and anchor < attempt_boundary):
                 anchor = attempt_boundary
         elif tc.evaluation_status in ACTIVE_EVALUATION_STATUSES:
-            anchor = eval_active_since or tc.completed_at or tc.started_at or tc.created_at
+            # 物理用例行执行链路不写 completed_at/started_at（历史数据均为 NULL），
+            # 不能回落到 created_at：任务可能创建数小时后才启动（任务 517：14:54
+            # 创建、18:50 启动），启动前的排队等待会被算成评估耗时，开跑几分钟
+            # 即撞满 4h 预算被误判「评估挂起」。回落到本轮任务尝试边界，
+            # 使评估预算从本轮开跑起算。
+            anchor = (eval_active_since or tc.completed_at or tc.started_at
+                      or attempt_boundary or tc.created_at)
             budget = self.evaluation_hang_timeout
         else:
             return None
