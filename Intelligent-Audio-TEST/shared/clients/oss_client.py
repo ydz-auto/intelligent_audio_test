@@ -215,9 +215,10 @@ class OSSClient:
                 aws_secret_access_key=secret_key,
                 config=_build_config(
                     style,
-                    retries={'max_attempts': 3, 'mode': 'standard'},
+                    retries={'total_max_attempts': BaseConfig.OSS_DOWNLOAD_MAX_ATTEMPTS,
+                             'mode': 'standard'},
                     connect_timeout=5,
-                    read_timeout=60,
+                    read_timeout=BaseConfig.OSS_DOWNLOAD_READ_TIMEOUT_SECONDS,
                     proxies={'http': proxy_url, 'https': proxy_url},
                 ),
                 region_name=BaseConfig.OSS_REGION,

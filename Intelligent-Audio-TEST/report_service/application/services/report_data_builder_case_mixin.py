@@ -36,6 +36,13 @@ logger = logging.getLogger(__name__)
 _CASE_BUILD_CONCURRENCY = max(
     int(os.getenv('REPORT_CASE_BUILD_CONCURRENCY', '4')), 1)
 
+# 结果文件（result_data.json）逐对象从 COS 读取：真实任务实测单对象约 1~2s、
+# 偶发 20s+ 抖动，204 条串行读即 ~12 分钟（task 494 实测 prepare_data 749s）。
+# 读取只读、无共享写状态，按对象有界并发后压缩到 1/N；单份结果 JSON 仅几十 KB，
+# 并发只多出 N 份小对象，不涉及原始响应/音频大对象，内存影响可忽略。
+_RESULT_FILE_READ_CONCURRENCY = max(
+    int(os.getenv('REPORT_RESULT_FILE_READ_CONCURRENCY', '8')), 1)
+
 
 def _obj_get(obj, key, default=None):
     """兼容 dict 与 ORM/DTO 两种对象取值。"""
@@ -416,12 +423,31 @@ class ReportDataCaseMixin:
                 ReportHelpers.get_resource_name(r, task, use_time_prefix=False)
             for r in results
         }
-        data_by_id = {}
+
+        items = []
         for r in results:
             rid = r.get('id') if isinstance(r, dict) else r.id
             rd_raw = r.get('result_data') if isinstance(r, dict) else r.result_data
-            rd_path = r.get('result_data_path') if isinstance(r, dict) else getattr(r, 'result_data_path', None)
-            rd = load_full_result_data(rd_raw, rd_path)
+            rd_path = (r.get('result_data_path') if isinstance(r, dict)
+                       else getattr(r, 'result_data_path', None))
+            items.append((rid, rd_raw, rd_path))
+
+        def _load(item):
+            rid, rd_raw, rd_path = item
+            try:
+                return rid, load_full_result_data(rd_raw, rd_path)
+            except Exception:
+                logger.warning('加载结果文件失败 result_id=%s', rid, exc_info=True)
+                return rid, None
+
+        data_by_id = {}
+        concurrency = min(_RESULT_FILE_READ_CONCURRENCY, len(items))
+        if concurrency <= 1:
+            loaded = [_load(item) for item in items]
+        else:
+            with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                loaded = list(pool.map(_load, items))
+        for rid, rd in loaded:
             data_by_id[rid] = rd if isinstance(rd, dict) else None
         return data_by_id, resource_by_id
 

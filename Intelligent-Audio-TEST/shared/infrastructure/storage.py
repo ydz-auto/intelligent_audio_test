@@ -369,7 +369,10 @@ class Storage:
         """
         dual_write = (self._is_dual_write(category) if dual is None
                       else bool(dual))
-        if allow_fallback and dual_write:
+        # 显式 dual=True 的产物（如原始报文）即使 allow_fallback=False 也留本地
+        # 冷存镜像：冷存只是 OSS 之外的持久副本，失败方向不变（OSS 不可用仍抛错、
+        # 不返回 local://）。
+        if dual_write and (allow_fallback or dual is True):
             self._write_cold_bytes(data, category, key)
         try:
             if self._use_oss():
@@ -671,7 +674,11 @@ class Storage:
             raise StorageUnavailableError(
                 f'执行机禁止直连 OSS 回落（须配置 STORAGE_SERVER_FETCH_URL 经服务器取流）: {path}')
         try:
-            return self._oss.download_bytes(category, key)
+            data = self._oss.download_bytes(category, key)
+            # 读时回填本地持久缓存（STORAGE_LOCAL_CACHE_WRITE 关闭时为空操作）：
+            # 历史对象（如 30 天热存期内的原始报文）首次读取后即留本地副本
+            self._write_local_cache(category, key, data)
+            return data
         except Exception as e:
             _warn_oss_throttled(
                 f'load_bytes OSS failed, try local: {e}',

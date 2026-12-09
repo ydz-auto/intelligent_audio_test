@@ -61,10 +61,12 @@ x-backend-env: &backend-env
   DEVICE_SERVICE_HOST: ${EXECUTOR_HOST:-10.0.0.9}
   DEVICE_SERVICE_GRPC_PORT: "${EXECUTOR_DEVICE_PORT:-50053}"
 
-# 本地存储后端（STORAGE_BACKEND=local）各服务共享的落盘卷；
-# 对象存储后端下该卷为空闲挂载，不影响行为。
+# 本地存储后端各服务共享的落盘目录；对象存储后端下该挂载不影响行为。
+# 默认仍是命名卷 storage_local（全云生产栈 / 方案甲行为不变）；
+# 本机迁移部署（方案乙）在 .env 里把 STORAGE_LOCAL_HOST_DIR 指到宿主目录
+# （如 D:/00_static/static），让服务端冷存与执行机共用同一份本地存储。
 x-local-volume: &local-volume
-  - storage_local:/app/storage/local
+  - ${STORAGE_LOCAL_HOST_DIR:-storage_local}:/app/storage/local
 
 services:
   db_bootstrap:
@@ -97,6 +99,11 @@ services:
       <<: *backend-env
       EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://eval_server:8888}
       EVAL_FALLBACK_URLS: ${EVAL_FALLBACK_URLS:-http://eval_server:8888}
+      # 原始报文/case_result 本地优先：先读 storage_local 冷存副本，未命中回源
+      # 对象存储并回填本地（30 天热存到期后仍可从本地冷存读）
+      STORAGE_LOCAL_CACHE_ENABLED: ${EVAL_LOCAL_CACHE_ENABLED:-false}
+      STORAGE_LOCAL_CACHE_WRITE: ${EVAL_LOCAL_CACHE_WRITE:-false}
+      STORAGE_LOCAL_CACHE_ROOT: ${EVAL_LOCAL_CACHE_ROOT:-/app/storage/local}
     volumes: *local-volume
 
   # 生产不部署 e2e：e2e 常驻在执行机（EXECUTOR_HOST:50051），
@@ -111,7 +118,7 @@ services:
     ports:
       - "127.0.0.1:${AUDIO_SERVICE_PUBLISHED_PORT:-50052}:50052"
     volumes:
-      - storage_local:/app/storage/local
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_local}:/app/storage/local
       # 分片上传/合并共享卷（§7.1）：多副本必须共享同一 chunks 目录
       - audio_uploads:/app/storage/audios
 
@@ -129,6 +136,9 @@ services:
       <<: *backend-env
       # api_test_service 已迁到执行机（10.0.0.9，经 SSH 反向隧道 51071 接入）
       API_TEST_SERVICE_HOST: ${API_TEST_SERVICE_HOST:-10.0.0.9}
+      # 报告读结果文件本地优先：先命中 storage_local 冷存副本，缺的自动回源对象存储
+      STORAGE_LOCAL_CACHE_ENABLED: ${REPORT_LOCAL_CACHE_ENABLED:-false}
+      STORAGE_LOCAL_CACHE_ROOT: ${REPORT_LOCAL_CACHE_ROOT:-/app/storage/local}
     volumes: *local-volume
 
   algorithm_service:

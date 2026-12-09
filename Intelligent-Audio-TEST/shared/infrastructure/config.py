@@ -228,6 +228,12 @@ class BaseConfig:
     # （ssh 隧道 → 云端内网），计服务器内网流量而非 COS 桶公网下行。只作用于
     # 下载类操作，上传/HEAD 仍直连。空串 = 直连 OSS（方案甲/生产零行为变化）。
     OSS_DOWNLOAD_PROXY_URL: str = _get_env('OSS_DOWNLOAD_PROXY_URL', '')
+    # 代理下载客户端的超时（仅 OSS_DOWNLOAD_PROXY_URL 非空时生效，方案甲/生产零变化）。
+    # 经「本机 → ssh 隧道 → 云端 CONNECT 代理 → COS」链路时个别对象会假死（读不到
+    # 响应行）；read_timeout × total_max_attempts 决定单对象最坏耗时，取 20s × 3 次
+    # 总尝试 = 60s，避免少数假死对象把整份报告生成拖到十几分钟以上。
+    OSS_DOWNLOAD_READ_TIMEOUT_SECONDS: int = _get_int('OSS_DOWNLOAD_READ_TIMEOUT_SECONDS', 20)
+    OSS_DOWNLOAD_MAX_ATTEMPTS: int = _get_int('OSS_DOWNLOAD_MAX_ATTEMPTS', 3)
     # 执行机 audio_agent 禁止直连 OSS（音频只经服务器取流），凭据可缺省
     OSS_ACCESS_KEY: str = _get_env(
         'OSS_ACCESS_KEY', required=STORAGE_BACKEND != 'local' and not is_audio_agent_role())

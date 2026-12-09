@@ -22,11 +22,8 @@ services:
       - "127.0.0.1:5003:5003"
       - "127.0.0.1:51071:51071"
     volumes:
-      # 执行产物本地冷存（时间轴音频、结果 JSON）落到宿主目录，
-      # 容器重建/升级不丢冷存副本。
-      - ../storage_local:/app/storage_local
-      # 音频持久缓存（与本机服务共用 D:\00_static\static\audios）：
-      # oss:// 音频优先读本地缓存，未命中再回源 COS 并落盘。
+      # 本地存储统一到宿主 D:\00_static\static：执行产物冷存（结果 JSON、
+      # 参考参数）与音频持久缓存同根，和服务端容器共用同一份本地存储。
       - ${AUDIO_CACHE_HOST_DIR:-D:/00_static/static}:/app/storage/static
     environment:
       - DATABASE_URL=postgresql://intelligent_audio_test:intelligent_audio_test666@host.docker.internal:5433/intelligent_audio_test
@@ -49,8 +46,8 @@ services:
       - LOCAL_STORAGE_ROOT=/app/storage/static
       - STORAGE_LOCAL_CACHE_ENABLED=true
       - STORAGE_LOCAL_CACHE_WRITE=true
-      # 结果冷存仍落在原 storage_local 卷，不受音频缓存根影响
-      - RESULT_LOCAL_ROOT=/app/storage_local
+      # 结果冷存与音频缓存同根：统一落宿主 D:\00_static\static
+      - RESULT_LOCAL_ROOT=/app/storage/static
       - SERVICE_HOST=api_test_service
       - SERVICE_NAME=api_test_service
       - PORT=5003

@@ -20,9 +20,10 @@
              ensure_ascii=False).encode('utf-8')``；sha256 对这串**未压缩**字节算；
              gzip（mtime=0，压缩确定）后上传，content_type=``application/json+gzip``，
              ``bytes`` 记压缩后大小。
-    写入     一律 ``storage.save_bytes(..., allow_fallback=False)``（D1 / INT-1805）：
-             OSS 不可用即抛 ``StorageUnavailableError``，**不落本地盘、不写 local://**；
-             调用方据此不写 uri（宁可该组失败，也不留假指针）。
+    写入     一律 ``storage.save_bytes(..., allow_fallback=False, dual=True)``：
+             OSS 不可用即抛 ``StorageUnavailableError``，**不返回 local://**、
+             调用方不留假指针；同时显式双写本地冷存副本（RAW payload 与
+             case_result 同属本地冷存 365 天、OSS 热存 30 天口径）。
     读取     一律 ``storage.load_bytes(..., allow_fallback=False)``；解压后校验
              sha256，不符即抛 ``RawPayloadCorruptError``（绝不当空上下文用）。
 
@@ -165,7 +166,8 @@ class RawPayloadStore:
     def _upload(data: bytes, key: str) -> str:
         from shared.infrastructure.storage import storage
         return storage.save_bytes(
-            data, CATEGORY, key, content_type=CONTENT_TYPE, allow_fallback=False)
+            data, CATEGORY, key, content_type=CONTENT_TYPE,
+            allow_fallback=False, dual=True)
 
     @staticmethod
     def _storage_error(message: str) -> Exception:
