@@ -52,6 +52,7 @@ export function CaseCategoryComparison({
     activeDisplayType,
     setActiveDisplayType,
     effectiveMetrics,
+    filtering,
     applyFilters,
     resetFilters,
   } = useCaseCategoryComparison(report)
@@ -211,12 +212,14 @@ export function CaseCategoryComparison({
             </Button>
             <Button
               size='sm'
-              onClick={() => {
-                applyFilters()
-                toast.success('筛选已应用')
+              disabled={filtering}
+              onClick={async () => {
+                const ok = await applyFilters()
+                if (ok) toast.success('筛选已应用')
+                else toast.error('筛选失败，已保留原数据')
               }}
             >
-              应用筛选
+              {filtering ? '筛选中...' : '应用筛选'}
             </Button>
           </div>
         </div>

@@ -24,12 +24,29 @@ export interface ReportCaseAverageMetricGroup {
   }[]
 }
 
+/** 标签聚合项（case-averages tag_metric_data 项 tags[]；含分类，便于筛选卡分组展示） */
+export interface ReportCaseAverageTagMetric {
+  tagId?: number | string
+  tagName: string
+  categoryId?: number | string
+  categoryName?: string
+  metrics: ReportCaseAverageMetric[]
+}
+
+/** 资源级标签数据组（case-averages tag_metric_data 项） */
+export interface ReportCaseAverageTagGroup {
+  resource: string
+  tags: ReportCaseAverageTagMetric[]
+}
+
 /** POST /reports/case-averages 响应（GetCaseAveragesRequest；Vue reportsApi.getCaseAveragesByFilters 同套契约） */
 export interface ReportCaseAveragesData {
   totalCases: number
   totalResults: number
   overallAverages: ReportCaseAverageMetric[]
   metricData: ReportCaseAverageMetricGroup[]
+  /** 标签×资源聚合（V9.7.10 tag_metric_data：筛选后标签对比矩阵直接消费） */
+  tagMetricData?: ReportCaseAverageTagGroup[]
   resources: string[]
   resourceHeaders?: string[]
   rawData?: unknown

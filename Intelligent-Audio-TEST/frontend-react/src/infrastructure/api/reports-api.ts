@@ -46,6 +46,7 @@ import type {
   ReportCaseAverageMetric,
   ReportCaseAverageMetricGroup,
   ReportCaseAveragesData,
+  ReportCaseAverageTagGroup,
 } from '@/domain/models/report-statistics'
 
 import { ApiError } from './api-error'
@@ -572,15 +573,22 @@ export async function secondaryCompareReports(payload: {
  * reportsApi.getCaseAveragesByFilters 同套契约）。统计页「评估维度」/散点·热力图/
  * 评估指标·设备性能卡数据源；响应 snake_case → 域模型（本层唯一转换点）。 */
 export async function fetchCaseAverages(
-  taskId: number,
+  taskId: number | undefined,
   filters?: {
+    /** 对比/二次对比报告无 task_id 时按报告聚合（report_documentation.md §4.2.6） */
+    reportId?: number
     category?: string
     tags?: string[]
     categories?: string[]
     includeUntagged?: boolean
   }
 ): Promise<ReportCaseAveragesData> {
-  const body: Record<string, unknown> = { task_id: taskId }
+  const body: Record<string, unknown> = {}
+  // 任务报告优先按 task_id；对比/二次对比报告无有效 task_id 时按 report_id 聚合
+  if (taskId !== undefined && taskId !== null && taskId > 0) body.task_id = taskId
+  else if (filters?.reportId !== undefined && filters.reportId !== null) {
+    body.report_id = filters.reportId
+  }
   if (filters?.category !== undefined) body.category = filters.category
   if (filters?.tags !== undefined) body.tags = filters.tags
   if (filters?.categories !== undefined) body.categories = filters.categories
@@ -628,6 +636,26 @@ function toReportCaseAveragesData(raw: unknown): ReportCaseAveragesData {
                 metrics: Array.isArray(cat.metrics) ? (cat.metrics as unknown[]).map(toMetric) : [],
               }
             })
+          }
+          return out
+        })
+      : [],
+    tagMetricData: Array.isArray(rec.tag_metric_data)
+      ? (rec.tag_metric_data as unknown[]).map((g) => {
+          const group = (g ?? {}) as Record<string, unknown>
+          const tags = Array.isArray(group.tags) ? group.tags : []
+          const out: ReportCaseAverageTagGroup = {
+            resource: str(group.resource) ?? '',
+            tags: tags.map((t) => {
+              const tag = (t ?? {}) as Record<string, unknown>
+              return {
+                tagId: (tag.tag_id ?? tag.tagId) as number | string | undefined,
+                tagName: str(tag.tag_name ?? tag.tagName ?? '') ?? '',
+                categoryId: (tag.category_id ?? tag.categoryId) as number | string | undefined,
+                categoryName: str(tag.category_name ?? tag.categoryName) || undefined,
+                metrics: Array.isArray(tag.metrics) ? (tag.metrics as unknown[]).map(toMetric) : [],
+              }
+            }),
           }
           return out
         })

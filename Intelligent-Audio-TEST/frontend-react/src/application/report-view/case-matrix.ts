@@ -10,6 +10,7 @@ import type {
   MetricMatrix,
   ReportSummary,
 } from '@/domain/models/report'
+import type { ReportCaseAveragesData } from '@/domain/models/report-statistics'
 
 /** 用例指标读取（dict/list 双格式）→ 每资源指标值 */
 export function extractCaseResourceMetrics(
@@ -177,6 +178,97 @@ export function buildCategoryMatrixFromSummary(
         const row = matrix[category] ?? (matrix[category] = {})
         fillRow(row, resource, group.metrics, rawValues)
       }
+    }
+  }
+  return matrix
+}
+
+/** case-averages raw_data（[{resource, metrics:[{metric, values}]}]）→ {资源: {指标: 原始值[]}} */
+function rawValuesFromAverages(rawData: unknown): Record<string, Record<string, number[]>> {
+  const out: Record<string, Record<string, number[]>> = {}
+  if (!Array.isArray(rawData)) return out
+  for (const item of rawData) {
+    if (!item || typeof item !== 'object') continue
+    const group = item as Record<string, unknown>
+    const resource = group.resource == null ? '' : String(group.resource)
+    if (!resource) continue
+    const perMetric = out[resource] ?? (out[resource] = {})
+    const metrics = Array.isArray(group.metrics) ? group.metrics : []
+    for (const entry of metrics) {
+      if (!entry || typeof entry !== 'object') continue
+      const m = entry as Record<string, unknown>
+      const metric = m.metric == null ? '' : String(m.metric)
+      if (!metric) continue
+      perMetric[metric] = Array.isArray(m.values) ? (m.values as number[]) : []
+    }
+  }
+  return out
+}
+
+/** 单资源指标写入矩阵行（值 + `_raw` 原始值集合；与快照矩阵同口径） */
+function fillResourceMetrics(
+  row: Record<string, Record<string, number | number[]>>,
+  resource: string,
+  metrics: Array<{ metric: string; value: number }> | undefined,
+  rawValues: Record<string, number[]>
+): void {
+  const col = row[resource] ?? (row[resource] = {})
+  for (const m of metrics ?? []) {
+    col[m.metric] = m.value
+    const raw = rawValues[m.metric] ?? []
+    if (raw.length > 0) col[`${m.metric}_raw`] = raw
+  }
+}
+
+/**
+ * 筛选聚合①：case-averages metric_data（分组×资源）→ 矩阵。
+ * 对齐 Vue extractInitialMetricData：categories[] 逐分类落行；扁平行（无分组维度）复制到已知分组。
+ */
+export function buildCategoryMatrixFromCaseAverages(
+  averages: ReportCaseAveragesData,
+  knownCategories: string[] = []
+): MetricMatrix {
+  const matrix: MetricMatrix = {}
+  const rawMap = rawValuesFromAverages(averages.rawData)
+  const known = knownCategories.filter(Boolean)
+  for (const group of averages.metricData) {
+    if (!group) continue
+    const resource = group.resource
+    const rawValues = rawMap[resource] ?? {}
+    if (group.categories?.length) {
+      for (const cat of group.categories) {
+        const name = cat.categoryName
+        if (!name || !String(name).trim()) continue
+        const row = matrix[name] ?? (matrix[name] = {})
+        fillResourceMetrics(row, resource, cat.metrics, rawValues)
+      }
+    } else {
+      const categories = known.length > 0 ? known : ['未分类']
+      for (const category of categories) {
+        const row = matrix[category] ?? (matrix[category] = {})
+        fillResourceMetrics(row, resource, group.metrics, rawValues)
+      }
+    }
+  }
+  return matrix
+}
+
+/**
+ * 筛选聚合②：case-averages tag_metric_data（标签×资源）→ 矩阵。
+ * 对齐 Vue extractInitialTagMetricData：按标签名逐行落值，空名标签跳过。
+ */
+export function buildTagMatrixFromCaseAverages(averages: ReportCaseAveragesData): MetricMatrix {
+  const matrix: MetricMatrix = {}
+  const rawMap = rawValuesFromAverages(averages.rawData)
+  for (const group of averages.tagMetricData ?? []) {
+    if (!group) continue
+    const resource = group.resource
+    const rawValues = rawMap[resource] ?? {}
+    for (const tag of group.tags) {
+      const name = tag.tagName
+      if (!name || !String(name).trim()) continue
+      const row = matrix[name] ?? (matrix[name] = {})
+      fillResourceMetrics(row, resource, tag.metrics, rawValues)
     }
   }
   return matrix

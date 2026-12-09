@@ -41,6 +41,7 @@ export function CaseTagComparison({
     tagGroups,
     groupKeys,
     matrix,
+    comparableTags,
     filteredTags,
     allMetrics,
     availableMetrics,
@@ -53,6 +54,7 @@ export function CaseTagComparison({
     activeDisplayType,
     setActiveDisplayType,
     effectiveMetrics,
+    filtering,
     applyFilters,
     resetFilters,
   } = useCaseTagComparison(report)
@@ -99,11 +101,8 @@ export function CaseTagComparison({
 
   const showTags = useMemo(() => filteredTags, [filteredTags])
 
-  /** 报告内实际有对比数据的标签（矩阵行键）：报告快照 `all_case_tags` 可达上百个，
-   *  其中未参与对比的标签即使勾选也筛不出行，不应全部铺在筛选卡里。 */
-  const comparableTags = useMemo(() => new Set(Object.keys(matrix)), [matrix])
-
-  /** 关键词过滤标签分组（仅保留有对比数据的标签；分类名整体命中保留整组；无命中分类隐藏） */
+  /** 关键词过滤标签分组（仅保留有对比数据的标签；分类名整体命中保留整组；无命中分类隐藏）。
+   *  comparableTags 取自快照基线矩阵，筛选后不收缩筛选项。 */
   const filteredTagGroups = useMemo(() => {
     const kw = tagKeyword.trim().toLowerCase()
     return tagGroups
@@ -257,12 +256,14 @@ export function CaseTagComparison({
             </Button>
             <Button
               size='sm'
-              onClick={() => {
-                applyFilters()
-                toast.success('筛选已应用')
+              disabled={filtering}
+              onClick={async () => {
+                const ok = await applyFilters()
+                if (ok) toast.success('筛选已应用')
+                else toast.error('筛选失败，已保留原数据')
               }}
             >
-              应用筛选
+              {filtering ? '筛选中...' : '应用筛选'}
             </Button>
           </div>
         </div>

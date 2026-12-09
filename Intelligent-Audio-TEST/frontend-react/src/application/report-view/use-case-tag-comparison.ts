@@ -12,7 +12,9 @@ import type {
   ReportMetricConfig,
   ReportTag,
 } from '@/domain/models/report'
-import { buildCaseMetricMatrix, buildTagMatrixFromSummary } from './case-matrix'
+import { fetchCaseAverages } from '@/infrastructure/api/reports-api'
+
+import { buildCaseMetricMatrix, buildTagMatrixFromCaseAverages, buildTagMatrixFromSummary } from './case-matrix'
 import type { DisplayType } from './use-case-category-comparison'
 
 export { DISPLAY_TYPE_OPTIONS } from './use-case-category-comparison'
@@ -29,7 +31,9 @@ export function useCaseTagComparison(report: ReportDetailData) {
   // 已应用态（驱动结果）
   const [appliedMetrics, setAppliedMetrics] = useState<string[]>([])
   const [appliedTags, setAppliedTags] = useState<string[]>([])
-  const [appliedGroups, setAppliedGroups] = useState<string[]>([])
+  // 筛选聚合结果（POST /reports/case-averages，V9.7.10 同口径）；null=未筛选，用快照矩阵
+  const [remoteMatrix, setRemoteMatrix] = useState<MetricMatrix | null>(null)
+  const [filtering, setFiltering] = useState(false)
 
   const groupKeys = useMemo(
     () => summary.case_categories.map((c) => c.category_name ?? c.category_id ?? ''),
@@ -73,20 +77,8 @@ export function useCaseTagComparison(report: ReportDetailData) {
     return [...map.entries()]
   }, [allTags])
 
-  const matrix: MetricMatrix = useMemo(() => {
-    // 分组筛选激活：从 summary.cases 按分组过滤后按标签重算（§3.3.6 筛选卡「用例分组多选」）
-    if (appliedGroups.length > 0) {
-      const filteredCases = (summary.cases ?? []).filter(
-        (item) => item.category && appliedGroups.includes(item.category)
-      )
-      const tagged = filteredCases.filter((c) => c.tags.length > 0)
-      const untagged = filteredCases.filter((c) => c.tags.length === 0)
-      const rebuilt = buildCaseMetricMatrix(tagged, (item) => item.tags, allMetrics)
-      if (untagged.length > 0) {
-        Object.assign(rebuilt, buildCaseMetricMatrix(untagged, () => ['未标记'], allMetrics))
-      }
-      return rebuilt
-    }
+  /** 快照基线矩阵（未筛选；comparableTags/标签筛选项始终基于它，避免筛选后选项收缩） */
+  const baseMatrix: MetricMatrix = useMemo(() => {
     // 优先级①：后端 tag_metric_data（per-resource × tag，raw_data `{metric}_raw` 合并，§3.6）
     const tagMatrix = buildTagMatrixFromSummary(summary, allMetrics)
     if (Object.keys(tagMatrix).length > 0) return tagMatrix
@@ -100,11 +92,19 @@ export function useCaseTagComparison(report: ReportDetailData) {
       Object.assign(matrix, fallback)
     }
     return matrix
-  }, [summary, allMetrics, appliedGroups])
+  }, [summary, allMetrics])
+
+  const matrix: MetricMatrix = remoteMatrix ?? baseMatrix
+
+  /** 可筛选标签（快照基线矩阵 key；不随筛选结果收缩筛选项） */
+  const comparableTags = useMemo(
+    () => new Set(Object.keys(baseMatrix)),
+    [baseMatrix]
+  )
 
   const filteredTags = useMemo(() => {
     const all = Object.keys(matrix)
-    if (appliedTags.length > 0) return appliedTags
+    if (appliedTags.length > 0) return appliedTags.filter((tag) => all.includes(tag))
     return all
   }, [matrix, appliedTags])
 
@@ -115,11 +115,39 @@ export function useCaseTagComparison(report: ReportDetailData) {
   const effectiveMetrics =
     appliedMetrics.length > 0 ? appliedMetrics : availableMetrics
 
-  /** 「应用筛选」：把表单草稿提交为生效条件（立即生效） */
-  const applyFilters = () => {
+  /**
+   * 「应用筛选」：提交表单草稿；分组/标签筛选走后端聚合（POST /reports/case-averages），
+   * 对齐 V9.7.10，避免从快照 cases 前端重算导致筛选结果为空/口径偏差。
+   * 返回是否成功，供卡片提示。
+   */
+  const applyFilters = async (): Promise<boolean> => {
     setAppliedTags(selectedTags)
-    setAppliedGroups(selectedGroups)
     setAppliedMetrics(selectedMetrics)
+    if (selectedGroups.length === 0 && selectedTags.length === 0) {
+      setRemoteMatrix(null)
+      return true
+    }
+    setFiltering(true)
+    try {
+      // 「未标记」不是真实标签，转为 includeUntagged（对齐 V9.7.10）
+      const includeUntagged =
+        selectedTags.includes('未标记') || selectedTags.includes('无标签')
+      const tags = selectedTags.filter((t) => t !== '未标记' && t !== '无标签')
+      const averages = await fetchCaseAverages(report.task_id, {
+        reportId: report.id,
+        categories: selectedGroups,
+        tags,
+        includeUntagged,
+      })
+      const next = buildTagMatrixFromCaseAverages(averages)
+      // 空结果守卫（V9.7.10）：API 返回空矩阵时保留默认值，不清空为 0
+      if (Object.keys(next).length > 0) setRemoteMatrix(next)
+      return true
+    } catch {
+      return false
+    } finally {
+      setFiltering(false)
+    }
   }
 
   /** 「重置」：清空草稿与已应用条件 */
@@ -128,8 +156,8 @@ export function useCaseTagComparison(report: ReportDetailData) {
     setSelectedGroups([])
     setSelectedMetrics([])
     setAppliedTags([])
-    setAppliedGroups([])
     setAppliedMetrics([])
+    setRemoteMatrix(null)
   }
 
   return {
@@ -137,6 +165,7 @@ export function useCaseTagComparison(report: ReportDetailData) {
     tagGroups,
     groupKeys,
     matrix,
+    comparableTags,
     filteredTags,
     allMetrics,
     availableMetrics,
@@ -149,6 +178,7 @@ export function useCaseTagComparison(report: ReportDetailData) {
     activeDisplayType,
     setActiveDisplayType,
     effectiveMetrics,
+    filtering,
     applyFilters,
     resetFilters,
   }

@@ -10,7 +10,12 @@ import type {
   ReportDetailData,
   ReportMetricConfig,
 } from '@/domain/models/report'
-import { buildCaseMetricMatrix, buildCategoryMatrixFromSummary } from './case-matrix'
+import { fetchCaseAverages } from '@/infrastructure/api/reports-api'
+import {
+  buildCaseMetricMatrix,
+  buildCategoryMatrixFromCaseAverages,
+  buildCategoryMatrixFromSummary,
+} from './case-matrix'
 
 export type DisplayType = 'table' | 'bar' | 'line' | 'radar' | 'distribution'
 
@@ -34,8 +39,10 @@ export function useCaseCategoryComparison(report: ReportDetailData) {
   // 已应用态（驱动结果）
   const [appliedMetrics, setAppliedMetrics] = useState<string[]>([])
   const [appliedGroups, setAppliedGroups] = useState<string[]>([])
-  const [appliedTags, setAppliedTags] = useState<string[]>([])
   const [appliedKeyword, setAppliedKeyword] = useState('')
+  // 筛选聚合结果（POST /reports/case-averages，V9.7.10 同口径）；null=未筛选，用快照矩阵
+  const [remoteMatrix, setRemoteMatrix] = useState<MetricMatrix | null>(null)
+  const [filtering, setFiltering] = useState(false)
 
   const groupKeys = useMemo(
     () => summary.case_categories.map((c) => c.category_name ?? c.category_id ?? ''),
@@ -54,17 +61,8 @@ export function useCaseCategoryComparison(report: ReportDetailData) {
   }, [summary])
 
   const matrix: MetricMatrix = useMemo(() => {
-    // 标签筛选激活：从 summary.cases 按标签过滤后按分组重算（§3.3.5 筛选卡「用例标签多选」）
-    if (appliedTags.length > 0) {
-      const filteredCases = (summary.cases ?? []).filter((item) =>
-        item.tags.some((t) => appliedTags.includes(t))
-      )
-      return buildCaseMetricMatrix(
-        filteredCases,
-        (item) => [item.category ?? '未分类'],
-        allMetrics
-      )
-    }
+    // 筛选聚合结果优先（服务端按分组/标签过滤用例后重算，对齐 V9.7.10 applyFilters）
+    if (remoteMatrix) return remoteMatrix
     // 优先级①：后端 metric_data categories[] 分类聚合（raw_data `{metric}_raw` 合并，§3.6）
     const categoryMatrix = buildCategoryMatrixFromSummary(summary, allMetrics)
     if (Object.keys(categoryMatrix).length > 0) return categoryMatrix
@@ -75,7 +73,7 @@ export function useCaseCategoryComparison(report: ReportDetailData) {
       (item) => [item.category ?? '未分类'],
       allMetrics
     )
-  }, [summary, allMetrics, appliedTags])
+  }, [summary, allMetrics, remoteMatrix])
 
   const filteredGroups = useMemo(() => {
     const all = Object.keys(matrix)
@@ -91,12 +89,41 @@ export function useCaseCategoryComparison(report: ReportDetailData) {
   const effectiveMetrics =
     appliedMetrics.length > 0 ? appliedMetrics : availableMetrics
 
-  /** 「应用筛选」：把表单草稿提交为生效条件（跳过防抖，立即生效） */
-  const applyFilters = () => {
+  /**
+   * 「应用筛选」：提交表单草稿；分组/标签筛选走后端聚合（POST /reports/case-averages），
+   * 避免从快照 cases[].tags 前端手写平均导致筛选为空/口径偏差（V9.7.10 同实现）。
+   * 返回是否成功，供卡片提示。
+   */
+  const applyFilters = async (): Promise<boolean> => {
     setAppliedKeyword(keyword)
     setAppliedGroups(selectedGroups)
-    setAppliedTags(selectedTags)
     setAppliedMetrics(selectedMetrics)
+    if (selectedGroups.length === 0 && selectedTags.length === 0) {
+      setRemoteMatrix(null)
+      return true
+    }
+    setFiltering(true)
+    try {
+      // 「未标记」不是真实标签，转为 includeUntagged（对齐 V9.7.10）
+      const includeUntagged =
+        selectedTags.includes('未标记') || selectedTags.includes('无标签')
+      const tags = selectedTags.filter((t) => t !== '未标记' && t !== '无标签')
+      const averages = await fetchCaseAverages(report.task_id, {
+        reportId: report.id,
+        categories: selectedGroups,
+        tags,
+        includeUntagged,
+      })
+      const next = buildCategoryMatrixFromCaseAverages(averages, groupKeys)
+      // 空结果守卫（V9.7.10）：API 返回空矩阵时保留默认值，不清空为 0
+      if (Object.keys(next).length > 0) setRemoteMatrix(next)
+      return true
+    } catch {
+      // 后端聚合失败保留原矩阵（与 V9.7.10 降级一致）
+      return false
+    } finally {
+      setFiltering(false)
+    }
   }
 
   /** 「重置」：清空草稿与已应用条件 */
@@ -107,8 +134,8 @@ export function useCaseCategoryComparison(report: ReportDetailData) {
     setSelectedMetrics([])
     setAppliedKeyword('')
     setAppliedGroups([])
-    setAppliedTags([])
     setAppliedMetrics([])
+    setRemoteMatrix(null)
   }
 
   return {
@@ -129,6 +156,7 @@ export function useCaseCategoryComparison(report: ReportDetailData) {
     activeDisplayType,
     setActiveDisplayType,
     effectiveMetrics,
+    filtering,
     applyFilters,
     resetFilters,
   }

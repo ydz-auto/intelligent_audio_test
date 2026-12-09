@@ -5,7 +5,7 @@
  * 演示态本地改，编辑持久化见 use-report-summary-edit）。
  */
 import { ChevronDown } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 
 import { cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
@@ -89,8 +89,8 @@ export function MetricMatrixTable({
     setEditingResource(null)
   }
 
-  /** 表格行模型（INT-504 分类段头 / 标签行；无 groupSections 时全为标签行） */
-  const tableRows = useMemo(() => {
+  /** 表格数据行模型（不含段头；INT-504 分类段头随首行渲染；无 groupSections 时全为普通行） */
+  const tableGroups = useMemo(() => {
     if (!groupSections) {
       return groups.map((group) => ({
         section: null as string | null,
@@ -101,20 +101,26 @@ export function MetricMatrixTable({
       }))
     }
     return groupSections.flatMap((section) =>
-      section.groups.length === 0
-        ? []
-        : [
-            { section: section.label, group: null as string | null, cells: [] as ReturnType<typeof readMatrixCell>[] },
-            ...section.groups.map((group) => ({
-              section: null as string | null,
-              group,
-              cells: resources.map((resource) =>
-                readMatrixCell(matrix, group, resource, metric.name)
-              ),
-            })),
-          ]
+      section.groups.map((group) => ({
+        section: section.label,
+        group,
+        cells: resources.map((resource) =>
+          readMatrixCell(matrix, group, resource, metric.name)
+        ),
+      }))
     )
   }, [groupSections, groups, matrix, resources, metric.name])
+
+  // 表格分页（长矩阵行数过多；图表/导出不受影响）
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const totalRows = tableGroups.length
+  const pageCount = Math.max(1, Math.ceil(totalRows / pageSize))
+  const currentPage = Math.min(page, pageCount)
+  const pageRows = isExporting
+    ? tableGroups
+    : tableGroups.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  const showPagination = !isExporting && totalRows > 10
 
   const unit = metric.unit ?? getMetricUnit([], metric.name)
 
@@ -157,7 +163,8 @@ export function MetricMatrixTable({
       {(!collapsed || forceExpanded) && (
         <div className='p-3'>
           {displayType === 'table' ? (
-            <div className='overflow-x-auto rounded-lg border'>
+            <div className='rounded-lg border'>
+              <div className='overflow-x-auto'>
               <table className='w-full min-w-[420px] text-sm'>
                 <thead>
                   <tr className='text-muted-foreground border-b bg-muted/30'>
@@ -197,65 +204,107 @@ export function MetricMatrixTable({
                   </tr>
                 </thead>
                 <tbody>
-                  {tableRows.map((row, index) => {
-                    if (row.section != null) {
-                      return (
-                        <tr
-                          key={`section:${row.section}`}
-                          className='border-b bg-muted/40 last:border-0'
-                        >
-                          <td
-                            colSpan={resources.length + 1}
-                            className='px-3 py-1.5 text-xs font-semibold'
-                          >
-                            {row.section}
-                          </td>
-                        </tr>
-                      )
-                    }
-                    const group = row.group!
+                  {pageRows.map((row, index) => {
+                    // 分类段头：每页首行或段名变化处补一行（跨页时下一页重复段头）
+                    const showSection =
+                      row.section != null && row.section !== pageRows[index - 1]?.section
+                    const group = row.group
                     return (
-                      <tr key={group ?? index} className='hover:bg-muted/30 border-b last:border-0'>
-                        <td className='px-3 py-2 text-sm font-medium'>
-                          {editingGroup === group ? (
-                            <Input
-                              autoFocus
-                              value={editValue}
-                              onChange={(e) => setEditValue(e.target.value)}
-                              onBlur={commitRename}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') commitRename()
-                                if (e.key === 'Escape') setEditingGroup(null)
-                              }}
-                              aria-label='重命名分组'
-                              className='h-7 w-44 text-xs'
-                            />
-                          ) : onRename ? (
-                            <button
-                              type='button'
-                              data-export-keep-text=''
-                              className='hover:text-foreground text-muted-foreground text-left transition-colors'
-                              onClick={() => startRename(group)}
-                              title='点击重命名分组'
+                      <Fragment key={`${row.section ?? ''}:${group}`}>
+                        {showSection && (
+                          <tr className='border-b bg-muted/40'>
+                            <td
+                              colSpan={resources.length + 1}
+                              className='px-3 py-1.5 text-xs font-semibold'
                             >
-                              {groupLabels?.[group] ?? group}
-                            </button>
-                          ) : (
-                            groupLabels?.[group] ?? group
-                          )}
-                        </td>
-                        {row.cells.map((cell, i) => (
-                          <td key={i} className='px-3 py-2 font-mono text-xs tabular-nums'>
-                            {formatMetricForDisplay(cell.average)}
-                            {unit && <span className='text-muted-foreground ms-0.5'>{unit}</span>}
+                              {row.section}
+                            </td>
+                          </tr>
+                        )}
+                        <tr className='hover:bg-muted/30 border-b last:border-0'>
+                          <td className='px-3 py-2 text-sm font-medium'>
+                            {editingGroup === group ? (
+                              <Input
+                                autoFocus
+                                value={editValue}
+                                onChange={(e) => setEditValue(e.target.value)}
+                                onBlur={commitRename}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') commitRename()
+                                  if (e.key === 'Escape') setEditingGroup(null)
+                                }}
+                                aria-label='重命名分组'
+                                className='h-7 w-44 text-xs'
+                              />
+                            ) : onRename ? (
+                              <button
+                                type='button'
+                                data-export-keep-text=''
+                                className='hover:text-foreground text-muted-foreground text-left transition-colors'
+                                onClick={() => startRename(group)}
+                                title='点击重命名分组'
+                              >
+                                {groupLabels?.[group] ?? group}
+                              </button>
+                            ) : (
+                              groupLabels?.[group] ?? group
+                            )}
                           </td>
-                        ))}
-                      </tr>
+                          {row.cells.map((cell, i) => (
+                            <td key={i} className='px-3 py-2 font-mono text-xs tabular-nums'>
+                              {formatMetricForDisplay(cell.average)}
+                              {unit && <span className='text-muted-foreground ms-0.5'>{unit}</span>}
+                            </td>
+                          ))}
+                        </tr>
+                      </Fragment>
                     )
                   })}
                 </tbody>
               </table>
-              {tableRows.length === 0 && (
+              </div>
+              {showPagination && (
+                <div className='flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs'>
+                  <span className='text-muted-foreground'>共 {totalRows} 项</span>
+                  <div className='flex items-center gap-2'>
+                    <select
+                      aria-label='每页条数'
+                      value={pageSize}
+                      onChange={(e) => {
+                        setPageSize(Number(e.target.value))
+                        setPage(1)
+                      }}
+                      className='rounded-md border bg-transparent px-1.5 py-1'
+                    >
+                      {[10, 20, 50].map((size) => (
+                        <option key={size} value={size}>
+                          {size} 条/页
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type='button'
+                      className='hover:bg-muted rounded-md px-2 py-1 disabled:opacity-40'
+                      disabled={currentPage <= 1}
+                      onClick={() => setPage(currentPage - 1)}
+                    >
+                      上一页
+                    </button>
+                    <span className='text-muted-foreground'>
+                      {currentPage} / {pageCount}
+                    </span>
+                    <button
+                      type='button'
+                      className='hover:bg-muted rounded-md px-2 py-1 disabled:opacity-40'
+                      disabled={currentPage >= pageCount}
+                      onClick={() => setPage(currentPage + 1)}
+                    >
+                      下一页
+                    </button>
+                  </div>
+                </div>
+              )}
+              {totalRows === 0 && (
                 <p className='text-muted-foreground p-6 text-center text-sm'>暂无数据</p>
               )}
             </div>
