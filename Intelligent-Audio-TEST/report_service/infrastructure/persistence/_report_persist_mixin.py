@@ -70,7 +70,7 @@ class ReportPersistMixin:
     def update_status(self, report_id: int, status: str) -> None:
         """更新报告状态（发布态：draft ↔ published）。
 
-        生成引擎成功完成时置 published；重新生成回到 draft。
+        由用户手动发布/撤回时调用；生成引擎不再自动置 published。
         """
         session = get_db_session()
         po = session.get(self.PO_CLASS, report_id)

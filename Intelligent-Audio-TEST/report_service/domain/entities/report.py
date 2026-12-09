@@ -42,7 +42,6 @@ class GenerationStage(str, Enum):
     PERSIST_RECORD = 'persist_record'  # 报告记录落库
     PERSIST_SUMMARY = 'persist_summary'  # 摘要落库
     PERSIST_DETAIL = 'persist_detail'  # 明细数据落库
-    SET_STATUS = 'set_status'          # 状态置 published
     EMIT_DONE = 'emit_done'            # 完成事件发布
 
 

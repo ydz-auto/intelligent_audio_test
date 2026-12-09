@@ -151,7 +151,7 @@ def create_report(req: CreateReportRequest):
 
 @router.post('/generate')
 def generate_report(req: GenerateReportRequest):
-    """生成报告（发布态：draft -> published；生成进度见 GET /reports/{id}/progress）。
+    """生成报告（生成完成后保持草稿态；生成进度见 GET /reports/{id}/progress）。
 
     请求体 JSON：
         task_id: int      关联任务 ID

@@ -369,7 +369,7 @@ class ReportServicer(report_grpc.ReportConfigServiceServicer):
             return self._resp(False, str(e), {})
 
     def GenerateReport(self, request, context=None):
-        """生成报告（发布态：draft -> published；生成进度见 GET /reports/{id}/progress）。
+        """生成报告（生成完成后保持草稿态；生成进度见 GET /reports/{id}/progress）。
 
         请求字段（proto GenerateReportRequest）：
             task_id: int      关联任务 ID

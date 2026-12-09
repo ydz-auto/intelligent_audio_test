@@ -36,7 +36,7 @@ from report_service.infrastructure.clients.grpc_clients import (
 from report_service.infrastructure.persistence.report_repository import report_repository
 from shared.infrastructure.user_context import capture_identity, run_with_identity
 from shared.domain.algorithm_result_builder import collect_dimension_aux_entries
-from shared.models.common_enums import ReportStatus, TaskStatus
+from shared.models.common_enums import TaskStatus
 from shared.utils.log_handler import log_and_emit
 from shared.utils.query_utils import now_cst
 from shared.utils.distributed_coordinator import DistributedLock
@@ -969,15 +969,8 @@ class ReportTaskGenerator:
 
             report_id = new_report_id
 
-            # 报告生成完成，设置状态为 published
-            with _StageSpan(task_id, GenerationStage.SET_STATUS):
-                try:
-                    report_repository.update_status(report_id, ReportStatus.PUBLISHED.value)
-                    log_and_emit('INFO', 'report', f'[generate_task_report_async] Report status set to published, report_id={report_id}', task_id=task_id)
-                except Exception as status_err:
-                    log_and_emit('WARNING', 'report', f'[generate_task_report_async] Failed to set published status: {status_err}', task_id=task_id)
-
-            log_and_emit('INFO', 'report', f'[generate_task_report_async] Report generated successfully, report_id={report_id}', task_id=task_id)
+            # 报告生成后保持草稿态（draft），由用户确认后再手动发布
+            log_and_emit('INFO', 'report', f'[generate_task_report_async] Report generated as draft, report_id={report_id}', task_id=task_id)
 
             emit_data = {
                 'taskId': task_id,

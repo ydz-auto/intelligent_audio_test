@@ -36,9 +36,8 @@ class CreateReportCommand:
 class GenerateReportCommand:
     """生成报告命令。
 
-    触发报告生成流程（发布态：draft -> published）。
-    Handler 会查找任务的最新报告并将其状态回到 draft（重新生成期间未发布），
-    若不存在则新建报告并以 draft 落库；生成成功后由引擎置 published。
+    触发报告生成流程。Handler 会查找任务的最新报告并将其状态回到 draft，
+    若不存在则新建报告并以 draft 落库；生成完成后报告保持草稿态，由用户手动发布。
 
     Attributes:
         task_id: 关联任务 ID

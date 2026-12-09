@@ -291,7 +291,7 @@ class TestAsyncGenerationSuccessFlow:
         assert events[0]['success'] is True
         assert events[0]['status'] == 'completed'
         assert events[0]['reportId'] == 101
-        assert update_status_calls == [(101, 'published')]
+        assert update_status_calls == []
 
         # QUEUED 由提交侧 mark_submitted 登记（无 span 日志），工作线程阶段须全部留痕
         # （VALIDATE_REPORTS 为 INT-122 对比链路专属阶段，任务报告链路不使用）
