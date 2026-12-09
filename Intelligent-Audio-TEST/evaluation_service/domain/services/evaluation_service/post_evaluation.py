@@ -142,6 +142,8 @@ class PostEvaluationMixin:
                     test_case_id=test_case_id,
                 )
                 task.status = new_task_status
+                if ok:
+                    self._publish_task_terminal_event(task_id, new_task_status, test_case_id)
 
         self._log(
             level='DEBUG',
@@ -151,6 +153,39 @@ class PostEvaluationMixin:
         )
 
         return task
+
+    def _publish_task_terminal_event(self, task_id, new_task_status, test_case_id=None):
+        """发布任务级终态事件（TASK_COMPLETED/TASK_FAILED）。
+
+        对齐 ResultStatusMixin 的原有行为：评估收敛到终态后发布事件，
+        report_service 订阅 TASK_COMPLETED 自动生成任务报告。
+        """
+        from shared.utils.redis_pubsub import EventBus, EventChannel, EventType
+
+        if new_task_status == TaskStatus.COMPLETED:
+            task_event_type = EventType.TASK_COMPLETED
+        elif new_task_status == TaskStatus.FAILED:
+            task_event_type = EventType.TASK_FAILED
+        else:
+            return
+
+        try:
+            EventBus().publish(
+                EventChannel.TASK_EVENTS,
+                task_event_type,
+                {
+                    'task_id': str(task_id),
+                    'status': new_task_status,
+                    'test_case_id': str(test_case_id) if test_case_id else None,
+                },
+            )
+        except Exception as e:
+            self._log(
+                level='WARNING',
+                content=f"发布任务终态事件失败: {e}",
+                task_id=task_id,
+                test_case_id=test_case_id,
+            )
 
     def _notify_engine_completion(self, task_id, test_case_id, task):
         """发送进度更新并通知执行引擎某个用例的评估已完成
