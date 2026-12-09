@@ -264,11 +264,12 @@ def host_env() -> dict:
 
 
 # 直连形态需要改写的“数据面在服务器”的端点；本机硬件面（audio_agent/device）
-# 与 e2e 自身端口保持 127.0.0.1，不参与改写。
+# 与 audio_service 发布口（AUDIO_SERVICE_HOST，须由 remote.env 显式给出）
+# 以及 e2e 自身端口保持 127.0.0.1，不参与改写。
 _REMOTE_HOST_VARS = (
     'TASK_SERVICE_HOST', 'ALGORITHM_SERVICE_HOST', 'REPORT_SERVICE_HOST',
     'AUTH_SERVICE_HOST', 'EVALUATION_SERVICE_HOST', 'TRANSFER_AGENT_HOST',
-    'API_TEST_SERVICE_HOST', 'AUDIO_SERVICE_HOST',
+    'API_TEST_SERVICE_HOST',
 )
 _REMOTE_URL_VARS = ('DATABASE_URL', 'REDIS_URL', 'STORAGE_SERVER_FETCH_URL')
 
