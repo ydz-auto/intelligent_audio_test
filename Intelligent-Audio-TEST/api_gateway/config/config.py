@@ -99,8 +99,8 @@ class Config(BaseConfig):
     DEV_OAUTH_REDIRECT_URI = os.environ.get(
         'DEV_OAUTH_REDIRECT_URI', 'http://localhost:8000/api/v1/auth/callback'
     )
-    DEV_DEFAULT_USERNAME = os.environ.get('DEV_DEFAULT_USERNAME', 'dev_user')
-    DEV_DEFAULT_PASSWORD = os.environ.get('DEV_DEFAULT_PASSWORD', 'dev_password')
+    DEV_DEFAULT_USERNAME = os.environ.get('DEV_DEFAULT_USERNAME', 'admin')
+    DEV_DEFAULT_PASSWORD = os.environ.get('DEV_DEFAULT_PASSWORD', 'admin123')
     DEV_DEFAULT_ROLE = os.environ.get('DEV_DEFAULT_ROLE', 'admin')
 
     # 生产模式 - 华为云 OAuth

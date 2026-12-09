@@ -21,9 +21,9 @@ users 表旧 schema 漂移收敛 + dev 引导用户种子（INT-156）
      再 DROP COLUMN role（⚠️ 破坏性：role 原值删除；代码与 202608 后
      的数据均以 role_id 为准，代码库无任何裸 SQL 引用 users.role）；
   ④ users 表为空时种子 dev 引导用户：username=DEV_DEFAULT_USERNAME
-     （默认 dev_user），绑定角色 DEV_DEFAULT_ROLE（默认 admin，
+     （默认 admin），绑定角色 DEV_DEFAULT_ROLE（默认 admin，
      roles 表缺失该角色则跳过并提示先跑 seed_rbac.py），密码哈希
-     DEV_DEFAULT_PASSWORD（默认 dev_password，bcrypt），email NULL，
+     DEV_DEFAULT_PASSWORD（默认 admin123，bcrypt），email NULL，
      status='active'。表非空则跳过（运行时 INT-36 引导路径自会建号）。
 
 幂等性：列已 nullable / 已删除 / 表非空 均打印 [SKIP]；种子带
@@ -53,9 +53,9 @@ POSTGRES_URI = os.environ.get(
     '@localhost:5432/intelligent_audio_test'
 )
 
-DEV_USERNAME = os.environ.get('DEV_DEFAULT_USERNAME', 'dev_user')
+DEV_USERNAME = os.environ.get('DEV_DEFAULT_USERNAME', 'admin')
 DEV_ROLE = os.environ.get('DEV_DEFAULT_ROLE', 'admin')
-DEV_PASSWORD = os.environ.get('DEV_DEFAULT_PASSWORD', 'dev_password')
+DEV_PASSWORD = os.environ.get('DEV_DEFAULT_PASSWORD', 'admin123')
 
 LOCK_TIMEOUT = '10s'
 

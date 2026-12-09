@@ -82,9 +82,9 @@ services:
       # 连接串经 POSTGRES_DB 覆盖指向目标库（隔离栈由 docker-compose.iso.yml 置为
       # intelligent_audio_test_test；缺省与历史口径一致）
       DATABASE_URI: postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
-      DEV_DEFAULT_USERNAME: ${DEV_DEFAULT_USERNAME:-dev_user}
+      DEV_DEFAULT_USERNAME: ${DEV_DEFAULT_USERNAME:-admin}
       DEV_DEFAULT_ROLE: ${DEV_DEFAULT_ROLE:-admin}
-      DEV_DEFAULT_PASSWORD: ${DEV_DEFAULT_PASSWORD:-dev_password}
+      DEV_DEFAULT_PASSWORD: ${DEV_DEFAULT_PASSWORD:-admin123}
       # INT-156 种子 AUTH_MODE 感知：prod 形态不种子 dev 引导用户（缺省弱口令管理员不得
       # 进入生产形态，门控在 fix_users_schema_drift.py ④）；off/dev/未设行为不变。
       AUTH_MODE: ${AUTH_MODE:-}

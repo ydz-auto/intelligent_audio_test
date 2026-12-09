@@ -448,8 +448,8 @@ def main():
     p_smoke = sub.add_parser('smoke', help='栈内跑验收冒烟（登录→用例→任务→报告，API 链）')
     p_smoke.add_argument('--name', required=True)
     p_smoke.add_argument('--audio-dir', default=None, help='样例音频目录（缺省仓库 doc/voice_llm/样例）')
-    p_smoke.add_argument('--username', default='dev_user')
-    p_smoke.add_argument('--password', default='dev_password')
+    p_smoke.add_argument('--username', default='admin')
+    p_smoke.add_argument('--password', default='admin123')
     p_smoke.set_defaults(func=cmd_smoke)
 
     p_env = sub.add_parser('env', help='打印验收用例所需环境变量')
