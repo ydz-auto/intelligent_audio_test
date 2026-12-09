@@ -9,7 +9,11 @@ from .constants import (
     MIN_CONTENT_MATCH_PAIRS,
     CONTENT_ALIGNMENT_SKIP_PENALTY,
     CONTENT_OUTLIER_OFFSET_THRESHOLD,
-    DRIFT_BIN_SECONDS,
+    DRIFT_MIN_BIN_SECONDS,
+    DRIFT_MAX_CONTROL_POINTS,
+    DRIFT_MIN_TIME_SPAN,
+    DRIFT_MIN_CORRELATION,
+    DRIFT_MIN_R_SQUARED,
     MIN_DRIFT_BINS,
 )
 
@@ -190,23 +194,74 @@ class ContentAlignmentMixin:
         matched_pairs.reverse()
         return matched_pairs, skipped_device, skipped_ref
 
-    def _build_drift_curve(self, matched_pairs, ref_segments, bin_seconds=DRIFT_BIN_SECONDS):
+    @staticmethod
+    def _pearson_r(points):
+        """控制点 (t, offset) 的 Pearson 相关系数；方差为 0 时返回 None"""
+        n = len(points)
+        if n < 2:
+            return None
+        mean_t = sum(p['t'] for p in points) / n
+        mean_o = sum(p['offset'] for p in points) / n
+        cov = sum((p['t'] - mean_t) * (p['offset'] - mean_o) for p in points)
+        var_t = sum((p['t'] - mean_t) ** 2 for p in points)
+        var_o = sum((p['offset'] - mean_o) ** 2 for p in points)
+        if var_t <= 0 or var_o <= 0:
+            return None
+        return cov / ((var_t ** 0.5) * (var_o ** 0.5))
+
+    def _drift_enabled(self, curve):
+        """渐进漂移启用门控：控制点数、时间跨度、线性相关性与拟合优度
+
+        相关性 > 0.7、R² > 0.8、时间跨度 > 5s 才启用 offset(t) 曲线；
+        任一条件不满足即返回 False，由调用方回退全局常量偏移。
+        """
+        # 少于 3 个控制点无法验证线性趋势（2 点必然 r=±1），按不启用处理
+        if len(curve) < max(MIN_DRIFT_BINS, 3):
+            log_not_emit('DEBUG', 'device_collector',
+                         f'[drift] 控制点不足({len(curve)} < 3)，回退全局常量偏移', category='engine')
+            return False
+
+        span = max(p['t'] for p in curve) - min(p['t'] for p in curve)
+        if span <= DRIFT_MIN_TIME_SPAN:
+            log_not_emit('DEBUG', 'device_collector',
+                         f'[drift] 时间跨度 {span:.1f}s <= {DRIFT_MIN_TIME_SPAN}s，回退全局常量偏移',
+                         category='engine')
+            return False
+
+        r = self._pearson_r(curve)
+        if r is None or abs(r) <= DRIFT_MIN_CORRELATION:
+            log_not_emit('DEBUG', 'device_collector',
+                         f'[drift] 相关性不足(r={r})，回退全局常量偏移', category='engine')
+            return False
+        r_squared = r * r
+        if r_squared <= DRIFT_MIN_R_SQUARED:
+            log_not_emit('DEBUG', 'device_collector',
+                         f'[drift] R²={r_squared:.3f} <= {DRIFT_MIN_R_SQUARED}，回退全局常量偏移',
+                         category='engine')
+            return False
+        return True
+
+    def _build_drift_curve(self, matched_pairs, ref_segments):
         """按参考时间分箱拟合 offset(t) 渐进漂移曲线
 
         设备/播放时钟相对参考时钟存在渐进漂移，单一常量偏移会随音频时长累积误差。
         以参考片段起始时间分箱，每箱取匹配对偏移中位数作为该时间段的偏移锚点；
         同时按 play_order 分别分箱（多音频各轨独立漂移）。
 
+        分箱最小 10s，控制点最多 30 个（箱宽随跨度自适应放大）；
+        仅当曲线通过相关性/拟合优度/跨度门控时才启用，否则该曲线不产出，
+        由调用方回退全局常量偏移。
+
         Returns:
             dict | None: {'global': [{'t','offset','count'}...],
                           'by_play_order': {play_order: [{'t','offset','count'}...]}}
-            覆盖时间箱不足 MIN_DRIFT_BINS 时返回 None（退化为常量偏移）。
+            所有曲线均未通过门控时返回 None（退化为常量偏移）。
         """
         if not matched_pairs:
             return None
 
-        def _bin(pairs):
-            buckets = {}
+        def _collect(pairs):
+            points = []
             for pair in pairs:
                 ref_idx = pair[1]
                 if ref_idx is None or ref_idx >= len(ref_segments):
@@ -214,19 +269,39 @@ class ContentAlignmentMixin:
                 t = ref_segments[ref_idx].get('start')
                 if t is None:
                     continue
-                key = int(float(t) // bin_seconds)
-                buckets.setdefault(key, []).append((float(t), pair[3]))
-            curve = []
-            for items in buckets.values():
-                curve.append({
-                    't': statistics.median([x[0] for x in items]),
-                    'offset': statistics.median([x[1] for x in items]),
-                    'count': len(items),
-                })
+                points.append((float(t), float(pair[3])))
+            return points
+
+        def _bin(points):
+            if not points:
+                return []
+            times = [t for t, _ in points]
+            span = max(times) - min(times)
+            # 分箱最小 10s；箱宽随跨度放大，保证控制点不超过 30 个
+            bin_seconds = max(
+                DRIFT_MIN_BIN_SECONDS,
+                span / max(1, DRIFT_MAX_CONTROL_POINTS - 1),
+            )
+            buckets = {}
+            for t, offset in points:
+                key = int(t // bin_seconds)
+                buckets.setdefault(key, []).append((t, offset))
+            curve = [{
+                't': statistics.median([x[0] for x in items]),
+                'offset': statistics.median([x[1] for x in items]),
+                'count': len(items),
+            } for items in buckets.values()]
             curve.sort(key=lambda p: p['t'])
             return curve
 
-        global_curve = _bin(matched_pairs)
+        def _validated_curve(pairs):
+            curve = _bin(_collect(pairs))
+            if not curve or not self._drift_enabled(curve):
+                return None
+            return curve
+
+        global_curve = _validated_curve(matched_pairs) or []
+
         po_groups = {}
         for pair in matched_pairs:
             ref_idx = pair[1]
@@ -237,12 +312,18 @@ class ContentAlignmentMixin:
                 po_groups.setdefault(po, []).append(pair)
         by_play_order = {}
         for po, pairs in po_groups.items():
-            curve = _bin(pairs)
-            if len(curve) >= MIN_DRIFT_BINS:
+            curve = _validated_curve(pairs)
+            if curve:
                 by_play_order[po] = curve
 
-        if len(global_curve) < MIN_DRIFT_BINS and not by_play_order:
+        if not global_curve and not by_play_order:
             return None
+
+        po_points = {po: len(c) for po, c in by_play_order.items()}
+        log_not_emit('INFO', 'device_collector',
+                     f'[drift] 启用 offset(t) 曲线: global_points={len(global_curve)}, '
+                     f'by_play_order={po_points}',
+                     category='engine')
         return {'global': global_curve, 'by_play_order': by_play_order}
 
     def _compute_offset_and_confidence(self, matched_pairs, skipped_device, skipped_ref, N,

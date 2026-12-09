@@ -7,7 +7,7 @@ audio 拆分后同一份播放代码跑在两种角色上，元数据来源按 `
 - ``agent``：执行机宿主，不持有 DB，全部经服务器数据面 ``AudioConfigService``：
   - get_audio / get_audios_by_ids → GetAudiosByIds（宿主语境，免可见性过滤）
   - find_audio_by_name            → ResolveAudioByName（同语义）
-  - get_speakers                  → GetAudioSpeakers（diarization 标注 speaker 集合）
+  - get_audio_annotations         → GetAudiosByIds（带 annotations，时间轴/混音标注数据源）
   - record_playback_history       → RecordPlaybackHistory（幂等键 + 失败本地落盘重试）
 
 执行机只额外需要 Redis（服务注册 / 设备锁 / 停止位），不碰 DB 与 COS 凭据。
@@ -113,21 +113,28 @@ class AudioMetadataProvider:
             return self.repo.find_audio_by_name(name)
         return _remote_find_by_name(name)
 
-    def get_speakers(self, audio_id):
-        """音频 diarization 标注的 speaker 集合（时间轴/混音 speakers_map 数据源）。
+    def get_audio_annotations(self, audio_id):
+        """音频的全部标注（时间轴/混音等链路的数据源）。
 
-        server 角色直接读本地标注表；agent 角色经数据面 GetAudioSpeakers。
-        提取口径统一复用 ``speakers_from_annotation_data``，与 API 渲染侧同源。
+        server 角色直接读本地标注表；agent 角色经数据面 GetAudiosByIds 带回 annotations。
+        返回 dict 列表（format/code/data/source_language/target_language），
+        与 API 渲染侧 ``_audio_to_dict`` 同口径。
         """
         if not audio_id:
-            return set()
+            return []
+        audio_id = int(audio_id)
         if not is_agent_role():
-            from shared.audio_mix.timeline import speakers_from_annotation_data
-            speakers = set()
-            for ann in self.repo.get_annotations_by_audio(audio_id):
-                speakers |= speakers_from_annotation_data(ann.data)
-            return speakers
-        return _remote_get_speakers(audio_id)
+            return [
+                {
+                    'format': getattr(ann, 'format', 'json'),
+                    'code': getattr(ann, 'code', ''),
+                    'data': ann.data,
+                    'source_language': getattr(ann, 'source_language', ''),
+                    'target_language': getattr(ann, 'target_language', ''),
+                }
+                for ann in self.repo.get_annotations_by_audio(audio_id)
+            ]
+        return _remote_get_audio_annotations(audio_id)
 
     # ---------- 写 ----------
 
@@ -159,25 +166,25 @@ def _remote_get_audio(audio_id):
     return AudioMeta(items[0]) if items else None
 
 
-def _remote_get_speakers(audio_id):
+def _remote_get_audio_annotations(audio_id):
     from shared.clients.grpc_clients import get_audio_config_service_stub
     from shared.proto import audio_service_pb2 as audio_pb
     from shared.utils.grpc_json import dumps, loads
 
     try:
-        resp = get_audio_config_service_stub().GetAudioSpeakers(
-            audio_pb.GetAudioSpeakersRequest(data=dumps({'audio_ids': [int(audio_id)]})),
+        resp = get_audio_config_service_stub().GetAudiosByIds(
+            audio_pb.GetAudiosByIdsRequest(data=dumps({'ids': [int(audio_id)]})),
             timeout=10,
         )
     except Exception:
-        logger.error("gRPC 获取音频 speaker 失败 audio_id=%s", audio_id, exc_info=True)
-        return set()
-    if not resp.success:
-        logger.error("gRPC 获取音频 speaker 失败 audio_id=%s: %s",
-                     audio_id, getattr(resp, 'message', ''))
-        return set()
-    payload = loads(resp.data or '{}', {}) or {}
-    return set((payload.get('speakers_map') or {}).get(str(audio_id)) or [])
+        logger.error("gRPC 获取音频标注失败 audio_id=%s", audio_id, exc_info=True)
+        return []
+    if not resp.success or not resp.data:
+        return []
+    items = loads(resp.data, []) or []
+    if not items:
+        return []
+    return items[0].get('annotations') or []
 
 
 def _remote_find_by_name(name):

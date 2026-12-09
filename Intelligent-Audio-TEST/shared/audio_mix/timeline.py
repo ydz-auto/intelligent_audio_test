@@ -123,7 +123,9 @@ def extract_speakers_from_annotations(audio_id, app=None):
         return set()
 
     from audio_service.infrastructure.acl.audio_metadata_acl import audio_metadata
-    speakers = audio_metadata.get_speakers(audio_id)
+    speakers = set()
+    for ann in audio_metadata.get_audio_annotations(audio_id):
+        speakers |= speakers_from_annotation_data(ann.get('data'))
 
     log_and_emit('DEBUG', 'audio_engine', 
         f'[extract_speakers_from_annotations] audio_id={audio_id}, speakers={speakers}', 
