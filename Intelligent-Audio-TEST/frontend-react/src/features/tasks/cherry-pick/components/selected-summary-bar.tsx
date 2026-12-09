@@ -1,7 +1,7 @@
 /**
  * 已选汇总条（18_挑选合并交互重设计.md §3.3/§7.1，INT-600/INT-1819）。
  * DataTableBulkActions 形态 sticky bottom：已选规模 + 全选当前筛选（服务端跨页集合）/
- * 反选/清空 + 加入购物车。全选需在后端全量计算（真实库实测 7.9s 级），
+ * 反选/清空 + 加入合并清单。全选需在后端全量计算（真实库实测 7.9s 级），
  * 提交中显示进度并禁用重复提交。
  */
 import { Loader2, ShoppingCart, X } from 'lucide-react'
@@ -101,7 +101,7 @@ export function SelectedSummaryBar({
           onClick={onAddToCart}
         >
           <ShoppingCart aria-hidden='true' className='size-3.5' />
-          {adding ? '加入中…' : `加入购物车（${stats.results}）`}
+          {adding ? '加入中…' : `加入合并清单（${stats.results}）`}
         </Button>
       </div>
     </div>

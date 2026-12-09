@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""INT-401 UI 实测：挑选合并主链交互（任务详情入口 → 勾选加购 → 下单合并 → 溯源展示/缺失标注）。
+"""INT-401 UI 实测：挑选合并主链交互（任务详情入口 → 勾选加购 → 确认合并 → 溯源展示/缺失标注）。
 
 负责人 2026-10-15 实测打回（INT-401）挑选合并流程疑点的真实页面走查：
 
-1. 任务详情「加入购物车」入口 → CherryPickDialog 预筛选定位本任务执行结果
+1. 任务详情「加入合并清单」入口 → CherryPickDialog 预筛选定位本任务执行结果
    （设计 §9 入口粒度：结果级勾选，非全局候选列表从头再筛）；
-2. 候选列表勾选 → 加入购物车 → 购物车分组展示 → 去下单；
+2. 候选列表勾选 → 加入合并清单 → 合并清单分组展示 → 去确认合并；
 3. merge 出口填名称提交 → 跳转新任务详情（cherry-pick 容器任务，创建即 completed）；
 4. 任务列表「挑选合并」页签展示容器任务 + 溯源展开显示来源任务分组；
 5. 源结果删除后溯源标注「源结果已缺失」（引用方案 A 的 missing 场景，§10）。
@@ -26,7 +26,7 @@ from tests.ui.utils import bootstrap
 from tests.ui.utils.api_client import unique_suffix
 
 TASKS_ROUTE = '/tasks'
-# CherryPickDialog（挑选 → 购物车 → 下单三步向导）
+# CherryPickDialog（挑选 → 合并清单 → 确认合并三步向导）
 CP_DIALOG = '.cp-dialog'
 CP_ROWS = '.cp-list .cp-row'
 CP_CHECKBOX = '.cp-list .cp-row .cp-checkbox'
@@ -172,7 +172,7 @@ def _click_footer_button(bp: BasePage, text: str, timeout: float = 15):
 
 
 def _open_detail_and_pick(bp: BasePage, task_name: str):
-    """打开任务详情模态窗并点击「加入购物车」→ 返回打开的 CherryPickDialog 容器。"""
+    """打开任务详情模态窗并点击「加入合并清单」→ 返回打开的 CherryPickDialog 容器。"""
     bp.goto(TASKS_ROUTE)
     bp.wait_visible('.task-card', timeout=25)
     bp.settle(0.5)
@@ -191,12 +191,12 @@ def _open_detail_and_pick(bp: BasePage, task_name: str):
     bp.driver.execute_script('arguments[0].click();', view[0])
     bp.wait_visible(TASK_DETAIL_MODAL, timeout=20)
 
-    # 「加入购物车」按钮依赖详情异步进度态（终态任务才可见，实测约 1-3s 出现），
+    # 「加入合并清单」按钮依赖详情异步进度态（终态任务才可见，实测约 1-3s 出现），
     # 固定 settle 断言偶发误失败 → 改 WebDriverWait 等待按钮出现（INT-401 返工）；
     # 栈负载高时权限/状态加载可达 15s+，放宽到 30s（INT-401 复验实测）
     pick = WebDriverWait(bp.driver, 30).until(
         lambda d: [b for b in d.find_elements(By.CSS_SELECTOR, f'{TASK_DETAIL_MODAL} button')
-                   if b.is_displayed() and '加入购物车' in (b.text or '')])
+                   if b.is_displayed() and '加入合并清单' in (b.text or '')])
     bp.driver.execute_script('arguments[0].click();', pick[0])
 
     WebDriverWait(bp.driver, 20).until(
@@ -206,7 +206,7 @@ def _open_detail_and_pick(bp: BasePage, task_name: str):
 
 
 def _extract_current_task_id(bp: BasePage):
-    """从当前路由提取任务 id（下单成功后跳转 /tasks/{id}）。"""
+    """从当前路由提取任务 id（合并成功后跳转 /tasks/{id}）。"""
     route = bp.current_route() or ''
     parts = route.strip('/').split('/')
     if len(parts) >= 2 and parts[0] == 'tasks' and parts[1].isdigit():
@@ -232,8 +232,8 @@ def _cleanup_container_task(api_client, task_id):
 def cherry_pick_source(api_client):
     """造 2 用例 1 源任务 + 隔离库直写终态与执行结果（挑选数据源）。
 
-    teardown 全量回收（零残留）：源任务/用例/标签/分组 + 测试内下单创建的
-    容器任务（container_task_ids 由用例下单后回填）。
+    teardown 全量回收（零残留）：源任务/用例/标签/分组 + 测试内确认合并创建的
+    容器任务（container_task_ids 由用例确认合并后回填）。
     """
     task_id, case_ids, handles = _create_source_task(api_client, n_cases=2)
     result_ids = _seed_terminal_results(api_client, task_id)
@@ -247,7 +247,7 @@ def cherry_pick_source(api_client):
 
 
 def test_cherry_pick_main_chain_merge(page, cherry_pick_source):
-    """挑选合并主链：详情入口 → 结果勾选加购 → 购物车 → 下单合并 → 跳转新任务详情。
+    """挑选合并主链：详情入口 → 结果勾选加购 → 合并清单 → 确认合并 → 跳转新任务详情。
 
     对照设计 §3/§9：结果粒度挑选（入口经 presetTaskId 定位本任务结果）、
     跨步向导、merge 出口生成新任务并跳转详情。
@@ -262,22 +262,22 @@ def test_cherry_pick_main_chain_merge(page, cherry_pick_source):
     assert len(rows) == 2, \
         f'预筛选应定位本任务 2 条执行结果（若为全库候选则远大于 2）：实际 {len(rows)}'
 
-    # 勾选 2 条 → 加入购物车（计数 2）
+    # 勾选 2 条 → 加入合并清单（计数 2）
     checks = dialog.find_elements(By.CSS_SELECTOR, CP_CHECKBOX)
     assert len(checks) == 2, f'候选行复选框应为 2 个：实际 {len(checks)}'
     for c in checks:
         page.driver.execute_script('arguments[0].click();', c)
     page.settle(0.3)
-    _click_footer_button(page, '加入购物车')
+    _click_footer_button(page, '加入合并清单')
 
-    # 步骤2 购物车：分组展示 + 去下单可用
+    # 步骤2 合并清单：分组展示 + 去确认合并可用
     page.settle(0.5)
     dialog = page.find_visible(CP_DIALOG, timeout=10)
     cart_text = dialog.text
-    assert '我的购物车' in cart_text, '加购后应进入购物车步骤'
-    _click_footer_button(page, '去下单')
+    assert '合并清单' in cart_text, '加购后应进入合并清单步骤'
+    _click_footer_button(page, '去确认合并')
 
-    # 步骤3 下单：填名称提交（单来源任务无配置不一致确认）
+    # 步骤3 确认合并：填名称提交（单来源任务无配置不一致确认）
     page.settle(0.5)
     dialog = page.find_visible(CP_DIALOG, timeout=10)
     name_input = dialog.find_elements(By.CSS_SELECTOR,
@@ -287,14 +287,14 @@ def test_cherry_pick_main_chain_merge(page, cherry_pick_source):
         "arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new Event('input', {bubbles:true}));",
         name_input[0], 'ui401_合并任务_' + unique_suffix())
     page.settle(0.2)
-    _click_footer_button(page, '提交下单')
+    _click_footer_button(page, '提交确认合并')
 
-    # 下单成功 → 按出口跳转新任务详情（设计 §9：下单成功 → 购物车出清 → 按出口跳转）
+    # 合并成功 → 按出口跳转新任务详情（设计 §9：合并成功 → 合并清单出清 → 按出口跳转）
     WebDriverWait(page.driver, 25).until(
         EC.visibility_of_element_located((By.CSS_SELECTOR, TASK_DETAIL_MODAL)))
     page.settle(0.8)
     assert '/tasks/' in page.current_route(), \
-        f'merge 下单后应跳转新任务详情路由: {page.current_route()}'
+        f'merge 确认合并后应跳转新任务详情路由: {page.current_route()}'
     # 记录容器任务 id（teardown 清理，避免挑选合并页签旧容器卡残留干扰后续用例）
     cid = _extract_current_task_id(page)
     if cid:
@@ -307,7 +307,7 @@ def test_cherry_pick_tab_source_trace_and_missing(page, api_client, cherry_pick_
     验收 §12.2 溯源：容器任务卡片「源结果溯源」展开 → 来源任务分组 + 引用结果；
     源结果删除后（missing 场景）逐条标注「源结果已缺失」（引用方案 A，§10）。
     """
-    # 先走一遍主链下单（与 test_cherry_pick_main_chain_merge 相同入口 → 生成容器任务）
+    # 先走一遍主链确认合并（与 test_cherry_pick_main_chain_merge 相同入口 → 生成容器任务）
     dialog = _open_detail_and_pick(page, cherry_pick_source['name'])
     WebDriverWait(page.driver, 20).until(
         lambda d: len(dialog.find_elements(By.CSS_SELECTOR, CP_ROWS)) >= 1)
@@ -317,9 +317,9 @@ def test_cherry_pick_tab_source_trace_and_missing(page, api_client, cherry_pick_
     for c in checks:
         page.driver.execute_script('arguments[0].click();', c)
     page.settle(0.3)
-    _click_footer_button(page, '加入购物车')
+    _click_footer_button(page, '加入合并清单')
     page.settle(0.5)
-    _click_footer_button(page, '去下单')
+    _click_footer_button(page, '去确认合并')
     page.settle(0.5)
     dialog = page.find_visible(CP_DIALOG, timeout=10)
     name_input = dialog.find_elements(By.CSS_SELECTOR,
@@ -330,7 +330,7 @@ def test_cherry_pick_tab_source_trace_and_missing(page, api_client, cherry_pick_
         "arguments[0].value = arguments[1]; arguments[0].dispatchEvent(new Event('input', {bubbles:true}));",
         name_input[0], container_name)
     page.settle(0.2)
-    _click_footer_button(page, '提交下单')
+    _click_footer_button(page, '提交确认合并')
     # 跳转详情后回列表进「挑选合并」页签
     WebDriverWait(page.driver, 25).until(
         EC.visibility_of_element_located((By.CSS_SELECTOR, TASK_DETAIL_MODAL)))
@@ -387,7 +387,7 @@ def test_cherry_pick_tab_source_trace_and_missing(page, api_client, cherry_pick_
 
 
 def test_pick_entry_hidden_for_pending_task(page, api_client, cherry_pick_source):
-    """待执行（pending）任务详情无「加入购物车」入口（§10 仅终态任务可挑选）。
+    """待执行（pending）任务详情无「加入合并清单」入口（§10 仅终态任务可挑选）。
 
     新造一个保持 pending 的任务，详情模态窗内不应出现挑选入口。
     """
@@ -412,7 +412,7 @@ def test_pick_entry_hidden_for_pending_task(page, api_client, cherry_pick_source
         page.wait_visible(TASK_DETAIL_MODAL, timeout=20)
         page.settle(0.8)
         pick = [b for b in page.find_all(f'{TASK_DETAIL_MODAL} button')
-                if b.is_displayed() and '加入购物车' in (b.text or '')]
-        assert not pick, 'pending 任务详情不应出现「加入购物车」入口（仅终态可挑选）'
+                if b.is_displayed() and '加入合并清单' in (b.text or '')]
+        assert not pick, 'pending 任务详情不应出现「加入合并清单」入口（仅终态可挑选）'
     finally:
         _cleanup_task_and_cases(api_client, task_id, handles)

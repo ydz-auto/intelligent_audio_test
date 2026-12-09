@@ -127,7 +127,7 @@ describe('toCompositionEntries（§5.5.3 数据装配 + §5.5.4 降级口径）'
     expect(toCompositionEntries(null, CASES, DEVICES, APIS)).toEqual([])
   })
 
-  it('名称由容器详情 join（用例 / 设备 / API），条目形状与购物车同构', () => {
+  it('名称由容器详情 join（用例 / 设备 / API），条目形状与合并清单同构', () => {
     const entries = toCompositionEntries(TRACE, CASES, DEVICES, APIS)
     expect(entries).toHaveLength(3)
 
@@ -411,7 +411,7 @@ describe('toPreviewCompositionEntries（§5.2 ⑤ 预览映射契约，INT-2003�
     expect(entries[1].sourceCaseTags).toEqual([])
   })
 
-  it('与容器组成共用摘要 / 分组纯函数：预览条目数 = 购物车条目数（含失效，树内叶数）', () => {
+  it('与容器组成共用摘要 / 分组纯函数：预览条目数 = 合并清单条目数（含失效，树内叶数）', () => {
     const entries = toPreviewCompositionEntries(
       [cartEntry({ resultId: 1 }), cartEntry({ resultId: 2, itemId: 'i2', invalid: true })],
       preview({ invalidResultIds: [2], totalResults: 1 })

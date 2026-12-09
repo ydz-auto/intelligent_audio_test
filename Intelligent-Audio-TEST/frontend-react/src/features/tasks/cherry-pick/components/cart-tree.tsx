@@ -1,15 +1,15 @@
 /**
- * 购物车树（INT-1694 二次口径，负责人 2026-10-24）。
+ * 合并清单树（INT-1694 二次口径，负责人 2026-10-24）。
  * 四视图 = 任务视图（默认，任务在第一级，任务下再分 用例 / 设备 / 结果类型 子模式）
  * ＋ 基础三视图 用例视图 / 设备视图 / 结果类型视图（任务在最末一级，即叶的前一级）。
- * A 组三视图共享同一购物车条目集与 selectedEntryIds，任务之上的节点跨任务共享；
+ * A 组三视图共享同一合并清单条目集与 selectedEntryIds，任务之上的节点跨任务共享；
  * 切换视图 / 子模式不改变勾选态与失效标记（§4.2）。
  * 用例层组织（分组/标签 + 平铺/交叉）出现在用例视图顶层与任务视图用例子模式下，
  * 复用阶段 2 的 PickCaseOrgControls + sub-view-aggregation 同一套语义。
  * 所有分支节点（含任务节点）统一：名称 + 计数「{n} 条」+ 三态 Checkbox + 展开/收起 +
  * 「移除该组」（= 本节点下全部条目，不跨节点）。叶行不再显示来源任务名。
  * §3.8.4 全站用例显示统一：用例节点走 CaseCard（pick-case-card.tsx compact 变体）。
- * 购物车抽屉与复核步骤两处共用（§4.4）；预览步骤只读复用同一棵树。
+ * 合并清单抽屉与复核步骤两处共用（§4.4）；预览步骤只读复用同一棵树。
  */
 import { ChevronDown, ChevronRight, Trash2, X } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -145,7 +145,7 @@ function LeafRow({
   )
 }
 
-/** 用例层组织入参（购物车条目缺 tags/group 时落「未设置标签 / 未分组」兜底桶） */
+/** 用例层组织入参（合并清单条目缺 tags/group 时落「未设置标签 / 未分组」兜底桶） */
 interface CartCaseOrgItem {
   branch: CartTreeBranch
   tags: string[]
@@ -345,7 +345,7 @@ function BranchRow({
                     onRemoveSingle={onRemoveEntry}
                     readOnly={readOnly}
                     renderTrailing={renderTrailing}
-                    /* 购物车树各视图的设备/API 层恒在叶之上；结果类型仅在树上有该层时不重复 */
+                    /* 合并清单树各视图的设备/API 层恒在叶之上；结果类型仅在树上有该层时不重复 */
                     hideDevice
                     hideResultType={hasResultTypeAbove}
                   />
@@ -425,13 +425,13 @@ export interface CartTreeProps {
 }
 
 /**
- * 购物车树：任务视图按任务分组（任务节点 + 子模式展开）；A 组三视图为跨任务聚合树，
+ * 合并清单树：任务视图按任务分组（任务节点 + 子模式展开）；A 组三视图为跨任务聚合树，
  * 最末一级分支是任务。用例节点 = CaseCard compact（§3.8.4 全站用例显示统一）。
  */
 export function CartTree({
   groups,
   view = 'task',
-  taskSubView = 'case',
+  taskSubView = 'device',
   selectedEntryIds,
   onToggleLeaf,
   onToggleBranch,

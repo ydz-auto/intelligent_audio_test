@@ -24,7 +24,7 @@ export interface CherryPickCandidateDto {
   created_at: string
 }
 
-/** 购物车条目 DTO（CherryPickCartItem 快照，cherry_pick_repository.cart_list 实测） */
+/** 合并清单条目 DTO（CherryPickCartItem 快照，cherry_pick_repository.cart_list 实测） */
 export interface PickCartEntryDto {
   item_id: string
   result_id: number
@@ -43,7 +43,7 @@ export interface PickCartEntryDto {
   invalid: boolean
 }
 
-/** 购物车分组 DTO（cart_get 按来源任务分组返回） */
+/** 合并清单分组 DTO（cart_get 按来源任务分组返回） */
 export interface PickCartGroupDto {
   task_id: number
   task_name: string
@@ -105,7 +105,7 @@ export const MOCK_CANDIDATE_DTOS: CherryPickCandidateDto[] = [
   { result_id: 5021, task_id: 1037, task_name: '多方言识别准确性抽样测试', case_id: 'c-022', case_name: '川渝方言连续识别', device_id: 4, device_name: '方言采集盒-01', api_id: null, api_name: null, result_type: 'final', execution_status: 'stopped', evaluation_status: 'skipped', evaluated: false, created_at: '2026-10-13T11:06:00' },
 ]
 
-/** 购物车条目快照 mock（含失效条目 invalid=true 演示「一键移除失效」） */
+/** 合并清单条目快照 mock（含失效条目 invalid=true 演示「一键移除失效」） */
 export const MOCK_CART_ENTRY_DTOS: PickCartEntryDto[] = [
   { item_id: 'ci-1', result_id: 5001, source_task_id: 1042, source_task_name: '智能音箱旗舰机型全量回归 · 第 3 轮', source_case_id: 'c-001', source_case_name: '远场 3m 唤醒词响应', source_device_id: 1, source_device_name: '音箱-客厅位', source_api_id: null, source_api_name: null, source_result_type: null, execution_status: 'completed', evaluation_status: 'completed', invalid: false },
   { item_id: 'ci-2', result_id: 5002, source_task_id: 1042, source_task_name: '智能音箱旗舰机型全量回归 · 第 3 轮', source_case_id: 'c-001', source_case_name: '远场 3m 唤醒词响应', source_device_id: 1, source_device_name: '音箱-客厅位', source_api_id: null, source_api_name: null, source_result_type: null, execution_status: 'completed', evaluation_status: 'completed', invalid: false },
@@ -114,7 +114,7 @@ export const MOCK_CART_ENTRY_DTOS: PickCartEntryDto[] = [
   { item_id: 'ci-5', result_id: 5555, source_task_id: 1041, source_task_name: '车载语音助手唤醒词响应测试', source_case_id: 'c-012', source_case_name: '车载 3m 唤醒（路噪）', source_device_id: 3, source_device_name: '车载屏-主驾位', source_api_id: null, source_api_name: null, source_result_type: null, execution_status: 'failed', evaluation_status: 'failed', invalid: true },
 ]
 
-/** 购物车分组 DTO mock（cart_get 按来源任务分组返回） */
+/** 合并清单分组 DTO mock（cart_get 按来源任务分组返回） */
 export const MOCK_CART_GROUP_DTOS: PickCartGroupDto[] = [
   { task_id: 1042, task_name: '智能音箱旗舰机型全量回归 · 第 3 轮', entries: MOCK_CART_ENTRY_DTOS.filter((e) => e.source_task_id === 1042) },
   { task_id: 1041, task_name: '车载语音助手唤醒词响应测试', entries: MOCK_CART_ENTRY_DTOS.filter((e) => e.source_task_id === 1041) },

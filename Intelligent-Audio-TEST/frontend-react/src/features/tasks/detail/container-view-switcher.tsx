@@ -1,6 +1,6 @@
 /**
  * 容器组成区四视图切换 + 工具行（18_挑选合并功能交互重设计.md §5.5.3 ② / §5.5.4，INT-1711）。
- * 四视图：任务视图（默认）｜用例｜设备｜结果类型——直接复用购物车 `CartViewSwitcher`，层级与购物车同源。
+ * 四视图：任务视图（默认）｜用例｜设备｜结果类型——直接复用合并清单 `CartViewSwitcher`，层级与合并清单同源。
  * 工具行：执行状态 / 评估状态筛选（纯客户端，命中叶保留、祖先保留、分支计数按命中集重算）、
  * 全部展开 / 全部收起；用例 / 设备 / 结果类型视图叠加用例层组织控件（复用 `PickCaseOrgControls`，
  * 组织层在设备 / 结果类型视图为 result_type 之下、用例卡之上的独立层，§3.8.3 A 组）。
@@ -114,7 +114,7 @@ export function ContainerCompositionToolbar({
           </SelectContent>
         </Select>
 
-        {/* 预览：购物车快照无评估状态（`evaluated` 恒 false），评估筛选无意义且会把全部条目筛没（§5.2 ⑥ 甲） */}
+        {/* 预览：合并清单快照无评估状态（`evaluated` 恒 false），评估筛选无意义且会把全部条目筛没（§5.2 ⑥ 甲） */}
         {!isPreview && (
           <Select
             value={evaluation}

@@ -1,7 +1,7 @@
 /**
  * 挑选合并页签（18_挑选合并交互重设计.md §2.3/§2.2，INT-600）。
  * 统一合并容器列表（整任务合并 ∪ 结果挑选，§11-1 落地前客户端合并）+ 合并方式 facet +
- * stats 徽章行 + 开始挑选（页内四步向导，替换列表区）/打开购物车/管理挑选集。
+ * stats 徽章行 + 开始挑选（页内四步向导，替换列表区）/打开合并清单/管理挑选集。
  * 旧「合并」页签收编本页（§2.2 裁定①）；algo_engineer 列表只读可见、挑选链整链隐藏（§8）。
  */
 import { Plus, RefreshCw, ShoppingCart } from 'lucide-react'
@@ -67,7 +67,7 @@ export function CherryPickTab({
   /** 容器级批量操作勾选 id 集（§2.3 DataTablePage「☑ 选择」列；INT-1278 接线） */
   const [selected, setSelected] = useState<Set<number>>(new Set())
 
-  // 挂载即拉取购物车镜像 + 挑选集（§6.3 同步点：角标/页签计数数据源）
+  // 挂载即拉取合并清单镜像 + 挑选集（§6.3 同步点：角标/页签计数数据源）
   useEffect(() => {
     void usePickCartStore.getState().refreshCart()
     void usePickCartStore.getState().refreshPickSets()
@@ -151,7 +151,7 @@ export function CherryPickTab({
               onClick={() => setCartOpen(true)}
             >
               <ShoppingCart aria-hidden='true' className='size-3.5' />
-              打开购物车
+              打开合并清单
               {cartCount > 0 && (
                 <Badge className='ml-0.5 rounded-lg px-1.5 font-normal'>{cartCount}</Badge>
               )}
@@ -203,7 +203,7 @@ export function CherryPickTab({
             <EmptyHeader>
               <EmptyTitle>暂无挑选合并任务</EmptyTitle>
               <EmptyDescription>
-                点击「开始挑选」，从任务/用例/设备/结果类型任一层级勾选执行结果，加入购物车后预览合并
+                点击「开始挑选」，从任务/用例/设备/结果类型任一层级勾选执行结果，加入合并清单后预览合并
               </EmptyDescription>
             </EmptyHeader>
             {canWrite && (

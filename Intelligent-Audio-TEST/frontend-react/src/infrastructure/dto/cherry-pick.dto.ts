@@ -4,13 +4,13 @@
  * + task_service/infrastructure/persistence/cherry_pick_repository.py 实测响应形态。
  * snake_case 唯一出现层；经 adapters/dto/cherry-pick-adapter.ts 转 camelCase Domain。
  * INT-577 §11-2/§11-5 落地后（INT-762 审计逐条对位）：候选行已返 case_name/device_name/
- * api_name/result_type/algorithm_type；购物车快照已返 source_result_type。缺名时后端返回
+ * api_name/result_type/algorithm_type；合并清单快照已返 source_result_type。缺名时后端返回
  * case_id 兜底（case_name）或 null（device_name/api_name），前端按设计降级展示
  * （§3.7.1「用例不可用/设备不可用/API不可用 {前 8 位 id}…」），不写兼容层。
  * INT-1497 §11-7 落地后：候选行另返 tags/group_id/group_name/duration/rounds（用例域真名），
  * 用例层组织（分组视图/标签视图）与 compact 用例卡直接消费。
  * INT-1693 落地后：cart_get 逐行同样补 tags/group_id/group_name（与候选行同名同口径），
- * 购物车/复核的用例层组织（用例视图顶层、任务视图用例子模式、设备/结果类型视图 caseOrg）出真名。
+ * 合并清单/复核的用例层组织（用例视图顶层、任务视图用例子模式、设备/结果类型视图 caseOrg）出真名。
  */
 import type { TaskReportsDto } from '@/infrastructure/dto/task.dto'
 
@@ -167,7 +167,7 @@ export interface CherryPickSelectAllDto {
   result_ids: number[]
 }
 
-/** 购物车条目快照（cherry_pick_repository._cart_item_to_dict + cart_get invalid 标注） */
+/** 合并清单条目快照（cherry_pick_repository._cart_item_to_dict + cart_get invalid 标注） */
 export interface CherryPickCartItemDto {
   item_id: number
   result_id: number
@@ -182,7 +182,7 @@ export interface CherryPickCartItemDto {
   source_device_name: string | null
   /** INT-577 §11-5：来源 API 名（后端 cart_get 未逐行装饰，缺省 undefined → adapter 经 api map 兜底） */
   source_api_name: string | null
-  /** §11-5：购物车快照 source_result_type（历史条目缺省 null → result_type 级折叠「结果类型待补充」） */
+  /** §11-5：合并清单快照 source_result_type（历史条目缺省 null → result_type 级折叠「结果类型待补充」） */
   source_result_type: string | null
   /** INT-1693 §11-7：用例标签名（与候选行同口径；缺省 null/[] → 「未设置标签」兜底桶） */
   tags?: string[] | null
@@ -196,14 +196,14 @@ export interface CherryPickCartItemDto {
   invalid: boolean
 }
 
-/** 购物车分组（cart_get 按来源任务分组返回） */
+/** 合并清单分组（cart_get 按来源任务分组返回） */
 export interface CherryPickCartGroupDto {
   source_task_id: number
   source_task_name: string | null
   items: CherryPickCartItemDto[]
 }
 
-/** 购物车读（GET /tasks/cherry-picks/cart） */
+/** 合并清单读（GET /tasks/cherry-picks/cart） */
 export interface CherryPickCartDto {
   groups: CherryPickCartGroupDto[]
   total: number
@@ -252,27 +252,27 @@ export interface CherryPickRemoveResultDto {
   removed: number
 }
 
-/** 恢复挑选集进购物车（set_to_cart → cart_add 同构） */
+/** 恢复挑选集进合并清单（set_to_cart → cart_add 同构） */
 export interface CherryPickRestoreResultDto {
   added: number[]
   missing: number[]
   duplicated: number[]
 }
 
-/** 下单 merge（checkout_merge → {task_id, result_count}） */
+/** 确认合并 merge（checkout_merge → {task_id, result_count}） */
 export interface CherryPickMergeResultDto {
   task_id: number
   result_count: number
 }
 
-/** 下单 reexecute（checkout_reexecute → {task_id, case_count, started}） */
+/** 确认合并 reexecute（checkout_reexecute → {task_id, case_count, started}） */
 export interface CherryPickReexecuteResultDto {
   task_id: number
   case_count: number
   started: boolean
 }
 
-/** 下单 reevaluate（checkout_reevaluate → {submitted_task_ids, failed, cleared}） */
+/** 确认合并 reevaluate（checkout_reevaluate → {submitted_task_ids, failed, cleared}） */
 export interface CherryPickReevaluateResultDto {
   submitted_task_ids: number[]
   failed: { task_id: number; message: string }[]

@@ -1,6 +1,6 @@
 /**
- * 购物车管理面板（18_挑选合并交互重设计.md §4.2/§4.3，INT-600 / INT-1694）。
- * 购物车抽屉与复核步骤（编辑态）共用的购物车树 + 移除矩阵全量：
+ * 合并清单管理面板（18_挑选合并交互重设计.md §4.2/§4.3，INT-600 / INT-1694）。
+ * 合并清单抽屉与复核步骤（编辑态）共用的合并清单树 + 移除矩阵全量：
  * 单条 X / 节点「移除该组」/ 批量勾选移除 / 一键移除失效 / 清空 / 另存挑选集。
  * INT-1694 二次口径：任务视图（默认，任务在第一级）下再分 用例/设备/结果类型 子模式，
  * 用例子模式渲染用例层组织控件（复用阶段 2 的 usePickOrg + PickCaseOrgControls）。
@@ -35,7 +35,7 @@ interface ConfirmState {
 }
 
 /**
- * 购物车树 + 移除矩阵 + 清空/另存挑选集。onGoReview/onGoContinuePick 由外层注入
+ * 合并清单树 + 移除矩阵 + 清空/另存挑选集。onGoReview/onGoContinuePick 由外层注入
  * （抽屉「去复核（n）」/「继续挑选」，复核步骤「返回挑选」）。
  */
 export function CartPanel({
@@ -66,8 +66,8 @@ export function CartPanel({
   const [saveOpen, setSaveOpen] = useState(false)
   /** §4.2 视图切换（任务视图默认；切换视图/子模式不改变勾选/失效标记） */
   const [view, setView] = useState<CartView>('task')
-  /** 任务视图子模式（任务下再分 用例/设备/结果类型，INT-1694 B 组） */
-  const [taskSubView, setTaskSubView] = useState<CartTaskSubView>('case')
+  /** 任务视图子模式（任务下再分 用例/设备/结果类型，INT-1694 B 组；默认设备） */
+  const [taskSubView, setTaskSubView] = useState<CartTaskSubView>('device')
   /** 用例层组织（用例视图顶层 + 任务视图用例子模式共享，复用阶段 2 usePickOrg） */
   const { org, subView, setOrg, setSubView } = usePickOrg()
 
@@ -81,11 +81,11 @@ export function CartPanel({
     [groups]
   )
 
-  /** 停在已隐藏的结果类型入口上时回落默认视图（任务视图 / 用例子模式） */
+  /** 停在已隐藏的结果类型入口上时回落默认视图（任务视图 / 设备子模式） */
   useEffect(() => {
     if (resultTypeVariety) return
     if (view === 'resultType') setView('task')
-    if (taskSubView === 'resultType') setTaskSubView('case')
+    if (taskSubView === 'resultType') setTaskSubView('device')
   }, [resultTypeVariety, view, taskSubView])
 
   const selectedCount = selectedEntryIds.size
@@ -120,10 +120,10 @@ export function CartPanel({
   }
 
   const handleClear = () => {
-    askRemove('清空购物车', `将清空购物车全部 ${total} 条结果，是否继续？`, async () => {
+    askRemove('清空合并清单', `将清空合并清单全部 ${total} 条结果，是否继续？`, async () => {
       await clearCart()
       setSelectedEntryIds(new Set())
-      toast.success('购物车已清空')
+      toast.success('合并清单已清空')
     })
   }
 
@@ -133,14 +133,14 @@ export function CartPanel({
         {total === 0 ? (
           <div className='flex flex-col items-center gap-2 py-10 text-center'>
             <Trash2 aria-hidden='true' className='text-muted-foreground size-8' />
-            <p className='text-muted-foreground text-sm'>购物车为空</p>
+            <p className='text-muted-foreground text-sm'>合并清单为空</p>
             <p className='text-muted-foreground/70 text-xs'>
-              从任务详情或报告结果列表勾选执行结果「加入购物车」
+              从任务详情或报告结果列表勾选执行结果「加入合并清单」
             </p>
           </div>
         ) : (
           <>
-            {/* §4.2 视图切换器（任务视图默认 + 用例/设备/结果类型；购物车抽屉与复核步骤共用） */}
+            {/* §4.2 视图切换器（任务视图默认 + 用例/设备/结果类型；合并清单抽屉与复核步骤共用） */}
             <div className='mb-3 flex flex-wrap items-center gap-2'>
               <CartViewSwitcher
                 view={view}
@@ -280,7 +280,7 @@ export function CartPanel({
                 onClick={handleClear}
               >
                 <Trash2 aria-hidden='true' className='size-3.5' />
-                清空购物车
+                清空合并清单
               </Button>
               <Button
                 variant='outline'

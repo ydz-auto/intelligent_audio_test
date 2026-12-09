@@ -1,6 +1,6 @@
 /**
  * 另存为挑选集弹窗（18_挑选合并交互重设计.md §4.3/§5.2，INT-600）。
- * 购物车抽屉与购物车步骤页脚共用（§4.3「另存挑选集」；预览步骤只读，不带「另存挑选集」）。
+ * 合并清单抽屉与合并清单步骤页脚共用（§4.3「另存挑选集」；预览步骤只读，不带「另存挑选集」）。
  * 名称输入 → saveAsPickSet → 成功 toast；打开时重置输入。
  */
 import { useEffect, useState } from 'react'
@@ -38,7 +38,7 @@ export function SavePickSetDialog({
         <DialogHeader>
           <DialogTitle>另存为挑选集</DialogTitle>
           <DialogDescription>
-            为当前购物车内容命名，之后可从「管理挑选集」恢复进购物车
+            为当前合并清单内容命名，之后可从「管理挑选集」恢复进合并清单
           </DialogDescription>
         </DialogHeader>
         <Input

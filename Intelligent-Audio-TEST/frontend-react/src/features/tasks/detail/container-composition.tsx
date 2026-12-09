@@ -1,9 +1,9 @@
 /**
  * 容器详情「组成」区（18_挑选合并功能交互重设计.md §5.5.3 ② / §5.5.4 / §5.5.6，INT-1711）。
  * 首屏主区，紧跟任务信息卡：四视图（任务视图默认｜用例｜设备｜结果类型）只读呈现
- * 「合并后的任务长什么样」——树复用购物车 `CartTree`（`readOnly`、不渲染复选框、无移除入口），
- * 层级、视觉、计数与购物车 / 复核逐项一致；四视图构建同源（域内 `buildCart*View` + `CartTree view='task'`）。
- * 只读语义：容器是既成事实，不是待下单清单——需要改动的用户走 §5.5.5「复用本次结果重新挑选」。
+ * 「合并后的任务长什么样」——树复用合并清单 `CartTree`（`readOnly`、不渲染复选框、无移除入口），
+ * 层级、视觉、计数与合并清单 / 复核逐项一致；四视图构建同源（域内 `buildCart*View` + `CartTree view='task'`）。
+ * 只读语义：容器是既成事实，不是待确认合并清单——需要改动的用户走 §5.5.5「复用本次结果重新挑选」。
  * 空态（§5.5.6）：无来源记录 / 筛选无命中 / 只看失效；加载态为信息头骨架 + 树骨架三层。
  * 纯 props，取数在 `useContainerComposition`。
  */
@@ -73,7 +73,7 @@ function CompositionSkeleton() {
   )
 }
 
-/** 组成区模式：容器详情（既成事实）/ 预览步骤（下单前预测，只读快照） */
+/** 组成区模式：容器详情（既成事实）/ 预览步骤（确认合并前预测，只读快照） */
 export type CompositionMode = 'container' | 'preview'
 
 export function ContainerComposition({
@@ -103,14 +103,14 @@ export function ContainerComposition({
   scrollable?: boolean
   /**
    * `'container'`：容器详情 / 页签行展开（§5.5）——评估状态、溯源、用例层组织全部渲染。
-   * `'preview'`：预览步骤（§5.2 ⑥，INT-2003）——同一套四视图，但条目来自购物车快照：
+   * `'preview'`：预览步骤（§5.2 ⑥，INT-2003）——同一套四视图，但条目来自合并清单快照：
    * 关掉 (甲) 评估状态筛选 / 评估徽章 / 源结果时间 / 溯源钮 / `#composition` 高亮与
    * (乙) 用例层组织整层（不取 `usePickOrg`、不 `organizeCompositionCases`、不向 `CartTree` 传
    * `org` / `subView`、工具行不渲染 `PickCaseOrgControls`）——快照无 tags / group_name，
    * 组织只会整屏落一个「未分组」桶。
    */
   mode?: CompositionMode
-  /** 区块尾部内容（预览步骤把「返回购物车修改 / 确认下单」放在同一张卡内） */
+  /** 区块尾部内容（预览步骤把「返回合并清单修改 / 确认合并」放在同一张卡内） */
   footer?: ReactNode
 }) {
   const isPreview = mode === 'preview'
@@ -125,7 +125,7 @@ export function ContainerComposition({
   // 用例层组织为容器详情会话态，四视图共享（§5.5.3）
   const { org, subView, setOrg, setSubView } = usePickOrg()
   /**
-   * 落点①（18 §5.5.3 ①）：下单成功跳 `/tasks/{id}#composition` → 组成区滚到视口顶部，
+   * 落点①（18 §5.5.3 ①）：合并成功跳 `/tasks/{id}#composition` → 组成区滚到视口顶部，
    * 外描边 `ring-2 ring-primary/40` 高亮 1.2s 后消退（motion-safe）。只在带锚点的详情页触发，
    * 页签行展开（`sectionId = null`）不复用。
    */
@@ -323,9 +323,9 @@ export function ContainerComposition({
           </span>
         )}
         {isPreview ? (
-          // §5.2 ⑥「降级提示」：预览条目取购物车快照，评估状态 / 分组标签下单后才有
+          // §5.2 ⑥「降级提示」：预览条目取合并清单快照，评估状态 / 分组标签确认合并后才有
           <span className='text-muted-foreground/70 ml-auto shrink-0 text-[11px]'>
-            按购物车快照展示，评估状态与分组标签在下单后可见
+            按合并清单快照展示，评估状态与分组标签在确认合并后可见
           </span>
         ) : (
           !loading &&
@@ -355,7 +355,7 @@ export function ContainerComposition({
         )}
       </div>
 
-      {/* 失效 Alert / 「只看失效」是容器详情口径；预览的失效提示在步骤头部（含「本次将合并 {m} 条」与「返回购物车移除」） */}
+      {/* 失效 Alert / 「只看失效」是容器详情口径；预览的失效提示在步骤头部（含「本次将合并 {m} 条」与「返回合并清单移除」） */}
       {!isPreview && !loading && summary.missing > 0 && (
         <Alert variant='default' className='border-warning/40 bg-warning/10'>
           <AlertTriangle aria-hidden='true' />

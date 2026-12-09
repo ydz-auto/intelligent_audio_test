@@ -1,6 +1,6 @@
 /**
  * 挑选合并四步向导壳（18_挑选合并交互重设计.md §5.1/§7.1，INT-600）。
- * 页内状态机：挑选→购物车→预览→下单；Stepper 步进；筛选条件会话级记忆（§6.4，不持久化）。
+ * 页内状态机：挑选→合并清单→预览→确认合并；Stepper 步进；筛选条件会话级记忆（§6.4，不持久化）。
  * 第 3 步 key 仍为 `review`（`?wizard=` 路由枚举与 `wizard-step-*` testid 属跨卡契约，INT-2003 只改
  * 用户可见文案「复核」→「预览」，不动状态键）。
  * 批量浮条「加入挑选」预选任务进入时 presetTaskIds 生效。
@@ -90,7 +90,7 @@ export function CherryPickWizard({
   const [filters, setFilters] = useState<PickFilters>(EMPTY_PICK_FILTERS)
   const [lastPreset, setLastPreset] = useState<number[] | undefined>(undefined)
 
-  // 打开时：预选任务 + 初始化购物车镜像
+  // 打开时：预选任务 + 初始化合并清单镜像
   useEffect(() => {
     if (open) {
       void usePickCartStore.getState().refreshCart()

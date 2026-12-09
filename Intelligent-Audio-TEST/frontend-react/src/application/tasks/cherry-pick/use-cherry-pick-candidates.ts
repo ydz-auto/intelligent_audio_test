@@ -163,7 +163,7 @@ export function usePickTrees(
   data: PickCandidateTree | undefined,
   org: PickOrgDimension = 'group',
   subView: PickSubView = 'flat',
-  taskSubView: PickTaskSubView = 'case'
+  taskSubView: PickTaskSubView = 'device'
 ) {
   return useMemo(
     () => ({

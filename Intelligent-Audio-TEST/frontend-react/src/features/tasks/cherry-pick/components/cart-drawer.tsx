@@ -1,7 +1,7 @@
 /**
- * 购物车抽屉（18_挑选合并交互重设计.md §4.4/§7.1，INT-600）。
+ * 合并清单抽屉（18_挑选合并交互重设计.md §4.4/§7.1，INT-600）。
  * Sheet sm:max-w-lg 全局入口（导航栏角标落位 INT-344，本卡页内同步）；
- * 内容复用 CartPanel（购物车树 + 移除矩阵全量）。
+ * 内容复用 CartPanel（合并清单树 + 移除矩阵全量）。
  * 底部：继续挑选（关抽屉回挑选）｜主钮「去预览（{n}）」（外部跳向导 Step 3 预览）。
  */
 import { ShoppingCart } from 'lucide-react'
@@ -39,7 +39,7 @@ export function CartDrawer({
         <SheetHeader>
           <SheetTitle className='flex items-center gap-2'>
             <ShoppingCart aria-hidden='true' className='size-4' />
-            我的购物车
+            合并清单
             {total > 0 && <span className='font-mono text-xs'>{total}</span>}
           </SheetTitle>
         </SheetHeader>

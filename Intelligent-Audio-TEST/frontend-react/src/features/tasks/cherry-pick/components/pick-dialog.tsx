@@ -1,7 +1,7 @@
 /**
  * 快捷加购弹窗（18_挑选合并交互重设计.md §6.1/§7.1，INT-600）。
  * 任务详情关联用例结果行 / 对比报告结果行入口；复用多级挑选树，预筛来源任务=当前任务。
- * 加购后可「继续挑选」或「去购物车」。
+ * 加购后可「继续挑选」或「去合并清单」。
  */
 import { ShoppingCart, TriangleAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -44,7 +44,7 @@ export function PickDialog({
   onOpenChange: (open: boolean) => void
   sourceTaskId?: number
   sourceTaskName?: string
-  /** 加购成功后可「去购物车」 */
+  /** 加购成功后可「去合并清单」 */
   onGoCart?: () => void
 }) {
   const filters = useMemo<typeof EMPTY_PICK_FILTERS>(
@@ -85,11 +85,11 @@ export function PickDialog({
           : skippedCount > 0
             ? `${addedCount} 条（重复 ${skippedCount} 条已跳过）`
             : `${addedCount} 条`
-      toast.success(`已加入购物车 ${suffix}`)
+      toast.success(`已加入合并清单 ${suffix}`)
       setSelectedIds(new Set())
       onOpenChange(false)
     } else {
-      toast.success('已加入购物车（重复条目已跳过）')
+      toast.success('已加入合并清单（重复条目已跳过）')
       onOpenChange(false)
     }
   }
@@ -98,11 +98,11 @@ export function PickDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='sm:max-w-xl'>
         <DialogHeader>
-          <DialogTitle>加入购物车</DialogTitle>
+          <DialogTitle>加入合并清单</DialogTitle>
           <DialogDescription>
             {sourceTaskName
-              ? `从任务「${sourceTaskName}」勾选执行结果加入购物车`
-              : '勾选执行结果加入购物车'}
+              ? `从任务「${sourceTaskName}」勾选执行结果加入合并清单`
+              : '勾选执行结果加入合并清单'}
           </DialogDescription>
         </DialogHeader>
 
@@ -154,11 +154,11 @@ export function PickDialog({
             onClick={handleAdd}
           >
             <ShoppingCart aria-hidden='true' className='size-3.5' />
-            {adding ? '加入中…' : `加入购物车（${stats.results}）`}
+            {adding ? '加入中…' : `加入合并清单（${stats.results}）`}
           </Button>
           {onGoCart && (
             <Button variant='ghost' onClick={onGoCart}>
-              去购物车
+              去合并清单
             </Button>
           )}
         </DialogFooter>

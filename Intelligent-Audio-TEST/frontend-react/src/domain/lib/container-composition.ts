@@ -3,7 +3,7 @@
  * source 端点实测只到 id 级（无 case_name / device_name / api_name / result_type /
  * 结果级执行·评估状态，§11-8 FEAT 待补），故用容器详情 `cases[] / devices[] / apis[]`
  * 按 `source_case_id / source_device_id / source_api_id` join 出具名条目；
- * 条目形状与购物车 `PickCartEntry` 同构，故三视图直接复用
+ * 条目形状与合并清单 `PickCartEntry` 同构，故三视图直接复用
  * `buildCartCaseView` / `buildCartDeviceView` / `buildCartResultTypeView`，
  * 任务视图走 `CartTree view='task'`——不另造一套树、不新增端点。
  * §11-8 落地后 `results[]` 自带结果级字段，本文件取真实值、join 自动退化为兜底，树结构不变。
@@ -133,7 +133,7 @@ function toCompositionEntry(
 }
 
 /**
- * 容器溯源 + 容器详情 → 组成条目（§5.5.3 数据装配，与购物车 PickCartEntry 同构）。
+ * 容器溯源 + 容器详情 → 组成条目（§5.5.3 数据装配，与合并清单 PickCartEntry 同构）。
  * 名 / 分组 / 标签由详情 join；缺名保持 null，由 CartTree 降级为「用例不可用 {前 8 位}…」等文案。
  */
 export function toCompositionEntries(
@@ -156,8 +156,8 @@ export function toCompositionEntries(
 }
 
 /**
- * 购物车快照 + 预览摘要 → 组成条目（§5.2 ⑤ 映射契约，INT-2003）。
- * 预览阶段容器尚不存在（无 id、无关系行），条目一律取购物车快照直取；
+ * 合并清单快照 + 预览摘要 → 组成条目（§5.2 ⑤ 映射契约，INT-2003）。
+ * 预览阶段容器尚不存在（无 id、无关系行），条目一律取合并清单快照直取；
  * `CompositionEntry` 在 `PickCartEntry` 之上另有 6 个必填扩展字段，这里逐个补默认值：
  * 源结果时间 / 评估状态 / 降级标记 / 分组标签快照都没有，按 §5.2 ⑥「不渲染」只作类型占位
  * （`evaluated=false` 会让全部条目误落「未评估」，故预览模式也不渲染评估筛选与徽章）。
@@ -175,13 +175,13 @@ export function toPreviewCompositionEntries(
     evaluated: false,
     statusFromCase: false,
     evaluationFromCase: false,
-    // 购物车条目的用例组织字段接线侧命名为 sourceGroupName / sourceTags（INT-1693）
+    // 合并清单条目的用例组织字段接线侧命名为 sourceGroupName / sourceTags（INT-1693）
     sourceCaseGroupName: entry.sourceGroupName ?? null,
     sourceCaseTags: entry.sourceTags ?? [],
   }))
 }
 
-/** 组成条目 → 按来源任务分组（购物车同构，CartTree / 三视图纯函数入参） */
+/** 组成条目 → 按来源任务分组（合并清单同构，CartTree / 三视图纯函数入参） */
 export function groupCompositionEntries(
   entries: CompositionEntry[]
 ): PickCartGroup[] {

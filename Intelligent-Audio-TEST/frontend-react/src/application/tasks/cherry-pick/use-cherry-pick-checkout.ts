@@ -1,6 +1,6 @@
 /**
- * 下单 mutation hook（application/tasks/cherry-pick，18_挑选合并交互重设计.md §7.2/§5.3，INT-600）。
- * POST /cart/checkout 三出口 merge/reexecute/reevaluate；成功出清购物车 + invalidate 容器列表。
+ * 确认合并 mutation hook（application/tasks/cherry-pick，18_挑选合并交互重设计.md §7.2/§5.3，INT-600）。
+ * POST /cart/checkout 三出口 merge/reexecute/reevaluate；成功出清合并清单 + invalidate 容器列表。
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 

@@ -88,7 +88,7 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
   }, [tab])
 
   /**
-   * 跨页打开挑选向导（18 §5.5.5）：容器详情「开始挑选」与购物车「去复核」跳
+   * 跨页打开挑选向导（18 §5.5.5）：容器详情「开始挑选」与合并清单「去复核」跳
    * `/tasks/cherry-picks?wizard=pick|review`，本页消费后立即从 search 清掉，
    * 避免刷新 / 回退时又弹一次向导（replace 不新增历史记录）。
    */

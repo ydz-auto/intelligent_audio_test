@@ -110,7 +110,7 @@ export function LeafRow({
       )}
       <LeafTrailingMeta leaf={leaf} hideResultType={hideResultType} />
       {leaf.added && (
-        <span className='text-muted-foreground/70 shrink-0 text-xs' title='已在购物车'>
+        <span className='text-muted-foreground/70 shrink-0 text-xs' title='已在合并清单'>
           已加购
         </span>
       )}

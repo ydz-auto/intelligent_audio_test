@@ -73,7 +73,7 @@ export function PickStep({
   filters: PickFilters
   onFiltersChange: (filters: PickFilters) => void
   onResetFilters: () => void
-  /** 加购成功（已转购物车步骤） */
+  /** 加购成功（已转合并清单步骤） */
   onAdded: (addedCount: number, skippedCount: number) => void
   /** 批量「加入挑选」预选任务：非空 → 跳过阶段 1 直达阶段 2（§3.8.2/§6.1） */
   presetTaskIds?: number[]
@@ -101,8 +101,8 @@ export function PickStep({
   const options = usePickFilterOptions(phase === 'results', candidatesQuery.data)
   /** §3.8.3 用例层组织（三视图 + 任务视图三子模式共享：分组/标签 + 平铺/交叉，阶段 2 会话态，usePickOrg） */
   const { org, subView, setOrg, setSubView } = usePickOrg()
-  /** 任务视图子模式（任务首级，下分 用例 / 设备 / 结果类型） */
-  const [taskSubView, setTaskSubView] = useState<PickTaskSubView>('case')
+  /** 任务视图子模式（任务首级，下分 用例 / 设备 / 结果类型；默认设备） */
+  const [taskSubView, setTaskSubView] = useState<PickTaskSubView>('device')
   // 三视图/任务树全部由服务端候选树重排（INT-1694 口径：任务末级 / 组织层 / 用例卡）
   const trees = usePickTrees(candidatesQuery.data, org, subView, taskSubView)
   const caseView = trees.caseView
@@ -119,7 +119,7 @@ export function PickStep({
     () => new Set(presetTaskIds ?? filters.taskIds)
   )
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
-  const [view, setView] = useState<PickResultView>('case')
+  const [view, setView] = useState<PickResultView>('task')
   const [expandSignal, setExpandSignal] = useState<{ all: boolean; tick: number }>({
     all: false,
     tick: 0,
@@ -128,10 +128,12 @@ export function PickStep({
   /** 算法类型码 → 中文名（真实 /algorithm/options；挑选域用例卡徽章共用，INT-1687 返工 P1） */
   const algorithmLabels = useAlgorithmLabels()
 
-  /** 停在已隐藏的结果类型视图上时回落默认视图（用例视图） */
+  /** 停在已隐藏的结果类型视图/子模式上时回落默认视图（任务视图 / 设备子模式） */
   useEffect(() => {
-    if (!resultTypeVariety && view === 'resultType') setView('case')
-  }, [resultTypeVariety, view])
+    if (resultTypeVariety) return
+    if (view === 'resultType') setView('task')
+    if (taskSubView === 'resultType') setTaskSubView('device')
+  }, [resultTypeVariety, view, taskSubView])
 
   /** 阶段 1 任务行（服务端已按 sort_by/sort_order 排序；INT-1717 容器不进阶段 1 清单） */
   const taskRows = useMemo(
@@ -229,17 +231,17 @@ export function PickStep({
             : skippedCount > 0
               ? `${addedCount} 条（重复 ${skippedCount} 条已跳过）`
               : `${addedCount} 条`
-        toast.success(`已加入购物车 ${suffix}`)
+        toast.success(`已加入合并清单 ${suffix}`)
         setSelectedIds(new Set())
         onAdded(addedCount, skippedCount)
       } else {
-        toast.success('已加入购物车（重复条目已跳过）')
+        toast.success('已加入合并清单（重复条目已跳过）')
         setSelectedIds(new Set())
         onAdded(0, skippedCount)
       }
     } catch (err) {
       toast.error(
-        err instanceof ApiError ? err.userMessage : '加入购物车失败，请重试'
+        err instanceof ApiError ? err.userMessage : '加入合并清单失败，请重试'
       )
     } finally {
       setAdding(false)

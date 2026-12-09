@@ -64,7 +64,7 @@ export const PENDING_RESULT_TYPE_KEY = '__pending__'
 export const PENDING_RESULT_TYPE_LABEL = '结果类型待补充'
 
 /* ============================================================
- * 用例层组织层（A 组三视图与购物车共用）
+ * 用例层组织层（A 组三视图与合并清单共用）
  * INT-1694 三次口径：result_type（或设备/API）之后、用例卡之前插入组织层。
  * 阶段 2 三视图（用例/设备/结果类型）的树骨架由 `pick-candidate-tree.ts`
  * 从服务端候选树构建，本文件只提供组织层聚合与勾选联动（R1-R10）。
@@ -192,7 +192,7 @@ export function buildCaseOrgBranches(
   return pickCaseOrgLevel(cases, org, subView, keyPrefix)
 }
 
-/** 购物车组织层（A 组设备/结果类型视图 + B 组设备/结果类型子模式共用） */
+/** 合并清单组织层（A 组设备/结果类型视图 + B 组设备/结果类型子模式共用） */
 function cartCaseOrgLevel(
   cases: CartTreeBranch[],
   orgKind: PickCaseOrgDimension,
@@ -275,28 +275,28 @@ export function clearSelection(): Set<number> {
 }
 
 /* ============================================================
- * 购物车树构建（INT-1694 二次口径，负责人 2026-10-24）
+ * 合并清单树构建（INT-1694 二次口径，负责人 2026-10-24）
  * A 组（用例 / 设备 / 结果类型三视图）：任务在最末一级（叶的前一级），
  *     任务之上的节点跨任务共享、key 不带 taskId 命名空间；
- * B 组（任务视图，购物车 / 复核抽屉默认）：任务在第一级，任务下按子模式
+ * B 组（任务视图，合并清单 / 复核抽屉默认）：任务在第一级，任务下按子模式
  *     （用例 / 设备 / 结果类型）展开，子树 key 带 taskId 命名空间。
  * 无 taskId 命名空间的 A 组同样按「整棵树只有 1 个任务」省略任务层。
  * result_type 级分组受 §11-5 限制：条目快照无 source_result_type 时折叠缺省。
  * ============================================================ */
 
-/** 购物车条目 → case 分组 key（缺失折叠 unknown） */
+/** 合并清单条目 → case 分组 key（缺失折叠 unknown） */
 function cartCaseKey(e: PickCartEntry): string {
   return e.sourceCaseId ?? 'unknown'
 }
 
-/** 购物车条目 → 设备/API 分组 key（device_id 与 api_id 二选一，实测） */
+/** 合并清单条目 → 设备/API 分组 key（device_id 与 api_id 二选一，实测） */
 function cartDeviceKey(e: PickCartEntry): string {
   return e.sourceDeviceId != null
     ? `device:${e.sourceDeviceId}`
     : `api:${e.sourceApiId ?? '?'}`
 }
 
-/** 购物车条目 → result_type 分组 key（缺省折叠「结果类型待补充」，§11-5） */
+/** 合并清单条目 → result_type 分组 key（缺省折叠「结果类型待补充」，§11-5） */
 function cartResultTypeKey(e: PickCartEntry): string {
   return e.sourceResultType && e.sourceResultType.trim()
     ? e.sourceResultType
@@ -318,7 +318,7 @@ function groupEntries<K extends string>(
   return map
 }
 
-/** 购物车叶行构造（任务维度已是树内分支，叶不再携带来源任务名消歧） */
+/** 合并清单叶行构造（任务维度已是树内分支，叶不再携带来源任务名消歧） */
 function buildCartLeaf(e: PickCartEntry): CartTreeLeaf {
   return {
     kind: 'leaf',
@@ -485,7 +485,7 @@ function cartCaseViewNodes(
 
 /**
  * 设备视图形状：设备/API → result_type → **用例层组织** → 用例 → (任务层 | 叶)
- * （A 组购物车设备视图与 B 组任务视图设备子模式共用；组织层独立一层）
+ * （A 组合并清单设备视图与 B 组任务视图设备子模式共用；组织层独立一层）
  * result_type 只有 1 种时省略该层：设备/API → 组织层 → 用例。
  */
 function cartDeviceViewNodes(
@@ -540,7 +540,7 @@ function cartDeviceViewNodes(
 
 /**
  * 结果类型视图形状：result_type → 设备/API → **用例层组织** → 用例 → (任务层 | 叶)
- * （A 组购物车结果类型视图与 B 组任务视图结果类型子模式共用）
+ * （A 组合并清单结果类型视图与 B 组任务视图结果类型子模式共用）
  */
 function cartResultTypeViewNodes(
   entries: PickCartEntry[],
@@ -578,12 +578,12 @@ function cartResultTypeViewNodes(
   return resultTypes
 }
 
-/** 购物车条目全集（三视图跨任务共享同一 entryId 集） */
+/** 合并清单条目全集（三视图跨任务共享同一 entryId 集） */
 function cartEntriesOf(groups: PickCartGroup[]): PickCartEntry[] {
   return groups.flatMap((g) => g.entries)
 }
 
-/** 购物车结果类型种类 <2 → 树内省略 result_type 层（与「结果类型视图」入口同一判定） */
+/** 合并清单结果类型种类 <2 → 树内省略 result_type 层（与「结果类型视图」入口同一判定） */
 function cartOmitResultTypeLayer(groups: PickCartGroup[]): boolean {
   return !hasResultTypeVariety(
     cartEntriesOf(groups).map((e) => e.sourceResultType)
@@ -607,8 +607,8 @@ export function hasResultTypeVariety(
 }
 
 /**
- * 购物车用例视图（A 组）：用例（PickCaseCard）→ 设备/API → result_type → 任务 → 叶。
- * 购物车 / 复核抽屉恒显任务层（单任务也不省略，与阶段 2 单任务省略口径相反）；
+ * 合并清单用例视图（A 组）：用例（PickCaseCard）→ 设备/API → result_type → 任务 → 叶。
+ * 合并清单 / 复核抽屉恒显任务层（单任务也不省略，与阶段 2 单任务省略口径相反）；
  * 结果类型只有 1 种时 result_type 层省略（用例 → 设备/API → 任务 → 叶）。
  */
 export function buildCartCaseView(groups: PickCartGroup[]): CartTreeBranch[] {
@@ -621,7 +621,7 @@ export function buildCartCaseView(groups: PickCartGroup[]): CartTreeBranch[] {
   )
 }
 
-/** 购物车设备视图（A 组）：设备/API → result_type → 组织层 → 用例（PickCaseCard）→ 任务 → 叶
+/** 合并清单设备视图（A 组）：设备/API → result_type → 组织层 → 用例（PickCaseCard）→ 任务 → 叶
  *  （结果类型只有 1 种时 result_type 层省略：设备/API → 组织层 → 用例 → 任务 → 叶） */
 export function buildCartDeviceView(
   groups: PickCartGroup[],
@@ -639,7 +639,7 @@ export function buildCartDeviceView(
   )
 }
 
-/** 购物车结果类型视图（A 组）：result_type → 设备/API → 组织层 → 用例（PickCaseCard）→ 任务 → 叶 */
+/** 合并清单结果类型视图（A 组）：result_type → 设备/API → 组织层 → 用例（PickCaseCard）→ 任务 → 叶 */
 export function buildCartResultTypeView(
   groups: PickCartGroup[],
   org: PickCaseOrgDimension = 'group',
@@ -659,7 +659,7 @@ export function buildCartResultTypeView(
 export type CartTaskSubView = 'case' | 'device' | 'resultType'
 
 /**
- * 购物车任务视图（B 组，默认视图）：任务（第一级）→ 子模式展开——
+ * 合并清单任务视图（B 组，默认视图）：任务（第一级）→ 子模式展开——
  * 用例：用例层组织（组件 PickCaseOrgList 消费的用例分支）→ 用例卡 → 设备/API → result_type → 叶；
  * 设备：设备/API → result_type → **组织层** → 用例 → 叶；
  * 结果类型：result_type → 设备/API → **组织层** → 用例 → 叶。
@@ -715,7 +715,7 @@ export function buildCartTaskView(
   })
 }
 
-/** 收集购物车树节点全部条目 id（移除矩阵：节点/整组批量移除，§4.3） */
+/** 收集合并清单树节点全部条目 id（移除矩阵：节点/整组批量移除，§4.3） */
 export function collectEntryIds(items: CartTreeItem[]): string[] {
   const ids: string[] = []
   const walk = (nodes: CartTreeItem[]) => {
@@ -730,7 +730,7 @@ export function collectEntryIds(items: CartTreeItem[]): string[] {
   return [...new Set(ids)]
 }
 
-/** 购物车树三态勾选态（批量移除选择用） */
+/** 合并清单树三态勾选态（批量移除选择用） */
 export function getCartBranchSelectionState(
   branch: CartTreeBranch,
   selectedEntryIds: ReadonlySet<string>
@@ -745,7 +745,7 @@ export function getCartBranchSelectionState(
   return 'unchecked'
 }
 
-/** 勾选/取消购物车节点（批量移除选择，R1-R5 同构） */
+/** 勾选/取消合并清单节点（批量移除选择，R1-R5 同构） */
 export function toggleCartBranchSelection(
   branch: CartTreeBranch,
   selectedEntryIds: ReadonlySet<string>,
@@ -759,7 +759,7 @@ export function toggleCartBranchSelection(
   return next
 }
 
-/** 勾选/取消购物车叶（单条移除选择） */
+/** 勾选/取消合并清单叶（单条移除选择） */
 export function toggleCartLeafSelection(
   leaf: CartTreeLeaf,
   selectedEntryIds: ReadonlySet<string>

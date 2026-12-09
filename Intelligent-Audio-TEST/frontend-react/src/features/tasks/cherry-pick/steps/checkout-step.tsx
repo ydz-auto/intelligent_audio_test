@@ -1,5 +1,5 @@
 /**
- * 下单步骤（Step 4/4，18_挑选合并交互重设计.md §5.3，INT-600）。
+ * 确认合并步骤（Step 4/4，18_挑选合并交互重设计.md §5.3，INT-600）。
  * 三出口 RadioGroup（合并/重新执行/重新评估）+ 合并字段 + 任务级配置折叠区 +
  * configInconsistent 强制确认 → POST /cart/checkout。
  */
@@ -27,7 +27,7 @@ export function CheckoutStep({
   onDone,
 }: {
   onGoReview: () => void
-  /** 下单成功（已跳转详情） */
+  /** 合并成功（已跳转详情） */
   onDone: () => void
 }) {
   const navigate = useNavigate()
@@ -162,7 +162,7 @@ export function CheckoutStep({
       {(data?.invalidResultIds.length ?? 0) > 0 && (
         <Alert variant='destructive' className='border-warning/40'>
           <AlertTitle className='text-warning'>
-            {data?.invalidResultIds.length} 条失效条目下单时将跳过，可返回购物车移除
+            {data?.invalidResultIds.length} 条失效条目确认合并时将跳过，可返回合并清单移除
           </AlertTitle>
           <AlertDescription>失效条目（源结果已删除）在出清时保留展示。</AlertDescription>
         </Alert>
@@ -266,7 +266,7 @@ export function CheckoutStep({
           disabled={total === 0 || checkout.isPending}
           onClick={handleConfirm}
         >
-          {checkout.isPending ? '下单中…' : '确认下单'}
+          {checkout.isPending ? '合并中…' : '确认合并'}
         </Button>
       </div>
 

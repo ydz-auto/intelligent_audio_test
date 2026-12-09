@@ -7,7 +7,7 @@
 2. 批量「加入挑选」（任务级整任务加购）→ 打开挑选向导（页内四步，Step1 挑选），
    任务级预选命中该批任务；
 3. 挑选树四级分组（任务→用例→设备→result_type）渲染 + 结果行叶计数；
-4. 「加入购物车」→ 购物车角标 +n；向导进入 Step2 购物车展示分组条目。
+4. 「加入合并清单」→ 合并清单角标 +n；向导进入 Step2 合并清单展示分组条目。
 
 测试数据自建自清（API 造任务+用例 → 直写终态 + test_results → teardown 删任务 +
 purge 用例，test_ui_09 同口径）。
@@ -212,18 +212,18 @@ def test_batch_add_to_pick_wizard_tree_and_cart(page, int577_source_task):
     assert summary and summary[0].text.strip().startswith('已选'), \
         f'已选汇总条缺失: {[s.text for s in summary]}'
 
-    # 勾选任务级节点（R7 整任务）→ 加入购物车
+    # 勾选任务级节点（R7 整任务）→ 加入合并清单
     task_checkbox = next((c for c in page.find_all(f'{TREE_ROOT} .pt-row input[type=checkbox]')
                           if c.is_displayed()), None)
     assert task_checkbox is not None, '挑选树缺任务级勾选框'
     page.driver.execute_script('arguments[0].click();', task_checkbox)
     page.settle(0.4)
     add_cart = next((b for b in page.find_all('button') if b.is_displayed()
-                     and '加入购物车' in (b.text or '')), None)
-    assert add_cart is not None, '向导缺「加入购物车」按钮'
+                     and '加入合并清单' in (b.text or '')), None)
+    assert add_cart is not None, '向导缺「加入合并清单」按钮'
     page.driver.execute_script('arguments[0].click();', add_cart)
     page.settle(1.2)
 
-    # Step2 购物车：分组条目可见
+    # Step2 合并清单：分组条目可见
     cart_group = [g for g in page.find_all('.cpw-cart-group') if g.is_displayed()]
-    assert cart_group, '购物车步骤未展示分组条目'
+    assert cart_group, '合并清单步骤未展示分组条目'

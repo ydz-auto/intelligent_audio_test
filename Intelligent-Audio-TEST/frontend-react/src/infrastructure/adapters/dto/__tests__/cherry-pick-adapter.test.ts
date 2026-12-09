@@ -1,5 +1,5 @@
 /**
- * infrastructure/adapters/dto/cherry-pick-adapter 购物车条目转换测试（18 规范 §7.3/§11-5，INT-790 返工 P2-1）。
+ * infrastructure/adapters/dto/cherry-pick-adapter 合并清单条目转换测试（18 规范 §7.3/§11-5，INT-790 返工 P2-1）。
  * 对位 cherry_pick_service.cart_get 实测响应：cart_get 已返 source_case_name/source_device_name/
  * source_result_type（source_api_name 缺省 undefined）——adapter 优先直取，name map 兜底。
  */

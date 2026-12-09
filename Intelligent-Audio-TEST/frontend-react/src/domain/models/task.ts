@@ -470,7 +470,7 @@ export interface TaskLogEntry {
   message: string
 }
 
-/** 购物车条目（挑选合并，INT-339：按来源任务分组） */
+/** 合并清单条目（挑选合并，INT-339：按来源任务分组） */
 export interface CartEntry {
   id: string
   sourceTaskId: number
@@ -481,7 +481,7 @@ export interface CartEntry {
   evaluationStatus: string
 }
 
-/** 挑选集（另存为挑选集，可恢复进购物车/删除） */
+/** 挑选集（另存为挑选集，可恢复进合并清单/删除） */
 export interface PickSet {
   id: string
   name: string

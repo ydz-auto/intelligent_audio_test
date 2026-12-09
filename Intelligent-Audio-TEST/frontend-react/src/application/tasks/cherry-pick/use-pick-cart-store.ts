@@ -1,8 +1,8 @@
 /**
- * 挑选合并购物车 store（application/tasks/cherry-pick，18_挑选合并交互重设计.md §7.2/§6.3，INT-600）。
- * Zustand 单例：购物车镜像（groups/total/invalidItemIds）+ resultIdSet + revision。
+ * 挑选合并合并清单 store（application/tasks/cherry-pick，18_挑选合并交互重设计.md §7.2/§6.3，INT-600）。
+ * Zustand 单例：合并清单镜像（groups/total/invalidItemIds）+ resultIdSet + revision。
  * 服务端为准、本地为镜像；任何写操作后 refreshCart() 拉服务端全量回写（防漂移）。
- * 全局购物车角标计数源（INT-344 导航栏入口消费同一 store）。
+ * 全局合并清单角标计数源（INT-344 导航栏入口消费同一 store）。
  */
 import { create } from 'zustand'
 
@@ -25,15 +25,15 @@ export interface AddToCartResult {
 }
 
 type PickCartState = {
-  /** 购物车镜像（按来源任务分组） */
+  /** 合并清单镜像（按来源任务分组） */
   groups: PickCartGroup[]
   /** 角标/汇总用：条目总数 */
   total: number
-  /** 失效条目 id 集（源结果已删除，下单跳过 + 一键移除） */
+  /** 失效条目 id 集（源结果已删除，确认合并跳过 + 一键移除） */
   invalidItemIds: string[]
-  /** R10 已加购标记数据源（result_id 集，挑选树/购物车共用） */
+  /** R10 已加购标记数据源（result_id 集，挑选树/合并清单共用） */
   resultIdSet: Set<number>
-  /** 购物车 revision（增删后自增；预览摘要 queryKey 失效用） */
+  /** 合并清单 revision（增删后自增；预览摘要 queryKey 失效用） */
   revision: number
   /** 挑选集 */
   pickSets: PickSet[]
@@ -48,11 +48,11 @@ type PickCartState = {
   removeEntries: (itemIds: string[]) => Promise<void>
   /** 一键移除失效 */
   removeInvalid: () => Promise<void>
-  /** 清空购物车 */
+  /** 清空合并清单 */
   clearCart: () => Promise<void>
   /** 另存为挑选集 */
   saveAsPickSet: (name: string) => Promise<PickSet | null>
-  /** 恢复挑选集进购物车 */
+  /** 恢复挑选集进合并清单 */
   restorePickSet: (setId: string) => Promise<number>
   /** 删除挑选集 */
   deletePickSet: (setId: string) => Promise<void>

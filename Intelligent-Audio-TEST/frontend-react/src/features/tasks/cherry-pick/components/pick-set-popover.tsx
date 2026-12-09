@@ -1,6 +1,6 @@
 /**
  * 挑选集管理 Popover（18_挑选合并交互重设计.md §6.1/§7.1，INT-600）。
- * 管理挑选集：恢复进购物车/删除；数据源 usePickSets（单例镜像）。
+ * 管理挑选集：恢复进合并清单/删除；数据源 usePickSets（单例镜像）。
  */
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -52,8 +52,8 @@ export function PickSetPopover() {
                   const restored = await restorePickSet(set.setId)
                   toast.success(
                     restored > 0
-                      ? `已恢复 ${restored} 条进购物车`
-                      : '挑选集条目已在购物车中'
+                      ? `已恢复 ${restored} 条进合并清单`
+                      : '挑选集条目已在合并清单中'
                   )
                 }}
               >

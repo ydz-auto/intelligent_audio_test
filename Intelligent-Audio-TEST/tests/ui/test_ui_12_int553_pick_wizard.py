@@ -4,11 +4,11 @@
 覆盖卡面 4 项验收（INT-401 前端UX审计 P3 批次）：
 - P3-1 筛选变更重置分页：挑选页翻到非首页后切换设备筛选 → 回到第 1 页且列表非空
   （原仅 taskId 重置分页，非首页切筛选会落到「第 N 页 / 0 条」）
-- P3-2 步骤条不可跳步：挑选态点「下单」步骤不跳转且该步 locked 视觉反馈；
-  顺序前进「购物车」可达；空购物车时「下单」步骤亦 locked
-- P3-3 merge 出口名称空值提交禁用：checkout 态名称空值「提交下单」禁用，
+- P3-2 步骤条不可跳步：挑选态点「确认合并」步骤不跳转且该步 locked 视觉反馈；
+  顺序前进「合并清单」可达；空合并清单时「确认合并」步骤亦 locked
+- P3-3 merge 出口名称空值提交禁用：checkout 态名称空值「提交确认合并」禁用，
   输入后可用；reexecute 出口名称空值仍可提交（名称可选）
-- P3-4 legacy 状态挑选入口一致性：completed 任务详情「加入购物车」可见；
+- P3-4 legacy 状态挑选入口一致性：completed 任务详情「加入合并清单」可见；
   后端历史遗留 'finished' 任务详情无该按钮（入口可见性与门控同源）
 
 数据卫生：自建自清（API 造任务/用例/分组 → 隔离库直写状态与 test_results 行
@@ -164,7 +164,7 @@ def _cleanup(api_client, task_id, handles, extra_device_id=None):
 
 
 def _clear_cart(api_client):
-    """清空当前用户购物车（浏览器用例间隔离；无条目时 DELETE 亦安全）。"""
+    """清空当前用户合并清单（浏览器用例间隔离；无条目时 DELETE 亦安全）。"""
     try:
         api_client.request('DELETE', '/tasks/cherry-picks/cart/items')
     except Exception:
@@ -217,11 +217,11 @@ def _open_task_detail(page: BasePage, task_name: str):
 
 
 def _open_pick_wizard(page: BasePage, task_name: str):
-    """打开任务详情 → 点「加入购物车」→ 挑选向导可见。"""
+    """打开任务详情 → 点「加入合并清单」→ 挑选向导可见。"""
     _open_task_detail(page, task_name)
     pick = WebDriverWait(page.driver, 15).until(
         lambda d: [b for b in d.find_elements(By.CSS_SELECTOR, PICK_BTN) if b.is_displayed()])
-    assert pick, 'completed 任务详情应展示「加入购物车」入口'
+    assert pick, 'completed 任务详情应展示「加入合并清单」入口'
     page.driver.execute_script('arguments[0].click();', pick[0])
     page.wait_visible('.cp-dialog', timeout=15)
     page.settle(0.8)
@@ -320,67 +320,67 @@ def test_p3_1_device_filter_change_resets_to_page1(page, api_client, int553_comp
 
 # ── P3-2：步骤条不可跳步 ───────────────────────────────────
 def test_p3_2_step_bar_cannot_jump(page, int553_completed_task):
-    """挑选态点「下单」不跳转且 locked；顺序前进「购物车」可达；空购物车「下单」locked。"""
+    """挑选态点「确认合并」不跳转且 locked；顺序前进「合并清单」可达；空合并清单「确认合并」locked。"""
     _open_pick_wizard(page, int553_completed_task['name'])
 
-    checkout_step = _cp_step(page, '下单')
-    assert checkout_step is not None, '步骤条缺「下单」'
+    checkout_step = _cp_step(page, '确认合并')
+    assert checkout_step is not None, '步骤条缺「确认合并」'
     assert 'locked' in (checkout_step.get_attribute('class') or ''), \
-        '挑选态「下单」步骤应带 locked 视觉反馈'
+        '挑选态「确认合并」步骤应带 locked 视觉反馈'
 
-    # 点「下单」→ 仍停留挑选页（步骤条 active 仍在「挑选」）
+    # 点「确认合并」→ 仍停留挑选页（步骤条 active 仍在「挑选」）
     page.driver.execute_script('arguments[0].click();', checkout_step)
     page.settle(0.4)
     active = [s for s in page.find_all(CP_STEPS) if 'active' in (s.get_attribute('class') or '')]
-    assert active and '挑选' in (active[0].text or ''), '点击 locked「下单」后应仍停留挑选页'
+    assert active and '挑选' in (active[0].text or ''), '点击 locked「确认合并」后应仍停留挑选页'
 
-    # 顺序前进一格「购物车」→ 可进（任意位置可后退、最多前进一格）
-    cart_step = _cp_step(page, '购物车')
+    # 顺序前进一格「合并清单」→ 可进（任意位置可后退、最多前进一格）
+    cart_step = _cp_step(page, '合并清单')
     page.driver.execute_script('arguments[0].click();', cart_step)
     page.settle(0.6)
     active = [s for s in page.find_all(CP_STEPS) if 'active' in (s.get_attribute('class') or '')]
-    assert active and '购物车' in (active[0].text or ''), '挑选态应可顺序前进到购物车'
+    assert active and '合并清单' in (active[0].text or ''), '挑选态应可顺序前进到合并清单'
 
-    # 空购物车：购物车态「下单」步骤 locked（与「去下单」同门控）
-    checkout_step = _cp_step(page, '下单')
+    # 空合并清单：合并清单态「确认合并」步骤 locked（与「去确认合并」同门控）
+    checkout_step = _cp_step(page, '确认合并')
     assert 'locked' in (checkout_step.get_attribute('class') or ''), \
-        '空购物车时「下单」步骤应 locked'
+        '空合并清单时「确认合并」步骤应 locked'
 
 
 # ── P3-3：merge 出口名称空值提交禁用 ───────────────────────
 def test_p3_3_merge_empty_name_disables_submit(page, api_client, int553_completed_task):
-    """merge 名称空值「提交下单」禁用；输入后可用；reexecute 名称空值仍可提交。"""
+    """merge 名称空值「提交确认合并」禁用；输入后可用；reexecute 名称空值仍可提交。"""
     _open_pick_wizard(page, int553_completed_task['name'])
     page.wait_visible(CP_CHECKBOX, timeout=15)
 
-    # 勾选 1 条候选 → 加入购物车 → 购物车步
+    # 勾选 1 条候选 → 加入合并清单 → 合并清单步
     first_box = page.find_all(CP_CHECKBOX)[0]
     page.driver.execute_script('arguments[0].click();', first_box)
     page.settle(0.3)
     add_btn = [b for b in page.find_all(CP_FOOTER_PRIMARY) if b.is_displayed()
-               and '加入购物车' in (b.text or '')]
-    assert add_btn, '勾选后「加入购物车」按钮缺失'
+               and '加入合并清单' in (b.text or '')]
+    assert add_btn, '勾选后「加入合并清单」按钮缺失'
     page.driver.execute_script('arguments[0].click();', add_btn[0])
     page.settle(0.6)
     go_btn = [b for b in page.find_all(CP_FOOTER_PRIMARY) if b.is_displayed()
-              and '去下单' in (b.text or '')]
-    assert go_btn, '购物车步「去下单」按钮缺失'
+              and '去确认合并' in (b.text or '')]
+    assert go_btn, '合并清单步「去确认合并」按钮缺失'
     page.driver.execute_script('arguments[0].click();', go_btn[0])
     page.wait_visible('.cp-checkout-card', timeout=15)
     page.settle(0.5)
 
     # merge 出口默认：名称空值 → 提交禁用
     submit = [b for b in page.find_all(CP_FOOTER_PRIMARY) if b.is_displayed()
-              and '提交下单' in (b.text or '')]
-    assert submit, 'checkout 步「提交下单」按钮缺失'
-    assert not submit[0].is_enabled(), 'merge 名称空值时「提交下单」应禁用'
+              and '提交确认合并' in (b.text or '')]
+    assert submit, 'checkout 步「提交确认合并」按钮缺失'
+    assert not submit[0].is_enabled(), 'merge 名称空值时「提交确认合并」应禁用'
 
     # 输入名称 → 可用
     page.fill(MERGE_NAME_INPUT, 'ui553合并任务')
     page.settle(0.3)
     submit = [b for b in page.find_all(CP_FOOTER_PRIMARY) if b.is_displayed()
-              and '提交下单' in (b.text or '')]
-    assert submit[0].is_enabled(), 'merge 名称非空后「提交下单」应可用'
+              and '提交确认合并' in (b.text or '')]
+    assert submit[0].is_enabled(), 'merge 名称非空后「提交确认合并」应可用'
 
     # 切 reexecute 出口：名称空值仍可提交（名称可选）
     reex = [c for c in page.find_all(REEXECUTE_CARD) if '重新执行' in (c.text or '')]
@@ -388,22 +388,22 @@ def test_p3_3_merge_empty_name_disables_submit(page, api_client, int553_complete
     page.driver.execute_script('arguments[0].click();', reex[0])
     page.settle(0.4)
     submit = [b for b in page.find_all(CP_FOOTER_PRIMARY) if b.is_displayed()
-              and '提交下单' in (b.text or '')]
+              and '提交确认合并' in (b.text or '')]
     assert submit[0].is_enabled(), 'reexecute 出口名称空值应仍可提交（名称可选）'
 
 
 # ── P3-4：legacy 状态挑选入口一致性 ────────────────────────
 def test_p3_4_completed_task_shows_pick_button(page, int553_completed_task):
-    """completed 任务详情「加入购物车」按钮可见（挑选入口与门控同源）。"""
+    """completed 任务详情「加入合并清单」按钮可见（挑选入口与门控同源）。"""
     _open_task_detail(page, int553_completed_task['name'])
     pick = WebDriverWait(page.driver, 15).until(
         lambda d: [b for b in d.find_elements(By.CSS_SELECTOR, PICK_BTN) if b.is_displayed()])
-    assert pick, 'completed 任务详情应展示「加入购物车」入口'
-    assert '加入购物车' in (pick[0].text or '')
+    assert pick, 'completed 任务详情应展示「加入合并清单」入口'
+    assert '加入合并清单' in (pick[0].text or '')
 
 
 def test_p3_4_legacy_finished_task_hides_pick_button(page, int553_legacy_task):
-    """legacy 'finished' 任务详情无「加入购物车」（入口不可见即不可点）。"""
+    """legacy 'finished' 任务详情无「加入合并清单」（入口不可见即不可点）。"""
     _open_task_detail(page, int553_legacy_task['name'])
     # 等执行详情区渲染完成（任务数据异步返回），再断言入口不可见
     WebDriverWait(page.driver, 15).until(
@@ -411,4 +411,4 @@ def test_p3_4_legacy_finished_task_hides_pick_button(page, int553_legacy_task):
             (By.CSS_SELECTOR, '.task-detail-modal .step-actions')))
     page.settle(0.3)
     pick = [b for b in page.find_all(PICK_BTN) if b.is_displayed()]
-    assert not pick, "legacy 'finished' 任务不应展示「加入购物车」入口（仅 completed/failed/stopped）"
+    assert not pick, "legacy 'finished' 任务不应展示「加入合并清单」入口（仅 completed/failed/stopped）"

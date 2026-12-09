@@ -127,7 +127,7 @@ export interface PickTreeLeaf {
   executionStatus: string
   evaluationStatus: string
   createdAt: string | null
-  /** R10 已加购标记（来自购物车 resultIdSet） */
+  /** R10 已加购标记（来自合并清单 resultIdSet） */
   added: boolean
 }
 
@@ -219,7 +219,7 @@ export interface PickCandidateTree {
 /** 三态勾选态 */
 export type SelectionState = 'checked' | 'indeterminate' | 'unchecked'
 
-/** 购物车条目（CherryPickCartItem 快照转换后形态，§4.1） */
+/** 合并清单条目（CherryPickCartItem 快照转换后形态，§4.1） */
 export interface PickCartEntry {
   itemId: string
   resultId: number
@@ -241,19 +241,19 @@ export interface PickCartEntry {
   sourceTotalDuration?: number | null
   sourceRounds?: number | null
   executionStatus: string
-  /** 快照未含评估状态 → null 显示「—」（对照原 Vue 购物车口径） */
+  /** 快照未含评估状态 → null 显示「—」（对照原 Vue 合并清单口径） */
   evaluationStatus: string | null
   invalid: boolean
 }
 
-/** 购物车分组（按来源任务） */
+/** 合并清单分组（按来源任务） */
 export interface PickCartGroup {
   taskId: number
   taskName: string
   entries: PickCartEntry[]
 }
 
-/** 购物车树——分支（与挑选树同层级口径，§4.2） */
+/** 合并清单树——分支（与挑选树同层级口径，§4.2） */
 export interface CartTreeBranch {
   kind: 'branch'
   key: string
@@ -275,7 +275,7 @@ export interface CartTreeBranch {
   orgKind?: PickCaseOrgDimension
 }
 
-/** 购物车树——叶 */
+/** 合并清单树——叶 */
 export interface CartTreeLeaf {
   kind: 'leaf'
   key: string
@@ -294,7 +294,7 @@ export interface CartTreeLeaf {
 
 export type CartTreeItem = CartTreeBranch | CartTreeLeaf
 
-/** 挑选集（另存为挑选集，可恢复进购物车/删除） */
+/** 挑选集（另存为挑选集，可恢复进合并清单/删除） */
 export interface PickSet {
   setId: string
   name: string
@@ -303,7 +303,7 @@ export interface PickSet {
   entries: PickCartEntry[]
 }
 
-/** 下单出口（cherry_pick_service.py:897-912 实测） */
+/** 确认合并出口（cherry_pick_service.py:897-912 实测） */
 export type CheckoutAction = 'merge' | 'reexecute' | 'reevaluate'
 
 /** 复核重复组（同设备同用例多来源，preview 返回数组逐项展示） */

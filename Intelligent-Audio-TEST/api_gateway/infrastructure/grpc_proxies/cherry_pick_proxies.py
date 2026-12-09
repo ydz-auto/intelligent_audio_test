@@ -3,7 +3,7 @@
 
 api_gateway 的 ACL 层，避免 application 层直接 import shared.clients.grpc_clients。
 所有方法返回 dict: {success, message, data, code}（TaskConfigResponse 统一解析）。
-per-user 操作（购物车/挑选集）user_id 经出站拦截器 x-user-id metadata 自动透传。
+per-user 操作（合并清单/挑选集）user_id 经出站拦截器 x-user-id metadata 自动透传。
 """
 import json
 
@@ -28,15 +28,15 @@ class _CherryPickProxy:
         """获取 CherryPickService stub（供需要直接调 RPC 的场景使用）"""
         return get_cherry_pick_service_stub()
 
-    # ---- 购物车 ----
+    # ---- 合并清单 ----
 
     def get_cart(self):
         def _call():
             resp = self.stub.GetCherryPickCart(task_pb.CherryPickEmptyRequest())
             return self._resp(resp)
         return _grpc_call(_call,
-                          default_return=lambda e: {'success': False, 'message': f'查询购物车失败: {e}', 'data': None, 'code': 500},
-                          error_msg_prefix='查询购物车失败')
+                          default_return=lambda e: {'success': False, 'message': f'查询合并清单失败: {e}', 'data': None, 'code': 500},
+                          error_msg_prefix='查询合并清单失败')
 
     def add_cart_items(self, result_ids):
         def _call():
@@ -45,8 +45,8 @@ class _CherryPickProxy:
                                 ensure_ascii=False, default=str)))
             return self._resp(resp)
         return _grpc_call(_call,
-                          default_return=lambda e: {'success': False, 'message': f'加入购物车失败: {e}', 'data': None, 'code': 500},
-                          error_msg_prefix='加入购物车失败')
+                          default_return=lambda e: {'success': False, 'message': f'加入合并清单失败: {e}', 'data': None, 'code': 500},
+                          error_msg_prefix='加入合并清单失败')
 
     def remove_cart_items(self, item_ids):
         def _call():
@@ -54,16 +54,16 @@ class _CherryPickProxy:
                 item_ids=[int(i) for i in (item_ids or [])]))
             return self._resp(resp)
         return _grpc_call(_call,
-                          default_return=lambda e: {'success': False, 'message': f'移除购物车条目失败: {e}', 'data': None, 'code': 500},
-                          error_msg_prefix='移除购物车条目失败')
+                          default_return=lambda e: {'success': False, 'message': f'移除合并清单条目失败: {e}', 'data': None, 'code': 500},
+                          error_msg_prefix='移除合并清单条目失败')
 
     def clear_cart(self):
         def _call():
             resp = self.stub.ClearCherryPickCart(task_pb.CherryPickEmptyRequest())
             return self._resp(resp)
         return _grpc_call(_call,
-                          default_return=lambda e: {'success': False, 'message': f'清空购物车失败: {e}', 'data': None, 'code': 500},
-                          error_msg_prefix='清空购物车失败')
+                          default_return=lambda e: {'success': False, 'message': f'清空合并清单失败: {e}', 'data': None, 'code': 500},
+                          error_msg_prefix='清空合并清单失败')
 
     # ---- 挑选集 ----
 
@@ -140,7 +140,7 @@ class _CherryPickProxy:
                           default_return=lambda e: {'success': False, 'message': f'查询候选树失败: {e}', 'data': None, 'code': 500},
                           error_msg_prefix='查询候选树失败')
 
-    # ---- 下单（三出口 + 预览）----
+    # ---- 确认合并（三出口 + 预览）----
 
     def preview(self):
         def _call():
@@ -156,8 +156,8 @@ class _CherryPickProxy:
                 data=json.dumps(data or {}, ensure_ascii=False, default=str)))
             return self._resp(resp)
         return _grpc_call(_call,
-                          default_return=lambda e: {'success': False, 'message': f'下单失败: {e}', 'data': None, 'code': 500},
-                          error_msg_prefix='下单失败')
+                          default_return=lambda e: {'success': False, 'message': f'合并失败: {e}', 'data': None, 'code': 500},
+                          error_msg_prefix='合并失败')
 
     # ---- 溯源 ----
 

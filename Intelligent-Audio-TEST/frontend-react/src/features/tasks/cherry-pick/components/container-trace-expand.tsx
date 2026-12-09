@@ -1,7 +1,7 @@
 /**
  * 页签行展开：结果挑选容器的组成四视图（18_挑选合并功能交互重设计.md §5.5.3 ③ / §5.5.4 / §5.5.6，INT-1716）。
  * 替换 `SourceTraceRow` 的**结果挑选分支**（整任务合并分支保持源任务列表，`source` 端点对它不适用）。
- * - 组成区复用落点② 的 `ContainerComposition`（四视图 / 工具行 / 只读树），层级与容器详情、购物车同源；
+ * - 组成区复用落点② 的 `ContainerComposition`（四视图 / 工具行 / 只读树），层级与容器详情、合并清单同源；
  * - 保留「来源 {n} 个任务 · 结果 {m} 条」计数行（§5.5.3 ③）；
  * - 首次展开按需补 **1 次** `GET /tasks/{id}`：列表批量已拉过 source，`useCherryPickContainers`
  *   把它预置进 `['task', id, 'cherry-pick-source']`，行展开的 `useContainerComposition` 直接命中；

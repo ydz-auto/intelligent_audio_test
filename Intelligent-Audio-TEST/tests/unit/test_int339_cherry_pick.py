@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""INT-339 专项：任务结果挑选合并（购物车/容器关系/读链路引用解析/下单）。
+"""INT-339 专项：任务结果挑选合并（合并清单/容器关系/读链路引用解析/确认合并）。
 
 覆盖（对齐设计文档 §3/§5.1/§5.4/§8/§10/§12）：
-- S1 购物车：加购幂等/溯源快照提取/移除/清空/失效标注/挑选集另存与恢复
+- S1 合并清单：加购幂等/溯源快照提取/移除/清空/失效标注/挑选集另存与恢复
 - S3 容器任务：创建即 completed + 关系表引用（禁止搬家语义——源结果
   task_id 不变）+ 读链路引用解析（get_case_results/detail 按关系展开）
 - S3 列表过滤：cherry_pick=true 仅命中容器任务（§5.4 存在性判定）
 - S2 候选查询：多条件 AND（设备+用例点名维度）/仅终态任务（§10）
-- 下单三出口 action 校验（枚举拒绝魔法字符串）
+- 确认合并三出口 action 校验（枚举拒绝魔法字符串）
 
 DB：进程级 SQLite（tests/conftest.py 注入），按需 create_all，用例内自行清理，
 对齐 test_int298 口径。
@@ -101,7 +101,7 @@ def _seed_source_task(name='INT339源任务', status='completed', algorithm_type
         remove_db_session()
 
 
-# ==================== S1 购物车 ====================
+# ==================== S1 合并清单 ====================
 
 def test_cart_add_snapshot_and_idempotent(db):
     """加购提取溯源快照（防伪造）；重复加购幂等跳过；失效结果标注 missing。"""
@@ -152,7 +152,7 @@ def test_cart_requires_user(db):
 
 
 def test_cart_save_as_set_and_restore(db):
-    """购物车另存挑选集 → 清空 → 挑选集恢复进购物车（另存/恢复两向，§3）。"""
+    """合并清单另存挑选集 → 清空 → 挑选集恢复进合并清单（另存/恢复两向，§3）。"""
     from task_service.application.task.cherry_pick_service import cherry_pick_service
 
     _task_id, results = _seed_source_task(name='INT339挑选集源')
@@ -213,7 +213,7 @@ def test_candidates_container_task_hit(db):
     src_a, results_a = _seed_source_task(name='INT657容器源A')
     src_b, results_b = _seed_source_task(name='INT657容器源B')
     set_current_user_id(42)
-    # 跨任务加购下单 merge → 容器引用 A-C1 + B-C2（引用方案 A，源行不搬）
+    # 跨任务加购确认合并 merge → 容器引用 A-C1 + B-C2（引用方案 A，源行不搬）
     cherry_pick_service.cart_add({'result_ids': [results_a[0][1], results_b[1][1]]})
     out = cherry_pick_service.checkout({'action': 'merge', 'name': 'INT657容器'})
     assert out['success'] is True, out.get('message')
@@ -250,7 +250,7 @@ def test_candidates_container_task_hit(db):
 
 
 def test_candidates_container_reexecute_repick_flow(db):
-    """INT-657：容器引用的结果再挑后可直接下单重执行（候选 → 加购 → 下单闭环）。"""
+    """INT-657：容器引用的结果再挑后可直接确认合并重执行（候选 → 加购 → 确认合并闭环）。"""
     from task_service.application.task.cherry_pick_service import cherry_pick_service
 
     _src, results = _seed_source_task(name='INT657重挑源')
@@ -259,7 +259,7 @@ def test_candidates_container_reexecute_repick_flow(db):
     out = cherry_pick_service.checkout({'action': 'merge', 'name': 'INT657重挑容器'})
     container_id = out['data']['task_id']
 
-    # 经容器命中再挑：结果加入购物车（溯源快照仍取源行）→ 下单重执行
+    # 经容器命中再挑：结果加入合并清单（溯源快照仍取源行）→ 确认合并重执行
     set_current_user_id(42)
     set_current_user_id(None)
     resp = cherry_pick_service.list_candidates({'task_ids': [container_id]})
@@ -271,7 +271,7 @@ def test_candidates_container_reexecute_repick_flow(db):
     assert added['success'] is True and len(added['data']['added']) == 2
     cart = cherry_pick_service.cart_get()
     assert cart['data']['total'] == 2
-    # 溯源快照仍指向真实源任务（候选标注容器不影响购物车来源归属）
+    # 溯源快照仍指向真实源任务（候选标注容器不影响合并清单来源归属）
     assert all(g['source_task_id'] == _src for g in cart['data']['groups'])
 
     import task_service.application.task.cherry_pick_service as cp_module
@@ -345,7 +345,7 @@ def test_candidates_non_pickable_container_only_empty(db):
 # ==================== S3 容器任务 / 读链路引用解析 ====================
 
 def test_checkout_merge_container_and_reference_resolution(db):
-    """下单 merge：容器创建即 completed + 关系引用（源行不动）+ 读链路按关系解析。
+    """确认合并 merge：容器创建即 completed + 关系引用（源行不动）+ 读链路按关系解析。
 
     红线断言：源结果 task_id 不变（禁止搬家语义，§5.1）。
     """
@@ -380,7 +380,7 @@ def test_checkout_merge_container_and_reference_resolution(db):
     finally:
         remove_db_session()
 
-    # 下单成功购物车出清（§3）
+    # 合并成功合并清单出清（§3）
     assert cherry_pick_service.cart_get()['data']['total'] == 0
 
     # cherry_pick=true 列表过滤仅命中容器（§5.4 存在性判定）
@@ -446,7 +446,7 @@ def test_checkout_merge_case_status_inherit_and_counts(db):
 
 
 def test_checkout_reexecute_covers_case_device_set(db):
-    """下单 reexecute：新任务覆盖所选结果的用例×设备集合（验收 §12.7）。
+    """确认合并 reexecute：新任务覆盖所选结果的用例×设备集合（验收 §12.7）。
 
     start 链路依赖执行引擎，本用例仅断言任务创建/用例路由，不触 start。
     """
@@ -480,12 +480,12 @@ def test_checkout_reexecute_covers_case_device_set(db):
             assert tc.device_type == 'physical'
     finally:
         remove_db_session()
-    # 下单成功购物车出清
+    # 合并成功合并清单出清
     assert cherry_pick_service.cart_get()['data']['total'] == 0
 
 
 def test_checkout_invalid_action_rejected(db):
-    """下单出口枚举校验（拒绝魔法字符串，非法 action 400）。"""
+    """确认合并出口枚举校验（拒绝魔法字符串，非法 action 400）。"""
     from task_service.application.task.cherry_pick_service import cherry_pick_service
 
     set_current_user_id(42)
@@ -554,7 +554,7 @@ def test_preview_config_inconsistent_detection(db):
 
 
 def test_reevaluate_submits_per_source_task(db):
-    """下单 reevaluate：逐源任务发起（裁定 4，mode=selected）——ACL 调用按源任务分组。"""
+    """确认合并 reevaluate：逐源任务发起（裁定 4，mode=selected）——ACL 调用按源任务分组。"""
     from task_service.application.task.cherry_pick_service import cherry_pick_service
 
     src_a, results_a = _seed_source_task(name='INT339重评A')
@@ -587,12 +587,12 @@ def test_reevaluate_submits_per_source_task(db):
     assert by_task[src_a]['mode'] == 'selected'
     assert sorted(by_task[src_a]['case_ids']) == ['INT339-C1', 'INT339-C2']
     assert by_task[src_b]['case_ids'] == ['INT339-C1']
-    # 全部成功购物车出清
+    # 全部成功合并清单出清
     assert cherry_pick_service.cart_get()['data']['total'] == 0
 
 
 def test_reevaluate_partial_failure_keeps_cart(db):
-    """下单 reevaluate 部分失败：条目保留（便于重试，§3 口径延伸）。"""
+    """确认合并 reevaluate 部分失败：条目保留（便于重试，§3 口径延伸）。"""
     from task_service.application.task.cherry_pick_service import cherry_pick_service
 
     src_a, results_a = _seed_source_task(name='INT339重评失败')
@@ -736,7 +736,7 @@ def test_read_side_none_user_empty_states(db):
 
     set_current_user_id(None)
 
-    # 读侧：购物车空态（仓储 cart_list(None)→[] 自然产出）
+    # 读侧：合并清单空态（仓储 cart_list(None)→[] 自然产出）
     cart = cherry_pick_service.cart_get()
     assert cart['success'] is True
     assert cart['data'] == {'groups': [], 'total': 0, 'invalid_item_ids': []}
@@ -752,10 +752,10 @@ def test_read_side_none_user_empty_states(db):
     assert '未找到挑选集' in detail['message']
     assert detail['code'] == 404
 
-    # 读侧：合并预览空购物车（仓储 cart_list(None)→[] → 400）
+    # 读侧：合并预览空合并清单（仓储 cart_list(None)→[] → 400）
     preview = cherry_pick_service.preview()
     assert preview['success'] is False
-    assert '购物车为空' in preview['message']
+    assert '合并清单为空' in preview['message']
     assert preview['code'] == 400
 
     # 写侧回归：None 用户仍拒绝（INT-141 红线，0/None 不充当真实用户）
@@ -763,7 +763,7 @@ def test_read_side_none_user_empty_states(db):
         cherry_pick_service.cart_add({'result_ids': [1]}),
         cherry_pick_service.cart_save_as_set({'name': '未认证另存'}),
         cherry_pick_service.set_to_cart(999),
-        cherry_pick_service.checkout({'action': 'merge', 'name': '未认证下单'}),
+        cherry_pick_service.checkout({'action': 'merge', 'name': '未认证确认合并'}),
     ):
         assert resp['success'] is False and resp['code'] == 401
 

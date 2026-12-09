@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """挑选合并 BFF Service（INT-339）——网关侧 ACL 编排。
 
-CQRS：查询侧只读（购物车/挑选集/候选/预览/溯源），命令侧经 ACL 下发写命令
-（加购/移除/清空/另存/恢复/下单三出口）。所有方法返回 (payload, http_code)
+CQRS：查询侧只读（合并清单/挑选集/候选/预览/溯源），命令侧经 ACL 下发写命令
+（加购/移除/清空/另存/恢复/确认合并三出口）。所有方法返回 (payload, http_code)
 元组（对齐网关路由层 to_response 约定）。
 """
 from __future__ import annotations
@@ -64,13 +64,13 @@ def _split_strs(value) -> List[str]:
 class CherryPickService:
     """挑选合并 BFF Service（查询/命令经 ACL 下发，网关不触 DB）。"""
 
-    # ---- 购物车 ----
+    # ---- 合并清单 ----
 
     @staticmethod
     def get_cart():
         result = _cherry_pick_acl.get_cart()
         if not result.get('success'):
-            return error_response(result.get('message', '查询购物车失败'))
+            return error_response(result.get('message', '查询合并清单失败'))
         return success_response(result.get('data') or {})
 
     @staticmethod
@@ -81,9 +81,9 @@ class CherryPickService:
             return error_response(f"数据验证失败: {e}")
         result = _cherry_pick_acl.add_cart_items(req.result_ids)
         if not result.get('success'):
-            return error_response(result.get('message', '加入购物车失败'),
+            return error_response(result.get('message', '加入合并清单失败'),
                                   http_code=_CODE_HTTP_MAP.get(result.get('code'), 400))
-        return success_response(result.get('data') or {}, result.get('message', '已加入购物车'))
+        return success_response(result.get('data') or {}, result.get('message', '已加入合并清单'))
 
     @staticmethod
     def remove_cart_items():
@@ -146,7 +146,7 @@ class CherryPickService:
         if not result.get('success'):
             return error_response(result.get('message', '挑选集恢复失败'),
                                   http_code=_CODE_HTTP_MAP.get(result.get('code'), 400))
-        return success_response(result.get('data') or {}, result.get('message', '已恢复进购物车'))
+        return success_response(result.get('data') or {}, result.get('message', '已恢复进合并清单'))
 
     # ---- 挑选候选查询（S2）----
 
@@ -264,7 +264,7 @@ class CherryPickService:
             return error_response(result.get('message', '全选当前筛选失败'))
         return success_response(result.get('data') or {})
 
-    # ---- 下单（三出口 + 预览）----
+    # ---- 确认合并（三出口 + 预览）----
 
     @staticmethod
     def preview():
@@ -290,9 +290,9 @@ class CherryPickService:
         }
         result = _cherry_pick_acl.checkout(payload)
         if not result.get('success'):
-            return error_response(result.get('message', '下单失败'),
+            return error_response(result.get('message', '合并失败'),
                                   http_code=_CODE_HTTP_MAP.get(result.get('code'), 400))
-        return success_response(result.get('data') or {}, result.get('message', '下单成功'))
+        return success_response(result.get('data') or {}, result.get('message', '合并成功'))
 
     # ---- 溯源 ----
 

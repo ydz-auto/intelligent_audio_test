@@ -1,5 +1,5 @@
 /**
- * 挑选/购物车 compact 用例卡测试（18_挑选合并交互重设计.md §3.8.3/§4.2，INT-1047）。
+ * 挑选/合并清单 compact 用例卡测试（18_挑选合并交互重设计.md §3.8.3/§4.2，INT-1047）。
  * 用例卡复用断言：PickCaseCard = CaseCard compact 变体（名称/CaseIdBadge/算法徽章/计数
  * + 三态勾选 + 展开三角；hideMeta 无默认行内操作钮）。
  */
@@ -97,7 +97,7 @@ describe('PickCaseCard（§3.8.3 用例节点 = CaseCard compact）', () => {
     expect(screen.queryByText(/编辑用例/)).not.toBeInTheDocument()
   })
 
-  it('自定义 actions 插槽（购物车「移除该组」）渲染于卡片右区', () => {
+  it('自定义 actions 插槽（合并清单「移除该组」）渲染于卡片右区', () => {
     renderCard({
       actions: (
         <button type='button' aria-label='移除该组'>

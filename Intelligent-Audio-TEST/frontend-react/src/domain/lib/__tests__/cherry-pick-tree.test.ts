@@ -1,7 +1,7 @@
 /**
- * 挑选联动规则与购物车树单测（18_挑选合并功能交互重设计.md §3.2 R1-R10，INT-600）。
+ * 挑选联动规则与合并清单树单测（18_挑选合并功能交互重设计.md §3.2 R1-R10，INT-600）。
  * 阶段 2 三视图/任务树已改为服务端候选树构建，对应单测见 pick-candidate-tree.test.ts；
- * 本文件保留勾选联动、用例层组织与购物车树/移除矩阵（INT-1694 口径）。
+ * 本文件保留勾选联动、用例层组织与合并清单树/移除矩阵（INT-1694 口径）。
  */
 import { describe, expect, it } from 'vitest'
 
@@ -31,7 +31,7 @@ import {
   toggleLeafSelection,
 } from '@/domain/lib/cherry-pick-tree'
 
-describe('购物车树与移除矩阵（§4.2/§4.3）', () => {
+describe('合并清单树与移除矩阵（§4.2/§4.3）', () => {
   const cartGroups = [
     {
       taskId: 1042,
@@ -44,7 +44,7 @@ describe('购物车树与移除矩阵（§4.2/§4.3）', () => {
     },
   ]
 
-  it('购物车树按任务→用例→设备→result_type 分组同构（§3.7.2：同一设备多 result_type 各成独立分支）', () => {
+  it('合并清单树按任务→用例→设备→result_type 分组同构（§3.7.2：同一设备多 result_type 各成独立分支）', () => {
     const tree = buildCartTaskView(cartGroups)
     expect(tree).toHaveLength(1)
     expect(tree[0].count).toBe(3)
@@ -101,7 +101,7 @@ describe('购物车树与移除矩阵（§4.2/§4.3）', () => {
     expect(leaf.kind === 'leaf' && leaf.entryId === 'a3').toBe(true)
   })
 
-  it('购物车条目缺 source_case_name/device_name → 友好降级文案 + 截断 id（INT-713 打回 #1）', () => {
+  it('合并清单条目缺 source_case_name/device_name → 友好降级文案 + 截断 id（INT-713 打回 #1）', () => {
     const orphanGroups = [
       {
         taskId: 1042,
@@ -140,7 +140,7 @@ describe('购物车树与移除矩阵（§4.2/§4.3）', () => {
     expect(collectEntryIds([rt])).toEqual(['a1', 'a2'])
   })
 
-  it('购物车节点勾选/取消（批量移除选择 R1-R5 同构）', () => {
+  it('合并清单节点勾选/取消（批量移除选择 R1-R5 同构）', () => {
     const tree = buildCartTaskView(cartGroups)
     const caseNode = tree[0].children[0] as CartTreeBranch
     const selected = toggleCartBranchSelection(caseNode, new Set(), true)
@@ -165,7 +165,7 @@ describe('购物车树与移除矩阵（§4.2/§4.3）', () => {
   })
 })
 
-describe('购物车三视图树构建（A 组，INT-1694 二次口径：任务在最末一级）', () => {
+describe('合并清单三视图树构建（A 组，INT-1694 二次口径：任务在最末一级）', () => {
   /** 跨任务样例：任务A 用例c1/c2 设备-01；任务B 用例c1 设备-02、用例c2 设备-01 */
   const multiCartGroups = [
     {
@@ -325,7 +325,7 @@ describe('购物车三视图树构建（A 组，INT-1694 二次口径：任务�
     expect(collectLeaves(taskOfB1)[0].entryId).toBe('b1')
   })
 
-  it('购物车只有一个来源任务 → 任务层仍恒显（购物车/复核抽屉与阶段 2 单任务省略口径相反）', () => {
+  it('合并清单只有一个来源任务 → 任务层仍恒显（合并清单/复核抽屉与阶段 2 单任务省略口径相反）', () => {
     const single = [multiCartGroups[0]]
     const caseTree = buildCartCaseView(single)
     const device = collectDevices(collectCases(caseTree)[0].children)[0]
@@ -346,7 +346,7 @@ describe('购物车三视图树构建（A 组，INT-1694 二次口径：任务�
     expect(collectTasks(rtCase.children).map((t) => t.name)).toEqual(['任务A'])
   })
 
-  it('三视图共享同一购物车条目集（同一 entryId 集，§4.2 切换不丢条目）', () => {
+  it('三视图共享同一合并清单条目集（同一 entryId 集，§4.2 切换不丢条目）', () => {
     const allIds = multiCartGroups.flatMap((g) => g.entries.map((e) => e.itemId)).sort()
     const caseTree = buildCartCaseView(multiCartGroups)
     const deviceTree = buildCartDeviceView(multiCartGroups)
@@ -365,7 +365,7 @@ describe('购物车三视图树构建（A 组，INT-1694 二次口径：任务�
   })
 })
 
-describe('购物车用例层组织接 INT-1693 真名（tags/group_id/group_name）', () => {
+describe('合并清单用例层组织接 INT-1693 真名（tags/group_id/group_name）', () => {
   /** 任务A：用例001/002 同分组「拒识」（标签不同）；用例003 为历史条目（缺 tags/group） */
   const groups = [
     {
@@ -444,7 +444,7 @@ describe('购物车用例层组织接 INT-1693 真名（tags/group_id/group_name
   })
 })
 
-describe('购物车任务视图（B 组，INT-1694：任务在第一级，下分三子模式）', () => {
+describe('合并清单任务视图（B 组，INT-1694：任务在第一级，下分三子模式）', () => {
   const groups = [
     {
       taskId: 1042,
@@ -565,8 +565,8 @@ describe('购物车任务视图（B 组，INT-1694：任务在第一级，下分
   })
 })
 
-describe('结果类型只有 1 种 → 树内省略 result_type 层（购物车，任务层恒显）', () => {
-  /** 购物车：两个任务，全部 default → 单一种类（任务层恒显） */
+describe('结果类型只有 1 种 → 树内省略 result_type 层（合并清单，任务层恒显）', () => {
+  /** 合并清单：两个任务，全部 default → 单一种类（任务层恒显） */
   const singleTypeCart = [
     {
       taskId: 1042,
@@ -584,7 +584,7 @@ describe('结果类型只有 1 种 → 树内省略 result_type 层（购物车�
     },
   ]
 
-  it('购物车用例视图：用例 → 设备 → 任务 → 叶（任务层恒显，result_type 层省略）', () => {
+  it('合并清单用例视图：用例 → 设备 → 任务 → 叶（任务层恒显，result_type 层省略）', () => {
     const tree = buildCartCaseView(singleTypeCart)
     const caseNode = tree[0] as CartTreeBranch
     expect(caseNode.level).toBe('case')
@@ -596,7 +596,7 @@ describe('结果类型只有 1 种 → 树内省略 result_type 层（购物车�
     expect(tasks[0].children.every((n) => n.kind === 'leaf')).toBe(true)
   })
 
-  it('购物车设备视图：设备 → 组织层 → 用例 → 任务 → 叶', () => {
+  it('合并清单设备视图：设备 → 组织层 → 用例 → 任务 → 叶', () => {
     const tree = buildCartDeviceView(singleTypeCart)
     const device = tree[0] as CartTreeBranch
     expect(device.level).toBe('device')
@@ -607,7 +607,7 @@ describe('结果类型只有 1 种 → 树内省略 result_type 层（购物车�
     expect((caseNode.children as CartTreeBranch[]).map((t) => t.name)).toEqual(['任务A', '任务B'])
   })
 
-  it('购物车任务视图设备子模式：任务 → 设备 → 组织层 → 用例 → 叶（任务内同样省略）', () => {
+  it('合并清单任务视图设备子模式：任务 → 设备 → 组织层 → 用例 → 叶（任务内同样省略）', () => {
     const tree = buildCartTaskView(singleTypeCart, 'device')
     const taskA = tree[0] as CartTreeBranch
     expect(taskA.level).toBe('task')

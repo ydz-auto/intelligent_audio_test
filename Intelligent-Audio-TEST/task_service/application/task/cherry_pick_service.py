@@ -2,14 +2,14 @@
 """CherryPickService — 挑选合并应用服务（INT-339，task_service 域）。
 
 职责（设计文档 §3/§4/§8，前向可行性评审裁定 1-5）：
-- S1 购物车/挑选集：加购（溯源快照仓储提取，防伪造）、移除、清空、
-  另存挑选集、恢复进购物车（per-user，Favorite 模式）
+- S1 合并清单/挑选集：加购（溯源快照仓储提取，防伪造）、移除、清空、
+  另存挑选集、恢复进合并清单（per-user，Favorite 模式）
 - S2 跨任务挑选查询：多条件 AND 组合筛选（来源任务/设备/用例/标签/
   执行·评估状态/时间范围，设备+用例为负责人点名必支持项）
-- S3 下单 merge：cherry-pick 容器任务（创建即 completed）+ 专有关系表
-  引用源结果（方案 A，禁止搬家语义）+ 合并预览 + 下单校验
-- S4 下单 reexecute：按所选结果的用例×设备集合创建重执行任务并启动
-- S5 下单 reevaluate：逐源任务发起（多次 Reevaluate(mode=selected)，
+- S3 确认合并 merge：cherry-pick 容器任务（创建即 completed）+ 专有关系表
+  引用源结果（方案 A，禁止搬家语义）+ 合并预览 + 确认合并校验
+- S4 确认合并 reexecute：按所选结果的用例×设备集合创建重执行任务并启动
+- S5 确认合并 reevaluate：逐源任务发起（多次 Reevaluate(mode=selected)，
   零评估域改动，裁定 4）
 
 约定：所有方法返回 dict: {success, message, data, code?}；
@@ -97,14 +97,14 @@ class CherryPickService:
         """
         user_id = self._current_user_id()
         if not user_id:
-            return None, ({'success': False, 'message': '未认证用户，禁止使用挑选购物车',
+            return None, ({'success': False, 'message': '未认证用户，禁止使用挑选合并清单',
                            'data': {'code': 401}, 'code': 401})
         return user_id, None
 
-    # ==================== S1 购物车 ====================
+    # ==================== S1 合并清单 ====================
 
     def cart_add(self, data: dict) -> dict:
-        """加入购物车（来源结果勾选集；溯源快照由仓储从源行提取）。"""
+        """加入合并清单（来源结果勾选集；溯源快照由仓储从源行提取）。"""
         try:
             user_id, err = self._require_user()
             if err:
@@ -118,7 +118,7 @@ class CherryPickService:
             if missing and not outcome.get('added'):
                 return {'success': False, 'message': f'所选执行结果不存在或源任务已删除: {missing[:5]}',
                         'data': {'code': 404}, 'code': 404}
-            message = f'已加入购物车 {len(outcome.get("added") or [])} 条'
+            message = f'已加入合并清单 {len(outcome.get("added") or [])} 条'
             if outcome.get('duplicated'):
                 message += f'（重复 {len(outcome["duplicated"])} 条已跳过）'
             if missing:
@@ -127,11 +127,11 @@ class CherryPickService:
         except ValueError as e:
             return {'success': False, 'message': str(e), 'data': {'code': 400}, 'code': 400}
         except Exception as e:
-            logger.error(f"购物车加购失败: {e}", exc_info=True)
+            logger.error(f"合并清单加购失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def cart_remove(self, item_ids: List[int]) -> dict:
-        """从购物车移除条目。"""
+        """从合并清单移除条目。"""
         try:
             user_id, err = self._require_user()
             if err:
@@ -141,11 +141,11 @@ class CherryPickService:
         except ValueError as e:
             return {'success': False, 'message': str(e), 'data': {'code': 400}, 'code': 400}
         except Exception as e:
-            logger.error(f"购物车移除失败: {e}", exc_info=True)
+            logger.error(f"合并清单移除失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def cart_clear(self) -> dict:
-        """清空购物车。"""
+        """清空合并清单。"""
         try:
             user_id, err = self._require_user()
             if err:
@@ -155,11 +155,11 @@ class CherryPickService:
         except ValueError as e:
             return {'success': False, 'message': str(e), 'data': {'code': 400}, 'code': 400}
         except Exception as e:
-            logger.error(f"购物车清空失败: {e}", exc_info=True)
+            logger.error(f"合并清单清空失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def cart_get(self) -> dict:
-        """当前用户购物车内容（按来源任务分组 + 失效标注，设计文档 §3/§10）。
+        """当前用户合并清单内容（按来源任务分组 + 失效标注，设计文档 §3/§10）。
 
         INT-660：读侧 None 用户（AUTH_MODE=off）不再 401，走仓储
         cart_list(None)→[] 空态（对齐收藏「未收藏语义」）。
@@ -167,14 +167,14 @@ class CherryPickService:
         try:
             user_id = self._current_user_id()
             items = self._repo.cart_list(user_id)
-            # INT-577 §11-5：购物车树形分组到 result_type 级需补齐来源用例/设备名
+            # INT-577 §11-5：合并清单树形分组到 result_type 级需补齐来源用例/设备名
             # （候选行 §11-2 同源；缺名容错显示 ID，可用性优先于严格契约）
             case_ids = {str(it.get('source_case_id')) for it in items if it.get('source_case_id')}
             device_ids = {int(it['source_device_id']) for it in items if it.get('source_device_id') is not None}
             case_names = self._case_name_map(case_ids) if case_ids else {}
-            # INT-1693 §11-7：购物车用例视图按 分组/标签 组织，行级补 tags/group_id/
+            # INT-1693 §11-7：合并清单用例视图按 分组/标签 组织，行级补 tags/group_id/
             # group_name（与候选行同源同口径，按响应内全部 source_case_id 一次批量回填）；
-            # with_duration=False——购物车不用时长，不触发 audio gRPC 慢路径。
+            # with_duration=False——合并清单不用时长，不触发 audio gRPC 慢路径。
             case_meta = self._case_meta_map(case_ids, with_duration=False) if case_ids else {}
             device_names = self._fetch_device_names(list(device_ids)) if device_ids else {}
             grouped: Dict[int, List[Dict[str, Any]]] = {}
@@ -209,11 +209,11 @@ class CherryPickService:
         except ValueError as e:
             return {'success': False, 'message': str(e), 'data': {'code': 400}, 'code': 400}
         except Exception as e:
-            logger.error(f"购物车查询失败: {e}", exc_info=True)
+            logger.error(f"合并清单查询失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def _results_exist(self, result_ids: List[int]) -> set:
-        """批量校验结果行仍存在（购物车失效标注，§10）。"""
+        """批量校验结果行仍存在（合并清单失效标注，§10）。"""
         if not result_ids:
             return set()
         from task_service.infrastructure.persistence.models import TestResult
@@ -227,14 +227,14 @@ class CherryPickService:
             session.close()
 
     def cart_save_as_set(self, data: dict) -> dict:
-        """购物车另存为挑选集。"""
+        """合并清单另存为挑选集。"""
         try:
             user_id, err = self._require_user()
             if err:
                 return err
             items = self._repo.cart_list(user_id)
             if not items:
-                return {'success': False, 'message': '购物车为空，无法另存',
+                return {'success': False, 'message': '合并清单为空，无法另存',
                         'data': {'code': 400}, 'code': 400}
             outcome = self._repo.set_save(
                 user_id, data.get('name') or '', data.get('description'),
@@ -300,7 +300,7 @@ class CherryPickService:
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def set_to_cart(self, set_id: int) -> dict:
-        """挑选集恢复进购物车（另存/恢复两向，设计文档 §3）。"""
+        """挑选集恢复进合并清单（另存/恢复两向，设计文档 §3）。"""
         try:
             user_id, err = self._require_user()
             if err:
@@ -312,7 +312,7 @@ class CherryPickService:
             outcome = self._repo.cart_add(
                 user_id, [{'result_id': it['result_id']} for it in detail['items']])
             return {'success': True,
-                    'message': f'已恢复 {len(outcome.get("added") or [])} 条进购物车',
+                    'message': f'已恢复 {len(outcome.get("added") or [])} 条进合并清单',
                     'data': outcome}
         except ValueError as e:
             return {'success': False, 'message': str(e), 'data': {'code': 400}, 'code': 400}
@@ -806,7 +806,7 @@ class CherryPickService:
             # result_type（多级挑选树节点命名与 result_type 分组/筛选数据源）
             case_names = self._case_name_map({r.test_case_id for r, _t in rows if r.test_case_id})
             # INT-1130 §11-7：候选行补用例级元信息——tags/group_id/group_name/duration/rounds
-            # （三视图与购物车分组·标签组织数据源，同源用例管理列表口径；无新表无多余请求）
+            # （三视图与合并清单分组·标签组织数据源，同源用例管理列表口径；无新表无多余请求）
             case_meta = self._case_meta_map({r.test_case_id for r, _t in rows if r.test_case_id})
             device_ids_in_page = {r.device_id for r, _t in rows if r.device_id is not None}
             api_ids_in_page = {r.api_id for r, _t in rows if r.api_id is not None}
@@ -915,20 +915,20 @@ class CherryPickService:
             logger.warning(f"批量查询评估结果失败（按未评估降级）: {e}")
             return set()
 
-    # ==================== S3 合并预览 / 下单 merge ====================
+    # ==================== S3 合并预览 / 确认合并 merge ====================
 
     def preview(self) -> dict:
-        """合并预览（下单前统计/失效校验，设计文档 §3/§10）。
+        """合并预览（确认合并前统计/失效校验，设计文档 §3/§10）。
 
-        预览只读购物车 + 引用结果行，不产生任何副作用（CQRS 查询侧）。
+        预览只读合并清单 + 引用结果行，不产生任何副作用（CQRS 查询侧）。
         INT-660：读侧 None 用户（AUTH_MODE=off）不再 401，走仓储
-        cart_list(None)→[] → 空购物车分支。
+        cart_list(None)→[] → 空合并清单分支。
         """
         try:
             user_id = self._current_user_id()
             items = self._repo.cart_list(user_id)
             if not items:
-                return {'success': False, 'message': '购物车为空',
+                return {'success': False, 'message': '合并清单为空',
                         'data': {'code': 400}, 'code': 400}
             result_ids = [it['result_id'] for it in items]
             rows = self._load_results_with_tasks(result_ids)
@@ -1004,13 +1004,13 @@ class CherryPickService:
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def checkout_merge(self, data: dict) -> dict:
-        """下单 merge：生成 cherry-pick 容器任务 + 结果引用关系（方案 A）。
+        """确认合并 merge：生成 cherry-pick 容器任务 + 结果引用关系（方案 A）。
 
         - 容器任务创建即 completed（§5.3，对齐现有合并容器口径）+ TaskCase
           执行状态按所选结果派生（INT-1715 ②，双状态派生表达式自动生效）
         - 关系行（result_id + 溯源快照）与容器任务同事务原子创建
         - 任务级配置：算法参数/标签取首个来源任务，创建时允许编辑（§5.2 默认口径）
-        - 下单成功已下单条目出清，未下单条目保留（§3 购物车口径）
+        - 合并成功已确认合并条目出清，未确认合并条目保留（§3 合并清单口径）
         """
         try:
             user_id, err = self._require_user()
@@ -1022,13 +1022,13 @@ class CherryPickService:
                         'data': {'code': 400}, 'code': 400}
             items = self._repo.cart_list(user_id)
             if not items:
-                return {'success': False, 'message': '购物车为空，无法下单',
+                return {'success': False, 'message': '合并清单为空，无法确认合并',
                         'data': {'code': 400}, 'code': 400}
             result_ids = [it['result_id'] for it in items]
             rows = self._load_results_with_tasks(result_ids)
             valid_items = [it for it in items if it['result_id'] in rows]
             if not valid_items:
-                return {'success': False, 'message': '购物车条目全部失效（源结果已删除），无法下单',
+                return {'success': False, 'message': '合并清单条目全部失效（源结果已删除），无法确认合并',
                         'data': {'code': 400}, 'code': 400}
 
             new_task_id = self._create_container_task(name, data, rows, valid_items, user_id)
@@ -1036,9 +1036,9 @@ class CherryPickService:
                 from api_gateway.application.services.stats_cache import refresh_stats_cache
                 refresh_stats_cache()
             except Exception:
-                logger.debug("挑选合并下单后刷新统计缓存失败", exc_info=True)
+                logger.debug("挑选合并确认合并后刷新统计缓存失败", exc_info=True)
 
-            # 出清已下单条目，未下单（失效/重复）条目保留（§3）
+            # 出清已确认合并条目，未确认合并（失效/重复）条目保留（§3）
             self._repo.cart_clear(user_id, keep_result_ids=[r for r in result_ids if r not in rows])
             return {'success': True, 'message': f'挑选合并任务「{name}」已创建',
                     'data': {'task_id': new_task_id, 'result_count': len(rows)},
@@ -1046,13 +1046,13 @@ class CherryPickService:
         except ValueError as e:
             return {'success': False, 'message': str(e), 'data': {'code': 400}, 'code': 400}
         except Exception as e:
-            logger.error(f"挑选合并下单失败: {e}", exc_info=True)
+            logger.error(f"挑选合并合并失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def _load_results_with_tasks(self, result_ids: List[int]) -> Dict[int, tuple]:
         """批量加载 (result_id → (TestResult, Task))，源任务被删视为失效。
 
-        INT-423：源任务私有对非 owner 视为失效（越权读取源数据不可下单）。
+        INT-423：源任务私有对非 owner 视为失效（越权读取源数据不可确认合并）。
         """
         from task_service.infrastructure.persistence.models import Task, TestResult
         from shared.models.database import get_db_session
@@ -1066,8 +1066,8 @@ class CherryPickService:
         try:
             results = session.query(TestResult).filter(
                 TestResult.id.in_(ids),
-                TestResult.excluded == 0,  # noqa: E712 — 软删结果不可再下单
-                TestResult.deleted.is_(False),  # noqa: E712 — 已逻辑删除的结果不可再下单
+                TestResult.excluded == 0,  # noqa: E712 — 软删结果不可再确认合并
+                TestResult.deleted.is_(False),  # noqa: E712 — 已逻辑删除的结果不可再确认合并
             ).all()
             task_ids = {r.task_id for r in results if r.task_id}
             if task_ids:
@@ -1199,7 +1199,7 @@ class CherryPickService:
                 case_device_map[tc.test_case_id] = tc
 
             # 参与状态派生的所选结果（按用例分组）。INT-1715 P3：已被「从任务移除
-            # 用例」排除的结果（excluded=1）不参与派生——购物车若混入源任务已移除
+            # 用例」排除的结果（excluded=1）不参与派生——合并清单若混入源任务已移除
             # 的结果，不应把容器用例行状态带偏（候选查询本就剔除这类行）。
             case_rows: Dict[str, List[Any]] = {}
             for result, _task in rows.values():
@@ -1437,10 +1437,10 @@ class CherryPickService:
         finally:
             session.close()
 
-    # ==================== S4 下单 reexecute ====================
+    # ==================== S4 确认合并 reexecute ====================
 
     def checkout_reexecute(self, data: dict) -> dict:
-        """下单 reexecute：按所选结果的用例×设备集合创建重执行任务并启动。
+        """确认合并 reexecute：按所选结果的用例×设备集合创建重执行任务并启动。
 
         覆盖集合 = 所选结果去重后的 (用例, 用例级被测设备路由)（验收 §5/§12.7）；
         复用任务创建先例（create_task_with_relations + case_devices 用例级路由），
@@ -1452,11 +1452,11 @@ class CherryPickService:
                 return err
             items = self._repo.cart_list(user_id)
             if not items:
-                return {'success': False, 'message': '购物车为空',
+                return {'success': False, 'message': '合并清单为空',
                         'data': {'code': 400}, 'code': 400}
             rows = self._load_results_with_tasks([it['result_id'] for it in items])
             if not rows:
-                return {'success': False, 'message': '购物车条目全部失效，无法下单',
+                return {'success': False, 'message': '合并清单条目全部失效，无法确认合并',
                         'data': {'code': 400}, 'code': 400}
 
             # 用例×设备集合（去重，设备路由从源 TaskCase 继承）
@@ -1497,7 +1497,7 @@ class CherryPickService:
         except ValueError as e:
             return {'success': False, 'message': str(e), 'data': {'code': 400}, 'code': 400}
         except Exception as e:
-            logger.error(f"挑选重执行下单失败: {e}", exc_info=True)
+            logger.error(f"挑选重执行合并失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def _inherit_case_devices(self, rows: Dict[int, tuple]) -> List[Dict[str, Any]]:
@@ -1533,12 +1533,12 @@ class CherryPickService:
         finally:
             session.close()
 
-    # ==================== S5 下单 reevaluate ====================
+    # ==================== S5 确认合并 reevaluate ====================
 
     def checkout_reevaluate(self, data: dict) -> dict:
-        """下单 reevaluate：逐源任务发起（裁定 4，零评估域改动）。
+        """确认合并 reevaluate：逐源任务发起（裁定 4，零评估域改动）。
 
-        对购物车条目按来源任务分组，逐任务发起 Reevaluate(mode=selected,
+        对合并清单条目按来源任务分组，逐任务发起 Reevaluate(mode=selected,
         case_ids=该任务下所选用例)；Reevaluate RPC 为任务粒度，不动评估域契约。
         """
         try:
@@ -1547,12 +1547,12 @@ class CherryPickService:
                 return err
             items = self._repo.cart_list(user_id)
             if not items:
-                return {'success': False, 'message': '购物车为空',
+                return {'success': False, 'message': '合并清单为空',
                         'data': {'code': 400}, 'code': 400}
             rows = self._load_results_with_tasks([it['result_id'] for it in items])
             valid_items = [it for it in items if it['result_id'] in rows]
             if not valid_items:
-                return {'success': False, 'message': '购物车条目全部失效，无法下单',
+                return {'success': False, 'message': '合并清单条目全部失效，无法确认合并',
                         'data': {'code': 400}, 'code': 400}
 
             # 按来源任务分组 → {task_id: set(case_ids)}
@@ -1596,13 +1596,13 @@ class CherryPickService:
         except ValueError as e:
             return {'success': False, 'message': str(e), 'data': {'code': 400}, 'code': 400}
         except Exception as e:
-            logger.error(f"挑选重评估下单失败: {e}", exc_info=True)
+            logger.error(f"挑选重评估合并失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
-    # ==================== 下单统一入口 ====================
+    # ==================== 确认合并统一入口 ====================
 
     def checkout(self, data: dict) -> dict:
-        """下单统一入口（action=merge/reexecute/reevaluate，设计文档 §8）。
+        """确认合并统一入口（action=merge/reexecute/reevaluate，设计文档 §8）。
 
         merge 为默认出口（对齐 §8 checkout 契约）。
         """
@@ -1610,7 +1610,7 @@ class CherryPickService:
         try:
             action = CherryPickCheckoutAction(action)
         except ValueError:
-            return {'success': False, 'message': f'非法下单出口: {action}',
+            return {'success': False, 'message': f'非法确认合并出口: {action}',
                     'data': {'code': 400}, 'code': 400}
         if action is CherryPickCheckoutAction.MERGE:
             return self.checkout_merge(data)
@@ -1665,7 +1665,7 @@ class CherryPickService:
           audio_service gRPC 批量查询），无音频/无时长返回 None
         - rounds：len(config.get('rounds') or [])（轮次数，不返回 rounds 数组本身）
 
-        INT-1693：with_duration=False 时跳过音频收集与 audio gRPC（购物车只要分组/
+        INT-1693：with_duration=False 时跳过音频收集与 audio gRPC（合并清单只要分组/
         标签），此时 duration 恒 None，分组/标签口径与候选行完全一致。
 
         INT-1693 返工：用例软删（deleted=true）与查不到同口径——一律不进 map，
@@ -1747,7 +1747,7 @@ class CherryPickService:
 
 
 def task_lifecycle_start(task_id: int) -> dict:
-    """启动任务（S4 重执行下单用，走正常执行链路）。"""
+    """启动任务（S4 重执行确认合并用，走正常执行链路）。"""
     from task_service.application.task.task_lifecycle_service import task_lifecycle_service
     return task_lifecycle_service.start(task_id)
 

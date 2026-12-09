@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """INT-401 P1-3 复验专项走查（ad hoc，真实浏览器）：终态(completed)任务详情
-「加入购物车」入口即时出现 + 暂停/停止按钮不误显。
+「加入合并清单」入口即时出现 + 暂停/停止按钮不误显。
 
 P1-3 原缺陷：终态任务详情 taskStatus 卡 PENDING → 挑选入口不显示、暂停/停止误显。
 开发修复：fetchTaskDetails 以 GET /tasks/{id} status 初始化 taskStatus +
@@ -38,7 +38,7 @@ def _hard_sweep_orphans():
 
 
 def test_p13_completed_detail_pick_visible_pause_stop_hidden(page, api_client):
-    """终态任务详情：加入购物车入口即时可见（≤15s），暂停/停止不显示。
+    """终态任务详情：加入合并清单入口即时可见（≤15s），暂停/停止不显示。
 
     这是 P1-3 打回场景的稳定复现（连续 2 次实测原为必现）：
     造 completed 任务 → 列表打开详情 → 断言正向（有挑选入口）+ 反向（无暂停/停止）。
@@ -64,11 +64,11 @@ def test_p13_completed_detail_pick_visible_pause_stop_hidden(page, api_client):
         page.driver.execute_script('arguments[0].click();', view[0])
         page.wait_visible(TASK_DETAIL_MODAL, timeout=20)
 
-        # 正向：终态任务「加入购物车」入口应即时出现（P1-3 修复后应 <15s）
+        # 正向：终态任务「加入合并清单」入口应即时出现（P1-3 修复后应 <15s）
         pick = WebDriverWait(page.driver, 15).until(
             lambda d: [b for b in d.find_elements(By.CSS_SELECTOR, f'{TASK_DETAIL_MODAL} button')
-                       if b.is_displayed() and '加入购物车' in (b.text or '')])
-        assert pick, 'completed 任务详情应显示「加入购物车」入口'
+                       if b.is_displayed() and '加入合并清单' in (b.text or '')])
+        assert pick, 'completed 任务详情应显示「加入合并清单」入口'
 
         # 反向：暂停/停止按钮不应出现在终态任务详情
         modal_buttons = page.driver.find_elements(
@@ -84,7 +84,7 @@ def test_p13_completed_detail_pick_visible_pause_stop_hidden(page, api_client):
             EC.visibility_of_element_located((By.CSS_SELECTOR, CP_DIALOG)))
         page.settle(0.8)
         dialog = page.find_visible(CP_DIALOG, timeout=10)
-        assert dialog.is_displayed(), '点击加入购物车应打开 CherryPickDialog'
+        assert dialog.is_displayed(), '点击加入合并清单应打开 CherryPickDialog'
         print('P1-3 走查通过：completed 详情挑选入口可见、暂停/停止隐藏、向导可开')
     finally:
         _cleanup_task_and_cases(api_client, task_id, handles)
@@ -137,8 +137,8 @@ def test_p13_regression_running_detail_pause_stop_visible_pick_hidden(page, api_
 
         # 挑选入口不应出现（仅终态可挑）
         pick = [b for b in modal_buttons if b.is_displayed()
-                and '加入购物车' in (b.text or '')]
-        assert not pick, 'running 任务详情不应显示「加入购物车」入口'
+                and '加入合并清单' in (b.text or '')]
+        assert not pick, 'running 任务详情不应显示「加入合并清单」入口'
         print('P1-3 回归通过：running 详情暂停/停止可见、无挑选入口')
     finally:
         # 数据卫生：running 态任务走软删/purge 会被业务门禁拒绝（不能删运行中任务），

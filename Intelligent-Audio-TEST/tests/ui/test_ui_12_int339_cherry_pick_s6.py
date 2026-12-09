@@ -10,11 +10,11 @@
   （视图层读 itemCount，snake_case 不再泄漏）
 - P2-3 溯源展开/收起对称 + 多卡独立缓存：标题行常显可再收起；展开卡 A 后
   展开卡 B，卡 A 溯源不被覆盖（toggleSource 漏加 taskId 修复——展开必渲染）
-- P3-1 候选/购物车行设备显示名称（非裸 ID）
+- P3-1 候选/合并清单行设备显示名称（非裸 ID）
 
 数据口径：全部写入隔离库 intelligent_audio_test_test（栈门禁强制），
 自建自清；源任务经 API 创建 + 直写 completed，test_results 直插，容器任务
-经真实 checkout_merge 下单生成（源任务保持原样红线不触碰）。
+经真实 checkout_merge 确认合并生成（源任务保持原样红线不触碰）。
 """
 import time
 
@@ -110,7 +110,7 @@ def _checkout_merge(api_client, result_ids, name: str) -> int:
                               {'action': 'merge', 'name': name})
     d = data.get('data') or {}
     tid = d.get('taskId') or d.get('task_id')
-    assert tid, f'下单 merge 失败: {str(data)[:200]}'
+    assert tid, f'确认合并 merge 失败: {str(data)[:200]}'
     return int(tid)
 
 
@@ -159,13 +159,13 @@ def _setup_cherry_data(api_client):
 
 
 def _cleanup_cherry_data(api_client, h):
-    """teardown：购物车/挑选集 → 关系/结果/设备 → 任务（软删+purge）→ 用例/分组。
+    """teardown：合并清单/挑选集 → 关系/结果/设备 → 任务（软删+purge）→ 用例/分组。
 
     顺序优先解除 FK（task_cherry_pick_relations.cherry_pick_task_id →
     test_tasks.id），再删任务；全部 best-effort。
     """
     db_url = h['db_url']
-    # 1. API 清购物车 + 删我的挑选集（先解除 set_items FK）
+    # 1. API 清合并清单 + 删我的挑选集（先解除 set_items FK）
     try:
         api_client.request('DELETE', '/tasks/cherry-picks/cart/items')
     except Exception:
@@ -182,7 +182,7 @@ def _cleanup_cherry_data(api_client, h):
                     pass
     except Exception:
         pass
-    # 2. 直接 DB：关系 → 结果 → 设备 → 残留购物车/挑选集（API 失败兜底）
+    # 2. 直接 DB：关系 → 结果 → 设备 → 残留合并清单/挑选集（API 失败兜底）
     conn = psycopg2.connect(db_url, connect_timeout=5)
     try:
         with conn.cursor() as cur:
@@ -324,7 +324,7 @@ def _page_indicator(page) -> str:
 
 
 def _open_pick_dialog_from_detail(page, task_id, task_name, timeout: float = 40):
-    """任务详情「加入购物车」入口 → CherryPickDialog（INT-401 presetTaskId 预筛选）。"""
+    """任务详情「加入合并清单」入口 → CherryPickDialog（INT-401 presetTaskId 预筛选）。"""
     page.goto(TASKS_ROUTE)
     page.wait_visible('.task-card', timeout=timeout)
     page.settle(0.5)
@@ -334,8 +334,8 @@ def _open_pick_dialog_from_detail(page, task_id, task_name, timeout: float = 40)
     page.driver.execute_script('arguments[0].click();', view)
     page.wait_visible('.task-detail-modal', timeout=timeout)
     page.settle(0.8)
-    add = _find_button_in(page, '.task-detail-modal', '加入购物车', timeout=40)
-    assert add is not None, '任务详情缺「加入购物车」入口（任务应为终态）'
+    add = _find_button_in(page, '.task-detail-modal', '加入合并清单', timeout=40)
+    assert add is not None, '任务详情缺「加入合并清单」入口（任务应为终态）'
     page.driver.execute_script('arguments[0].click();', add)
     page.wait_visible(CP_DIALOG, timeout=25)
     page.settle(0.8)
@@ -386,7 +386,7 @@ def test_pick_dialog_candidate_device_name(page, cherry_pick_s6_data):
 
 
 def test_save_as_set_shows_item_count(page, api_client, cherry_pick_s6_data):
-    """P2-2：另存挑选集 → 挑选集行显示条数（视图读 itemCount）；购物车行设备名（P3-1）。"""
+    """P2-2：另存挑选集 → 挑选集行显示条数（视图读 itemCount）；合并清单行设备名（P3-1）。"""
     h = cherry_pick_s6_data
     set_name = f'ui339_挑选集_{h["suffix"]}'
     try:
@@ -395,16 +395,16 @@ def test_save_as_set_shows_item_count(page, api_client, cherry_pick_s6_data):
         # 全选本页（2 条候选）→ 加购按钮计数（2）
         _js_click_button(page, CP_DIALOG, '全选本页')
         page.settle(0.3)
-        add = _find_button_in(page, CP_DIALOG, '加入购物车')
+        add = _find_button_in(page, CP_DIALOG, '加入合并清单')
         assert '（2）' in (add.text or ''), f'加购按钮计数异常: {add.text!r}'
-        _js_click_button(page, CP_DIALOG, '加入购物车')
-        # 购物车步：共 2 条 + 行设备名称
+        _js_click_button(page, CP_DIALOG, '加入合并清单')
+        # 合并清单步：共 2 条 + 行设备名称
         WebDriverWait(page.driver, 15).until(
             lambda d: '共 2 条' in ' '.join(
                 el.text for el in d.find_elements(By.CSS_SELECTOR, CP_TOOLBAR_INFO)))
         cart_metas = [el.text for el in page.find_all(CP_ROW_META)]
         assert any(f'设备 {h["device_name"]}' in m for m in cart_metas), \
-            f'购物车行设备名缺失: {cart_metas!r}'
+            f'合并清单行设备名缺失: {cart_metas!r}'
         # 另存挑选集
         _js_click_button(page, CP_DIALOG, '另存为挑选集')
         page.wait_visible('.input-confirm-modal', timeout=12)

@@ -3,7 +3,7 @@
  * snake_case 唯一出现层；前端只见 camelCase Domain。
  * 对照契约：cherry_pick_bp.py + task_service/application/task/cherry_pick_service.py 实测响应。
  * §11-2/§11-5 落地后（INT-762 审计）：candidates 已返 case_name/device_name/api_name/
- * result_type/algorithm_type，购物车快照已返 source_case_name/source_device_name/
+ * result_type/algorithm_type，合并清单快照已返 source_case_name/source_device_name/
  * source_result_type（source_api_name 缺省 undefined）——adapter 直取；
  * 缺名（后端返回 null / case_id 兜底）时经 name map 二次装饰，仍缺则降级显示 ID。
  * INT-1497 §11-7：candidates 另返 tags/group_id/group_name/duration/rounds，adapter 转
@@ -210,7 +210,7 @@ export function fromCartEntryDto(
       dto.source_result_type && dto.source_result_type.trim()
         ? dto.source_result_type
         : null, // §11-5 历史快照缺 source_result_type → 折叠「结果类型待补充」
-    // INT-1693 §11-7：cart_get 逐行补用例域真名（与候选行同口径）→ 购物车/复核的用例层组织
+    // INT-1693 §11-7：cart_get 逐行补用例域真名（与候选行同口径）→ 合并清单/复核的用例层组织
     // 出真分组/真标签名；历史条目缺省时 tags=[] 归「未设置标签」、groupId/Name=null 归「未分组」。
     sourceTags: dto.tags ?? [],
     sourceGroupId: dto.group_id ?? null,

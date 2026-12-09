@@ -3,7 +3,7 @@
  * 真实接口（经 client.ts 统一信封解包；后端缺口按 §11-2/§11-5 降级，不写兼容层）：
  *   GET    /api/v1/tasks/cherry-picks/pickable-tasks （阶段 1 可挑选任务清单，INT-1496）
  *   GET    /api/v1/tasks/cherry-picks/candidates      （候选行，多条件 AND）
- *   GET    /api/v1/tasks/cherry-picks/cart            （购物车读）
+ *   GET    /api/v1/tasks/cherry-picks/cart            （合并清单读）
  *   POST   /api/v1/tasks/cherry-picks/cart/items      （加购）
  *   POST   /api/v1/tasks/cherry-picks/cart/items/remove （移除单条/节点/整组/批量）
  *   DELETE /api/v1/tasks/cherry-picks/cart/items      （清空）
@@ -12,7 +12,7 @@
  *   POST   /api/v1/tasks/cherry-picks/sets/{id}/to-cart（恢复挑选集）
  *   DELETE /api/v1/tasks/cherry-picks/sets/{id}       （删除挑选集）
  *   POST   /api/v1/tasks/cherry-picks/preview         （复核摘要）
- *   POST   /api/v1/tasks/cherry-picks/cart/checkout   （下单，action=merge/reexecute/reevaluate）
+ *   POST   /api/v1/tasks/cherry-picks/cart/checkout   （确认合并，action=merge/reexecute/reevaluate）
  * 统一容器列表：GET /api/v1/tasks?merged=true ∪ cherry_pick=true 双查询合并（§11-1）。
  * 名称装饰：candidates/cart 缺 case_name/device_name/api_name（§11-2/§11-5），
  * 本层经真实 test-devices / apis / testcases 列表构建 name map 注入 adapter。
@@ -86,7 +86,7 @@ export interface CherryPickTreeParams {
 
 /* ============================================================
  * 名称装饰（真实列表源：test-devices / apis / testcases）
- * 设备/API 名（快，候选/购物车直用）；用例名（testcases 全量分页较慢，
+ * 设备/API 名（快，候选/合并清单直用）；用例名（testcases 全量分页较慢，
  * 不阻塞候选查询——hook 层背景拉取后对候选行二次装饰）。
  * ============================================================ */
 
@@ -125,7 +125,7 @@ async function fetchApiNameMap(): Promise<Map<number, string>> {
   }
 }
 
-/** 会话级设备/API 名缓存（快路径：候选与购物车直用，不阻塞） */
+/** 会话级设备/API 名缓存（快路径：候选与合并清单直用，不阻塞） */
 export function getDeviceApiNameMaps(): Promise<{
   devices: Map<number, string>
   apis: Map<number, string>
@@ -440,10 +440,10 @@ export function __resetCherryPickSessionCache() {
 }
 
 /* ============================================================
- * 购物车
+ * 合并清单
  * ============================================================ */
 
-/** 购物车读（GET /tasks/cherry-picks/cart，per-user 分组返回；用例名留空由调用方二次装饰） */
+/** 合并清单读（GET /tasks/cherry-picks/cart，per-user 分组返回；用例名留空由调用方二次装饰） */
 export async function fetchCart(): Promise<PickCartGroup[]> {
   const names = await getFastNameMaps()
   const data = await request<CherryPickCartDto>('GET', '/tasks/cherry-picks/cart')
@@ -478,7 +478,7 @@ export async function removeCartItems(itemIds: string[]): Promise<{ removed: num
   return { removed: data.removed }
 }
 
-/** 清空购物车（DELETE /tasks/cherry-picks/cart/items） */
+/** 清空合并清单（DELETE /tasks/cherry-picks/cart/items） */
 export async function clearCart(): Promise<{ cleared: number }> {
   const data = await request<CherryPickRemoveResultDto>(
     'DELETE',
@@ -516,7 +516,7 @@ export async function savePickSet(name: string): Promise<PickSet> {
   }
 }
 
-/** 恢复挑选集进购物车（POST /tasks/cherry-picks/sets/{id}/to-cart） */
+/** 恢复挑选集进合并清单（POST /tasks/cherry-picks/sets/{id}/to-cart） */
 export async function restorePickSet(setId: string): Promise<{ restored: number }> {
   const data = await request<CherryPickRestoreResultDto>(
     'POST',
@@ -531,10 +531,10 @@ export async function deletePickSet(setId: string): Promise<void> {
 }
 
 /* ============================================================
- * 复核 / 下单
+ * 复核 / 确认合并
  * ============================================================ */
 
-/** 复核摘要（POST /tasks/cherry-picks/preview；购物车空 → 400 → 兜底空预览） */
+/** 复核摘要（POST /tasks/cherry-picks/preview；合并清单空 → 400 → 兜底空预览） */
 export async function fetchCherryPickPreview(): Promise<PickPreview> {
   try {
     const data = await request<CherryPickPreviewDto>(
@@ -544,7 +544,7 @@ export async function fetchCherryPickPreview(): Promise<PickPreview> {
     return fromPreviewDto(data)
   } catch (err) {
     if (err instanceof ApiError && err.httpStatus === 400) {
-      // 购物车为空（后端「购物车为空」400）：返回空预览供复核页空态兜底
+      // 合并清单为空（后端「合并清单为空」400）：返回空预览供复核页空态兜底
       return {
         totalResults: 0,
         invalidResultIds: [],
@@ -574,7 +574,7 @@ export interface CheckoutResult {
   keptItemIds: string[]
 }
 
-/** 下单（POST /tasks/cherry-picks/cart/checkout；三出口响应形态按 action 分流） */
+/** 确认合并（POST /tasks/cherry-picks/cart/checkout；三出口响应形态按 action 分流） */
 export async function checkoutCart(payload: CheckoutPayload): Promise<CheckoutResult> {
   const body: Record<string, unknown> = {
     action: payload.action,

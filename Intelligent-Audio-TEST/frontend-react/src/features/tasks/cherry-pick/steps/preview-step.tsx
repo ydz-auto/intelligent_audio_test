@@ -2,9 +2,9 @@
  * 预览步骤（Step 3/4，18_挑选合并功能交互重设计.md §5.1 / §5.2 / §5.3，INT-2003）。
  * 头 3 枚摘要徽章（结果 / 来源任务 / 设备·用例）+ 四条预校验 Alert + 只读容器组成预览 + 页脚两钮。
  * 语义：合并不可逆，本步让用户看到「合并后会生成什么形状的容器」；编辑（勾选 / 移除 / 批量 /
- * 清空 / 另存挑选集）一律留在 Step 2 购物车——本步无复选框、无移除钮、无批量浮条。
- * 取数：`usePreviewComposition`（购物车快照 + POST /tasks/cherry-picks/preview，零新增接口）。
- * 主钮 `{n}` 口径 = `preview.totalResults`（有效条目数，已剔除失效），不取购物车 `total`。
+ * 清空 / 另存挑选集）一律留在 Step 2 合并清单——本步无复选框、无移除钮、无批量浮条。
+ * 取数：`usePreviewComposition`（合并清单快照 + POST /tasks/cherry-picks/preview，零新增接口）。
+ * 主钮 `{n}` 口径 = `preview.totalResults`（有效条目数，已剔除失效），不取合并清单 `total`。
  */
 import { Info, Layers, ShoppingCart, TriangleAlert } from 'lucide-react'
 
@@ -20,7 +20,7 @@ export function PreviewStep({
   onGoCart,
   onGoCheckout,
 }: {
-  /** 返回购物车修改（Step 2；失效条目的移除动作也指回这里，§5.2 ②） */
+  /** 返回合并清单修改（Step 2；失效条目的移除动作也指回这里，§5.2 ②） */
   onGoCart: () => void
   onGoCheckout: () => void
 }) {
@@ -37,14 +37,14 @@ export function PreviewStep({
     <div className='flex flex-wrap items-center gap-2 border-t pt-3'>
       <Button variant='ghost' size='sm' onClick={onGoCart}>
         <ShoppingCart aria-hidden='true' className='size-3.5' />
-        返回购物车修改
+        返回合并清单修改
       </Button>
       <span className='text-muted-foreground/70 text-[11px]'>
-        预览为只读：勾选 / 移除 / 批量移除 / 一键移除失效只在购物车进行
+        预览为只读：勾选 / 移除 / 批量移除 / 一键移除失效只在合并清单进行
       </span>
       <div className='ml-auto'>
         <Button size='sm' disabled={!canCheckout} onClick={onGoCheckout}>
-          {canCheckout ? `确认下单（${mergeCount}）` : '确认下单'}
+          {canCheckout ? `确认合并（${mergeCount}）` : '确认合并'}
         </Button>
       </div>
     </div>
@@ -58,7 +58,7 @@ export function PreviewStep({
           <Badge variant='outline' className='rounded-md px-1.5 text-[11px]'>
             只读
           </Badge>
-          <span className='text-muted-foreground text-xs'>下单后将生成的容器组成</span>
+          <span className='text-muted-foreground text-xs'>确认合并后将生成的容器组成</span>
         </div>
 
         {/* ① 头部摘要：只在本步骤出现一次（Step 4 已去重，§5.3） */}
@@ -82,12 +82,12 @@ export function PreviewStep({
           )}
         </div>
 
-        {/* ② 预校验 Alert（前三条沿用现文案，失效条补「本次将合并 {m} 条」且动作指回购物车） */}
+        {/* ② 预校验 Alert（前三条沿用现文案，失效条补「本次将合并 {m} 条」且动作指回合并清单） */}
         {data && invalidCount > 0 && (
           <Alert variant='destructive' className='border-warning/40'>
             <TriangleAlert aria-hidden='true' />
             <AlertTitle className='text-warning'>
-              {invalidCount} 条购物车条目已失效（源结果被删除），下单时将跳过，本次将合并{' '}
+              {invalidCount} 条合并清单条目已失效（源结果被删除），确认合并时将跳过，本次将合并{' '}
               {mergeCount ?? 0} 条
             </AlertTitle>
             <AlertDescription>
@@ -97,7 +97,7 @@ export function PreviewStep({
                 className='text-warning mt-1 h-6'
                 onClick={onGoCart}
               >
-                返回购物车移除
+                返回合并清单移除
               </Button>
             </AlertDescription>
           </Alert>
@@ -136,7 +136,7 @@ export function PreviewStep({
               {data.configFields?.join('、') ?? '配置'}）不一致，新任务默认取首个来源任务配置，可展开「任务级配置」覆盖
             </AlertTitle>
             <AlertDescription>
-              下单步骤可展开「任务级配置」覆盖，确认下单前会再次确认。
+              确认合并步骤可展开「任务级配置」覆盖，确认合并前会再次确认。
             </AlertDescription>
           </Alert>
         )}

@@ -28,7 +28,7 @@ export interface ContainerCompositionModel {
   isLoading: boolean
   trace: ContainerSourceTrace | null
   entries: CompositionEntry[]
-  /** 按来源任务分组（与购物车 PickCartGroup 同构，喂 CartTree / 三视图） */
+  /** 按来源任务分组（与合并清单 PickCartGroup 同构，喂 CartTree / 三视图） */
   groups: PickCartGroup[]
   summary: CompositionSummary
   /** 任一叶行执行状态 / 评估状态取自降级用例行（工具行一次性提示，§5.5.4） */

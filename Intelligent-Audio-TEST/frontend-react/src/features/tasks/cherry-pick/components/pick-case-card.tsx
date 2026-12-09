@@ -1,8 +1,8 @@
 /**
- * 挑选/购物车 compact 用例卡（18_挑选合并交互重设计.md §3.8.3/§4.2，INT-1047）。
+ * 挑选/合并清单 compact 用例卡（18_挑选合并交互重设计.md §3.8.3/§4.2，INT-1047）。
  * CaseCard compact 变体：复用 features/testcases/components/case-card.tsx 字段口径
  * （名称 / CaseIdBadge / 算法徽章 / 标签 / 时长 / 轮次 / 计数 Badge），hideMeta + 精简操作区 + 展开三角。
- * 用例视图用例节点与购物车用例节点共用；勾选走 R6 用例级（购物车侧为批量移除选择）。
+ * 用例视图用例节点与合并清单用例节点共用；勾选走 R6 用例级（合并清单侧为批量移除选择）。
  */
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
@@ -32,13 +32,13 @@ export interface PickCaseCardProps {
   count: number
   /** 勾选态（R3 三态） */
   state: SelectionState
-  /** 勾选切换（R6 用例级 / 购物车批量移除选择） */
+  /** 勾选切换（R6 用例级 / 合并清单批量移除选择） */
   onToggle: (select: boolean) => void
   open: boolean
   onToggleOpen: () => void
-  /** 徽章行前导（购物车失效提示等） */
+  /** 徽章行前导（合并清单失效提示等） */
   badgeLeading?: React.ReactNode
-  /** 右操作区（购物车：移除该组钮） */
+  /** 右操作区（合并清单：移除该组钮） */
   actions?: React.ReactNode
   /** 只读态（容器组成区 §5.5.3：不渲染勾选框，既成事实不可选择） */
   readOnly?: boolean
