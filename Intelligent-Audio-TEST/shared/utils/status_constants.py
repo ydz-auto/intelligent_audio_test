@@ -90,22 +90,22 @@ RESULT_TYPE_PENDING = 'default'
 # - api：API 通道执行结果
 # - e2e：设备 E2E 执行结果
 # - final：多轮用例的最终聚合结果（e2e get_final_results）
-# - real_time：实时识别结果
-# - non_real_time：非实时（录音/离线）识别结果
+# - real-time：实时识别结果
+# - non-real-time：非实时（录音/离线）识别结果
 RESULT_TYPE_API = 'api'
 RESULT_TYPE_E2E = 'e2e'
 RESULT_TYPE_FINAL = 'final'
-RESULT_TYPE_REAL_TIME = 'real_time'
-RESULT_TYPE_NON_REAL_TIME = 'non_real_time'
+RESULT_TYPE_REAL_TIME = 'real-time'
+RESULT_TYPE_NON_REAL_TIME = 'non-real-time'
 
-# 实时结果类型的历史写法（驱动/存量数据存在 realtime/real-time 变体）
+# 实时结果类型的历史写法（存量数据存在 real_time/realtime 变体）
 _REAL_TIME_RESULT_TYPE_ALIASES = frozenset(
-    {RESULT_TYPE_REAL_TIME, 'realtime', 'real-time'}
+    {RESULT_TYPE_REAL_TIME, 'real_time', 'realtime'}
 )
 
 
 def is_real_time_result_type(value) -> bool:
-    """结果类型是否为实时（兼容 real_time/realtime/real-time 历史写法）。"""
+    """结果类型是否为实时（兼容 real_time/realtime 历史写法）。"""
     return str(value or '').strip().lower() in _REAL_TIME_RESULT_TYPE_ALIASES
 
 # 执行终态状态集合（completed/failed；ExecutionStatus 无 SKIPPED）

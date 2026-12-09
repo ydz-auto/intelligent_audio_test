@@ -1067,7 +1067,7 @@ class CherryPickService:
             results = session.query(TestResult).filter(
                 TestResult.id.in_(ids),
                 TestResult.excluded == 0,  # noqa: E712 — 软删结果不可再下单
-                TestResult.deleted.is_(False),  # noqa: E712 — 用例库软删结果不可再下单
+                TestResult.deleted.is_(False),  # noqa: E712 — 已逻辑删除的结果不可再下单
             ).all()
             task_ids = {r.task_id for r in results if r.task_id}
             if task_ids:
@@ -1424,7 +1424,7 @@ class CherryPickService:
             ).filter(
                 TestResult.id.in_(ids),
                 TestResult.excluded == 0,  # noqa: E712 — 软删结果按缺失处理
-                TestResult.deleted.is_(False),  # noqa: E712 — 用例库软删结果按缺失处理
+                TestResult.deleted.is_(False),  # noqa: E712 — 已逻辑删除的结果按缺失处理
             ).all()
             return {int(r[0]): {
                 'result_type': r[1] or RESULT_TYPE_PENDING,

@@ -564,7 +564,7 @@ class TestCaseGroupMixin:
                         'deleted_by_user_id': operator_id,
                         'updated_at': now,
                     }, synchronize_session=False)
-                    # 用例软删联动：级联软删用例的历史结果统一打 deleted=true
+                    # 结果逻辑删除：分组级联软删用例时，级联逻辑删除其历史结果
                     session.query(TestResult).filter(
                         TestResult.test_case_id.in_(visible_ids)).update(
                         {'deleted': True}, synchronize_session=False)

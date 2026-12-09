@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
-"""迁移脚本：test_results 新增 deleted 用例软删除联动列（BOOLEAN）
+"""迁移脚本：test_results 新增 deleted 结果逻辑删除列（BOOLEAN）
 
 背景：
 - 用例库软删（test_cases.deleted=true）后，其历史 test_results 未打任何标记，
   候选 / 容器 / 报告仍会读到这些结果，出现「软删结果混进候选、容器、报告」；
-- 现有 ``excluded`` 只表达「用户主动排除 / 重提取旧结果」，与用例软删语义不同，
-  不能复用；
-- 本脚本新增 ``deleted``（false=正常 true=所属用例已软删），并把存量软删用例的
-  历史结果回填为 true。应用侧软删/恢复用例时联动维护该列，读取统一过滤
-  deleted = false。
+- 现有 ``excluded`` 只表达「用户主动排除 / 重提取旧结果」，与「结果逻辑删除」
+  语义不同，不能复用；
+- 本脚本新增 ``deleted``（false=正常 true=已逻辑删除）。用例软删是结果逻辑删除
+  的一种触发场景：软删用例时级联逻辑删除其历史结果，恢复用例时级联解除。
+  应用侧读取统一过滤 deleted = false。
 
 DDL:
     ALTER TABLE test_results
@@ -127,7 +127,7 @@ def migrate(dry_run=True):
 
 def main():
     parser = argparse.ArgumentParser(
-        description='test_results 新增 deleted 用例软删除联动列迁移（BOOLEAN）')
+        description='test_results 新增 deleted 结果逻辑删除列迁移（BOOLEAN）')
     parser.add_argument('--dry-run', action='store_true', help='只检查不执行')
     parser.add_argument('--apply', action='store_true', help='真正执行 DDL/回填')
     args = parser.parse_args()

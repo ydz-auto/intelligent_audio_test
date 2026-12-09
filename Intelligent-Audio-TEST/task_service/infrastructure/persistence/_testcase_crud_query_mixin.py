@@ -112,7 +112,7 @@ class TestCaseCrudMixin:
         tc.deleted_at = now
         tc.deleted_by_user_id = get_current_user_id()
         tc.updated_at = now
-        # 用例软删联动：历史结果统一打 deleted=true，候选/容器/报告读取剔除
+        # 结果逻辑删除：用例软删时级联逻辑删除其历史结果，候选/容器/报告读取剔除
         session.query(TestResult).filter(
             TestResult.test_case_id == tc_id).update(
             {"deleted": True}, synchronize_session=False)
@@ -137,7 +137,7 @@ class TestCaseCrudMixin:
              "deleted_by_user_id": get_current_user_id()},
             synchronize_session=False,
         )
-        # 用例软删联动：历史结果统一打 deleted=true，候选/容器/报告读取剔除
+        # 结果逻辑删除：用例软删时级联逻辑删除其历史结果，候选/容器/报告读取剔除
         session.query(TestResult).filter(
             TestResult.test_case_id.in_(ids)).update(
             {"deleted": True}, synchronize_session=False)
@@ -163,7 +163,7 @@ class TestCaseCrudMixin:
             {"deleted": False, "deleted_at": None, "updated_at": now},
             synchronize_session=False,
         )
-        # 用例恢复联动：历史结果解除 deleted 标记，重新参与候选/容器/报告
+        # 结果逻辑删除恢复：用例恢复时解除其历史结果的逻辑删除标记，重新参与候选/容器/报告
         session.query(TestResult).filter(
             TestResult.test_case_id.in_(ids)).update(
             {"deleted": False}, synchronize_session=False)
