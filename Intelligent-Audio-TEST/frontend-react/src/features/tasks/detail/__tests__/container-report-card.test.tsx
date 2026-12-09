@@ -12,7 +12,7 @@ import type { ReportListItem } from '@/domain/models/report'
 const mocks = vi.hoisted(() => ({
   fetchLatestReportByTask: vi.fn(),
   generateTaskReport: vi.fn(),
-  toastSuccess: vi.fn(),
+  toastInfo: vi.fn(),
   toastError: vi.fn(),
 }))
 
@@ -30,7 +30,7 @@ vi.mock('@/infrastructure/api/reports-api', () => ({
 }))
 
 vi.mock('sonner', () => ({
-  toast: { success: mocks.toastSuccess, error: mocks.toastError },
+  toast: { info: mocks.toastInfo, error: mocks.toastError },
 }))
 
 import { ContainerReportCard } from '@/features/tasks/detail/container-report-card'
@@ -53,7 +53,8 @@ describe('ContainerReportCard（§5.5.6 无报告态）', () => {
   beforeEach(() => {
     mocks.fetchLatestReportByTask.mockReset()
     mocks.generateTaskReport.mockReset()
-    mocks.toastSuccess.mockReset()
+    mocks.toastInfo.mockReset()
+    mocks.toastError.mockReset()
   })
 
   it('无报告 → 空态文案 + 生成报告按钮', async () => {
@@ -76,7 +77,10 @@ describe('ContainerReportCard（§5.5.6 无报告态）', () => {
     await waitFor(() =>
       expect(mocks.generateTaskReport).toHaveBeenCalledWith({ task_id: 611 })
     )
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith('报告生成成功'))
+    // 后端异步生成：仅提示已受理，不能谎报「成功」
+    await waitFor(() =>
+      expect(mocks.toastInfo).toHaveBeenCalledWith('报告已提交生成，完成后自动显示')
+    )
     // 后端异步生成：先进入「报告生成中…」，不谎报「暂无报告」
     expect(await screen.findByText('报告生成中…')).toBeInTheDocument()
   })

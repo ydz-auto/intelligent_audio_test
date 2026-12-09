@@ -8,9 +8,11 @@
  * （§5.8/§5.10 + 旧 Vue 基线），确认才发请求，取消不发请求。
  * INT-967：查看报告跳 /report/:id（task.reports.reports[0].id）；重新生成报告接真实
  * generateTaskReport + regenerateReport（§3.6.2，对齐旧 Vue regenerateReport：定位已有报告 →
- * 有旧报告弹「将删除当前报告并重新生成」确认 → regenerate → 跳报告页），不再 toast 假成功。
+ * 有旧报告弹「将删除当前报告并重新生成」确认 → regenerate；异步生成，提交后提示已受理、
+ * 后台等 SSE 完成后刷新列表），不再 toast 假成功。
  */
 import { useNavigate } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal, Star } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -214,6 +216,7 @@ export function TaskRowActions({
 }) {
   const { hasPermission } = usePermissions()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [isControlling, setIsControlling] = useState(false)
   const [confirm, setConfirm] = useState<TaskConfirmState | null>(null)
   const [confirmPending, setConfirmPending] = useState(false)
@@ -284,7 +287,8 @@ export function TaskRowActions({
   /**
    * §3.6.2 重新生成报告（对齐旧 Vue regenerateReport，INT-967 接线）：
    * generateTaskReport 定位已有报告（任务已有 → { id, status:'exists' }；无 → 异步生成
-   * { taskId, status:'generating' }）→ 有旧报告弹覆盖确认，无旧报告等 SSE 回传后跳报告页。
+   * { taskId, status:'generating' }）→ 有旧报告弹覆盖确认；无旧报告提示已提交，
+   * 后台等 SSE，完成后刷新任务列表（不再用 loading toast 阻塞等待）。
    * 先订阅 report_generated、等 SSE open 再 POST（对齐二次对比 onOpen-gate 防快速失败竞态）。
    */
   const handleRegenReport = async (locateTask: TaskListItem) => {
@@ -313,29 +317,25 @@ export function TaskRowActions({
         setRegenConfirm({ task: locateTask, reportId: result.id })
         return
       }
-      // 无旧报告 → 异步生成中：loading toast + 等 SSE report_generated 回传真实 report_id 后跳报告页
-      const loadingId = toast.loading('正在生成报告，请稍候...')
-      try {
-        const reportId = await waitPromise
-        toast.dismiss(loadingId)
-        toast.success('报告生成成功')
-        void navigate({ to: '/report/$reportId', params: { reportId: String(reportId) } })
-      } catch (waitError) {
-        toast.dismiss(loadingId)
-        if (waitError instanceof ReportWaitTimeoutError) {
+      // 无旧报告 → 后端异步生成中：仅提示已受理，后台等 SSE，完成后自动刷新列表
+      toast.info('报告已提交生成，完成后自动显示')
+      void waitPromise
+        .then(() => {
+          toast.success('报告生成成功')
+          void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+        })
+        .catch((waitError) => {
           // 超时只代表前端不再等，后端任务仍在生成：不误报失败
-          toast.info('报告仍在后台生成，完成后可在任务详情查看')
-        } else {
+          if (waitError instanceof ReportWaitTimeoutError) return
           toast.error(waitError instanceof Error ? waitError.message : '报告生成失败，请稍后重试')
-        }
-      }
+        })
     } catch (error) {
       controller.abort()
       toast.error(error instanceof Error ? error.message : '报告生成失败，请稍后重试')
     }
   }
 
-  /** 重新生成报告覆盖确认（确认后 POST /reports/{id}/regenerate → 等 SSE → 跳报告页） */
+  /** 重新生成报告覆盖确认（确认后 POST /reports/{id}/regenerate → 立即关弹窗并提示，后台等 SSE 刷新列表） */
   const handleRegenConfirm = async () => {
     if (!regenConfirm) return
     setRegenPending(true)
@@ -353,23 +353,19 @@ export function TaskRowActions({
     try {
       await Promise.race([sseReady, new Promise((r) => setTimeout(r, 2_000))])
       await regenerateReport(existingReportId)
-      const loadingId = toast.loading('正在重新生成报告，请稍候...')
-      try {
-        const newReportId = await waitPromise
-        toast.dismiss(loadingId)
-        toast.success('报告重新生成成功')
-        setRegenConfirm(null)
-        void navigate({ to: '/report/$reportId', params: { reportId: String(newReportId) } })
-      } catch (waitError) {
-        toast.dismiss(loadingId)
-        if (waitError instanceof ReportWaitTimeoutError) {
+      // 后端异步重新生成：POST 成功即关弹窗，不能空等数分钟
+      setRegenConfirm(null)
+      toast.info('报告已提交生成，完成后自动显示')
+      void waitPromise
+        .then(() => {
+          toast.success('报告重新生成成功')
+          void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+        })
+        .catch((waitError) => {
           // 超时只代表前端不再等，后端任务仍在生成：不误报失败
-          toast.info('报告仍在后台重新生成，完成后可在任务详情查看')
-          setRegenConfirm(null)
-        } else {
+          if (waitError instanceof ReportWaitTimeoutError) return
           toast.error(waitError instanceof Error ? waitError.message : '报告重新生成失败，请稍后重试')
-        }
-      }
+        })
     } catch (error) {
       controller.abort()
       toast.error(error instanceof Error ? error.message : '报告重新生成失败，请稍后重试')

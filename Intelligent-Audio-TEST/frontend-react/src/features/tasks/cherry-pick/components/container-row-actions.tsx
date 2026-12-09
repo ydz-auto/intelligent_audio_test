@@ -11,6 +11,7 @@
  * 成功统一失效 ['tasks'] 前缀（含容器列表 query）→ 列表刷新。
  */
 import { useNavigate } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
@@ -45,6 +46,7 @@ export function ContainerRowActions({
 }) {
   const { hasPermission } = usePermissions()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const actions = useTaskActions()
 
   /** 删除确认（INT-1277：确认后才发 DELETE /tasks/{id}，取消不发请求） */
@@ -105,22 +107,18 @@ export function ContainerRowActions({
         setRegenConfirm({ container: target, reportId: result.id })
         return
       }
-      // 无旧报告 → 异步生成中：loading toast + 等 SSE report_generated 回传真实 report_id 后跳报告页
-      const loadingId = toast.loading('正在生成报告，请稍候...')
-      try {
-        const newReportId = await waitPromise
-        toast.dismiss(loadingId)
-        toast.success('报告生成成功')
-        void navigate({ to: '/report/$reportId', params: { reportId: String(newReportId) } })
-      } catch (waitError) {
-        toast.dismiss(loadingId)
-        if (waitError instanceof ReportWaitTimeoutError) {
+      // 无旧报告 → 后端异步生成中：仅提示已受理，后台等 SSE，完成后自动刷新列表
+      toast.info('报告已提交生成，完成后自动显示')
+      void waitPromise
+        .then(() => {
+          toast.success('报告生成成功')
+          void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+        })
+        .catch((waitError) => {
           // 超时只代表前端不再等，后端任务仍在生成：不误报失败
-          toast.info('报告仍在后台生成，完成后可在任务详情查看')
-        } else {
+          if (waitError instanceof ReportWaitTimeoutError) return
           toast.error(waitError instanceof Error ? waitError.message : '报告生成失败，请稍后重试')
-        }
-      }
+        })
     } catch (error) {
       controller.abort()
       toast.error(error instanceof Error ? error.message : '报告生成失败，请稍后重试')
@@ -145,23 +143,19 @@ export function ContainerRowActions({
     try {
       await Promise.race([sseReady, new Promise((r) => setTimeout(r, 2_000))])
       await regenerateReport(existingReportId)
-      const loadingId = toast.loading('正在重新生成报告，请稍候...')
-      try {
-        const newReportId = await waitPromise
-        toast.dismiss(loadingId)
-        toast.success('报告重新生成成功')
-        setRegenConfirm(null)
-        void navigate({ to: '/report/$reportId', params: { reportId: String(newReportId) } })
-      } catch (waitError) {
-        toast.dismiss(loadingId)
-        if (waitError instanceof ReportWaitTimeoutError) {
+      // 后端异步重新生成：POST 成功即关弹窗，不能空等数分钟
+      setRegenConfirm(null)
+      toast.info('报告已提交生成，完成后自动显示')
+      void waitPromise
+        .then(() => {
+          toast.success('报告重新生成成功')
+          void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+        })
+        .catch((waitError) => {
           // 超时只代表前端不再等，后端任务仍在生成：不误报失败
-          toast.info('报告仍在后台重新生成，完成后可在任务详情查看')
-          setRegenConfirm(null)
-        } else {
+          if (waitError instanceof ReportWaitTimeoutError) return
           toast.error(waitError instanceof Error ? waitError.message : '报告重新生成失败，请稍后重试')
-        }
-      }
+        })
     } catch (error) {
       controller.abort()
       toast.error(error instanceof Error ? error.message : '报告重新生成失败，请稍后重试')
