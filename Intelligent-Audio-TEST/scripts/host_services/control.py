@@ -571,12 +571,14 @@ def _service_env(service: str, mode: str) -> dict:
             [str(SHIM_DIR), str(REPO), str(REPO / 'shared' / 'proto')])
     if service == 'e2e':
         # 宿主进程：固定原生端口；SERVICE_HOST 用于 Redis 注册（容器经
-        # host.docker.internal 寻址），不能沿用 host_env 给 audio/device 的 0.0.0.0
+        # host.docker.internal 寻址），不能沿用 host_env 给 audio/device 的 0.0.0.0。
+        # 注册地址优先取 E2E_SERVICE_HOST（执行机可经 remote.env / 进程环境覆盖），
+        # 未配置才回退 host.docker.internal。
         env.update({
             'PORT': str(E2E_HTTP_PORT),
             'GRPC_PORT': str(E2E_GRPC_PORT),
             'SERVICE_NAME': 'e2e_test_service',
-            'SERVICE_HOST': 'host.docker.internal',
+            'SERVICE_HOST': env.get('E2E_SERVICE_HOST') or 'host.docker.internal',
             'LAB_NAME': env.get('LAB_NAME') or 'lab-a',
         })
         env['PYTHONPATH'] = os.pathsep.join(
