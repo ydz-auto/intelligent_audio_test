@@ -7,6 +7,7 @@ import threading
 import requests
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
+from evaluation_service.config.config import Config
 from evaluation_service.domain.services.evaluation_utils import render_body_template
 from evaluation_service.domain.services.endpoint_helpers import get_api_timeout_seconds
 from evaluation_service.infrastructure.evaluation_api.api_request_handler import (
@@ -422,7 +423,9 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
         # 解析；presigned URL 经 http 流式下载；http 下载失败为业务级错误，
         # 与评估端点无关）
         try:
-            form_fields, files = self._extract_files_from_payload(create_task_payload, audio_field_names=audio_field_names)
+            form_fields, files = self._extract_files_from_payload(
+                create_task_payload, audio_field_names=audio_field_names,
+                allow_oss_passthrough=Config.EVAL_AUDIO_OSS_PASSTHROUGH)
         except AudioAddressResolutionError as e:
             # 早退前必须先释放端点槽位：外层 _acquire_and_execute 对本方法的正常
             # 返回无条件置 slot_released=True（跳过 finally 释放），不补释放会永久
