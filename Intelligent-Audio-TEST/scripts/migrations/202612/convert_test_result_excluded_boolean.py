@@ -8,6 +8,7 @@
   与 ``deleted`` 口径一致，读写统一用 true/false。
 
 DDL:
+    ALTER TABLE test_results ALTER COLUMN excluded DROP DEFAULT;
     ALTER TABLE test_results ALTER COLUMN excluded TYPE BOOLEAN
         USING (excluded <> 0);
     ALTER TABLE test_results ALTER COLUMN excluded SET DEFAULT FALSE;
@@ -39,6 +40,9 @@ TABLE = 'test_results'
 COLUMN = 'excluded'
 COMMENT = '结果排除标记 (false=正常 true=已排除，报告/聚合剔除)'
 
+DROP_DEFAULT_SQL = (
+    f"ALTER TABLE {TABLE} ALTER COLUMN {COLUMN} DROP DEFAULT"
+)
 CONVERT_SQL = (
     f"ALTER TABLE {TABLE} ALTER COLUMN {COLUMN} TYPE BOOLEAN "
     f"USING ({COLUMN} <> 0), ALTER COLUMN {COLUMN} SET DEFAULT FALSE, "
@@ -91,8 +95,12 @@ def migrate(dry_run=True):
             print(f"[DONE] {TABLE}.{COLUMN} 已补齐 DEFAULT FALSE / NOT NULL")
     else:
         if dry_run:
+            print(f"[DRY-RUN] {DROP_DEFAULT_SQL}")
             print(f"[DRY-RUN] {CONVERT_SQL}")
         else:
+            # 旧默认值（0）无法自动转成 BOOLEAN，必须先 DROP DEFAULT 再改类型
+            print(f"[EXEC] {DROP_DEFAULT_SQL}")
+            cur.execute(DROP_DEFAULT_SQL)
             print(f"[EXEC] {CONVERT_SQL}")
             cur.execute(CONVERT_SQL)
             print(f"[DONE] {TABLE}.{COLUMN} 已从 {data_type} 转为 BOOLEAN")
