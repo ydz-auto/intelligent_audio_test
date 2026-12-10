@@ -74,8 +74,13 @@ export function TargetFilterBar({
   const allResources = selected.resources === undefined
   const allTypes = selected.resultTypes === undefined
 
+  // 滚动时固定在报告滚动容器视口顶部（容器 .report-view-container 紧贴全局 Header 下沿，
+  // 故 top-0 即 Header 底部；z-30 低于 Header 的 z-40，滚动内容从下方穿过）
   return (
-    <div className='flex flex-col gap-1' data-report-target-filter>
+    <div
+      className='bg-background/95 supports-[backdrop-filter]:bg-background/80 sticky top-0 z-30 flex flex-col gap-1 rounded-lg border px-2 py-1.5 backdrop-blur'
+      data-report-target-filter
+    >
       <div className='flex flex-wrap items-center gap-1' role='group' aria-label={`${label}筛选`}>
         <span className='text-muted-foreground mr-1 text-xs'>{label}</span>
         <Chip active={allResources} onClick={() => onChange({ ...selected, resources: undefined })}>
