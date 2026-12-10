@@ -23,10 +23,10 @@ from analysis_service.config.config import Config
 logger = logging.getLogger(__name__)
 
 _TERMINAL_TASK_STATUSES = frozenset({
-    TaskStatus.COMPLETED.value, TaskStatus.FAILED.value})
+    TaskStatus.COMPLETED, TaskStatus.FAILED})
 _UNFINISHED_CASE_STATUSES = frozenset({
-    ExecutionStatus.PENDING.value, ExecutionStatus.QUEUED.value,
-    ExecutionStatus.RUNNING.value})
+    ExecutionStatus.PENDING, ExecutionStatus.QUEUED,
+    ExecutionStatus.RUNNING})
 # 无评估任务不会发 TASK_COMPLETED：进度终态兜底，延后到评估窗口之后再判定
 _TASK_FALLBACK_DELAY_SECONDS = 30.0
 
