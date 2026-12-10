@@ -1030,7 +1030,7 @@ def test_checkout_merge_case_eval_status_falls_back_without_dimension_rows(db):
 
 
 def test_checkout_merge_ignores_excluded_results_in_status(db):
-    """INT-1715 P3：excluded=1（从源任务移除用例）的结果不参与容器状态派生。"""
+    """INT-1715 P3：excluded=true（从源任务移除用例）的结果不参与容器状态派生。"""
     from task_service.application.task.cherry_pick_service import cherry_pick_service
     from task_service.infrastructure.persistence.models import (
         Task, TaskCase, TestResult,
@@ -1051,7 +1051,7 @@ def test_checkout_merge_ignores_excluded_results_in_status(db):
                           algorithm_type='asr', execution_status='completed')
         r_excluded = TestResult(task_id=src_id, test_case_id='INT1715-EXC', device_id=8,
                                 algorithm_type='asr', execution_status='failed',
-                                excluded=1)
+                                excluded=True)
         session.add_all([r_ok, r_excluded])
         session.commit()
         result_ids = [r_ok.id, r_excluded.id]

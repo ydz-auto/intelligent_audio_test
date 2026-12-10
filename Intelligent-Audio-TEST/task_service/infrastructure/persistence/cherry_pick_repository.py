@@ -452,7 +452,7 @@ class CherryPickRepository:
         filters = [
             Task.deleted == False,  # noqa: E712
             Task.status.in_([status] if status else statuses),
-            TestResult.excluded == 0,
+            TestResult.excluded.is_(False),
             TestResult.deleted.is_(False),
             visible_condition(Task.created_by_user_id, Task.visibility, user_id, is_admin),
         ]
@@ -581,7 +581,7 @@ class CherryPickRepository:
             sa_func.nullif(TestResult.result_type, ''), RESULT_TYPE_PENDING)
 
         filters = [
-            TestResult.excluded == 0,
+            TestResult.excluded.is_(False),
             TestResult.deleted.is_(False),
             # §10：仅终态任务可挑选
             Task.status.in_([s.value for s in PickableTaskStatus]),

@@ -513,6 +513,10 @@ BOOTSTRAP_STEPS = [
     #     需从候选/容器/报告剔除；存量软删用例的结果回填 deleted=TRUE。幂等（列存在
     #     即 SKIP、回填只命中未删行）；默认 dry-run，引导链必须带 --apply。
     ('python', 'scripts/migrations/202612/add_test_result_deleted.py', '--apply'),
+    # ㊾-17 test_results.excluded 由 INTEGER 统一为 BOOLEAN：与 deleted 同口径，
+    #     历史 0/1 原地转 false/true（USING excluded <> 0）。幂等（已是 BOOLEAN
+    #     只补 DEFAULT/NOT NULL）；默认 dry-run，引导链必须带 --apply。
+    ('python', 'scripts/migrations/202612/convert_test_result_excluded_boolean.py', '--apply'),
     # ㊽ 统计信息兜底重建（INT-1741）：Postgres 统计子系统在**非正常关机**后从零
     #     开始计数（本机 2026-10-23 一天 7 次 crash-restart），而 autoanalyze 的
     #     触发阈值 = 50 + 0.1×reltuples，大表（logs 304k 行需 3 万次变更）在计数器
@@ -619,6 +623,8 @@ PROD_DDL_SCRIPTS = frozenset({
     'scripts/migrations/202612/add_task_case_deleted.py',
     # test_results.deleted 用例软删除联动列（纯 DDL + 幂等回填，结构口径）
     'scripts/migrations/202612/add_test_result_deleted.py',
+    # test_results.excluded 统一为 BOOLEAN（原地类型转换，结构口径）
+    'scripts/migrations/202612/convert_test_result_excluded_boolean.py',
     'scripts/migrations/202610/analyze_stale_statistics_int1741.py',
 })
 

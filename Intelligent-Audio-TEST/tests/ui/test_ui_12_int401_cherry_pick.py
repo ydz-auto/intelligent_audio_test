@@ -98,7 +98,7 @@ def _seed_terminal_results(api_client, task_id: str, device_offset: int = 0):
                 cur.execute(
                     'INSERT INTO test_results (task_id, test_case_id, device_id, api_id,'
                     ' algorithm_type, execution_status, algorithm_result, created_at, excluded)'
-                    ' VALUES (%s,%s,%s,%s,%s,%s,%s, NOW(), 0) RETURNING id',
+                    ' VALUES (%s,%s,%s,%s,%s,%s,%s, NOW(), false) RETURNING id',
                     (int(task_id), cid, 7 + device_offset + i, None, 'asr',
                      'completed', '{"asr_result":"ui401文本%d"}' % i))
                 result_ids.append(cur.fetchone()[0])

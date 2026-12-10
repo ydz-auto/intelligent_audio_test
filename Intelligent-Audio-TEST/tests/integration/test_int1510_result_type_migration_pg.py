@@ -96,7 +96,7 @@ def int1510_pg_db(storage_env):  # noqa: F811
                 'INSERT INTO test_results '
                 '(id, task_id, test_case_id, device_id, execution_status, '
                 ' result_data, excluded) '
-                'VALUES (%s, 1, %s, 7, %s, %s, 0)',
+                'VALUES (%s, 1, %s, 7, %s, %s, false)',
                 (result_id, f'I1510_{result_id}',
                  'completed',
                  json.dumps(result_data) if result_data is not None else None))

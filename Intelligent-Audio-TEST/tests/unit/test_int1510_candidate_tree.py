@@ -115,7 +115,7 @@ def _seed_task(name, status='completed', owner=_OWNER, visibility='shared',
                 api_id=row.get('api_id'),
                 algorithm_type=row.get('algorithm_type', 'asr'),
                 execution_status=row.get('execution_status', 'completed'),
-                excluded=row.get('excluded', 0),
+                excluded=bool(row.get('excluded', False)),
                 result_type=row.get('result_type'),
                 created_at=row.get('created_at'),
             )
@@ -406,10 +406,10 @@ def test_filter_by_evaluation_status(db):
 
 
 def test_excluded_and_non_finished_scope(db):
-    """excluded=1 行剔除；非终态 / 已删任务不入树（§10 可挑选口径）。"""
+    """excluded=true 行剔除；非终态 / 已删任务不入树（§10 可挑选口径）。"""
     ok_id, _ = _seed_task('终态任务', results=[
         {'case_id': 'S1', 'device_id': 1, 'result_type': 'final'},
-        {'case_id': 'S1', 'device_id': 1, 'result_type': 'final', 'excluded': 1},
+        {'case_id': 'S1', 'device_id': 1, 'result_type': 'final', 'excluded': True},
     ])
     running_id, _ = _seed_task('执行中任务', status='running', results=[
         {'case_id': 'S2', 'device_id': 1, 'result_type': 'final'},

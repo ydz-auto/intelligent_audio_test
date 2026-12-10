@@ -446,7 +446,7 @@ class DeviceResultReextractor:
         if old_ids:
             evaluation_data_acl_repository.delete_dimension_results_by_result_ids(old_ids)
 
-        # 通过 ACL 仓储更新旧 TestResult：逻辑删除（excluded=1）+ stopped，
+        # 通过 ACL 仓储更新旧 TestResult：逻辑删除（excluded=true）+ stopped，
         # 避免旧结果仍计入报告/聚合（物理删除会破坏审计与结果引用）
         for old_id in old_ids:
             task_data_acl_repository.update_test_result_status(

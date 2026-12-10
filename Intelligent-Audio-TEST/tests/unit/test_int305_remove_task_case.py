@@ -13,7 +13,7 @@
    - 终态（completed）：触发报告重算（GenerateTaskReport）+ excluded 处置；
    - 报告重算 gRPC 失败降级：删除主链不失败。
 2. 仓储 remove_task_case——pending 无结果 → purge（物理删）；有结果/已执行
-   → 软删留痕 + TestResult.excluded=1（操作人透传）。
+   → 软删留痕 + TestResult.excluded=true（操作人透传）。
 3. 网关 TaskLifecycleService.remove_case——ACL 信封转 HTTP 响应：
    404 → NOT_FOUND；成功 → camelCase data（taskId/caseId/purged/reportRequeued）。
 4. evaluation_cancel_handler 命令语义（case_deleted）：回读评估产出
@@ -339,7 +339,7 @@ class TestRemoveTaskCaseRepository:
             assert tc.updated_by_user_id == 7
             tr = session.query(TestResult).filter_by(task_id=102, test_case_id='c-done').first()
             assert tr is not None  # 结果不物理删（保审计）
-            assert int(tr.excluded) == 1  # excluded 标记
+            assert tr.excluded is True  # excluded 标记
             assert tr.excluded_by_user_id == 7
             assert tr.excluded_at is not None  # 排除时间盖写（软删留痕的库内落点）
         finally:
@@ -442,7 +442,7 @@ class TestRemoveTaskCaseRepository:
             assert all(r.error_message == REMOVED_MSG for r in rows)  # 两行都盖上移除留痕
             assert all(r.updated_by_user_id == 7 for r in rows)
             tr = session.query(TestResult).filter_by(task_id=202, test_case_id='c-multi').first()
-            assert tr is not None and int(tr.excluded) == 1
+            assert tr is not None and tr.excluded is True
         finally:
             session.close()
 

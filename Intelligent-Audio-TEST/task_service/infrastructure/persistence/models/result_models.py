@@ -39,8 +39,8 @@ class TestResult(Base):
     # 缺值语义 = UX「结果类型待补充」桶：落库为 NULL，对外统一输出 default。
     result_type = Column(String(50), nullable=True, comment='结果类型（asr/api/voice/real-time/final 等；NULL=待补充桶）')
     error_message = Column(Text, comment='错误信息描述')
-    # INT-305：用例删除排除标记（0=正常 1=excluded；被删用例的结果不物理删，标记剔除保审计）
-    excluded = Column(Integer, nullable=False, default=0, server_default='0', comment='结果排除标记 (0=正常 1=被删用例排除，报告/聚合剔除)')
+    # INT-305：用例删除排除标记（false=正常 true=已排除；被删用例的结果不物理删，标记剔除保审计）
+    excluded = Column(Boolean, nullable=False, default=False, server_default='false', comment='结果排除标记 (false=正常 true=已排除，报告/聚合剔除)')
     excluded_by_user_id = Column(BigInteger, nullable=True, comment='标记排除的操作人（INT-305，JWT 透传）')
     excluded_at = Column(DateTime, nullable=True, comment='排除标记时间')
     # 结果逻辑删除标记（false=正常 true=已逻辑删除；候选/容器/报告统一剔除）。

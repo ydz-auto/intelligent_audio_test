@@ -329,7 +329,7 @@ def test_review_count_excludes_removed_results(db):
     session = get_db_session()
     try:
         session.query(TestResult).filter(TestResult.id == result_id).update(
-            {'excluded': 1}, synchronize_session=False)
+            {'excluded': True}, synchronize_session=False)
         session.commit()
     finally:
         remove_db_session()

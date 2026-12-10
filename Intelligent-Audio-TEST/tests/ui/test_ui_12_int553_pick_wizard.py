@@ -122,7 +122,7 @@ def _seed_results(task_id, case_ids, device_b_id):
             cur.executemany(
                 "INSERT INTO test_results (task_id, test_case_id, device_id,"
                 " execution_status, algorithm_type, excluded) VALUES"
-                " (%s,%s,%s,'completed','mock',0)", rows)
+                " (%s,%s,%s,'completed','mock',false)", rows)
         conn.commit()
     finally:
         conn.close()

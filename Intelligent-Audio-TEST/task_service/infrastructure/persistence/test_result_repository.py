@@ -44,7 +44,7 @@ def _test_result_po_to_dict(po: TestResult) -> Dict[str, Any]:
         'result_data': po.result_data,
         'result_data_path': po.result_data_path,
         'error_message': po.error_message,
-        'excluded': int(po.excluded or 0),
+        'excluded': bool(po.excluded),
         'deleted': bool(po.deleted),
         'reviewed': int(po.reviewed or 0),
         'reviewed_by_user_id': po.reviewed_by_user_id,
@@ -108,7 +108,7 @@ class TestResultRepository(TestResultRepositoryABC):
             q = session.query(TestResult).filter(
                 task_filter,
                 # INT-305：被删用例的 excluded 结果不计入下游（报告/聚合/重评）
-                TestResult.excluded == 0,
+                TestResult.excluded.is_(False),
                 # 结果逻辑删除：已逻辑删除的结果不计入下游
                 TestResult.deleted.is_(False),
             )
@@ -174,12 +174,12 @@ class TestResultRepository(TestResultRepositoryABC):
                 else TestResult.api_id.is_(None),
                 TestResult.result_type == result_type if result_type is not None
                 else TestResult.result_type.is_(None),
-                TestResult.excluded == 0,
+                TestResult.excluded.is_(False),
             ]
             session.query(TestResult).filter(*slot_filters).update(
                 {
                     TestResult.execution_status: ExecutionStatus.STOPPED,
-                    TestResult.excluded: 1,
+                    TestResult.excluded: True,
                     TestResult.excluded_at: utcnow(),
                 },
                 synchronize_session=False,
@@ -263,7 +263,7 @@ class TestResultRepository(TestResultRepositoryABC):
         Args:
             result_id: 结果 ID
             execution_status: 执行状态
-            excluded: True 时同时置 excluded=1（重提取/重跑替换的旧结果不再计入报告/聚合）
+            excluded: True 时同时置 excluded=true（重提取/重跑替换的旧结果不再计入报告/聚合）
 
         Returns:
             True 表示更新成功，False 表示结果不存在。
@@ -275,7 +275,7 @@ class TestResultRepository(TestResultRepositoryABC):
                 return False
             po.execution_status = execution_status
             if excluded:
-                po.excluded = 1
+                po.excluded = True
                 po.excluded_at = utcnow()
             session.flush()
             session.commit()

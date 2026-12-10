@@ -2,10 +2,10 @@
 """INT-1496 专项：挑选向导阶段 1「可挑选任务清单」端点（设计文档 §8.1）。
 
 覆盖：
-- 入选口径：终态任务 + 有可挑结果行（excluded=0）+ 未删除；容器/无结果任务不入
+- 入选口径：终态任务 + 有可挑结果行（excluded=false）+ 未删除；容器/无结果任务不入
 - 任务级字段口径：execution_status 是**任务**状态、created_at 是**任务**创建时间
   （不是结果级状态 / 首条结果时间）
-- 聚合与计数：pickable_count = 该任务 excluded=0 结果行数（与 candidates 同口径）
+- 聚合与计数：pickable_count = 该任务 excluded=false 结果行数（与 candidates 同口径）
 - 服务端分页：total 不受 per_page 影响；page 1/2 无重复无遗漏；越界页 total 仍正确
 - 排序：sort_by=status（completed→failed→stopped，同权重按任务名）/ name /
   created_at，sort_order 双向生效，`t.id` 兜底稳定
@@ -89,7 +89,7 @@ def _seed_task(name, status='completed', owner=_OWNER, visibility='shared',
             session.add(TestResult(
                 task_id=task.id, test_case_id=f'{name}-C{i}', device_id=7,
                 execution_status='completed',
-                excluded=1 if i < excluded else 0,
+                excluded=(i < excluded),
             ))
         session.commit()
         return task.id
@@ -105,7 +105,7 @@ def _query(**kwargs):
 # ==================== 入选口径与字段语义 ====================
 
 def test_lists_only_finished_tasks_with_pickable_results(db):
-    """只收终态 + 未删除 + 至少一条 excluded=0 结果的行。"""
+    """只收终态 + 未删除 + 至少一条 excluded=false 结果的行。"""
     done = _seed_task('完成的任务', status='completed')
     failed = _seed_task('失败的任务', status='failed')
     stopped = _seed_task('停止的任务', status='stopped')
@@ -135,7 +135,7 @@ def test_item_fields_are_task_level(db):
 
 
 def test_pickable_count_matches_candidates_scope(db):
-    """pickable_count 与 candidates 同口径：excluded=0 的结果行数。"""
+    """pickable_count 与 candidates 同口径：excluded=false 的结果行数。"""
     from task_service.application.task.cherry_pick_service import cherry_pick_service
 
     task_id = _seed_task('计数任务', results=5, excluded=2)

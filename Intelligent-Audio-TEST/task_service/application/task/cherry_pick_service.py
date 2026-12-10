@@ -676,7 +676,7 @@ class CherryPickService:
         """挑选候选结果查询核心（只读，CQRS 查询侧无副作用）。
 
         - 默认仅终态任务（§10 显式终态集合 completed/failed/stopped）
-        - 默认剔除 excluded=1 行（被删用例排除，INT-305 聚合口径）
+        - 默认剔除 excluded=true 行（被删用例排除，INT-305 聚合口径）
         - 评估状态取自 evaluation_service（TestResultDimension 存在性），
           INT-1625 起走 ACL 共享库只读投影（只取存在性集合，不再回传全部维度行）
         - INT-1510：api_ids / result_type 服务端过滤（叶明细分页口径；
@@ -753,12 +753,12 @@ class CherryPickService:
                     if direct_task_ids:
                         result_ids_in_scope += [r[0] for r in session.query(TestResult.id).filter(
                             TestResult.task_id.in_(direct_task_ids),
-                            TestResult.excluded == 0,
+                            TestResult.excluded.is_(False),
                             TestResult.deleted.is_(False)).all()]
                     if container_result_map:
                         result_ids_in_scope += [r[0] for r in session.query(TestResult.id).filter(
                             TestResult.id.in_(list(container_result_map.keys())),
-                            TestResult.excluded == 0,
+                            TestResult.excluded.is_(False),
                             TestResult.deleted.is_(False)).all()]
                 else:
                     scope_ids = [t.id for t in session.query(Task.id).filter(
@@ -769,7 +769,7 @@ class CherryPickService:
                     ).all()]  # noqa: E712
                     result_ids_in_scope = [r[0] for r in session.query(TestResult.id).filter(
                         TestResult.task_id.in_(scope_ids),
-                        TestResult.excluded == 0,
+                        TestResult.excluded.is_(False),
                         TestResult.deleted.is_(False)).all()] if scope_ids else []
                 evaluated = self._evaluated_result_ids(result_ids_in_scope, session=session)
                 if evaluation_status == EvaluationStatus.PENDING:
@@ -778,7 +778,7 @@ class CherryPickService:
                 else:
                     q = q.filter(TestResult.id.in_(evaluated))
             # INT-305：默认剔除被删用例的排除行
-            q = q.filter(TestResult.excluded == 0, TestResult.deleted.is_(False))
+            q = q.filter(TestResult.excluded.is_(False), TestResult.deleted.is_(False))
             if start_date:
                 try:
                     # 用户输入是本地墙钟，列里是 UTC naive（INT-2283）
@@ -1066,7 +1066,7 @@ class CherryPickService:
         try:
             results = session.query(TestResult).filter(
                 TestResult.id.in_(ids),
-                TestResult.excluded == 0,  # noqa: E712 — 软删结果不可再确认合并
+                TestResult.excluded.is_(False),  # noqa: E712 — 软删结果不可再确认合并
                 TestResult.deleted.is_(False),  # noqa: E712 — 已逻辑删除的结果不可再确认合并
             ).all()
             task_ids = {r.task_id for r in results if r.task_id}
@@ -1199,11 +1199,11 @@ class CherryPickService:
                 case_device_map[tc.test_case_id] = tc
 
             # 参与状态派生的所选结果（按用例分组）。INT-1715 P3：已被「从任务移除
-            # 用例」排除的结果（excluded=1）不参与派生——合并清单若混入源任务已移除
+            # 用例」排除的结果（excluded=true）不参与派生——合并清单若混入源任务已移除
             # 的结果，不应把容器用例行状态带偏（候选查询本就剔除这类行）。
             case_rows: Dict[str, List[Any]] = {}
             for result, _task in rows.values():
-                if (getattr(result, 'excluded', 0) or 0) == 1:
+                if getattr(result, 'excluded', False):
                     continue
                 if result.test_case_id:
                     case_rows.setdefault(result.test_case_id, []).append(result)
@@ -1423,7 +1423,7 @@ class CherryPickService:
                 TestResult.device_id, TestResult.api_id,
             ).filter(
                 TestResult.id.in_(ids),
-                TestResult.excluded == 0,  # noqa: E712 — 软删结果按缺失处理
+                TestResult.excluded.is_(False),  # noqa: E712 — 软删结果按缺失处理
                 TestResult.deleted.is_(False),  # noqa: E712 — 已逻辑删除的结果按缺失处理
             ).all()
             return {int(r[0]): {

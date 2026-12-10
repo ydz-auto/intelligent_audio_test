@@ -81,9 +81,31 @@ def _grpc_get_tasks_by_ids(task_ids):
     return [_dto_to_dict(d) for d in _task_data.get_tasks_by_ids(task_ids)]
 
 
+def _is_removed_result(item):
+    """结果是否已逻辑剔除（INT-305：excluded=true 或 deleted=true）。
+
+    报告只统计有效结果：被删用例的结果（excluded）、用例库软删联动的结果
+    （deleted）都不进入报告统计、对比与明细。
+    """
+    if not isinstance(item, dict):
+        return False
+    return bool(item.get('excluded')) or bool(item.get('deleted'))
+
+
+def _drop_removed_results(items):
+    """剔除 excluded / deleted 的 TestResult，保证报告侧统一口径。"""
+    return [it for it in (items or []) if not _is_removed_result(it)]
+
+
 def _grpc_get_test_results_by_task_ids(task_ids):
-    """通过 gRPC (task_service.TaskDataService) 按 task_id 批量查询 TestResult，返回 list[dict]。"""
-    return [_dto_to_dict(d) for d in _task_data.get_test_results_by_task_ids(task_ids)]
+    """通过 gRPC (task_service.TaskDataService) 按 task_id 批量查询 TestResult，返回 list[dict]。
+
+    INT-305：剔除 excluded=true / deleted=true 的结果（重跑/重提取旧结果、
+    被删用例结果），避免旧行与新行在报告统计/对比里重复计数。
+    """
+    return _drop_removed_results(
+        [_dto_to_dict(d) for d in _task_data.get_test_results_by_task_ids(task_ids)]
+    )
 
 
 def _grpc_get_cherry_pick_relations(cherry_pick_task_id):
@@ -104,25 +126,29 @@ def _grpc_get_cherry_pick_relations(cherry_pick_task_id):
 def _grpc_get_test_results_by_ids(result_ids):
     """通过 gRPC (task_service.TaskDataService) 按 result_id 批量查询 TestResult（INT-339）。
 
-    INT-305：软删除（excluded=1）结果不得进入报告/统计/对比，与列表读模型
-    （excluded==0）同口径，否则被删/重提取替换的旧结果仍会混入统计与对比。
-    用例库软删联动的 deleted=1 结果同样剔除。
+    INT-305：软删除（excluded=true）结果不得进入报告/统计/对比，与列表读模型
+    （excluded=false）同口径，否则被删/重提取替换的旧结果仍会混入统计与对比。
+    用例库软删联动的 deleted=true 结果同样剔除。
     """
     items = []
     for rid in result_ids or []:
-        dto = _task_data.get_test_result_by_id(rid)
-        if dto is None:
-            continue
-        item = _dto_to_dict(dto)
-        if item.get('excluded') or item.get('deleted'):
-            continue
-        items.append(item)
+        item = _grpc_get_test_result_by_id(rid)
+        if item is not None:
+            items.append(item)
     return items
 
 
 def _grpc_get_test_result_by_id(result_id):
-    """通过 gRPC (task_service.TaskDataService) 按 ID 查询单个 TestResult，返回 dict 或 None。"""
-    return _dto_to_dict(_task_data.get_test_result_by_id(result_id))
+    """通过 gRPC (task_service.TaskDataService) 按 ID 查询单个 TestResult，返回 dict 或 None。
+
+    INT-305：excluded=true / deleted=true 的结果视为不存在（返回 None），
+    与列表读模型同口径，避免单条取数绕开报告侧过滤。
+    """
+    dto = _task_data.get_test_result_by_id(result_id)
+    if dto is None:
+        return None
+    item = _dto_to_dict(dto)
+    return None if _is_removed_result(item) else item
 
 
 def _grpc_get_task_case_ids(task_id):
@@ -139,9 +165,12 @@ def _grpc_get_test_results_by_task_and_case(test_case_ids, task_ids=None):
     """通过 gRPC (task_service.TaskDataService) 按 test_case_id + task_id 批量查询 TestResult。
 
     由于 gRPC 接口按 task_id 查询，此处遍历 task_ids 拉取后按 test_case_id 过滤。
-    返回 list[dict]。
+    返回 list[dict]，并剔除 excluded=true / deleted=true 的结果（INT-305）。
     """
-    return [_dto_to_dict(d) for d in _task_data.get_test_results_by_task_and_case(test_case_ids, task_ids)]
+    return _drop_removed_results([
+        _dto_to_dict(d)
+        for d in _task_data.get_test_results_by_task_and_case(test_case_ids, task_ids)
+    ])
 
 
 # ======================================================================

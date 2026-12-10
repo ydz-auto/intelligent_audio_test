@@ -236,7 +236,7 @@ class ReviewRepository:
                 TestResultReview.result_id.in_(
                     session.query(TestResult.id).filter(
                         TestResult.task_id == task_id,
-                        TestResult.excluded == 0,
+                        TestResult.excluded.is_(False),
             TestResult.deleted.is_(False),
                     ),
                 ),
@@ -256,7 +256,7 @@ class ReviewRepository:
                 TestResultReview.result_id.in_(
                     session.query(TestResult.id).filter(
                         TestResult.task_id == task_id,
-                        TestResult.excluded == 0,
+                        TestResult.excluded.is_(False),
             TestResult.deleted.is_(False),
                     ),
                 ),

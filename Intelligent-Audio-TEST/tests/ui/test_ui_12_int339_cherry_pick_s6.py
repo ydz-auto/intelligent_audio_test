@@ -94,7 +94,7 @@ def _insert_result(db_url: str, task_id: int, case_id: str, device_id,
             cur.execute(
                 "INSERT INTO test_results (task_id, test_case_id, device_id,"
                 " execution_status, excluded, created_at)"
-                " VALUES (%s, %s, %s, %s, 0, now()) RETURNING id",
+                " VALUES (%s, %s, %s, %s, false, now()) RETURNING id",
                 (task_id, case_id, device_id, exec_status))
             rid = cur.fetchone()[0]
         conn.commit()
