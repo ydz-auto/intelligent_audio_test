@@ -748,5 +748,6 @@ class _AggregationStatsMixin:
             if isinstance(reference_params, list):
                 return _grpc_algo_get_reference_params_for_report(reference_params)
         except Exception:
-            logger.debug("gRPC 展开参考参数失败", exc_info=True)
-        return reference_params
+            # 参考参数展开失败不能静默降级，否则报告会以缺失参数继续生成
+            logger.error("gRPC 展开参考参数失败", exc_info=True)
+            raise

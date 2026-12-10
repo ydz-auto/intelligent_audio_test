@@ -483,7 +483,11 @@ def algo_get_all_reference_params(reference_params_col=None):
 
 
 def algo_get_reference_params_for_report(reference_params_col=None):
-    """获取报告用参考参数"""
+    """获取报告用参考参数
+
+    失败返回 None（不再静默吞成 {}），由报告侧 ACL 负责重试并抛出明确错误，
+    避免参考参数缺失时报告继续以空参数生成。
+    """
     import json as _json
     return _call_algo_query_rpc('GetReferenceParamsForReport',
-                               reference_params_col=_json.dumps(reference_params_col or [], ensure_ascii=False)) or {}
+                               reference_params_col=_json.dumps(reference_params_col or [], ensure_ascii=False))

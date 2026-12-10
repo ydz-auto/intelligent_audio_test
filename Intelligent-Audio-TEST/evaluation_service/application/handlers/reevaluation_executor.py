@@ -661,6 +661,8 @@ class ReevaluationExecutor:
             result_id = case_info['result_id']
             algorithm_result = case_info['algorithm_result']
             reference_params = case_info.get('reference_params', [])
+            # 对齐后的参考参数（多轮重评专用，与原始 reference_params 明确区分）
+            adjusted_reference_params = case_info.get('adjusted_reference_params', [])
             device_id = case_info['device_id']
             # API 实例作用域（test_results.api_id；物理用例为 None）
             api_id = case_info.get('api_id')
@@ -687,7 +689,7 @@ class ReevaluationExecutor:
                         device_type=device_type,
                         algorithm_type=algorithm_type,
                         reference_params_col=reference_params_col,
-                        reference_params=reference_params,
+                        adjusted_reference_params=adjusted_reference_params,
                         reevaluate_type=reevaluate_type,
                         dimension_filter_ids=dimension_ids,
                         api_id=api_id,
@@ -727,7 +729,7 @@ class ReevaluationExecutor:
         return submitted_count
 
     def _reevaluate_multi_round(self, task_id, result, test_case_id, algorithm_result, device_type, algorithm_type,
-                               reference_params_col=None, reference_params=None,
+                               reference_params_col=None, adjusted_reference_params=None,
                                reevaluate_type=None, dimension_filter_ids=None,
                                api_id=None):
         """重新评估多轮结果 — Application 层编排。
@@ -847,7 +849,7 @@ class ReevaluationExecutor:
             submitted_rounds = self._reevaluate_e2e_multi_round(
                 task_id, result, test_case_id, algorithm_result,
                 device_type, algorithm_type, reference_params_col, rounds, test_case,
-                reference_params=reference_params,
+                adjusted_reference_params=adjusted_reference_params,
                 failed_dims_by_round=failed_dims_by_round,
                 selection_dims=selection_dims,
             )
@@ -855,7 +857,7 @@ class ReevaluationExecutor:
             submitted_rounds = self._reevaluate_api_multi_round(
                 task_id, result, test_case_id, algorithm_result,
                 device_type, algorithm_type, reference_params_col, rounds, test_case,
-                reference_params=reference_params,
+                adjusted_reference_params=adjusted_reference_params,
                 failed_dims_by_round=failed_dims_by_round,
                 selection_dims=selection_dims,
                 api_id=api_id,
@@ -876,7 +878,7 @@ class ReevaluationExecutor:
         return bool(submitted_rounds)
 
     def _reevaluate_e2e_multi_round(self, task_id, result, test_case_id, algorithm_result, device_type, algorithm_type,
-                                     reference_params_col, rounds, test_case, reference_params=None,
+                                     reference_params_col, rounds, test_case, adjusted_reference_params=None,
                                      failed_dims_by_round=None,
                                      selection_dims=None):
         """E2E 多轮重评（与 API 共用 _submit_multi_round_evaluations 统一口径）。
@@ -888,7 +890,7 @@ class ReevaluationExecutor:
             algorithm_result=algorithm_result, device_type=device_type,
             algorithm_type=algorithm_type, reference_params_col=reference_params_col,
             rounds=rounds, test_case=test_case,
-            adjusted_reference_params=reference_params,
+            adjusted_reference_params=adjusted_reference_params,
             failed_dims_by_round=failed_dims_by_round,
             selection_dims=selection_dims,
             compute_api_aggregated=False,
@@ -1215,7 +1217,7 @@ class ReevaluationExecutor:
                          task_id=task_id, test_case_id=test_case_id)
 
     def _reevaluate_api_multi_round(self, task_id, result, test_case_id, algorithm_result, device_type, algorithm_type,
-                                     reference_params_col, rounds, test_case, reference_params=None,
+                                     reference_params_col, rounds, test_case, adjusted_reference_params=None,
                                      failed_dims_by_round=None,
                                      selection_dims=None, api_id=None):
         """API 多轮重评（与 E2E 共用 _submit_multi_round_evaluations 统一口径）。
@@ -1227,7 +1229,7 @@ class ReevaluationExecutor:
             algorithm_result=algorithm_result, device_type=device_type,
             algorithm_type=algorithm_type, reference_params_col=reference_params_col,
             rounds=rounds, test_case=test_case,
-            adjusted_reference_params=reference_params,
+            adjusted_reference_params=adjusted_reference_params,
             failed_dims_by_round=failed_dims_by_round,
             selection_dims=selection_dims,
             compute_api_aggregated=True,

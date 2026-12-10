@@ -264,6 +264,8 @@ def merge_result_data(file_data, result_data_from_db):
     非重型键以 DB 为准覆盖文件快照，避免重评后 DB 标量更新而文件仍是旧值。
     文件缺失时退化为纯 DB 载荷。
     """
+    # DB 载荷可能是 gRPC 透传的 JSON 字符串，先解析再合并
+    result_data_from_db = _normalize_result_data(result_data_from_db)
     if not isinstance(file_data, dict) or not file_data:
         return result_data_from_db if isinstance(result_data_from_db, dict) else {}
     merged = dict(file_data)
@@ -290,15 +292,13 @@ def load_full_result_data(result_data_from_db, result_data_path):
     Returns:
         合并后的完整结果数据字典
     """
+    data_from_db = _normalize_result_data(result_data_from_db)
     try:
         file_data = read_result_data_file(result_data_path) if result_data_path else {}
         if file_data:
-            return merge_result_data(file_data, result_data_from_db)
+            return merge_result_data(file_data, data_from_db)
 
-        if result_data_from_db and isinstance(result_data_from_db, dict):
-            return result_data_from_db
-
-        return {}
+        return data_from_db
 
     except Exception as e:
         log_not_emit(
@@ -306,7 +306,24 @@ def load_full_result_data(result_data_from_db, result_data_path):
             f'load_full_result_data failed: {e}',
             category='system'
         )
-        return result_data_from_db if isinstance(result_data_from_db, dict) else {}
+        return data_from_db
+
+
+def _normalize_result_data(result_data_from_db):
+    """把 DB / gRPC 透传的 result_data 统一成 dict。
+
+    result_data 可能是 dict，也可能是 JSON 字符串（跨服务 proto 透传）；
+    字符串必须先解析，否则整份结果会被当成空字典丢弃。
+    """
+    if isinstance(result_data_from_db, dict):
+        return result_data_from_db
+    if isinstance(result_data_from_db, str) and result_data_from_db.strip():
+        try:
+            parsed = json.loads(result_data_from_db)
+        except (TypeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
 
 
 def extract_result_type(result_data_from_db, result_data_path=None) -> str:

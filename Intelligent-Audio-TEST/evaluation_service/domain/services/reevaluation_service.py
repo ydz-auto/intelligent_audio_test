@@ -119,12 +119,15 @@ class ReevaluationService:
     ) -> dict:
         """构建 case_info 字典（纯业务逻辑）。"""
         # adjusted_reference_params 按 result_type 分组，必须取当前结果的类型
-        reference_params = select_adjusted_reference_params(full_data, result_type)
+        adjusted_reference_params = select_adjusted_reference_params(full_data, result_type)
         case_info = {
             'test_case_id': result.test_case_id,
             'result_id': result.id,
             'algorithm_result': algo_result,
-            'reference_params': reference_params,
+            # 单轮重评沿用 reference_params 键（下游兼容）；多轮只认显式的
+            # adjusted_reference_params，避免把「原始参考」误当作「对齐参考」
+            'reference_params': adjusted_reference_params,
+            'adjusted_reference_params': adjusted_reference_params,
             'device_id': result.device_id,
             'task_id': result.task_id,
             'reextracted': reextract_device_output,

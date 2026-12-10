@@ -22,6 +22,7 @@ from shared.clients.grpc_clients import (
     algo_generate_reference_params,
     algo_get_reference_params_for_report,
     algo_get_device_params,
+    algo_get_param_mapping,
 )
 from shared.utils.dto_utils import dict_list_to_dto
 
@@ -197,31 +198,18 @@ class AlgorithmQueryACLRepository:
                     result[code] = ''
             result['message'] = message or 'Error'
         elif mapped_output_fields:
-            for field_def in mapped_output_fields:
-                target_key = field_def.code
-                # 多对一映射：source_params 保留全部来源，首个用于填 target，
-                # 额外来源按原始键保留，避免只取首个 source 丢字段
-                sources = [s for s in (field_def.source_params or []) if s]
-                if not sources:
-                    sources = [field_def.source_param or target_key]
-                # 多对一映射：按 dimension_id 区分存储键
-                dim_id = field_def.dimension_id
-                store_key = target_key
-                if dim_id is not None:
-                    store_key = f'{target_key}__dim_{dim_id}'
-                filled = False
-                for source_param in sources:
-                    value = device_result.get(source_param)
-                    if value is None:
-                        continue
-                    if not filled:
-                        result[store_key] = value
-                        # 同时保留 target_key 指向第一个有效值
-                        if target_key not in result or not result[target_key]:
-                            result[target_key] = result[store_key]
-                        filled = True
-                    else:
-                        result.setdefault(source_param, value)
+            # 回查原始映射行：mapped.device 以 target_param 为键，会把同一 target 下的
+            # 多维度 / 多来源映射行折叠成一条（dimension_id、逐行 transform 丢失）。
+            # 原始映射行可用时逐行取数，避免多来源映射字段丢失。
+            mapping_rows = self._get_device_output_mapping_rows(
+                algorithm_type, device_id)
+            if mapping_rows:
+                result.update(self._convert_by_mapping_rows(
+                    device_result, mapping_rows, orig_output_fields))
+            else:
+                # 原始映射行不可用时退回 mapped 折叠结构
+                result.update(self._convert_by_mapped_fields(
+                    device_result, mapped_output_fields))
         elif orig_output_fields:
             for code, _field_def in orig_output_fields.items():
                 result[code] = device_result.get(code, '')
@@ -230,6 +218,110 @@ class AlgorithmQueryACLRepository:
                 if key not in ('success', 'message'):
                     result[key] = value
 
+        return result
+
+    @staticmethod
+    def _device_output_codes(orig_output_fields) -> List[str]:
+        """统一提取设备输出字段 code（orig_output_fields 可能是 dict 或 list）"""
+        if isinstance(orig_output_fields, list):
+            return [f.get('code') for f in orig_output_fields
+                    if isinstance(f, dict) and f.get('code')]
+        if isinstance(orig_output_fields, dict):
+            return [code for code in orig_output_fields.keys() if code]
+        return []
+
+    def _get_device_output_mapping_rows(
+        self, algorithm_type: str, device_id: Optional[int] = None
+    ) -> List[Dict[str, Any]]:
+        """获取设备输出方向的原始参数映射行
+
+        原始行包含 dimension_id / dimension_name / transform_type / source，
+        mapped.device 折叠后这些字段会丢失，映射前必须回查原始行。
+        """
+        try:
+            rows = algo_get_param_mapping(
+                algorithm_type, 'evaluation', device_id=device_id) or []
+        except Exception as e:
+            logger.warning("获取原始参数映射行失败，退回 mapped 结构: %s", e)
+            return []
+        return [
+            r for r in rows
+            if isinstance(r, dict)
+            and r.get('source') == 'device'
+            and (r.get('direction') or 'output') == 'output'
+            and r.get('source_param')
+        ]
+
+    @classmethod
+    def _convert_by_mapping_rows(
+        cls, device_result: Dict[str, Any],
+        mapping_rows: List[Dict[str, Any]], orig_output_fields
+    ) -> Dict[str, Any]:
+        """按原始映射行转换设备输出
+
+        与 mapped 折叠结构不同，这里逐行保留 dimension_id 与来源参数：
+        - 同一 target 的多维度行分别落到 target__dim_{id}，不再互相覆盖
+        - 同一存储键的多个来源，首个填 target，其余按原始参数名保留
+        - 未被任何映射行覆盖的设备输出字段恒等保留
+        """
+        result: Dict[str, Any] = {}
+        mapped_sources = {r['source_param'] for r in mapping_rows}
+        filled_store_keys = set()
+        for row in mapping_rows:
+            source_param = row['source_param']
+            target_key = row.get('target_param') or source_param
+            value = device_result.get(source_param)
+            if value is None:
+                continue
+            dim_id = row.get('dimension_id')
+            store_key = target_key if dim_id is None else f'{target_key}__dim_{dim_id}'
+            if store_key not in filled_store_keys:
+                result[store_key] = value
+                filled_store_keys.add(store_key)
+                # 兼容旧口径：target 指向第一个有效值
+                if target_key not in result or not result[target_key]:
+                    result[target_key] = value
+            else:
+                # 同一存储键的后续来源按原始参数名保留，避免互相覆盖
+                result.setdefault(source_param, value)
+        # 恒等保留：未被任何映射行覆盖的设备输出字段（缺失字段与原逻辑一致不补键）
+        for code in cls._device_output_codes(orig_output_fields):
+            if code in mapped_sources or code not in device_result:
+                continue
+            result[code] = device_result.get(code)
+        return result
+
+    @staticmethod
+    def _convert_by_mapped_fields(
+        device_result: Dict[str, Any], mapped_output_fields: List[FieldMappingDTO]
+    ) -> Dict[str, Any]:
+        """基于 mapped 折叠结构的兜底转换（原始映射行不可用时使用）"""
+        result: Dict[str, Any] = {}
+        for field_def in mapped_output_fields:
+            target_key = field_def.code
+            # 多对一映射：source_params 保留全部来源，首个用于填 target，
+            # 额外来源按原始键保留，避免只取首个 source 丢字段
+            sources = [s for s in (field_def.source_params or []) if s]
+            if not sources:
+                sources = [field_def.source_param or target_key]
+            # 多对一映射：按 dimension_id 区分存储键
+            dim_id = field_def.dimension_id
+            store_key = target_key
+            if dim_id is not None:
+                store_key = f'{target_key}__dim_{dim_id}'
+            filled = False
+            for source_param in sources:
+                value = device_result.get(source_param)
+                if value is None:
+                    continue
+                if not filled:
+                    result[store_key] = value
+                    # 同时保留 target_key 指向第一个有效值
+                    if target_key not in result or not result[target_key]:
+                        result[target_key] = result[store_key]
+                    filled = True
+                else:
+                    result.setdefault(source_param, value)
         return result
 
     def get_algorithm_extra_config(

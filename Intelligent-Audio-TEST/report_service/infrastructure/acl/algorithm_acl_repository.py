@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import List, Optional
 
 from report_service.domain.dto import (
@@ -17,6 +18,10 @@ from report_service.domain.repositories.acl.algorithm_acl_repository import (
 from shared.utils.dto_utils import dict_to_dto
 
 logger = logging.getLogger(__name__)
+
+# 报告参考参数获取：有限重试后仍失败必须显式报错（报告结论依赖该数据）
+_REFERENCE_PARAMS_MAX_ATTEMPTS = 3
+_REFERENCE_PARAMS_RETRY_INTERVAL_SECONDS = 0.5
 
 
 def _attach(dto, payload):
@@ -63,15 +68,28 @@ class AlgorithmConfigAclRepositoryImpl(AlgorithmConfigAclRepository):
             return None
 
     def get_reference_params_for_report(self, reference_params_col) -> AlgoReferenceParamsDTO:
+        """获取报告参考参数。
+
+        报告结论依赖参考参数，失败时必须显式报错而不是静默返回空；
+        有限重试后仍失败则抛 RuntimeError，由报告生成链路向上暴露。
+        """
         from shared.clients.grpc_clients import algo_get_reference_params_for_report
-        try:
-            data = algo_get_reference_params_for_report(reference_params_col)
-            if not isinstance(data, dict):
-                return None
-            return _attach(dict_to_dto(data, AlgoReferenceParamsDTO), data)
-        except Exception as e:
-            logger.warning("get_reference_params_for_report gRPC failed: %s", e)
-            return None
+        last_error = None
+        for attempt in range(1, _REFERENCE_PARAMS_MAX_ATTEMPTS + 1):
+            try:
+                data = algo_get_reference_params_for_report(reference_params_col)
+                if isinstance(data, dict):
+                    return _attach(dict_to_dto(data, AlgoReferenceParamsDTO), data)
+                last_error = f'返回类型非法: {type(data).__name__}'
+            except Exception as e:
+                last_error = str(e)
+            logger.error(
+                "get_reference_params_for_report 第 %s/%s 次获取失败: %s",
+                attempt, _REFERENCE_PARAMS_MAX_ATTEMPTS, last_error)
+            if attempt < _REFERENCE_PARAMS_MAX_ATTEMPTS:
+                time.sleep(_REFERENCE_PARAMS_RETRY_INTERVAL_SECONDS)
+        raise RuntimeError(
+            f"获取报告参考参数失败（已重试 {_REFERENCE_PARAMS_MAX_ATTEMPTS} 次）: {last_error}")
 
     def get_full_field_mapping(self, algorithm_type,
                                api_id: Optional[int] = None) -> Optional[AlgoFieldMappingDTO]:

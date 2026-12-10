@@ -600,7 +600,7 @@ class ReportDataCaseMixin:
             by_device = {}
             merged = {}
             for resource_key, refs in adjusted_by_device.items():
-                params = _grpc_algo_get_reference_params_for_report({'reference_params': refs}) or {}
+                params = _grpc_algo_get_reference_params_for_report({'reference_params': refs})
                 if not params:
                     continue
                 by_device[resource_key] = params

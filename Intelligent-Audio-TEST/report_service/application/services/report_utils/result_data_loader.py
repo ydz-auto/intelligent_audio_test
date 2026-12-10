@@ -20,7 +20,11 @@ from collections import OrderedDict
 from typing import Optional
 
 from report_service.config.config import Config
-from shared.utils.result_data_store import merge_result_data, read_result_data_file
+from shared.utils.result_data_store import (
+    load_full_result_data,
+    merge_result_data,
+    read_result_data_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +88,5 @@ def load_full_result_data_cached(result_data_from_db, result_data_path) -> dict:
             _mark_missing(result_data_path)
     except Exception:  # pragma: no cover - 读取工具自身已兜底，这里只防意外
         logger.debug("读取结果文件失败 path=%s", result_data_path, exc_info=True)
-    if isinstance(result_data_from_db, dict) and result_data_from_db:
-        return result_data_from_db
-    return {}
+    # 结果文件缺失时回落 DB 载荷；复用统一解析，兼容 result_data 为 JSON 字符串
+    return load_full_result_data(result_data_from_db, None)

@@ -357,6 +357,8 @@ class ReportCompareHelpers:
             effective_config = {'reference_params': adjusted_reference_params}
 
         reference_params = _grpc_algo_get_reference_params_for_report(effective_config)
+        if not isinstance(reference_params, dict):
+            raise RuntimeError('获取报告参考参数失败：algorithm_service 未返回有效数据')
 
         reference_params_dict = {}
         for code, param_info in reference_params.items():
