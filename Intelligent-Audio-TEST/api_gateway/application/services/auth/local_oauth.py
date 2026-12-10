@@ -36,8 +36,9 @@ class LocalOAuthProvider:
 
         stub = auth_config_service.stub
 
-        # 开发模式：默认凭证直接放行
-        if (username == Config.DEV_DEFAULT_USERNAME
+        # 开发模式：默认凭证直接放行（prod 形态禁用，避免弱口令默认账号被自动创建）
+        if (Config.AUTH_MODE != 'prod'
+                and username == Config.DEV_DEFAULT_USERNAME
                 and password == Config.DEV_DEFAULT_PASSWORD):
             resp = stub.GetUserByUsername(auth_pb.GetUserByUsernameRequest(
                 username=username,
