@@ -60,6 +60,14 @@ def _post(payload: Dict[str, Any]) -> Dict[str, Any]:
         if code == AnalysisErrorCode.PROVIDER_AUTH_FAILED:
             raise LlmCallError(AnalysisErrorCode.PROVIDER_AUTH_FAILED,
                                message, retryable=False) from exc
+        # 主密钥变更 / 密文损坏：Key 解密失败，用户需重新保存供应商密钥
+        if ('密文校验失败' in message
+                or code in ('CREDENTIAL_DECRYPT_FAILED',
+                            'CREDENTIAL_STORE_UNAVAILABLE')):
+            raise LlmCallError(
+                AnalysisErrorCode.PROVIDER_AUTH_FAILED,
+                '模型密钥不可用（可能主密钥已更换），请到「模型供应商」重新保存 Key',
+                retryable=False) from exc
         retryable = exc.code >= 500
         raise LlmCallError(AnalysisErrorCode.LLM_INVOCATION_ERROR,
                            f'agent_service 返回 {exc.code}：{message}',

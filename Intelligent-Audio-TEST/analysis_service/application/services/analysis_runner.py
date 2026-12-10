@@ -289,6 +289,13 @@ class AnalysisRunner:
                 last_error = exc
                 if not exc.retryable:
                     break
+            except Exception as exc:  # noqa: BLE001 - 未预期异常也要落 failed，避免卡 running
+                logger.exception('分析执行异常 scope=%s task=%s case=%s',
+                                 scope, task_id, case_id)
+                last_error = llm_client.LlmCallError(
+                    AnalysisErrorCode.LLM_INVOCATION_ERROR.value, str(exc),
+                    retryable=False)
+                break
 
         failed = self._repo.mark_failed(
             record['id'], (last_error.code if last_error
