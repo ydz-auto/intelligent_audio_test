@@ -31,7 +31,7 @@ class Config(BaseConfig):
         'AGENT_SERVICE_URL', 'http://127.0.0.1:5011').rstrip('/')
     INTERNAL_AGENT_TOKEN = os.environ.get('INTERNAL_AGENT_TOKEN', '')
     LLM_TIMEOUT_SECONDS = _get_float('ANALYSIS_LLM_TIMEOUT_SECONDS', 120.0)
-    LLM_MAX_OUTPUT_TOKENS = _get_int('ANALYSIS_LLM_MAX_OUTPUT_TOKENS', 4096)
+    LLM_MAX_OUTPUT_TOKENS = _get_int('ANALYSIS_LLM_MAX_OUTPUT_TOKENS', 8192)
     LLM_TEMPERATURE = _get_float('ANALYSIS_LLM_TEMPERATURE', 0.2)
     # 租户口径与 agent_service 对齐（供应商按 owner + tenant 隔离）
     DEFAULT_TENANT_ID = os.environ.get('AGENT_DEFAULT_TENANT_ID', 'default')

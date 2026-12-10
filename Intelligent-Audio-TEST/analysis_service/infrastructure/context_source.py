@@ -153,8 +153,29 @@ class TaskContextSource:
     # ------------------------------------------------------------ logs
 
     def get_case_logs(self, task_id: int, case_id: str,
-                      device_id: int = 0, api_id: int = 0) -> List[Dict[str, Any]]:
-        """按用例（可选设备/API）取样本日志；失败返回空列表（不阻断分析）。"""
+                      device_id: int = 0, api_id: int = 0) -> Dict[str, Any]:
+        """按用例（可选设备/API）取样本日志。
+
+        优先 DB 行；DB 为空时回退业务日志文件（logs/business/...，与日志查询
+        页面同源）。返回 ``{'items': [...], 'source': 'db'|'file'|'none'}``，
+        调用方据此在提示词里如实标注日志来源，避免把「DB 无行」写成「没有日志」。
+        """
+        db_items = self._query_db_logs(task_id, case_id, device_id, api_id,
+                                       level=Config.LOG_LEVELS)
+        if db_items:
+            return {'items': db_items, 'source': 'db'}
+        # 告警级没有行时取全部级别（业务日志文件常以 info 为主）
+        db_items = self._query_db_logs(task_id, case_id, device_id, api_id,
+                                       level='')
+        if db_items:
+            return {'items': db_items, 'source': 'db'}
+        file_items = self._read_file_logs(task_id, case_id, device_id, api_id)
+        if file_items:
+            return {'items': file_items, 'source': 'file'}
+        return {'items': [], 'source': 'none'}
+
+    def _query_db_logs(self, task_id: int, case_id: str,
+                       device_id: int, api_id: int, level: str) -> List[Dict[str, Any]]:
         from shared.clients.grpc_clients import get_task_data_service_stub
         from shared.proto import task_service_pb2 as task_pb
 
@@ -164,7 +185,7 @@ class TaskContextSource:
             test_case_id=str(case_id or ''),
             device_id=int(device_id or 0),
             api_id=int(api_id or 0),
-            level=Config.LOG_LEVELS,
+            level=level,
             page=1,
             per_page=int(Config.LOG_MAX_ROWS),
         )
@@ -181,6 +202,28 @@ class TaskContextSource:
         data = _loads(resp.data, {}) or {}
         items = data.get('items', []) if isinstance(data, dict) else []
         return [item for item in items if isinstance(item, dict)]
+
+    def _read_file_logs(self, task_id: int, case_id: str,
+                        device_id: int, api_id: int) -> List[Dict[str, Any]]:
+        """业务日志文件兜底（与日志查询页同源的 JSON Lines）。"""
+        try:
+            from shared.logging.business_reader import BusinessLogReader
+
+            reader = BusinessLogReader()
+            return reader.read_entries(
+                task_id=int(task_id), test_case_id=str(case_id or ''),
+                device_id=int(device_id or 0) or None,
+                api_id=int(api_id or 0) or None,
+                level=Config.LOG_LEVELS,
+            )[:int(Config.LOG_MAX_ROWS)] or reader.read_entries(
+                task_id=int(task_id), test_case_id=str(case_id or ''),
+                device_id=int(device_id or 0) or None,
+                api_id=int(api_id or 0) or None,
+            )[:int(Config.LOG_MAX_ROWS)]
+        except Exception as exc:  # noqa: BLE001 - 文件日志读取失败不阻断分析
+            logger.warning('读取业务日志文件失败 task=%s case=%s: %s',
+                           task_id, case_id, exc)
+            return []
 
 
 task_context_source = TaskContextSource()

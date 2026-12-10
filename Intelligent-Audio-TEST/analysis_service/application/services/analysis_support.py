@@ -15,24 +15,56 @@ logger = logging.getLogger(__name__)
 _FENCE = re.compile(r'^```(?:json)?\s*|\s*```$', re.MULTILINE)
 
 
+def _first_json_object(text: str) -> Optional[Dict[str, Any]]:
+    """从含说明文字的文本里截取第一个**括号平衡**的 JSON 对象。
+
+    比「首个 { 到最后一个 }」稳：模型在 JSON 前后写解释/示例时不会把两段
+    拼坏。
+    """
+    start = text.find('{')
+    while start >= 0:
+        depth = 0
+        in_string = False
+        escaped = False
+        for index in range(start, len(text)):
+            char = text[index]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == '\\':
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+                continue
+            if char == '"':
+                in_string = True
+            elif char == '{':
+                depth += 1
+            elif char == '}':
+                depth -= 1
+                if depth == 0:
+                    try:
+                        data = json.loads(text[start:index + 1])
+                    except (TypeError, ValueError):
+                        break
+                    return data if isinstance(data, dict) else None
+        start = text.find('{', start + 1)
+    return None
+
+
 def parse_conclusion(text: str) -> Optional[Dict[str, Any]]:
     """从模型输出里抽取 JSON 对象；失败返回 None（由调用方置 INVALID_OUTPUT）。"""
     raw = (text or '').strip()
     if not raw:
         return None
     cleaned = _FENCE.sub('', raw).strip()
-    candidates = [cleaned]
-    start, end = cleaned.find('{'), cleaned.rfind('}')
-    if start >= 0 and end > start:
-        candidates.append(cleaned[start:end + 1])
-    for candidate in candidates:
-        try:
-            data = json.loads(candidate)
-        except (TypeError, ValueError):
-            continue
+    try:
+        data = json.loads(cleaned)
         if isinstance(data, dict):
             return data
-    return None
+    except (TypeError, ValueError):
+        pass
+    return _first_json_object(cleaned)
 
 
 def _enum_value(enum_cls, value, default: str) -> str:

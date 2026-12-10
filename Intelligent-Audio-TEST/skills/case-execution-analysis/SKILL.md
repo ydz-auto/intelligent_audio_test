@@ -38,6 +38,7 @@ budgets:
 | `case` | 用例快照：名称、`algorithm_type`、用例配置要点 |
 | `results[]` | 该用例全部结果：`device_id` 或 `api_id`、`execution_status`、`response_time`、`error_message`、`algorithm_result` 摘要、ASR/翻译等文本摘要 |
 | `logs` | 已按时间窗与级别筛选、去重、截断的日志行（含 `level` / `module` / `time` / `content`） |
+| `logs_source` | `db`=数据库日志行、`file`=业务日志文件兜底、`none`=两种来源都没有 |
 | `stats` | 该用例结果数、失败数、响应时间分布（min/median/max） |
 
 ## 分析步骤
@@ -98,6 +99,13 @@ profile 只补充该算法的关注点与常见失败模式，输出结构必须
 3. 「空响应」与「抓取不完整」不同：前者没有返回，后者返回了但字段/音频缺失。
 4. 日志可能被截断，只能基于样本下结论；引用数量时说明是样本数。
 5. 失败用例行可能已被标记终态但结果迟到，结论里要带上结果时间窗。
+6. `logs_source` 必须如实转述：`none` 才是「没有日志」；`db` / `file` 是
+   取到日志的来源，不能只看 `logs` 数组为空就断言「没有日志」。
+7. **音频字节数先做一致性换算再下结论**：`output_audio_size` 与
+   `timeline.rounds[].ai_start_ms/ai_end_ms` 对照——
+   字节数 ≈ (ai_end_ms - ai_start_ms) × ai_output_rate × 2 / 1000 时，
+   说明落盘完整，音频过短应归因上游（TTS/流式输出），不是「保存截断」；
+   只有两者对不上，才怀疑落盘/传输截断。
 
 ## 验收
 
@@ -105,4 +113,6 @@ profile 只补充该算法的关注点与常见失败模式，输出结构必须
 - [ ] 事实与推断分开，推断有 `confidence`；
 - [ ] 没有引用评估维度分数；
 - [ ] 数据不足时明确写 `data_incomplete` 与缺失项；
+- [ ] `logs_source=none` 时才写「没有日志」；
+- [ ] 音频大小异常时已做「字节数 ↔ timeline 时长」一致性换算，结论指向正确环节；
 - [ ] 建议动作可执行（重跑 / 查网络 / 改用例参数），没有越权写操作。

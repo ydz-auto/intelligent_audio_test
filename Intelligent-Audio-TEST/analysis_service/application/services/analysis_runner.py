@@ -81,14 +81,16 @@ class AnalysisRunner:
             return self._finish_without_llm(
                 task, AnalysisItem.CASE_EXECUTION, task_id, case_id,
                 _DATA_INCOMPLETE, '该用例没有可分析的结果')
-        logs = self._context.get_case_logs(task_id, case_id)
+        logs_payload = self._context.get_case_logs(task_id, case_id)
+        logs = logs_payload.get('items') or []
+        logs_source = logs_payload.get('source') or 'none'
         algorithms = self._algorithms(task, results)
 
         def build(prompt: str) -> List[Dict[str, str]]:
             return prompt_builder.build_case_execution_messages(
                 system_prompt=prompt, task=task,
                 case_name=payload.get('case_name') or case_id,
-                results=results, logs=logs)
+                results=results, logs=logs, logs_source=logs_source)
 
         return self._run_llm(task, AnalysisItem.CASE_EXECUTION, task_id,
                              case_id, algorithms, build)
@@ -107,14 +109,17 @@ class AnalysisRunner:
             return self._finish_without_llm(
                 task, AnalysisItem.CASE_EVALUATION, task_id, case_id,
                 _DATA_INCOMPLETE, '该用例没有维度评估结果')
-        logs = self._context.get_case_logs(task_id, case_id)
+        logs_payload = self._context.get_case_logs(task_id, case_id)
+        logs = logs_payload.get('items') or []
+        logs_source = logs_payload.get('source') or 'none'
         algorithms = self._algorithms(task, results)
 
         def build(prompt: str) -> List[Dict[str, str]]:
             return prompt_builder.build_case_evaluation_messages(
                 system_prompt=prompt, task=task,
                 case_name=payload.get('case_name') or case_id,
-                results=results, dimension_map=dimension_map, logs=logs)
+                results=results, dimension_map=dimension_map, logs=logs,
+                logs_source=logs_source)
 
         return self._run_llm(task, AnalysisItem.CASE_EVALUATION, task_id,
                              case_id, algorithms, build)
@@ -255,20 +260,25 @@ class AnalysisRunner:
         publish_status(record, EventType.ANALYSIS_STATUS_CHANGED)
         started = time.monotonic()
         last_error: Optional[llm_client.LlmCallError] = None
+        attempts = max(1, int(Config.MAX_ATTEMPTS))
+        messages_attempt = messages
 
-        for _ in range(max(1, int(Config.MAX_ATTEMPTS))):
+        for attempt in range(attempts):
             try:
                 response = llm_client.complete(
                     owner_id=int(task.get('created_by_user_id') or 0),
                     tenant_id=Config.DEFAULT_TENANT_ID,
-                    messages=messages,
+                    messages=messages_attempt,
                     temperature=Config.LLM_TEMPERATURE,
                     max_output_tokens=Config.LLM_MAX_OUTPUT_TOKENS)
-                data = parse_conclusion(response.get('text') or '')
+                raw_text = response.get('text') or ''
+                data = parse_conclusion(raw_text)
                 if data is None:
+                    finish = response.get('finish_reason') or ''
                     raise llm_client.LlmCallError(
                         AnalysisErrorCode.INVALID_OUTPUT.value,
-                        '模型输出不是合法 JSON 结论', retryable=True)
+                        (f'模型输出不是合法 JSON 结论（finish={finish}，'
+                         f'原文开头：{raw_text[:300]}）'), retryable=True)
                 normalized = normalize_conclusion(data)
                 usage = response.get('usage') or {}
                 completed = self._repo.mark_completed(
@@ -287,6 +297,15 @@ class AnalysisRunner:
                 return completed
             except llm_client.LlmCallError as exc:
                 last_error = exc
+                if (exc.code == AnalysisErrorCode.INVALID_OUTPUT.value
+                        and attempt + 1 < attempts):
+                    # 格式修复重试：明确要求只输出 JSON
+                    messages_attempt = list(messages) + [{
+                        'role': 'user',
+                        'content': ('上一次输出不是合法 JSON。请只输出一个 JSON '
+                                    '对象，不要解释、不要 Markdown 代码块。'),
+                    }]
+                    continue
                 if not exc.retryable:
                     break
             except Exception as exc:  # noqa: BLE001 - 未预期异常也要落 failed，避免卡 running

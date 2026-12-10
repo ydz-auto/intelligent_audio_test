@@ -9,7 +9,8 @@ from typing import Any, Dict, Iterable, List
 from analysis_service.config.config import Config
 
 _MAX_TEXT = 600
-_MAX_ALGO_JSON = 2000
+# algorithm_result 含 rounds/timeline，2000 字符会截掉 timeline 轮次（音频时长对账要用）
+_MAX_ALGO_JSON = 6000
 
 
 def _clip(value: Any, limit: int = _MAX_TEXT) -> str:
@@ -63,7 +64,8 @@ def _messages(system_prompt: str, user_payload: Dict[str, Any]) -> List[Dict[str
 def build_case_execution_messages(*, system_prompt: str,
                                   task: Dict[str, Any], case_name: str,
                                   results: List[Dict[str, Any]],
-                                  logs: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+                                  logs: List[Dict[str, Any]],
+                                  logs_source: str = 'none') -> List[Dict[str, str]]:
     payload = {
         'scope': 'case_execution',
         'task_id': task.get('id'),
@@ -73,6 +75,8 @@ def build_case_execution_messages(*, system_prompt: str,
         'results': [_summarize_result(r)
                     for r in results[:int(Config.MAX_RESULTS)]],
         'logs': _summarize_logs(logs),
+        # db=数据库日志行；file=业务日志文件兜底；none=两种来源都没取到
+        'logs_source': logs_source,
     }
     return _messages(system_prompt, payload)
 
@@ -81,7 +85,8 @@ def build_case_evaluation_messages(*, system_prompt: str,
                                    task: Dict[str, Any], case_name: str,
                                    results: List[Dict[str, Any]],
                                    dimension_map: Dict[int, List[Dict[str, Any]]],
-                                   logs: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+                                   logs: List[Dict[str, Any]],
+                                   logs_source: str = 'none') -> List[Dict[str, str]]:
     dimensions = []
     scores: List[float] = []
     for result in results[:int(Config.MAX_RESULTS)]:
@@ -122,6 +127,7 @@ def build_case_evaluation_messages(*, system_prompt: str,
         },
         'dimensions': dimensions,
         'logs': _summarize_logs(logs),
+        'logs_source': logs_source,
     }
     return _messages(system_prompt, payload)
 
