@@ -28,13 +28,20 @@ import { cn } from '@/lib/utils'
 import { FilterDimensionTree } from './filter-dimension-tree'
 import { MetricMatrixTable } from './metric-matrix-table'
 import { MultiSelectFilter, SelectedConditionsBar } from './multi-select-filter'
+import {
+  matchTargetFilter,
+  type TargetFilterValue,
+} from '../case-report-detail/target-filter-bar'
 
 export function CaseTagComparison({
   report,
   isExporting,
+  filter,
 }: {
   report: ReportDetailData
   isExporting?: boolean
+  /** 报告级资源筛选（设备/API × 结果类型）；导出态忽略 */
+  filter?: TargetFilterValue
 }) {
   const {
     allTags,
@@ -58,8 +65,15 @@ export function CaseTagComparison({
     applyFilters,
     resetFilters,
   } = useCaseTagComparison(report)
+  /** 报告级资源筛选（导出态忽略）：矩阵列按设备/API × 结果类型收窄，与总览/具体用例同口径 */
+  const effectiveFilter = useMemo(() => (isExporting ? {} : (filter ?? {})), [isExporting, filter])
   /** 稳定引用：每次渲染新建数组会让每个维度矩阵重算图表数据 */
-  const resources = useMemo(() => getValidResources(report.summary), [report.summary])
+  const resources = useMemo(() => {
+    const headers = report.summary.resource_headers ?? []
+    return getValidResources(report.summary).filter((r) =>
+      matchTargetFilter(r, headers, effectiveFilter)
+    )
+  }, [report.summary, effectiveFilter])
   /** 评估维度三级树（分类 → 主维度 → 子维度；只影响展示，不改筛选请求） */
   const taxonomy = useReportFilterTaxonomy(
     availableMetrics,
