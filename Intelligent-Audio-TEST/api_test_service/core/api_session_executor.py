@@ -799,7 +799,7 @@ class APISessionExecutor:
             from shared.infrastructure.storage import storage
             key = (f"{task_id or 'api'}/{api_id or 'api'}/api_session/"
                    f"ai_output_{int(_time.time() * 1000)}.wav")
-            return storage.save_bytes(buf.getvalue(), 'audios', key,
+            return storage.save_bytes(buf.getvalue(), 'case_result', key,
                                       content_type='audio/wav') or None
         except Exception:
             logger.debug("保存 AI 输出音频失败", exc_info=True)

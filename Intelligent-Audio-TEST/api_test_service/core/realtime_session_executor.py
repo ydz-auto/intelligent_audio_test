@@ -771,7 +771,7 @@ class RealtimeSessionExecutor:
     def _save_ai_audio(self, output_audio: bytes, task_id, api_id,
                        sample_rate: int = 24000,
                        round_number=None) -> str:
-        """AI 输出 PCM → wav → 存储归档（audios/{task}/realtime），返回存储路径
+        """AI 输出 PCM → wav → 存储归档（case_result/{task}/{api}/realtime），返回存储路径
 
         round_number 有值时归档为该轮独立 AI 音频，供评估 rounds[].ai_wav 使用；
         缺省保持原会话级命名（ai_output_{ts}.wav）。
@@ -789,7 +789,7 @@ class RealtimeSessionExecutor:
             name = (f"ai_output_{round_number}_" if round_number is not None
                     else "ai_output_")
             key = f"{task_id}/{api_id}/realtime/{name}{int(time.time() * 1000)}.wav"
-            return storage.save_bytes(buf.getvalue(), 'audios', key,
+            return storage.save_bytes(buf.getvalue(), 'case_result', key,
                                       content_type='audio/wav', dual=True) or ''
         except Exception:
             logger.debug("保存 AI 输出音频失败", exc_info=True)
@@ -798,7 +798,7 @@ class RealtimeSessionExecutor:
     def _save_user_audio(self, input_pcm: bytes, task_id, api_id,
                          sample_rate: int = 16000,
                          round_number=None) -> str:
-        """本轮用户上行 PCM → wav → 存储归档（audios/{task}/realtime），返回路径。
+        """本轮用户上行 PCM → wav → 存储归档（case_result/{task}/{api}/realtime），返回路径。
 
         API 实时场景没有设备录音，AI 侧 ai_wav 由 _save_ai_audio 归档，用户侧
         若不归档，评估拿到的 rounds[].user_wav 恒为 None，turn_eval 等双路
@@ -812,7 +812,7 @@ class RealtimeSessionExecutor:
                    f"{round_number if round_number is not None else 0}_"
                    f"{int(time.time() * 1000)}.wav")
             return storage.save_bytes(self._wav_bytes(input_pcm, sample_rate),
-                                      'audios', key,
+                                      'case_result', key,
                                       content_type='audio/wav', dual=True) or ''
         except Exception:
             logger.debug("保存用户输入音频失败", exc_info=True)
@@ -895,13 +895,13 @@ class RealtimeSessionExecutor:
                 buf = self._wav_bytes(bytes(user_buf), in_rate)
                 key = f"{task_id}/{api_id}/realtime/timeline_user_{stamp}.wav"
                 timeline['user_input_wav'] = storage.save_bytes(
-                    buf, 'audios', key, content_type='audio/wav',
+                    buf, 'case_result', key, content_type='audio/wav',
                     dual=True) or ''
             if any(ai_buf):
                 buf = self._wav_bytes(bytes(ai_buf), out_rate)
                 key = f"{task_id}/{api_id}/realtime/timeline_ai_{stamp}.wav"
                 timeline['ai_output_wav'] = storage.save_bytes(
-                    buf, 'audios', key, content_type='audio/wav',
+                    buf, 'case_result', key, content_type='audio/wav',
                     dual=True) or ''
             return timeline
         except Exception:
