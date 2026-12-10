@@ -13,7 +13,10 @@ P0-2 DDD 改造：从 application/handlers/reevaluation_executor.py 下沉的业
 from typing import Any, Dict, List, Optional
 from shared.utils.status_constants import ExecutionStatus, EvaluationStatus
 from shared.utils.json_utils import deserialize_algorithm_result
-from shared.utils.testcase_helpers import select_adjusted_reference_params
+from shared.utils.testcase_helpers import (
+    select_adjusted_reference_params,
+    select_adjusted_reference_params_by_round,
+)
 
 
 class ReevaluationService:
@@ -118,8 +121,13 @@ class ReevaluationService:
         result_type: Optional[str] = None,
     ) -> dict:
         """构建 case_info 字典（纯业务逻辑）。"""
-        # adjusted_reference_params 按 result_type 分组，必须取当前结果的类型
-        adjusted_reference_params = select_adjusted_reference_params(full_data, result_type)
+        device_id = result.device_id
+        # adjusted_reference_params 按 result_type / 设备分组，必须取当前结果的类型与设备
+        adjusted_reference_params = select_adjusted_reference_params(
+            full_data, result_type, device_id=device_id)
+        # 多轮逐轮对齐参考：每轮播放偏移不同，不能把整体（最后一轮）参考套到每一轮
+        adjusted_reference_params_by_round = select_adjusted_reference_params_by_round(
+            full_data, device_id=device_id)
         case_info = {
             'test_case_id': result.test_case_id,
             'result_id': result.id,
@@ -128,7 +136,8 @@ class ReevaluationService:
             # adjusted_reference_params，避免把「原始参考」误当作「对齐参考」
             'reference_params': adjusted_reference_params,
             'adjusted_reference_params': adjusted_reference_params,
-            'device_id': result.device_id,
+            'adjusted_reference_params_by_round': adjusted_reference_params_by_round,
+            'device_id': device_id,
             'task_id': result.task_id,
             'reextracted': reextract_device_output,
             # API 实例作用域：重评时评估映射按该实例的策略 + 覆盖解析

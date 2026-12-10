@@ -215,12 +215,13 @@ def get_algorithm_params_dict_for_columns(algorithm_params_col, round_number=1):
     return result
 
 
-def select_adjusted_reference_params(full_data: dict, result_type=None) -> list:
-    """从 result_data 取当前结果类型对应的「对齐后的参考参数」。
+def select_adjusted_reference_params(full_data: dict, result_type=None,
+                                     device_id=None) -> list:
+    """从 result_data 取当前结果类型 / 设备对应的「对齐后的参考参数」。
 
     E2E 采集按 result_type 存成 {result_type: [params]}（一台设备可能产出多种
-    结果类型）；历史单类型数据是列表。直接拿整个 dict 当列表用会导致重评时
-    参考参数错乱。
+    结果类型）；也兼容历史按设备ID分组的 {device_id: [params]}。单类型数据是
+    列表。直接拿整个 dict 当列表用会导致重评时参考参数错乱。
     """
     if not isinstance(full_data, dict):
         return []
@@ -228,12 +229,62 @@ def select_adjusted_reference_params(full_data: dict, result_type=None) -> list:
     if isinstance(raw, dict):
         key = result_type or full_data.get('result_type') or 'e2e'
         params = raw.get(key)
+        # 按设备分组的形态：必须取本设备分组，不能拿别的设备的偏移
+        if params is None and device_id not in (None, ''):
+            params = raw.get(device_id)
+            if params is None:
+                params = raw.get(str(device_id))
+            if params is None:
+                # 历史数据可能以整型设备 ID 为键，而调用方传的是字符串
+                try:
+                    params = raw.get(int(device_id))
+                except (TypeError, ValueError):
+                    params = None
         if params is None and len(raw) == 1:
             params = next(iter(raw.values()))
         return params or []
     if isinstance(raw, list):
         return raw
     return []
+
+
+def select_adjusted_reference_params_by_round(full_data: dict, device_id=None) -> dict:
+    """从 raw_results_list 取「逐轮 + 本设备」的对齐参考参数。
+
+    E2E 采集把每轮原始结果（含 adjusted_reference_params）按轮保存在
+    raw_results_list；重评时不能把整体（最后一轮）的对齐参考套到每一轮，
+    否则各轮播放偏移不同会导致参考参数错位。
+
+    Returns:
+        {round_number(0 基): [params]}；无逐轮数据时返回空 dict。
+    """
+    if not isinstance(full_data, dict):
+        return {}
+    raw_list = full_data.get('raw_results_list')
+    if not isinstance(raw_list, list):
+        return {}
+    by_round: dict = {}
+    for index, item in enumerate(raw_list):
+        if not isinstance(item, dict):
+            continue
+        params = item.get('adjusted_reference_params')
+        if not params:
+            continue
+        item_device = item.get('device_id')
+        if device_id not in (None, '') and item_device not in (None, ''):
+            try:
+                if int(item_device) != int(device_id):
+                    continue
+            except (TypeError, ValueError):
+                if str(item_device) != str(device_id):
+                    continue
+        round_number = item.get('round_number')
+        try:
+            round_number = int(round_number)
+        except (TypeError, ValueError):
+            round_number = index
+        by_round.setdefault(round_number, params)
+    return by_round
 
 
 def has_rounds(config: dict) -> bool:
