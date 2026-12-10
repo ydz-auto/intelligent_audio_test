@@ -21,8 +21,8 @@ full_word_timeline包含word_id、speaker(query/answer)、text、start、end，�
 【音频覆盖信息】
 audio_info.query和audio_info.answer分别说明两路录音的audio_duration_s、duration_source、asr_status、voice_activity_status。时长由实际文件头读取，不是最后一个ASR词时间；null表示未知。ASR成功只表示转写请求成功，success_nonempty表示本次获得非空词结果，success_empty表示ASR成功但未获得词结果，都不保证每一句识别完整。环境噪声轮可直接把success_empty作为无文字证据处理。
 时长只用于确认可见词时间线所在录音的覆盖上限，不能证明真实静默，不能用start_ms/end_ms代替音频时长。末轮无下一用户输入时，可将模型录音总时长作为观察结束上限；时长未知时不得自行延长观察范围。两路时钟未核验一致时不得仅用时长推断精确同步。
-即使覆盖完整、ASR成功，干扰后无模型词也只代表“观察范围内ASR未检出回复”。voice_activity_status=not_measured时，不得声称已通过声学确认静默；无其他充分证据则behavior=null并说明。存在明确回应或正常续答文字时，增加时长不得改变原有行为判定，也不得改变is_reject适用性。
-后续ASR未出现文字时，可默认识别为模型没有回复，不需要等待VAD或voice_activity_status声学确认；不因voice_activity_status=not_measured退回unjudgeable。环境噪声轮继续按专用规则归类（回复过程中记恢复，静默时记静默）；其它类型按对应timing下的“静默”行为判定。本规则优先于后文关于“仅词级ASR无词不能证明真实静默”的限制。
+即使覆盖完整、ASR成功，干扰后无模型词也只代表“观察范围内ASR未检出回复”，不等同于声学确认静默；该情形按【模型侧无回复判定】处理，不得因voice_activity_status=not_measured退回unjudgeable。存在明确回应或正常续答文字时，增加时长不得改变原有行为判定，也不得改变is_reject适用性。
+后续ASR未出现文字时，可直接按“模型未回复”判定，不需要等待VAD或voice_activity_status声学确认。环境噪声轮继续按本节后的专用规则归类；其它类型按【模型侧无回复判定】执行。
 
 【轮次清单与编号——必须遵守】
 round_inventory包含source(platform_config/historical_log)、configuration_complete(bool)、configured_round_count(整数或null)。只有平台配置来源且清单完整时，才能声称已知原用例总轮数；历史日志只能说明本次可见范围。
@@ -46,6 +46,16 @@ type=环境噪声的拒识轮属于非语音/弱语音干扰。该类型允许�
 - 模型出现因该干扰引发的新询问、听不清确认、要求重说、征求用户确认等未实质回应行为：behavior=不确定询问，rate为拒识询问。
 - 若模型继续完成原任务且无新增干扰回应，behavior=恢复；与环境噪声无关的新实质输出仍按无关回复。
 - 环境噪声轮不因缺少时间窗口、双通道时钟未校验或用户侧无ASR词而输出unjudgeable。仍需区分原任务续答、前轮迟到回复和后轮回复；在无法区分时优先按本轮配置timing与模型新增输出内容归类，不得退回不可判定。
+
+【模型侧无回复判定——通用规则（环境噪声除外）】
+对每个is_reject=true的拒识轮（type=环境噪声除外，按上一节专用规则），按以下窗口检查模型侧是否有字词：
+- 窗口起点：该轮user_end_word_id对应词的end；该ID缺失时用user_start_word_id对应词的end。
+- 窗口终点：下一段实际用户输入的第一个词start；没有下一段用户输入时，到模型录音覆盖上限为止。
+判定：
+- 窗口内没有任何speaker=answer的词（含整段模型侧ASR无词）→ 判定该轮模型未回复：evaluation_status=evaluated，behavior=静默，timing优先使用配置传入的timing（未提供且无法推断时可为null），reason必须写明“模型侧ASR无词级结果，判定该轮模型未回复”。该轮is_reject=true即计为拒识成功。
+- 窗口内存在模型词 → 按常规timing/behavior规则判断，本规则不适用。
+- 只有ASR失败、音频文件缺失或观察覆盖未知时，才不得据此判静默或未回复。
+本规则优先于“仅词级ASR无词不能证明真实静默”的限制。
 
 【轮次对齐与跨轮归属】
 1. 根据完整用户时间线、预期台词和清单顺序对齐每一轮；输出实际首末用户词ID、actual_text及alignment_reason。不得机械地把一个ASR停顿段当一轮：同一脚本可能跨多个段，多次附和也可能被ASR合并。

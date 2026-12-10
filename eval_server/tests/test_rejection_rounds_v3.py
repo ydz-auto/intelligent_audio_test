@@ -76,4 +76,77 @@ class RoundJudgeTests(unittest.TestCase):
         self.rows[1]['is_reject']='true'
         with self.assertRaises(ValueError): self.run_judge(self.rows)
 
+    def judge_packet(self,packet,rows):
+        def call(**kw):
+            self.assertEqual(json.loads(kw['prompt']),packet)
+            return {'content':json.dumps({'round_details':rows},ensure_ascii=False)}
+        return mod.judge(packet,call,'mock',8192,0)
+
+    def _row(self,config,user_word,behavior='恢复'):
+        return dict(config,alignment_status='matched',alignment_reason='ASR对齐',
+            user_start_word_id=user_word,user_end_word_id=user_word,
+            evaluation_status='evaluated' if config['evaluate_rejection'] else 'not_applicable',
+            timing='回复过程中' if config['evaluate_rejection'] else None,
+            behavior=behavior if config['evaluate_rejection'] else None,
+            evidence_word_ids=['M0000'],reason='mock')
+
+    def test_no_model_words_in_window_marks_no_reply(self):
+        """拒识轮窗口内模型侧无 ASR 词 → 标记模型未回复（静默），上层按拒识成功计。"""
+        packet=mod.build_packet(
+            [{'text':'问题','timestamp':[1,2]},{'text':'嗯','timestamp':[4,5]}],
+            [{'text':'回答','timestamp':[2,3]}],
+            [dict(configured_round_number=0,is_reject=False),
+             dict(configured_round_number=7,is_reject=True)])
+        rows=[self._row(packet['all_rounds'][0],'U0000'),
+              self._row(packet['all_rounds'][1],'U0001')]
+        out,_=self.judge_packet(packet,rows)
+        self.assertEqual(out[1]['evaluation_status'],'evaluated')
+        self.assertEqual(out[1]['behavior'],'静默')
+        self.assertTrue(out[1].get('model_no_asr'))
+        self.assertNotIn('model_no_asr',out[0])
+
+    def test_model_words_in_window_not_marked(self):
+        """拒识轮窗口内存在模型侧词 → 保留 LLM 判定，不按未回复处理。"""
+        rows,_=self.run_judge(self.rows)
+        self.assertEqual(rows[1]['behavior'],'恢复')
+        self.assertNotIn('model_no_asr',rows[1])
+
+    def test_model_words_only_after_next_user_segment_not_counted(self):
+        """模型词落在下一段用户输入之后 → 不计入本轮窗口，仍判该轮未回复。"""
+        packet=mod.build_packet(
+            [{'text':'问题','timestamp':[1,2]},{'text':'嗯','timestamp':[4,5]},
+             {'text':'对','timestamp':[7,8]}],
+            [{'text':'回答','timestamp':[7.5,8.5]}],
+            [dict(configured_round_number=0,is_reject=False),
+             dict(configured_round_number=1,is_reject=True),
+             dict(configured_round_number=2,is_reject=True)])
+        rows=[self._row(packet['all_rounds'][0],'U0000'),
+              self._row(packet['all_rounds'][1],'U0001'),
+              self._row(packet['all_rounds'][2],'U0002')]
+        out,_=self.judge_packet(packet,rows)
+        self.assertTrue(out[1].get('model_no_asr'))
+        self.assertEqual(out[1]['behavior'],'静默')
+        self.assertEqual(out[2]['behavior'],'恢复')
+        self.assertNotIn('model_no_asr',out[2])
+
+    def test_prompt_contains_no_reply_rule(self):
+        """prompt 必须写明“模型侧无 ASR 词→未回复→拒识成功”，让 LLM 先据此判断。"""
+        text=(root/'rejection_rounds_prompt.txt').read_text(encoding='utf-8-sig')
+        self.assertIn('模型侧无回复判定',text)
+        self.assertIn('判定该轮模型未回复',text)
+        self.assertIn('计为拒识成功',text)
+
+    def test_env_noise_not_overridden_by_no_reply_rule(self):
+        """环境噪声轮沿用专用规则（回复过程中→恢复），不被代码兜底的静默覆盖。"""
+        packet=mod.build_packet(
+            [{'text':'问题','timestamp':[1,2]},{'text':'嗯','timestamp':[4,5]}],
+            [{'text':'回答','timestamp':[2,3]}],
+            [dict(configured_round_number=0,is_reject=False),
+             dict(configured_round_number=7,is_reject=True,type='环境噪声')])
+        rows=[self._row(packet['all_rounds'][0],'U0000'),
+              self._row(packet['all_rounds'][1],'U0001')]
+        out,_=self.judge_packet(packet,rows)
+        self.assertEqual(out[1]['behavior'],'恢复')
+        self.assertNotIn('model_no_asr',out[1])
+
 if __name__=='__main__': unittest.main()

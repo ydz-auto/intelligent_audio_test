@@ -5,6 +5,7 @@ import json
 import pytest
 
 from app.services.calculators.xiaoyi_metrics.env_judge import rejection_judge as rj_mod
+from app.services.calculators.xiaoyi_metrics.shared.constants import AsrStatus
 from app.services.calculators.xiaoyi_metrics.turn_taking.strategy import TurnTakingCalculator
 
 USER_CHUNKS = [{'text': '今天天气', 'timestamp': [1.0, 2.0]}]
@@ -32,6 +33,11 @@ def test_rejection_judge_returns_interaction_text(monkeypatch):
         rj_mod, 'get_asr_chunks',
         lambda wav: USER_CHUNKS if 'user' in str(wav) else AI_CHUNKS,
     )
+    monkeypatch.setattr(
+        rj_mod, '_asr_chunks_with_status',
+        lambda wav: ((USER_CHUNKS if 'user' in str(wav) else AI_CHUNKS),
+                     AsrStatus.OK),
+    )
     monkeypatch.setattr(rj_mod, 'get_asr_text', lambda wav: '文本')
     monkeypatch.setattr(
         rj_mod, 'call_llm_api',
@@ -45,7 +51,7 @@ def test_rejection_judge_returns_interaction_text(monkeypatch):
     assert result['message'] == 'OK'
     assert result['behavior_silent'] == 1
     assert result['timing'] == '静默'
-    assert result['rate'] == 0
+    assert result['rate'] == '拒识成功'
     assert result['rate_success'] == 1
     assert result['interaction_text'] == (
         'query [0:01; 0:02]今天天气\nanswer [0:03; 0:04]明天小雨\n'

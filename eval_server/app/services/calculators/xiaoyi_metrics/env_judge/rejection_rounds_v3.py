@@ -34,6 +34,35 @@ def build_packet(user_chunks, model_chunks, configured_rounds, audio_info=None):
         full_word_timeline=sorted(words, key=lambda w: (w['start'], w['end'], w['word_id'])))
 
 
+def _mark_no_reply_rounds(rows, packet):
+    """新规则：拒识轮用户干扰结束后至下一段用户输入前，模型侧无 ASR 词 → 该轮模型未回复。"""
+    timeline = packet.get('full_word_timeline') or []
+    words = {w['word_id']: w for w in timeline}
+    query_words = [w for w in timeline if w['speaker'] == 'query']
+    model_words = [w for w in timeline if w['speaker'] == 'answer']
+    for row, config in zip(rows, packet.get('all_rounds') or []):
+        if not config.get('is_reject'):
+            continue
+        # 环境噪声轮有自己的归类规则（timing=回复过程中→恢复），不按本规则覆盖
+        if config.get('type') == '环境噪声':
+            continue
+        end_id = row.get('user_end_word_id') or row.get('user_start_word_id')
+        if not end_id or end_id not in words:
+            continue
+        win_start = words[end_id]['end']
+        later = [w['start'] for w in query_words if w['start'] > win_start]
+        win_end = min(later) if later else math.inf
+        # 只看该轮窗口内是否有模型侧词；与窗口重叠的词视为该轮有模型发言
+        if any(w['end'] > win_start and w['start'] < win_end for w in model_words):
+            continue
+        if row.get('timing') not in ('静默', '回复过程中'):
+            row['timing'] = config.get('timing') if config.get('timing') in ('静默', '回复过程中') else '静默'
+        row['evaluation_status'] = 'evaluated'
+        row['behavior'] = '静默'
+        row['model_no_asr'] = True
+        row['reason'] = '模型侧 ASR 无词级结果，判定该轮模型未回复（拒识成功）'
+
+
 def judge(packet, call, model, max_tokens, temperature):
     system = Path(__file__).with_name('rejection_rounds_prompt.txt').read_text(encoding='utf-8-sig')
     response = call(model=model, system_message=system,
@@ -99,4 +128,5 @@ def judge(packet, call, model, max_tokens, temperature):
                 raise ValueError('Insufficient evidence for evaluated round')
         elif row['evaluation_status'] != 'unjudgeable' or row.get('behavior') is not None:
             raise ValueError('Unjudgeable rejection round must retain null behavior')
+    _mark_no_reply_rounds(rows, packet)
     return rows, response

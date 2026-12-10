@@ -49,13 +49,40 @@ def fake_llm(monkeypatch):
 
     def fake(**kwargs):
         fake.calls += 1
-        return {'content': json.dumps(
-            getattr(fake, 'content', {'behavior': '回应', 'reason': 'mock',
-                                      'round_details': [
-                                          {'round': 1, 'timing': '回复过程中',
-                                           'behavior': '回应', 'reason': 'mock'}]}),
-            ensure_ascii=False),
-            'tokens_used': 10, 'input_token': 5, 'output_token': 5}
+        if getattr(fake, 'content', None) is not None:
+            content = fake.content
+        else:
+            try:
+                packet = json.loads(kwargs.get('prompt') or '')
+            except (TypeError, ValueError):
+                packet = None
+            if packet is None:
+                # 旧单轮文本 prompt：返回顶层 behavior
+                content = json.dumps({'behavior': '回应', 'reason': 'mock'},
+                                     ensure_ascii=False)
+            else:
+                # 按 packet 中的配置轮生成同序判定：意图轮 not_applicable，拒识轮 mock 判定
+                rows = []
+                for r in packet.get('all_rounds') or []:
+                    reject = r.get('evaluate_rejection')
+                    rows.append({
+                        'round_id': r['round_id'], 'sequence': r['sequence'],
+                        'configured_round_number': r['configured_round_number'],
+                        'role': r['role'], 'is_reject': r['is_reject'],
+                        'evaluate_rejection': r['evaluate_rejection'],
+                        'parent_intent_round_id': r.get('parent_intent_round_id'),
+                        'type': r.get('type'),
+                        'alignment_status': 'matched', 'alignment_reason': 'ASR对齐',
+                        'user_start_word_id': 'U0001' if reject else None,
+                        'user_end_word_id': 'U0001' if reject else None,
+                        'evaluation_status': 'evaluated' if reject else 'not_applicable',
+                        'timing': '回复过程中' if reject else None,
+                        'behavior': '回应' if reject else None,
+                        'evidence_word_ids': ['M0000'] if reject else [],
+                        'reason': 'mock'})
+                content = json.dumps({'round_details': rows}, ensure_ascii=False)
+        return {'content': content,
+                'tokens_used': 10, 'input_token': 5, 'output_token': 5}
 
     fake.calls = 0
     monkeypatch.setattr(rj_mod, 'call_llm_api', fake)
@@ -172,6 +199,29 @@ def test_per_round_skipped_labels_request_round_number(fake_llm):
         'reject_judge', _params([_rd(False)], round_number=1))
     assert result.get('per_round', [{}])[0] == {
         'round_number': 1, 'message': '跳过: 非拒识轮(is_reject=false)'}
+    assert fake_llm.calls == 0
+
+
+def test_model_asr_empty_marks_reject_success(fake_llm, monkeypatch):
+    """模型侧 ASR 成功但整段无词：拒识轮按“模型未回复”判拒识成功，不调 LLM。"""
+    def _chunks(path):
+        name = str(path or '')
+        if 'ai' in name:
+            return []
+        return [{'text': '你好', 'timestamp': [0.0, 1.0]},
+                {'text': '嗯', 'timestamp': [5.0, 5.5]}]
+
+    def _status(path):
+        name = str(path or '')
+        return _chunks(path), (AsrStatus.EMPTY if 'ai' in name else AsrStatus.OK)
+
+    monkeypatch.setattr(rj_mod, '_asr_chunks_with_status', _status)
+
+    result = TaskService.calculate('reject_judge', _params([_rd(True)], round_number=0))
+    assert result.get('rate') == '拒识成功'
+    assert result.get('n_rate_success') == 1
+    assert result.get('n_rate_failure') == 0
+    assert result.get('n_reject_rounds') == 1
     assert fake_llm.calls == 0
 
 

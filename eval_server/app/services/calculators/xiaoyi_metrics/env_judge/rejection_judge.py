@@ -568,10 +568,24 @@ def evaluate_rejection_judge(
     # ─── 构建 ASR 时间线 + 交互文字 ───
     user_chunks = None
     model_chunks = None
+    model_status = AsrStatus.OK
     if user_wav and exists(user_wav):
         user_chunks = get_asr_chunks(user_wav)
     if ai_wav and exists(ai_wav):
-        model_chunks = get_asr_chunks(ai_wav)
+        model_chunks, model_status = _asr_chunks_with_status(ai_wav)
+
+    # 新规则：模型侧 ASR 成功但整段无词 → 该轮模型未回复；拒识轮判拒识成功（不调 LLM）
+    if not model_chunks and model_status == AsrStatus.EMPTY:
+        effective_timing = timing if timing in _TEXT_JUDGE_TIMINGS else '静默'
+        item = _text_judgment_fields(effective_timing, '静默', _NO_REPLY_REASON)
+        item.update({'evaluation_status': 'evaluated',
+                     'judged_timing': effective_timing,
+                     'model_no_asr': True})
+        _force_reject_success(item)
+        result.update(item)
+        result['message'] = 'OK'
+        logger.info(f'[reject_judge] 模型侧 ASR 无词，判定未回复→拒识成功: {os.path.basename(ai_wav)}')
+        return result
 
     interaction_text = build_interaction_text(user_chunks, model_chunks)
     result['interaction_text'] = interaction_text
@@ -821,6 +835,72 @@ def _text_judgment_fields(timing: str, behavior: str, reason: str) -> Dict[str, 
     return j
 
 
+# 新规则：模型侧 ASR 无词级结果 → 该轮模型未回复；拒识轮直接判拒识成功
+_NO_REPLY_REASON = '模型侧 ASR 无词级结果，判定该轮模型未回复（拒识成功）'
+
+
+def _force_reject_success(item: Dict[str, Any]) -> None:
+    """模型未回复且该轮 is_reject=true：不受 timing 影响，按拒识成功计。"""
+    item['rate'] = '拒识成功'
+    item['rate_success'] = 1
+    item['rate_inquiry'] = 0
+    item['rate_failure'] = 0
+    # 清除“回复过程中+静默”默认映射出的失败子维度
+    item['failure_reply_silent'] = 0
+    item['rate_success_count'] = _init_success_count()
+    item['rate_success_count']['拒识成功数量'] = 1
+    item['rate_inquiry_count'] = _init_inquiry_count()
+    item['rate_failure_count'] = _init_failure_count()
+
+
+def _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav):
+    """模型侧整段无词时，为每个拒识轮生成“未回复→拒识成功”的结果。"""
+    if configured_rounds is None:
+        if has_intent:
+            return None
+        reject_configs = [{'configured_round_number': 1, 'timing': '静默', 'is_reject': True}]
+    else:
+        reject_configs = [rd for rd in configured_rounds
+                          if isinstance(rd, dict) and rd.get('is_reject') is True]
+    if not reject_configs:
+        return None
+
+    audio_info = {}
+    try:
+        from app.utils.audio_metadata import audio_metadata
+        audio_info = {
+            'query': audio_metadata(user_wav, 'success_nonempty'),
+            'answer': audio_metadata(ai_wav, 'success_empty'),
+        }
+    except Exception:
+        logger.exception('[reject_judge] 构建 audio_info 失败')
+
+    items = []
+    for ordinal, cfg in enumerate(reject_configs, start=1):
+        timing = cfg.get('timing') if cfg.get('timing') in ('静默', '回复过程中') else '静默'
+        # 环境噪声轮沿用专用规则：回复过程中未新增回复记为“恢复”
+        behavior = '恢复' if (cfg.get('type') == '环境噪声' and timing == '回复过程中') else '静默'
+        item = _text_judgment_fields(timing, behavior, _NO_REPLY_REASON)
+        item.update({
+            'evaluation_status': 'evaluated',
+            'round': ordinal,
+            'round_id': f"round_{cfg.get('configured_round_number', ordinal)}",
+            'configured_round_number': cfg.get('configured_round_number', ordinal),
+            'evaluate_rejection': True,
+            'is_reject': True,
+            'type': cfg.get('type'),
+            'alignment_status': 'matched',
+            'model_no_asr': True,
+        })
+        if behavior == '静默':
+            _force_reject_success(item)
+        items.append(item)
+
+    return {'enabled': True, 'model': model, 'rounds': items,
+            'round_alignment': [], 'audio_info': audio_info, 'prompt_version': 'rounds_v3',
+            'tokens_used': 0, 'input_token': 0, 'output_token': 0, 'message': 'OK'}
+
+
 _ASR_EMPTY_HINT = {
     AsrStatus.FILE_MISSING: '音频缺失或不可读，未执行 ASR',
     AsrStatus.FAILED: 'ASR 调用失败，结果不可信',
@@ -888,6 +968,11 @@ def evaluate_rejection_judge_text(user_wav: str, ai_wav: str, model: str = '',
                 'message': _asr_empty_message('用户侧', user_wav, user_status, '，无法轮次切分'),
                 'rounds': []}
     if not model_chunks and not env_noise_present:
+        # 新规则：ASR 成功但模型侧整段无词 → 该轮模型未回复；拒识轮判拒识成功
+        if model_status == AsrStatus.EMPTY:
+            synthesized = _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav)
+            if synthesized:
+                return synthesized
         return {'enabled': False,
                 'message': _asr_empty_message('模型侧', ai_wav, model_status),
                 'rounds': []}
@@ -940,6 +1025,8 @@ def evaluate_rejection_judge_text(user_wav: str, ai_wav: str, model: str = '',
                 item = {'evaluation_status': 'unjudgeable', 'behavior': None, 'rate': None,
                         'message': '不可判定: ' + row['reason']}
             item.update(row)
+            if row.get('model_no_asr'):
+                _force_reject_success(item)
             item['round'] = ordinal
             judged.append(item)
         return {'enabled': True, 'model': model, 'rounds': judged,
