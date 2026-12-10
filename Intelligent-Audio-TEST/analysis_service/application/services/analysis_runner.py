@@ -37,6 +37,34 @@ class AnalysisRunner:
 
     # ------------------------------------------------------------ public
 
+    def ensure_pending(self, item: AnalysisItem, task_id: int, case_id: str = '',
+                       success: bool = True) -> None:
+        """事件到达即建 pending 记录，让前端立刻看到「排队中/分析中」。
+
+        不取执行/评估上下文（不阻塞事件线程）；任何异常都吞掉，真正的失败由
+        执行阶段落 failed。未勾选 / 仅异常用例过滤时不建记录。
+        """
+        try:
+            task = self._context.get_task(task_id)
+            selection = self._selection(task, item)
+            if selection is None:
+                return
+            if (item == AnalysisItem.CASE_EXECUTION
+                    and selection.only_abnormal_cases and success):
+                return
+            bundle = self._skills.get(SKILL_BY_ITEM[item])
+            prompt_version = self._prompt_version(bundle)
+            scope = SCOPE_BY_ITEM[item].value
+            record = self._repo.get(scope=scope, task_id=task_id,
+                                    test_case_id=case_id or '',
+                                    prompt_version=prompt_version)
+            if record is None:
+                self._repo.create_pending(**self._record_fields(
+                    task, item, task_id, case_id, bundle, [], prompt_version))
+        except Exception:  # noqa: BLE001 - 预热失败不影响正式执行
+            logger.warning('分析 pending 预热失败 task=%s case=%s item=%s',
+                           task_id, case_id, item, exc_info=True)
+
     def run_case_execution(self, task_id: int, case_id: str,
                            success: bool) -> Optional[Dict[str, Any]]:
         task = self._context.get_task(task_id)
@@ -220,6 +248,10 @@ class AnalysisRunner:
             return failed
 
         record = self._repo.mark_running(record['id'])
+        # 预热阶段没算 profile，正式执行时补齐追溯字段
+        self._repo.update(record['id'], profile_refs=refs,
+                          skill_version=bundle.version,
+                          content_hash=bundle.content_hash)
         publish_status(record, EventType.ANALYSIS_STATUS_CHANGED)
         started = time.monotonic()
         last_error: Optional[llm_client.LlmCallError] = None

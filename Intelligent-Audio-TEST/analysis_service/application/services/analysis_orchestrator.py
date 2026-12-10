@@ -16,6 +16,7 @@ from typing import Dict, Optional, Set, Tuple
 
 from shared.utils.redis_pubsub import EventBus, EventChannel, EventType
 from shared.utils.status_constants import ExecutionStatus, TaskStatus
+from shared.constants.analysis import AnalysisItem
 
 from analysis_service.application.services.analysis_runner import AnalysisRunner
 from analysis_service.config.config import Config
@@ -29,6 +30,13 @@ _UNFINISHED_CASE_STATUSES = frozenset({
     ExecutionStatus.RUNNING})
 # 无评估任务不会发 TASK_COMPLETED：进度终态兜底，延后到评估窗口之后再判定
 _TASK_FALLBACK_DELAY_SECONDS = 30.0
+
+# 队列 kind → 分析项（pending 预热用）
+_ITEM_BY_KIND = {
+    'case_execution': AnalysisItem.CASE_EXECUTION,
+    'case_evaluation': AnalysisItem.CASE_EVALUATION,
+    'task': AnalysisItem.TASK_SUMMARY,
+}
 
 
 @dataclass(order=True)
@@ -133,6 +141,20 @@ class AnalysisOrchestrator:
                 seq=next(self._seq), kind=kind, task_id=int(task_id),
                 case_id=case_id, success=success))
             self._wake.notify()
+        # 锁外预热 pending 记录（含 gRPC 取任务配置，不能占调度锁）
+        self._prewarm(kind, int(task_id), case_id, success)
+
+    def _prewarm(self, kind: str, task_id: int, case_id: str,
+                 success: bool) -> None:
+        """事件到达即落 pending，前端马上能看到「排队中」。"""
+        item = _ITEM_BY_KIND.get(kind)
+        if item is None:
+            return
+        try:
+            self._runner.ensure_pending(item, task_id, case_id, success)
+        except Exception:  # noqa: BLE001 - 预热失败不影响调度
+            logger.warning('分析预热失败 kind=%s task=%s case=%s',
+                           kind, task_id, case_id, exc_info=True)
 
     def _schedule_loop(self) -> None:
         while not self._stopping.is_set():

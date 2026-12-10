@@ -938,6 +938,11 @@ services:
       - LOG_ENVIRONMENT=${LOG_ENVIRONMENT:-dev}
       - AGENT_SKILLS_ROOT=/app/skills
       - AGENT_SERVICE_URL=http://agent_service:5011
+      # 取数走 task/evaluation gRPC（缺这两组会回落 127.0.0.1 连接被拒）
+      - TASK_SERVICE_HOST=task_service
+      - TASK_SERVICE_GRPC_PORT=51061
+      - EVALUATION_SERVICE_HOST=evaluation_service
+      - EVALUATION_SERVICE_GRPC_PORT=51091
       # 与 agent_service 同名变量必须一致，否则内部补全 401
       - INTERNAL_AGENT_TOKEN=${INTERNAL_AGENT_TOKEN:-}
       - ANALYSIS_ENABLED=${ANALYSIS_ENABLED:-true}
@@ -958,6 +963,10 @@ services:
         condition: service_healthy
       db_bootstrap:
         condition: service_completed_successfully
+      task_service:
+        condition: service_healthy
+      evaluation_service:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5012/health', timeout=3)"]
       interval: 10s
