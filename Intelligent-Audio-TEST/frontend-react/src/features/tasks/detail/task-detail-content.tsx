@@ -36,6 +36,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { TaskAnalysisCard } from '@/features/ai-analysis/components/task-analysis-card'
+import { TaskAnalysisStatusBar } from '@/features/ai-analysis/components/task-analysis-status-bar'
 import { CaseAssociation } from '@/features/tasks/detail/case-association'
 import { ContainerComposition } from '@/features/tasks/detail/container-composition'
 import { ContainerHeaderBadges } from '@/features/tasks/detail/container-header-badges'
@@ -225,6 +226,7 @@ export function TaskDetailContent({
           />
         )}
         {!isContainer && <ProgressCard detail={detail} />}
+        {!isContainer && <TaskAnalysisStatusBar taskId={taskId} />}
         {!isContainer && <TaskAnalysisCard taskId={taskId} />}
         <ApiResources apis={detail.apis} />
         {/* 关联用例卡对容器降级为「用例清单」折叠区，置于组成区之后 */}
