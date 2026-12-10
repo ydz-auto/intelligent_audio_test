@@ -2,7 +2,7 @@ version: '3.8'
 
 # INT-1820：后端镜像共用的构建参数——各 docker/Dockerfile.* 均声明同名 ARG，
 # 缺省值即推荐值（base image 钉 digest + apt 走可达镜像源，不再依赖 deb.debian.org 的可用性）。
-# 在 .env 里设 PY_IMAGE / APT_MIRROR 即可覆盖全部后端镜像的构建（见 docker/.env.dev.example）。
+# 在 .env 里设 PY_IMAGE / APT_MIRROR 即可覆盖全部后端镜像的构建（见 docker/.env.compose.example）。
 x-backend-build-args: &backend-build-args
   PY_IMAGE: ${PY_IMAGE:-python:3.11-slim@sha256:e88e9763f943ec1834f992a4b51e0f24500486803e8bc534e5767af9ea65f6ce}
   APT_MIRROR: ${APT_MIRROR:-mirrors.tuna.tsinghua.edu.cn}
@@ -38,6 +38,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-intelligent_audio_test}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U intelligent_audio_test"]
       interval: 10s
@@ -56,6 +58,8 @@ services:
   redis:
     restart: unless-stopped
     image: redis:7
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -78,6 +82,15 @@ services:
       # 连接串经 POSTGRES_DB 覆盖指向目标库（隔离栈由 docker-compose.iso.yml 置为
       # intelligent_audio_test_test；缺省与历史口径一致）
       DATABASE_URI: postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
+      DEV_DEFAULT_USERNAME: ${DEV_DEFAULT_USERNAME:-admin}
+      DEV_DEFAULT_ROLE: ${DEV_DEFAULT_ROLE:-admin}
+      DEV_DEFAULT_PASSWORD: ${DEV_DEFAULT_PASSWORD:-admin123}
+      # INT-156 种子 AUTH_MODE 感知：prod 形态不种子 dev 引导用户（缺省弱口令管理员不得
+      # 进入生产形态，门控在 fix_users_schema_drift.py ④）；off/dev/未设行为不变。
+      AUTH_MODE: ${AUTH_MODE:-}
+      # 评估维度种子端点：种子脚本按此写入 dimensions.api_url。缺省指向宿主 mock
+      # 裁判替身（:5097），避免重建栈后维度回落不可达的外部服务。
+      EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://host.docker.internal:5097}
     volumes:
       # 迁移脚本只读挂载：运行期遮蔽镜像内 COPY 的同源 scripts/ 副本（镜像内含副本，卷缺席亦可引导）
       - ../scripts:/opt/scripts:ro
@@ -94,6 +107,9 @@ services:
   rustfs:
     image: rustfs/rustfs:latest
     container_name: rustfs-server
+    ports:
+      - "${RUSTFS_PORT:-9000}:9000"   # S3 API
+      - "${RUSTFS_CONSOLE_PORT:-9001}:9001"   # Console
     environment:
       # 单卷 /data 形态（INT-993 起栈实测）：`{0...3}` 多端点在 Docker 单盘 VM
       # 上触发 rustfs「独立物理盘」校验 + 卷权限必败（FATAL: distinct physical
@@ -139,12 +155,15 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.audio_service
       args: *backend-build-args
+    ports:
+      - "127.0.0.1:${AUDIO_SERVICE_PUBLISHED_PORT:-50054}:50052"
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
       - REDIS_URL=redis://redis:6379
       - OSS_ENDPOINT=${OSS_ENDPOINT:-http://rustfs:9000}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-auto}
       - OSS_ADDRESSING_STYLE=${OSS_ADDRESSING_STYLE:-}
+      - OSS_PUBLIC_ENDPOINT=${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
       - OSS_ACCESS_KEY=${OSS_ACCESS_KEY:-intelligent_audio_test}
       - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
@@ -168,6 +187,8 @@ services:
       - LOG_ARCHIVE_THRESHOLD=${LOG_ARCHIVE_THRESHOLD:-300000}
     volumes:
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
       # 分片上传/合并共享卷（§7.1）：UploadChunk 与 MergeChunks 可能落到不同副本，
       # 必须共享同一份 chunks 目录；单副本下也保证容器重建后未合并分片不丢。
       - audio_uploads:/app/storage/audios
@@ -204,12 +225,18 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.api_gateway
       args: *backend-build-args
+    ports:
+      - "${API_GATEWAY_PORT:-5000}:5000"
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
       - REDIS_URL=redis://redis:6379
       - OSS_ENDPOINT=${OSS_ENDPOINT:-http://rustfs:9000}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-auto}
       - OSS_ADDRESSING_STYLE=${OSS_ADDRESSING_STYLE:-}
+      # 预签名 URL 的签名 endpoint（INT-1719）：该 URL 返回给浏览器/第三方，
+      # 必须宿主可达；容器内的 rustfs:9000 宿主解析不了（ERR_NAME_NOT_RESOLVED）。
+      # 跨机访问在 .env 覆盖成局域网 IP 或公开域名，不要写死 127.0.0.1。
+      - OSS_PUBLIC_ENDPOINT=${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
       - OSS_ACCESS_KEY=${OSS_ACCESS_KEY:-intelligent_audio_test}
       - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
@@ -234,6 +261,10 @@ services:
       - LOG_ARCHIVE_THRESHOLD=${LOG_ARCHIVE_THRESHOLD:-300000}
       - TASK_SERVICE_HOST=task_service
       - TASK_SERVICE_GRPC_PORT=51061
+      # e2e 默认跑宿主机 :50051（stack.py 拉起）；隔离栈用容器形态时经
+      # E2E_TEST_SERVICE_HOST/GRPC_PORT 覆盖为 e2e_test_service:50051
+      - E2E_TEST_SERVICE_HOST=${E2E_TEST_SERVICE_HOST:-host.docker.internal}
+      - E2E_TEST_SERVICE_GRPC_PORT=${E2E_TEST_SERVICE_GRPC_PORT:-50051}
       - API_TEST_SERVICE_HOST=api_test_service
       - API_TEST_SERVICE_GRPC_PORT=51071
       - EVALUATION_SERVICE_HOST=evaluation_service
@@ -242,12 +273,20 @@ services:
       # 硬件面（播放/试听/SPL）仍走执行机宿主 audio_agent。
       - AUDIO_SERVICE_HOST=audio_service
       - AUDIO_SERVICE_GRPC_PORT=50052
+      - AUDIO_AGENT_HOST=${EXECUTOR_HOST:-host.docker.internal}
+      - AUDIO_AGENT_GRPC_PORT=50052
+      - DEVICE_SERVICE_HOST=host.docker.internal
+      - DEVICE_SERVICE_GRPC_PORT=50053
       - REPORT_SERVICE_HOST=report_service
       - REPORT_SERVICE_GRPC_PORT=51068
       - ALGORITHM_SERVICE_HOST=algorithm_service
       - ALGORITHM_SERVICE_GRPC_PORT=51067
       - AUTH_SERVICE_HOST=auth_service
       - AUTH_SERVICE_GRPC_PORT=51069
+      - AUTH_MODE=${AUTH_MODE:-off}
+      - JWT_SECRET=${JWT_SECRET:-dev-secret-change-in-production}
+      - JWT_EXPIRE_HOURS=${JWT_EXPIRE_HOURS:-24}
+      - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
       # 评估运行时配置内部端点（GET /api/internal/eval-config）共享 token：
       # eval_server / evaluation_service 携带 X-Internal-Token 拉取 LLM Judge 配置。
       - INTERNAL_EVAL_CONFIG_TOKEN=${INTERNAL_EVAL_CONFIG_TOKEN:-}
@@ -274,6 +313,8 @@ services:
       - data_transfer_tmp:/app/storage/data_transfer
       # INT-81：服务运行日志/业务日志统一卷（api_gateway 读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
       # INT-2476：平台 Skill 顶层只读（外部 Skill 包下载按它生成，单一事实源）
       - ../skills:/app/skills:ro
     depends_on:
@@ -308,12 +349,19 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.task_service
       args: *backend-build-args
+    ports:
+      - "${TASK_SERVICE_HTTP_PORT:-5001}:5001"
+      - "${TASK_SERVICE_GRPC_PORT:-51061}:51061"
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
       - REDIS_URL=redis://redis:6379
       - OSS_ENDPOINT=${OSS_ENDPOINT:-http://rustfs:9000}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-auto}
       - OSS_ADDRESSING_STYLE=${OSS_ADDRESSING_STYLE:-}
+      # 预签名 URL 的签名 endpoint（INT-1719）：该 URL 返回给浏览器/第三方，
+      # 必须宿主可达；容器内的 rustfs:9000 宿主解析不了（ERR_NAME_NOT_RESOLVED）。
+      # 跨机访问在 .env 覆盖成局域网 IP 或公开域名，不要写死 127.0.0.1。
+      - OSS_PUBLIC_ENDPOINT=${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
       - OSS_ACCESS_KEY=${OSS_ACCESS_KEY:-intelligent_audio_test}
       - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
@@ -332,6 +380,8 @@ services:
       # INT-1962：日志归档阈值（0 = 禁用归档巡检），口径见 api_gateway 注释
       - LOG_ARCHIVE_THRESHOLD=${LOG_ARCHIVE_THRESHOLD:-300000}
       - GRPC_PORT=51061
+      - E2E_TEST_SERVICE_HOST=${E2E_TEST_SERVICE_HOST:-host.docker.internal}
+      - E2E_TEST_SERVICE_GRPC_PORT=${E2E_TEST_SERVICE_GRPC_PORT:-50051}
       # E2E 同步等待 / 同 SN 物理锁等待：执行机侧 E2E 慢任务时按需在 .env 调大
       - GRPC_E2E_SYNC_TIMEOUT_SECONDS=${GRPC_E2E_SYNC_TIMEOUT_SECONDS:-600}
       - TASK_PHYSICAL_LOCK_WAIT_SECONDS=${TASK_PHYSICAL_LOCK_WAIT_SECONDS:-900}
@@ -344,6 +394,10 @@ services:
       # 硬件面（播放/试听/SPL）仍走执行机宿主 audio_agent。
       - AUDIO_SERVICE_HOST=audio_service
       - AUDIO_SERVICE_GRPC_PORT=50052
+      - AUDIO_AGENT_HOST=${EXECUTOR_HOST:-host.docker.internal}
+      - AUDIO_AGENT_GRPC_PORT=50052
+      - DEVICE_SERVICE_HOST=host.docker.internal
+      - DEVICE_SERVICE_GRPC_PORT=50053
       # INT-1553：算法域 gRPC（algorithm_service:51067），缺省 localhost 在容器内解析为 ::1 → 调用全部失败
       - ALGORITHM_SERVICE_HOST=algorithm_service
       - ALGORITHM_SERVICE_GRPC_PORT=51067
@@ -361,6 +415,8 @@ services:
       - data_transfer_tmp:/app/storage/data_transfer
       # INT-81：服务运行日志/业务日志统一卷（api_gateway 读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -383,6 +439,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.evaluation_service
       args: *backend-build-args
+    ports:
+      - "${EVALUATION_SERVICE_HTTP_PORT:-5004}:5004"
+      - "${EVALUATION_SERVICE_GRPC_PORT:-51091}:51091"
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
       - REDIS_URL=redis://redis:6379
@@ -419,6 +478,11 @@ services:
       # 硬件面（播放/试听/SPL）仍走执行机宿主 audio_agent。
       - AUDIO_SERVICE_HOST=audio_service
       - AUDIO_SERVICE_GRPC_PORT=50052
+      - AUDIO_AGENT_HOST=${EXECUTOR_HOST:-host.docker.internal}
+      - AUDIO_AGENT_GRPC_PORT=50052
+      # INT-1548：结果采集走 device_service gRPC（宿主机 50053），缺省 localhost 在容器内解析为 ::1
+      - DEVICE_SERVICE_HOST=host.docker.internal
+      - DEVICE_SERVICE_GRPC_PORT=50053
       # INT-1553：维度参数/关联算法校验走 algorithm_service gRPC，缺 env 时回落 localhost:50067
       # 导致 CreateDimensionParam 静默失败（DB 无 evaluation_dimension_params 行，接口仍 201）
       - ALGORITHM_SERVICE_HOST=algorithm_service
@@ -426,9 +490,7 @@ services:
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
-      # 本地静态副本（audios / case_result）：OSS 缺对象时按
-      # {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取并 multipart 上传评估。
-      # 缺此挂载会把「本地有文件」误判成「OSS 和本地均无」，评估直接失败。
+      # 本地静态资源（audios / case_result / ref_params）只读共享
       - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
@@ -456,6 +518,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.e2e_test_service
       args: *backend-build-args
+    ports:
+      - "${E2E_TEST_HTTP_PORT:-5002}:5002"
+      - "${E2E_TEST_GRPC_PORT:-50051}:50051"
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
       - REDIS_URL=redis://redis:6379
@@ -487,12 +552,18 @@ services:
       # 硬件面（播放/试听/SPL）仍走执行机宿主 audio_agent。
       - AUDIO_SERVICE_HOST=audio_service
       - AUDIO_SERVICE_GRPC_PORT=50052
+      - AUDIO_AGENT_HOST=${EXECUTOR_HOST:-host.docker.internal}
+      - AUDIO_AGENT_GRPC_PORT=50052
+      - DEVICE_SERVICE_HOST=host.docker.internal
+      - DEVICE_SERVICE_GRPC_PORT=50053
       # INT-1541：e2e 算法的参数/字段映射/参考参数 ACL 直连 algorithm_service
       - ALGORITHM_SERVICE_HOST=algorithm_service
       - ALGORITHM_SERVICE_GRPC_PORT=51067
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -518,12 +589,19 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.report_service
       args: *backend-build-args
+    ports:
+      - "${REPORT_SERVICE_HTTP_PORT:-5006}:5006"
+      - "${REPORT_SERVICE_GRPC_PORT:-51068}:51068"
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
       - REDIS_URL=redis://redis:6379
       - OSS_ENDPOINT=${OSS_ENDPOINT:-http://rustfs:9000}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-auto}
       - OSS_ADDRESSING_STYLE=${OSS_ADDRESSING_STYLE:-}
+      # 预签名 URL 的签名 endpoint（INT-1719）：该 URL 返回给浏览器/第三方，
+      # 必须宿主可达；容器内的 rustfs:9000 宿主解析不了（ERR_NAME_NOT_RESOLVED）。
+      # 跨机访问在 .env 覆盖成局域网 IP 或公开域名，不要写死 127.0.0.1。
+      - OSS_PUBLIC_ENDPOINT=${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
       - OSS_ACCESS_KEY=${OSS_ACCESS_KEY:-intelligent_audio_test}
       - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
@@ -556,6 +634,10 @@ services:
       # 硬件面（播放/试听/SPL）仍走执行机宿主 audio_agent。
       - AUDIO_SERVICE_HOST=audio_service
       - AUDIO_SERVICE_GRPC_PORT=50052
+      - AUDIO_AGENT_HOST=${EXECUTOR_HOST:-host.docker.internal}
+      - AUDIO_AGENT_GRPC_PORT=50052
+      - DEVICE_SERVICE_HOST=host.docker.internal
+      - DEVICE_SERVICE_GRPC_PORT=50053
       # INT-1548：API 资源 ACL 走 api_test_service 内网 gRPC（GRPC_PORT=51071，多副本 DNS 轮询）；
       # 缺省 localhost:50071 在容器内为 127.0.0.1 拒绝 → get_api 恒失败
       - API_TEST_SERVICE_HOST=api_test_service
@@ -566,6 +648,8 @@ services:
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -588,6 +672,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.algorithm_service
       args: *backend-build-args
+    ports:
+      - "${ALGORITHM_SERVICE_HTTP_PORT:-5007}:5007"
+      - "${ALGORITHM_SERVICE_GRPC_PORT:-51067}:51067"
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
       - REDIS_URL=redis://redis:6379
@@ -617,9 +704,13 @@ services:
       # 硬件面（播放/试听/SPL）仍走执行机宿主 audio_agent。
       - AUDIO_SERVICE_HOST=audio_service
       - AUDIO_SERVICE_GRPC_PORT=50052
+      - AUDIO_AGENT_HOST=${EXECUTOR_HOST:-host.docker.internal}
+      - AUDIO_AGENT_GRPC_PORT=50052
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -642,6 +733,9 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.auth_service
       args: *backend-build-args
+    ports:
+      - "${AUTH_SERVICE_HTTP_PORT:-5009}:5009"
+      - "${AUTH_SERVICE_GRPC_PORT:-51069}:51069"
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
       - REDIS_URL=redis://redis:6379
@@ -664,9 +758,13 @@ services:
       # INT-1962：日志归档阈值（0 = 禁用归档巡检），口径见 api_gateway 注释
       - LOG_ARCHIVE_THRESHOLD=${LOG_ARCHIVE_THRESHOLD:-300000}
       - GRPC_PORT=51069
+      # INT-180：/api/auth/mode 自检端点数据源，与 api_gateway 注入同一变量
+      - AUTH_MODE=${AUTH_MODE:-off}
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -707,6 +805,7 @@ services:
       - OSS_ENDPOINT=${OSS_ENDPOINT:-http://rustfs:9000}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-auto}
       - OSS_ADDRESSING_STYLE=${OSS_ADDRESSING_STYLE:-}
+      - OSS_PUBLIC_ENDPOINT=${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
       - OSS_ACCESS_KEY=${OSS_ACCESS_KEY:-intelligent_audio_test}
       - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
@@ -723,6 +822,9 @@ services:
       - SERVICE_HOST=agent_service
       - SERVICE_NAME=agent_service
       - PORT=5011
+      # dev/prod 口径决定主密钥是否强制（prod 缺 AGENT_CREDENTIAL_MASTER_KEY
+      # 时本服务启动失败，方案 07 §13-8）；缺省 dev 与现役栈一致。
+      - LOG_ENVIRONMENT=${LOG_ENVIRONMENT:-dev}
       # ===== 用户模型供应商密钥库（INT-2488 / §6.4）=====
       # 生产必填：32 字节 base64 或 hex，或 {"版本": "密钥"} JSON 支持轮换。
       # 缺失时 dev 仅告警（provider 保存/解密 503），prod 拒绝启动。
@@ -834,6 +936,7 @@ services:
       - OSS_ENDPOINT=${OSS_ENDPOINT:-http://rustfs:9000}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-auto}
       - OSS_ADDRESSING_STYLE=${OSS_ADDRESSING_STYLE:-}
+      - OSS_PUBLIC_ENDPOINT=${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
       - OSS_ACCESS_KEY=${OSS_ACCESS_KEY:-intelligent_audio_test}
       - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
@@ -843,6 +946,7 @@ services:
       - SERVICE_HOST=analysis_service
       - SERVICE_NAME=analysis_service
       - PORT=5012
+      - LOG_ENVIRONMENT=${LOG_ENVIRONMENT:-dev}
       - AGENT_SKILLS_ROOT=/app/skills
       - AGENT_SERVICE_URL=http://agent_service:5011
       # 取数走 task/evaluation gRPC（缺这两组会回落 127.0.0.1 连接被拒）
@@ -858,7 +962,7 @@ services:
       - ANALYSIS_PER_OWNER_CONCURRENCY=${ANALYSIS_PER_OWNER_CONCURRENCY:-1}
       - ANALYSIS_MAX_ATTEMPTS=${ANALYSIS_MAX_ATTEMPTS:-2}
       - ANALYSIS_LLM_TIMEOUT_SECONDS=${ANALYSIS_LLM_TIMEOUT_SECONDS:-120}
-      - ANALYSIS_LLM_MAX_OUTPUT_TOKENS=${ANALYSIS_LLM_MAX_OUTPUT_TOKENS:-4096}
+      - ANALYSIS_LLM_MAX_OUTPUT_TOKENS=${ANALYSIS_LLM_MAX_OUTPUT_TOKENS:-8192}
       - ANALYSIS_LOG_MAX_ROWS=${ANALYSIS_LOG_MAX_ROWS:-60}
     volumes:
       - ../skills:/app/skills:ro
@@ -906,6 +1010,10 @@ services:
       - OSS_ENDPOINT=${OSS_ENDPOINT:-http://rustfs:9000}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-auto}
       - OSS_ADDRESSING_STYLE=${OSS_ADDRESSING_STYLE:-}
+      # 预签名 URL 的签名 endpoint（INT-1719）：该 URL 返回给浏览器/第三方，
+      # 必须宿主可达；容器内的 rustfs:9000 宿主解析不了（ERR_NAME_NOT_RESOLVED）。
+      # 跨机访问在 .env 覆盖成局域网 IP 或公开域名，不要写死 127.0.0.1。
+      - OSS_PUBLIC_ENDPOINT=${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
       - OSS_ACCESS_KEY=${OSS_ACCESS_KEY:-intelligent_audio_test}
       - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
@@ -928,14 +1036,21 @@ services:
       # 硬件面（播放/试听/SPL）仍走执行机宿主 audio_agent。
       - AUDIO_SERVICE_HOST=audio_service
       - AUDIO_SERVICE_GRPC_PORT=50052
+      - AUDIO_AGENT_HOST=${EXECUTOR_HOST:-host.docker.internal}
+      - AUDIO_AGENT_GRPC_PORT=50052
       - EVALUATION_SERVICE_HOST=evaluation_service
       - EVALUATION_SERVICE_GRPC_PORT=51091
+      # INT-1548：device_service 结果采集 gRPC 跑宿主机 50053，缺省 localhost 容器内为 ::1
+      - DEVICE_SERVICE_HOST=host.docker.internal
+      - DEVICE_SERVICE_GRPC_PORT=50053
       # INT-1541：算法域 ACL 直连 algorithm_service（缺省 localhost:50067 必败）
       - ALGORITHM_SERVICE_HOST=algorithm_service
       - ALGORITHM_SERVICE_GRPC_PORT=51067
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -960,6 +1075,8 @@ services:
       context: ..
       dockerfile: docker/Dockerfile.frontend
       # 认证模式由前端运行时 GET /auth/mode 读取（INT-180），不再有构建期 VITE_AUTH_MODE 入参。
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
     depends_on:
       api_gateway:
         condition: service_healthy
