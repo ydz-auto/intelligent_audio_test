@@ -570,8 +570,9 @@ class ReportDataCaseMixin:
 
     @staticmethod
     def _get_reference_params(test_case, case_results, result_data_by_id=None):
-        # 多设备参考：逐结果取「该设备/结果类型对齐后的参考」并按资源键分组，
-        # 不再只取首个非空结果（否则多设备用例只有第一台设备的参考生效）。
+        # 多设备参考：逐结果取「该设备/结果类型对齐后的参考」并按设备稳定键分组，
+        # 不再只取首个非空结果（否则多设备用例只有第一台设备的参考生效）；
+        # 分组键不使用展示名，避免设备改名后参考与资源对不上。
         adjusted_by_device = {}
         for result in case_results:
             r_id = result.get('id') if isinstance(result, dict) else result.id
@@ -584,11 +585,12 @@ class ReportDataCaseMixin:
             if not (result_data and isinstance(result_data, dict)):
                 continue
             result_type = result.get('result_type') if isinstance(result, dict) else getattr(result, 'result_type', None)
-            refs = select_adjusted_reference_params(result_data, result_type=result_type)
+            device_id = result.get('device_id') if isinstance(result, dict) else getattr(result, 'device_id', None)
+            refs = select_adjusted_reference_params(
+                result_data, result_type=result_type, device_id=device_id)
             if not refs:
                 continue
-            resource_key = ReportHelpers.get_resource_name(result) or str(
-                result.get('id') if isinstance(result, dict) else getattr(result, 'id', ''))
+            resource_key = ReportHelpers.get_device_resource_key(result)
             adjusted_by_device.setdefault(resource_key, []).extend(refs)
 
         if adjusted_by_device:

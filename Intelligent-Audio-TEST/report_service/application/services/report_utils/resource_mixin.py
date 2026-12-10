@@ -140,6 +140,28 @@ class ResourceMixin:
         return f"{resource}{result_type_suffix}"
 
     @staticmethod
+    def get_device_resource_key(result):
+        """多设备参考分组键：设备稳定标识，不使用展示名。
+
+        展示名允许被用户修改，改名后同一设备的参考就无法与资源对上；
+        优先「设备 ID-序列号」，缺失时退化为设备 ID，最后退化为结果 ID。
+        同一设备的不同结果类型（realtime/final 等）用结果类型后缀区分。
+        """
+        device_id = _res_get(result, 'device_id')
+        device_sn = _res_get(result, 'device_sn')
+        key_parts = [str(part) for part in (device_id, device_sn) if part not in (None, '')]
+        if not key_parts:
+            key_parts = [str(_res_get(result, 'id', '') or '')]
+        key = '-'.join(key_parts)
+        result_type = _res_get(result, 'result_type')
+        if not result_type:
+            # 部分结果只在 result_data 轻量载荷里带 result_type（不触发 OSS 读取）
+            result_type = result_type_from_db_payload(_res_get(result, 'result_data'))
+        if result_type and str(result_type) != 'default':
+            key = f"{key}-{result_type}"
+        return key
+
+    @staticmethod
     def _build_id_name_map(items):
         mapping = {}
         if not isinstance(items, list):

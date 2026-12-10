@@ -17,6 +17,7 @@ from shared.utils.query_utils import (
     normalize_sort_order, now_cst,
 )
 from shared.utils.result_data_store import load_full_result_data
+from shared.utils.testcase_helpers import select_adjusted_reference_params
 from shared.infrastructure.storage import storage
 from report_service.infrastructure.clients.grpc_clients import _grpc_algo_get_reference_params_for_report
 from datetime import datetime
@@ -339,30 +340,11 @@ class ReportCompareHelpers:
         return cases
 
     @staticmethod
-    def _build_reference_params(case_results, config):
-        adjusted_reference_params = None
-
-        for result in case_results:
-            result_data_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
-            result_data_path = result.get('result_data_path') if isinstance(result, dict) else getattr(result, 'result_data_path', None)
-            result_data = load_full_result_data(result_data_raw, result_data_path)
-            if result_data and isinstance(result_data, dict):
-                adjusted_ref = result_data.get('adjusted_reference_params')
-                if adjusted_ref:
-                    adjusted_reference_params = adjusted_ref
-
-        # 双记录架构：使用 adjusted params 覆盖 config 中的 reference_params
-        effective_config = config
-        if adjusted_reference_params:
-            effective_config = {'reference_params': adjusted_reference_params}
-
-        reference_params = _grpc_algo_get_reference_params_for_report(effective_config)
-        if not isinstance(reference_params, dict):
-            raise RuntimeError('获取报告参考参数失败：algorithm_service 未返回有效数据')
-
-        reference_params_dict = {}
+    def _normalize_reference_params(reference_params):
+        """把 algorithm_service 返回的参考参数归一为报告契约结构。"""
+        normalized = {}
         for code, param_info in reference_params.items():
-            reference_params_dict[code] = {
+            normalized[code] = {
                 "code": code,
                 "type": param_info.get('type', 'text'),
                 "value": param_info.get('value'),
@@ -370,8 +352,58 @@ class ReportCompareHelpers:
                 "text": param_info.get('text', ''),
                 "json": param_info.get('json', ''),
             }
+        return normalized
 
-        return reference_params_dict
+    @staticmethod
+    def _build_reference_params(case_results, config):
+        # 多设备参考：逐结果取「本设备/本结果类型」的对齐参考，按设备稳定键分组。
+        # 原实现取最后一条非空结果，多设备用例会让所有资源都显示最后一台设备的参考。
+        adjusted_by_device = {}
+        for result in case_results:
+            result_data_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
+            result_data_path = result.get('result_data_path') if isinstance(result, dict) else getattr(result, 'result_data_path', None)
+            result_data = load_full_result_data(result_data_raw, result_data_path)
+            if not (result_data and isinstance(result_data, dict)):
+                continue
+            result_type = result.get('result_type') if isinstance(result, dict) else getattr(result, 'result_type', None)
+            device_id = result.get('device_id') if isinstance(result, dict) else getattr(result, 'device_id', None)
+            refs = select_adjusted_reference_params(
+                result_data, result_type=result_type, device_id=device_id)
+            if not refs:
+                continue
+            device_key = _get_report_helpers().get_device_resource_key(result)
+            adjusted_by_device.setdefault(device_key, []).extend(refs)
+
+        if adjusted_by_device:
+            if len(adjusted_by_device) == 1:
+                reference_params = _grpc_algo_get_reference_params_for_report(
+                    {'reference_params': next(iter(adjusted_by_device.values()))})
+                if not isinstance(reference_params, dict):
+                    raise RuntimeError('获取报告参考参数失败：algorithm_service 未返回有效数据')
+                return ReportCompareHelpers._normalize_reference_params(reference_params)
+            # 多设备：每台设备的参考单独保留在 __by_device__，同时把各设备参数并回顶层，
+            # 兼容既有单参数字典读取（前端 toParamDict 会保留该结构）。
+            by_device = {}
+            merged = {}
+            for device_key, refs in adjusted_by_device.items():
+                params = _grpc_algo_get_reference_params_for_report({'reference_params': refs})
+                if not isinstance(params, dict) or not params:
+                    continue
+                normalized = ReportCompareHelpers._normalize_reference_params(params)
+                by_device[device_key] = normalized
+                for code, info in normalized.items():
+                    merged.setdefault(code, info)
+            if merged:
+                merged['__by_device__'] = by_device
+                return merged
+
+        # 双记录架构：拿不到对齐参考时回退 config 中的原始参考
+
+        reference_params = _grpc_algo_get_reference_params_for_report(config)
+        if not isinstance(reference_params, dict):
+            raise RuntimeError('获取报告参考参数失败：algorithm_service 未返回有效数据')
+
+        return ReportCompareHelpers._normalize_reference_params(reference_params)
 
     @staticmethod
     def _build_comparison_matrix(results, all_dimensions):

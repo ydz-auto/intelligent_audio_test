@@ -478,6 +478,11 @@ class ReportHelpers:
     def get_resource_name(result, task=None, use_time_prefix=False):
         return ReportUtils.get_resource_name(result, task, use_time_prefix)
 
+    # 公共函数：多设备参考分组键（设备稳定标识，不使用展示名）
+    @staticmethod
+    def get_device_resource_key(result):
+        return ReportUtils.get_device_resource_key(result)
+
     # 公共函数：提取维度得分
     @staticmethod
     def extract_dimension_values(result_id, all_dimensions, dim_results_map=None, fill_missing=True):
