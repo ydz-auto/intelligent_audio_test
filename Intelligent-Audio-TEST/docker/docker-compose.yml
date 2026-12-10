@@ -287,6 +287,9 @@ services:
       - JWT_SECRET=${JWT_SECRET:-dev-secret-change-in-production}
       - JWT_EXPIRE_HOURS=${JWT_EXPIRE_HOURS:-24}
       - JWT_ALGORITHM=${JWT_ALGORITHM:-HS256}
+      # 评估运行时配置内部端点（GET /api/internal/eval-config）共享 token：
+      # eval_server / evaluation_service 携带 X-Internal-Token 拉取 LLM Judge 配置。
+      - INTERNAL_EVAL_CONFIG_TOKEN=${INTERNAL_EVAL_CONFIG_TOKEN:-}
       - DATA_TRANSFER_TMP_DIR=/app/storage/data_transfer
       # INT-2456：Agent 运行底座代理与总开关。开关默认关闭：关闭时
       # /api/v1/agent 的会话 / Run / provider 接口返回 503 AGENT_DISABLED，

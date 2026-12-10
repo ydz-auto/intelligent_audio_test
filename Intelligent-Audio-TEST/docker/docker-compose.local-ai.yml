@@ -1,0 +1,74 @@
+# 本地预览栈的评估服务追加层（eval_server）
+#
+# 用法（与主栈同项目，加入同一 default 网络）：
+#   docker compose -p intelligent-audio-test \
+#     -f docker/docker-compose.yml -f docker/docker-compose.local-ai.yml \
+#     up -d eval_server evaluation_service
+#
+# 生产用 docker-compose.prod.yml 自带 eval_server 定义；本文件只服务本地预览：
+# - ASR 走宿主原生进程（asr_server），容器内经 host.docker.internal:10095 访问；
+# - LLM Judge 配置由 eval_server 向网关内部端点拉取（EVAL_INTERNAL_TOKEN）。
+services:
+  eval_server:
+    restart: unless-stopped
+    # 镜像由 docker/Dockerfile.eval_server 构建（复用 iat-base，避开外网基础镜像）：
+    #   docker build -f docker/Dockerfile.eval_server \
+    #     -t intelligent-audio-test-eval_server:latest ../../eval_server
+    image: intelligent-audio-test-eval_server:latest
+    # 库内 33 个评估维度的 api_url 均为 host.docker.internal:18888（本地约定），
+    # 因此宿主端口固定 18888 → 容器 8888；8888 同时保留便于直连调试。
+    pull_policy: never
+    ports:
+      - "18888:8888"
+      - "8888:8888"
+    environment:
+      ASR_SERVER_URL: ${ASR_SERVER_URL:-http://host.docker.internal:10095}
+      ASR_TIMEOUT: "120"
+      PLATFORM_INTERNAL_URL: http://api_gateway:5000
+      EVAL_INTERNAL_TOKEN: ${INTERNAL_EVAL_CONFIG_TOKEN:-}
+      REDIS_URL: redis://redis:6379/0
+      STATIC_BASE_PATH: /data/static
+      LOG_DIR: /data/static/logs/eval_server
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-auto}
+      OSS_ENDPOINT: ${OSS_ENDPOINT:-http://rustfs:9000}
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      OSS_REGION: ${OSS_REGION:-us-east-1}
+      OSS_ACCESS_KEY: ${OSS_ACCESS_KEY:-intelligent_audio_test}
+      OSS_SECRET_KEY: ${OSS_SECRET_KEY:-intelligent_audio_test666}
+      OSS_BUCKET_NAME: ${OSS_BUCKET_NAME-intelligent-audio-test}
+      OSS_KEY_PREFIX: ${OSS_KEY_PREFIX:-intelligent_audio_test}
+      OSS_ADDRESSING_STYLE: ${OSS_ADDRESSING_STYLE:-}
+      AWS_REQUEST_CHECKSUM_CALCULATION: ${AWS_REQUEST_CHECKSUM_CALCULATION:-when_required}
+      AWS_RESPONSE_CHECKSUM_VALIDATION: ${AWS_RESPONSE_CHECKSUM_VALIDATION:-when_required}
+      LLM_JUDGE_API_KEY: ""
+    volumes:
+      - eval_static:/data/static
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  evaluation_service:
+    environment:
+      # 维度端点不可用时的兜底评估端点（本地直连 eval_server 容器）
+      EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://eval_server:8888}
+      EVAL_FALLBACK_URLS: ${EVAL_FALLBACK_URLS:-http://eval_server:8888}
+      # 评估运行时配置（LLM Judge 端点/Key/模型）从网关内部端点拉取
+      PLATFORM_INTERNAL_URL: http://api_gateway:5000
+      INTERNAL_EVAL_CONFIG_TOKEN: ${INTERNAL_EVAL_CONFIG_TOKEN:-}
+
+volumes:
+  eval_static:

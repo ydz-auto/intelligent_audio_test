@@ -1,0 +1,14 @@
+# 本地预览用 eval_server 镜像：复用 iat-base（python 3.11 + ffmpeg + pip 镜像源），
+# 避免外网拉 python:3.11-slim。生产仍用 eval_server/Dockerfile。
+ARG BASE_IMAGE=iat-base:latest
+FROM ${BASE_IMAGE}
+
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+EXPOSE 8888
+CMD ["python", "app.py", "--host", "0.0.0.0", "--port", "8888"]
