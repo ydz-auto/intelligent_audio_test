@@ -168,6 +168,12 @@ services:
       - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       # 媒体取流签名密钥：与网关/执行机共享；缺省回落 OSS_SECRET_KEY 派生
       - MEDIA_TOKEN_SECRET=${MEDIA_TOKEN_SECRET:-}
       - SERVICE_NAME=audio_service
@@ -181,6 +187,8 @@ services:
       - LOG_ARCHIVE_THRESHOLD=${LOG_ARCHIVE_THRESHOLD:-300000}
     volumes:
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
       # 分片上传/合并共享卷（§7.1）：UploadChunk 与 MergeChunks 可能落到不同副本，
       # 必须共享同一份 chunks 目录；单副本下也保证容器重建后未合并分片不丢。
       - audio_uploads:/app/storage/audios
@@ -234,6 +242,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       # 媒体取流签名密钥：网关注入/验签与签发服务必须一致
       - MEDIA_TOKEN_SECRET=${MEDIA_TOKEN_SECRET:-}
       - SERVICE_HOST=api_gateway
@@ -280,6 +294,7 @@ services:
       # 开启需在 .env 置 AGENT_ENABLED=true（agent_service 不发布宿主端口，
       # 只能经网关访问，网关是该开关的唯一执行点）。
       - AGENT_SERVICE_URL=http://agent_service:5011
+      - ANALYSIS_SERVICE_URL=http://analysis_service:5012
       - AGENT_ENABLED=${AGENT_ENABLED:-false}
       # INT-2478：总闸之上的灰度白名单（不是第二个开关）。两者都空 = 全员放行；
       # 配置后只有命中租户 / 用户的请求可用，未命中返回同一 503 AGENT_DISABLED。
@@ -295,6 +310,8 @@ services:
       - data_transfer_tmp:/app/storage/data_transfer
       # INT-81：服务运行日志/业务日志统一卷（api_gateway 读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
       # INT-2476：平台 Skill 顶层只读（外部 Skill 包下载按它生成，单一事实源）
       - ../skills:/app/skills:ro
     depends_on:
@@ -347,6 +364,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       # 媒体取流签名密钥：网关注入/验签与签发服务必须一致
       - MEDIA_TOKEN_SECRET=${MEDIA_TOKEN_SECRET:-}
       - SERVICE_HOST=task_service
@@ -389,6 +412,8 @@ services:
       - data_transfer_tmp:/app/storage/data_transfer
       # INT-81：服务运行日志/业务日志统一卷（api_gateway 读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -425,6 +450,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       - SERVICE_HOST=evaluation_service
       - SERVICE_NAME=evaluation_service
       # INT-1962：日志归档阈值（0 = 禁用归档巡检），口径见 api_gateway 注释
@@ -448,6 +479,8 @@ services:
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -488,6 +521,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       - GRPC_PORT=50051
       - LAB_NAME=lab-a
       - SERVICE_HOST=e2e_test_service
@@ -512,6 +551,8 @@ services:
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -555,6 +596,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       - SERVICE_HOST=report_service
       - SERVICE_NAME=report_service
       # INT-1962：日志归档阈值（0 = 禁用归档巡检），口径见 api_gateway 注释
@@ -590,6 +637,8 @@ services:
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -626,6 +675,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       - SERVICE_HOST=algorithm_service
       - SERVICE_NAME=algorithm_service
       # INT-1962：日志归档阈值（0 = 禁用归档巡检），口径见 api_gateway 注释
@@ -643,6 +698,8 @@ services:
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -679,6 +736,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       - SERVICE_HOST=auth_service
       - SERVICE_NAME=auth_service
       # INT-1962：日志归档阈值（0 = 禁用归档巡检），口径见 api_gateway 注释
@@ -689,6 +752,8 @@ services:
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy
@@ -735,6 +800,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       # 下载代理（仅本地迁移部署）：留空 = 直连，原部署行为不变
       - OSS_DOWNLOAD_PROXY_URL=${OSS_DOWNLOAD_PROXY_URL:-}
       - SERVICE_HOST=agent_service
@@ -763,6 +834,11 @@ services:
       # ===== LLM 运行时（供应商/模型由用户自带，§6.4；此处只有运行时参数）=====
       - LLM_TIMEOUT_SECONDS=${LLM_TIMEOUT_SECONDS:-60}
       - LLM_TEMPERATURE=${LLM_TEMPERATURE:-0.2}
+      # 内部一次性补全（analysis_service 等后台任务）：共享密钥必须与调用方一致；
+      # 为空时 /internal/llm/completions 整体关闭（503）。
+      - INTERNAL_AGENT_TOKEN=${INTERNAL_AGENT_TOKEN:-}
+      - INTERNAL_LLM_TIMEOUT_SECONDS=${INTERNAL_LLM_TIMEOUT_SECONDS:-90}
+      - INTERNAL_LLM_MAX_OUTPUT_TOKENS=${INTERNAL_LLM_MAX_OUTPUT_TOKENS:-8192}
       # ===== 每 run 预算（§9.3；缺省取 agent_service/config/agent_defaults.json）=====
       - AGENT_MAX_ROUNDS=${AGENT_MAX_ROUNDS:-12}
       - AGENT_MAX_TOOL_CALLS=${AGENT_MAX_TOOL_CALLS:-40}
@@ -832,6 +908,72 @@ services:
         max-size: "50m"
         max-file: "5"
 
+  # ==================== LLM 分析编排（用例执行/评估/任务完成）====================
+  # 订阅 CASE/TASK 事件，按 Task.config.analysis 勾选，用任务创建人的模型供应商
+  # 生成结论（经 agent_service /internal/llm/completions），落 analysis_records。
+  # 只读挂载 skills/：分析能力由平台 Skill 提供，与 agent_service 同一事实源。
+  analysis_service:
+    restart: unless-stopped
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.analysis_service
+      args: *backend-build-args
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-intelligent_audio_test}:${POSTGRES_PASSWORD:-intelligent_audio_test666}@postgres:5432/${POSTGRES_DB:-intelligent_audio_test}
+      - REDIS_URL=redis://redis:6379
+      # BaseConfig 导入期校验对象存储凭据，取值与其余后端服务同源
+      - OSS_ENDPOINT=${OSS_ENDPOINT:-http://rustfs:9000}
+      - STORAGE_BACKEND=${STORAGE_BACKEND:-auto}
+      - OSS_ADDRESSING_STYLE=${OSS_ADDRESSING_STYLE:-}
+      - OSS_PUBLIC_ENDPOINT=${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      - OSS_ACCESS_KEY=${OSS_ACCESS_KEY:-intelligent_audio_test}
+      - OSS_SECRET_KEY=${OSS_SECRET_KEY:-intelligent_audio_test666}
+      - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
+      - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - SERVICE_HOST=analysis_service
+      - SERVICE_NAME=analysis_service
+      - PORT=5012
+      - LOG_ENVIRONMENT=${LOG_ENVIRONMENT:-dev}
+      - AGENT_SKILLS_ROOT=/app/skills
+      - AGENT_SERVICE_URL=http://agent_service:5011
+      # 与 agent_service 同名变量必须一致，否则内部补全 401
+      - INTERNAL_AGENT_TOKEN=${INTERNAL_AGENT_TOKEN:-}
+      - ANALYSIS_ENABLED=${ANALYSIS_ENABLED:-true}
+      - ANALYSIS_DEBOUNCE_SECONDS=${ANALYSIS_DEBOUNCE_SECONDS:-30}
+      - ANALYSIS_MAX_CONCURRENCY=${ANALYSIS_MAX_CONCURRENCY:-4}
+      - ANALYSIS_PER_OWNER_CONCURRENCY=${ANALYSIS_PER_OWNER_CONCURRENCY:-1}
+      - ANALYSIS_MAX_ATTEMPTS=${ANALYSIS_MAX_ATTEMPTS:-2}
+      - ANALYSIS_LLM_TIMEOUT_SECONDS=${ANALYSIS_LLM_TIMEOUT_SECONDS:-120}
+      - ANALYSIS_LLM_MAX_OUTPUT_TOKENS=${ANALYSIS_LLM_MAX_OUTPUT_TOKENS:-4096}
+      - ANALYSIS_LOG_MAX_ROWS=${ANALYSIS_LOG_MAX_ROWS:-60}
+    volumes:
+      - ../skills:/app/skills:ro
+      - service_logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db_bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5012/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    # 网关（default 网络）查分析结果；本服务经 agent_internal 调内部补全端点
+    networks:
+      - default
+      - agent_internal
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
   api_test_service:
     restart: unless-stopped
     build:
@@ -857,6 +999,12 @@ services:
       # 空值表示多桶模式（RustFS 下每个 category 一个桶），故用单横线默认
       - OSS_BUCKET_NAME=${OSS_BUCKET_NAME-intelligent-audio-test}
       - OSS_KEY_PREFIX=${OSS_KEY_PREFIX:-intelligent_audio_test}
+      # 本地静态资源（生产静态副本）：宿主目录绑挂载到 /app/storage/static；
+      # OSS 不可用/对象缺失时按 {STORAGE_LOCAL_ROOT}/{category}/{key} 降级读取
+      - STORAGE_LOCAL_ROOT=${STORAGE_LOCAL_ROOT:-/app/storage/static}
+      - LOCAL_STORAGE_ROOT=${LOCAL_STORAGE_ROOT:-/app/storage/static}
+      - STORAGE_FALLBACK_ENABLED=${STORAGE_FALLBACK_ENABLED:-true}
+      - AUDIO_STREAM_VIA_GATEWAY=${AUDIO_STREAM_VIA_GATEWAY:-true}
       - SERVICE_HOST=api_test_service
       - SERVICE_NAME=api_test_service
       # INT-1962：日志归档阈值（0 = 禁用归档巡检），口径见 api_gateway 注释
@@ -881,6 +1029,8 @@ services:
     volumes:
       # INT-81：服务运行日志/业务日志统一卷（读取侧与写入侧必须同卷）
       - service_logs:/app/logs
+      # 本地静态资源（audios / case_result / ref_params）只读共享
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy

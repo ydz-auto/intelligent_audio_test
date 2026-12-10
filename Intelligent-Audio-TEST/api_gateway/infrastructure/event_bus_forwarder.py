@@ -28,6 +28,10 @@ _SOCKET_FORWARD_MAP = {
     (EventChannel.TASK_EVENTS.value, 'task_alert'): ('error_alert', 'data'),
     (EventChannel.REPORT_EVENTS.value, 'report_generated'): ('report_generated', 'data'),
     (EventChannel.REPORT_EVENTS.value, 'secondary_compare_generated'): ('secondary_compare_generated', 'data'),
+    # LLM 分析状态：三态统一推同一个前端事件，前端据此刷新分析结果
+    (EventChannel.ANALYSIS_EVENTS.value, 'analysis_status_changed'): ('analysis_status_changed', None),
+    (EventChannel.ANALYSIS_EVENTS.value, 'analysis_completed'): ('analysis_status_changed', None),
+    (EventChannel.ANALYSIS_EVENTS.value, 'analysis_failed'): ('analysis_status_changed', None),
 }
 
 # 仅转 SSE 的事件（无 Socket.IO 消费方）

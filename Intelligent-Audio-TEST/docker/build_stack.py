@@ -59,6 +59,8 @@ BACKEND_SERVICES = [
     'audio_service',
     # INT-2456：Agent 运行底座
     'agent_service',
+    # LLM 分析编排（依赖 agent_service 内部补全端点与 skills/ 挂载）
+    'analysis_service',
 ]
 
 PROBE_TIMEOUT = 20          # 单次引擎探测上限（秒）；引擎「半死」时 docker CLI 会挂到 45s+

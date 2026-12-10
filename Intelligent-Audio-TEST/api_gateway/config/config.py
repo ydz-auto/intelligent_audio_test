@@ -140,6 +140,11 @@ class Config(BaseConfig):
         'AGENT_SERVICE_URL', f'http://127.0.0.1:{AGENT_SERVICE_HTTP_PORT}')
     AGENT_SERVICE_TIMEOUT_SECONDS = float(
         os.environ.get('AGENT_SERVICE_TIMEOUT_SECONDS', '30'))
+    # LLM 分析查询代理：网关只做鉴权后的透明转发
+    ANALYSIS_SERVICE_URL = os.environ.get(
+        'ANALYSIS_SERVICE_URL', 'http://127.0.0.1:5012').rstrip('/')
+    ANALYSIS_SERVICE_TIMEOUT_SECONDS = float(
+        os.environ.get('ANALYSIS_SERVICE_TIMEOUT_SECONDS', '30'))
     # SSE 连接读超时（秒）；0 = 不设读超时（长连接）。连接超时单独限制。
     AGENT_SERVICE_SSE_READ_TIMEOUT_SECONDS = float(
         os.environ.get('AGENT_SERVICE_SSE_READ_TIMEOUT_SECONDS', '0'))

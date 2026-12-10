@@ -18,6 +18,7 @@ import { ComparisonTable } from './comparison-table'
 import { CaseCategoryComparison } from './case-category-comparison'
 import { CaseTagComparison } from './case-tag-comparison'
 import { SpecificCaseComparison } from './specific-case-comparison'
+import { TaskAnalysisCard } from '@/features/ai-analysis/components/task-analysis-card'
 
 interface TaskReportPanelProps {
   report: ReportDetailData
@@ -87,6 +88,13 @@ export function TaskReportPanel({
           onSaveAnalysis={onSaveAnalysis}
         />
       </section>
+
+      {/* LLM 任务总结（与人工「分析结论」并列，互不覆盖） */}
+      {report.task_id != null && (
+        <section id='report-ai-analysis' className='scroll-mt-20'>
+          <TaskAnalysisCard taskId={report.task_id} />
+        </section>
+      )}
 
       {/* §3.3.4 对比表格（动态） */}
       {tables.length > 0 && (

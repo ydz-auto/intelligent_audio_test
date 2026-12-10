@@ -66,6 +66,17 @@ class Config(BaseConfig):
     MODEL_CATALOG_PATH = os.environ.get('AGENT_MODEL_CATALOG_PATH', '').strip()
     PROVIDER_VERIFY_TIMEOUT_SECONDS = _get_float(
         'AGENT_PROVIDER_VERIFY_TIMEOUT_SECONDS', 10.0)
+
+    # ===== 内部一次性补全（analysis_service 等后台任务调用）=====
+    # 共享密钥：请求头 X-Internal-Token 必须与之一致；为空则端点整体关闭（503）。
+    INTERNAL_AGENT_TOKEN = os.environ.get('INTERNAL_AGENT_TOKEN', '')
+    INTERNAL_LLM_TIMEOUT_SECONDS = _get_float(
+        'INTERNAL_LLM_TIMEOUT_SECONDS', 90.0)
+    INTERNAL_LLM_MAX_OUTPUT_TOKENS = _get_int(
+        'INTERNAL_LLM_MAX_OUTPUT_TOKENS', 8192)
+    # 单次补全请求的输入字符上限（prompt 上下文直接来自测试数据，防误传超大报文）
+    INTERNAL_LLM_MAX_INPUT_CHARS = _get_int(
+        'INTERNAL_LLM_MAX_INPUT_CHARS', 400000)
     # 预算与压缩阈值按有效窗口 W 派生（§8.3），不写死 128k。
     # AUTO 乘数只保留配置位：run 的 Auto 模式属 M1（INT-2477），M0 尚未接线。
     TOKEN_BUDGET_MULTIPLIER_DEFAULT = _get_int(

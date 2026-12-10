@@ -46,6 +46,7 @@ import {
 } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { CaseAnalysisSection } from '@/features/ai-analysis/components/case-analysis-section'
 import { StatusBadge } from '@/features/dashboard/components/ui/status-badge'
 import {
   AudioPlayerModal,
@@ -592,6 +593,7 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
               </Alert>
             )}
             {/* ①执行结果与指标（区头右侧 = 复核入口，10 §5.2 注记 3） */}
+            <CaseAnalysisSection taskId={taskId} caseId={caseId} />
             <section>
               <div className='mb-2 flex items-center justify-between gap-2'>
                 <h4 className='flex items-center gap-1.5 text-sm font-semibold'>

@@ -7,6 +7,7 @@
 
 import type { DeviceType } from './device'
 import type { CaseResultForReview } from './review'
+import type { AnalysisSelection } from './aiAnalysis'
 
 /** 目标类型（INT-1115 target_modes.target_type 枚举） */
 export type TargetType = 'device' | 'api'
@@ -60,6 +61,8 @@ export interface ExecutionParams {
   includeReferenceParams: boolean
   /** 导出格式预选（CSV/Excel/PDF/HTML，对齐 15_报告域 §4.3） */
   exportFormats: string[]
+  /** LLM 分析选择（任务启动时勾选；未启用不落 Task.config.analysis） */
+  analysis?: AnalysisSelection
 }
 
 export const DEFAULT_EXECUTION_PARAMS: ExecutionParams = {

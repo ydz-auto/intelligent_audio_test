@@ -12,6 +12,8 @@ AUTH_SERVICE_HTTP_PORT = 5009
 TRANSFER_AGENT_HTTP_PORT = 5010
 # INT-2451：Agent 运行底座（唯一 Loop / Run 持久化 / SSE 回放）
 AGENT_SERVICE_HTTP_PORT = 5011
+# LLM 分析编排（订阅执行/评估/任务事件，调用用户模型生成分析结论）
+ANALYSIS_SERVICE_HTTP_PORT = 5012
 
 # 独立沙箱 runner/sidecar（INT-2455）：唯一持有 Docker 访问权的进程，
 # agent_service 经 HTTP 调用，不挂载 docker.sock（方案 07 §7）。

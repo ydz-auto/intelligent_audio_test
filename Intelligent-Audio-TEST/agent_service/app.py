@@ -44,6 +44,7 @@ from agent_service.interfaces.api.upload_limit import (
 )
 from agent_service.infrastructure.sandbox.t2_runtime import probe_t2_runtime
 from agent_service.interfaces.api.provider_routes import router as provider_router
+from agent_service.interfaces.api.internal_llm_routes import router as internal_llm_router
 from agent_service.interfaces.api.memory_routes import router as memory_router
 from agent_service.interfaces.api.routes import router as agent_router
 
@@ -374,6 +375,9 @@ def create_app(container=None) -> FastAPI:
                        tags=['agent-providers'])
     app.include_router(memory_router, prefix='/api/v1/agent',
                        tags=['agent-memory'])
+    # 内部一次性补全（X-Internal-Token 校验；非用户身份入口）
+    app.include_router(internal_llm_router, prefix='/internal',
+                       tags=['internal'])
     return app
 
 

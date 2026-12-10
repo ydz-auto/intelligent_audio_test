@@ -32,6 +32,7 @@ class EventChannel(str, Enum):
     DEVICE_EVENTS = BaseConfig.EVENT_CHANNEL_PREFIX + 'device_events'     # 设备状态变更事件
     REPORT_EVENTS = BaseConfig.EVENT_CHANNEL_PREFIX + 'report_events'    # 报告生成事件
     CONFIG_EVENTS = BaseConfig.EVENT_CHANNEL_PREFIX + 'config_events'     # 配置变更事件（维度 CRUD 等）
+    ANALYSIS_EVENTS = BaseConfig.EVENT_CHANNEL_PREFIX + 'analysis_events'  # LLM 分析状态事件
 
 
 class EventType(str, Enum):
@@ -59,6 +60,10 @@ class EventType(str, Enum):
     # 报告级
     REPORT_GENERATED = 'report_generated'
     SECONDARY_COMPARE_GENERATED = 'secondary_compare_generated'  # 二次对比报告生成
+    # LLM 分析级（analysis_service → api_gateway 前端推送）
+    ANALYSIS_STATUS_CHANGED = 'analysis_status_changed'  # 分析状态/结论变更
+    ANALYSIS_COMPLETED = 'analysis_completed'
+    ANALYSIS_FAILED = 'analysis_failed'
     # Realtime 流式双通道（INT-61 新增）
     REALTIME_FRAME = 'realtime_frame'
     REALTIME_SUMMARY = 'realtime_summary'

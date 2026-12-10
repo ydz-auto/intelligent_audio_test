@@ -41,6 +41,16 @@ class LlmProviderResolver(ABC):
         """取默认供应商并解析有效窗口；无可用 Key 抛 LlmProviderNotConfigured。"""
 
     @abstractmethod
+    def resolve_for_owner(self, *, owner_id: int, tenant_id: str,
+                          provider_id: str = '',
+                          model: str = '') -> ResolvedProvider:
+        """按 owner + tenant 解析供应商（服务内一次性补全等非 run 场景）。
+
+        ``provider_id`` 为空时取默认供应商；``model`` 为空时取供应商配置模型。
+        无可用 Key 抛 LlmProviderNotConfigured。
+        """
+
+    @abstractmethod
     def build_client(self, provider: ResolvedProvider) -> LlmClient:
         """在发起模型调用时内存解密 Key，按协议构造客户端（用后即弃）。"""
 

@@ -195,6 +195,13 @@ class FakeProviderResolver(LlmProviderResolver):
             raise self._error
         return self._provider
 
+    def resolve_for_owner(self, *, owner_id, tenant_id, provider_id='',
+                          model=''):
+        self.resolve_calls += 1
+        if self._error is not None:
+            raise self._error
+        return self._provider
+
     def build_client(self, provider):
         self.build_calls += 1
         self.used_provider_ids.append(provider.provider_id)

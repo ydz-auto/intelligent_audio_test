@@ -77,6 +77,20 @@ class TaskCrudService:
             if data.get('target_modes'):
                 config['target_modes'] = data['target_modes']
 
+            # LLM 分析选择（Task.config.analysis）：写侧严格校验，未知键 / 类型
+            # 错误 / 开启但未选分析项一律 400，不把坏配置静默落库。
+            from shared.domain.analysis_policy import (
+                CONFIG_KEY as ANALYSIS_CONFIG_KEY,
+                AnalysisConfigError,
+                parse_analysis_config,
+            )
+            if ANALYSIS_CONFIG_KEY in config:
+                try:
+                    parse_analysis_config(config[ANALYSIS_CONFIG_KEY])
+                except AnalysisConfigError as e:
+                    return {'success': False, 'message': f'分析配置非法：{e}',
+                            'data': None, 'code': 400}
+
             task_id = task_repository.create_task_with_relations(
                 name=data.get('name'),
                 description=data.get('description'),

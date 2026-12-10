@@ -27,7 +27,8 @@ import os
 # INT-2549：agent_skill / agent_skill_version / agent_run_skill 110 → 113
 # INT-2551：agent_skill_review（TENANT 级审核链）113 → 114
 # INT-2601：agent_hidden_message（会话内删除消息的隐藏集合）114 → 115
-EXPECTED_TABLE_COUNT = 115
+# LLM 分析：analysis_service.analysis_records 115 → 116
+EXPECTED_TABLE_COUNT = 116
 
 # 确保项目根目录在 sys.path 中
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -117,6 +118,10 @@ def _import_all_models():
         AgentLlmProvider, AgentRun, AgentRunEvent, AgentSession, AgentStep,
         AgentToolCall, AgentApproval, AgentSkill, AgentSkillVersion,
         AgentRunSkill, AgentSkillReview,
+    )
+    # analysis_service: 1 张表（LLM 分析结论与状态 analysis_records）
+    from analysis_service.infrastructure.persistence.models import (  # noqa: F401
+        AnalysisRecord,
     )
 
 

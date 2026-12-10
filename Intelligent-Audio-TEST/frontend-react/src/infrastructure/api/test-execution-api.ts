@@ -244,6 +244,20 @@ export async function createTask(input: TaskLaunchInput): Promise<{ id: number }
       include_charts: input.params.includeCharts,
       include_detailed_logs: input.params.includeDetailedLogs,
       include_reference_params: input.params.includeReferenceParams,
+      // LLM 分析选择（未启用不携带；后端按 AnalysisItem 严格校验）
+      ...(input.params.analysis?.enabled
+        ? {
+            analysis: {
+              enabled: true,
+              items: {
+                case_execution: input.params.analysis.items.caseExecution,
+                case_evaluation: input.params.analysis.items.caseEvaluation,
+                task_summary: input.params.analysis.items.taskSummary,
+              },
+              only_abnormal_cases: input.params.analysis.onlyAbnormalCases,
+            },
+          }
+        : {}),
     },
   }
   const dto = await request<{ id: number }>('POST', '/tasks', body)

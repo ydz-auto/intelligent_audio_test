@@ -78,6 +78,11 @@ services:
   agent_service:
     profiles: ["agent"]
 
+  # LLM 分析依赖 agent_service 的内部补全端点与平台 Skill 挂载，
+  # 与 agent 同 profile 启停；未启动时网关查询返回 503，不影响人工流程。
+  analysis_service:
+    profiles: ["agent"]
+
   api_gateway:
     environment:
       <<: *backend-env
