@@ -1,6 +1,6 @@
 /**
  * 日常任务表格（09_任务域.md §3.6，DataTablePage 骨架的轻量语义表格实现）。
- * 列：选择/任务名称/任务 ID/执行状态/评估状态/用例进度/设备·API/标签/创建时间/操作。
+ * 列：选择/任务名称/任务 ID/执行状态/评估状态/用例进度/预计完成/设备·API/标签/创建时间/操作。
  * 单元格 `py-2`、字号 13px；数值列 mono tabular-nums；回收站行 DISABLED_ROW（muted 底 + 左标线）。
  * INT-932：排序头为客户端排序（后端 /tasks TaskListQuery 无 sort 参数，FEAT 见后端）；
  * 服务端 sortBy/sortOrder 落地后切换为 URL 化参数。
@@ -37,6 +37,7 @@ import {
   getEvaluationStatusMeta,
   getExecutionStatusMeta,
 } from '@/features/tasks/constants'
+import { formatLocalWallClock } from '@/features/tasks/lib/date-time'
 import { Progress } from '@/features/tasks/components/ui/progress'
 import { TaskBulkActions } from '@/features/tasks/components/task-bulk-actions'
 import { TaskRowActions } from '@/features/tasks/components/task-row-actions'
@@ -49,6 +50,7 @@ const COLUMN_OPTIONS = [
   { key: 'execution', label: '执行状态' },
   { key: 'evaluation', label: '评估状态' },
   { key: 'progress', label: '用例进度' },
+  { key: 'expectedComplete', label: '预计完成' },
   { key: 'resources', label: '设备/API' },
   { key: 'tags', label: '标签' },
   { key: 'createdAt', label: '创建时间' },
@@ -64,11 +66,29 @@ const DEFAULT_VISIBLE: ColumnKey[] = [
   'execution',
   'evaluation',
   'progress',
+  'expectedComplete',
   'tags',
   'createdAt',
   'creator',
   'updatedBy',
 ]
+
+/** 预计完成列单元格：主行墙钟时刻 + 次行预计总时长（后端已按执行域给值） */
+function ExpectedCompleteCell({ task }: { task: TaskListItem }) {
+  if (task.deleted) {
+    return <td className='text-muted-foreground px-3 py-2'>—</td>
+  }
+  return (
+    <td className='px-3 py-2 whitespace-nowrap'>
+      <span className='font-mono text-xs tabular-nums'>
+        {formatLocalWallClock(task.expectedCompleteTime)}
+      </span>
+      <span className='text-muted-foreground block text-[11px]'>
+        预计总时长 {task.expectedTotalTime ?? '—'}
+      </span>
+    </td>
+  )
+}
 
 function TagCell({ tags }: { tags: string[] }) {
   if (tags.length === 0) return <span className='text-muted-foreground'>—</span>
@@ -342,7 +362,7 @@ export function DailyTaskTable({
       </div>
 
       <div className='overflow-x-auto'>
-        <table className='w-full min-w-[920px] text-[13px]'>
+        <table className='w-full min-w-[1080px] text-[13px]'>
           <thead>
             <tr className='bg-[var(--table-header)] text-xs'>
               <th className='w-11 px-3 py-2'>
@@ -368,6 +388,9 @@ export function DailyTaskTable({
               )}
               {col('progress') && (
                 <th className='px-3 py-2 text-left font-medium'>用例进度</th>
+              )}
+              {col('expectedComplete') && (
+                <th className='px-3 py-2 text-left font-medium'>预计完成</th>
               )}
               {col('resources') && (
                 <th className='px-3 py-2 text-left font-medium'>设备/API</th>
@@ -532,6 +555,7 @@ export function DailyTaskTable({
                       />
                     </td>
                   )}
+                  {col('expectedComplete') && <ExpectedCompleteCell task={task} />}
                   {col('resources') && (
                     <td className='px-3 py-2 text-muted-foreground whitespace-nowrap'>
                       {task.deviceCount ? `${task.deviceCount} 设备` : ''}

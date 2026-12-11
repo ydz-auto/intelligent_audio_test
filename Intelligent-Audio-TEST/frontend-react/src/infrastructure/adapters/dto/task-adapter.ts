@@ -132,6 +132,8 @@ export function toTaskListItem(dto: TaskListItemDto): TaskListItem {
     algorithmParams: dto.algorithm_params,
     startedAt: dto.started_at,
     completedAt: dto.completed_at,
+    expectedTotalTime: dto.expected_total_time ?? null,
+    expectedCompleteTime: dto.expected_complete_time ?? null,
     totalCases: dto.total_cases,
     caseCount: dto.case_count ?? dto.total_cases,
     deviceCount: dto.device_count,

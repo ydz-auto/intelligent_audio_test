@@ -29,6 +29,9 @@ export interface TaskListItemDto {
   algorithm_params: Record<string, unknown> | null
   started_at: string | null
   completed_at: string | null
+  /** 列表时间预估（task.py TaskListItem）：预计总时长 / 预计完成时间（东八区墙钟展示串） */
+  expected_total_time?: string | null
+  expected_complete_time?: string | null
   total_cases: number | null
   case_count: number | null
   device_count: number | null

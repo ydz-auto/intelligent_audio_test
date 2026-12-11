@@ -46,6 +46,9 @@ export interface TaskListItem {
   algorithmParams: Record<string, unknown> | null
   startedAt: string | null
   completedAt: string | null
+  /** 列表时间预估：预计总时长（如「5分钟」）/ 预计完成时间（东八区墙钟展示串） */
+  expectedTotalTime?: string | null
+  expectedCompleteTime?: string | null
   totalCases: number | null
   caseCount: number | null
   deviceCount: number | null

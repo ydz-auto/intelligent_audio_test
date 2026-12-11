@@ -17,10 +17,9 @@ from __future__ import annotations
 
 import collections
 import logging
-from datetime import datetime, timezone, timedelta
 
 from shared.infrastructure.storage import storage
-from shared.utils.status_constants import TaskStatus
+from shared.utils.status_constants import ExecutionStatus, TaskStatus
 from shared.utils.audio_path_utils import normalize_audio_path
 from shared.domain.algorithm_result_builder import (
     build_algorithm_results_for_result,
@@ -30,12 +29,40 @@ from shared.domain.algorithm_result_builder import (
 from shared.models.database import get_db_session
 
 from task_service.core.time_utils import to_local_naive, to_utc_naive, utcnow
-from task_service.infrastructure.persistence.task_repository import task_repository
 from task_service.infrastructure.read_models.task_read_model import task_read_model
 
 logger = logging.getLogger(__name__)
 
-_UTC_PLUS_8 = timezone(timedelta(hours=8))
+# 展示用时间串统一格式（后端按东八区墙钟输出纯展示串，前端原样切片）
+_DISPLAY_DATETIME_FORMAT = '%Y-%m-%d %H:%M:%S'
+
+# 执行域「仍在跑」的状态：只有这两个状态才需要 ETA（预计完成时间）。
+# 评估域状态（evaluating/reevaluating…）不在其中——重新评估不改执行时长，
+# 也不该把已定格的执行时长换成预估值。
+_LIVE_EXECUTION_STATUSES = (ExecutionStatus.RUNNING, TaskStatus.QUEUED)
+
+
+class _TimeEstimateTask:
+    """时间预估入参伪对象：calculate_time_estimate 只依赖这些字段。
+
+    详情（read model dict）与列表行字段同构，统一由它构造，避免额外查一次 Task ORM。
+    """
+
+    __slots__ = (
+        'id', 'status', 'total_cases', 'completed_cases', 'failed_cases',
+        'started_at', 'completed_at', 'updated_at', 'actual_duration',
+    )
+
+    def __init__(self, row, started_at):
+        self.id = row.get('id')
+        self.status = row.get('status')
+        self.total_cases = row.get('total_cases')
+        self.completed_cases = row.get('completed_cases')
+        self.failed_cases = row.get('failed_cases')
+        self.started_at = started_at
+        self.completed_at = None
+        self.updated_at = None
+        self.actual_duration = None
 
 
 def _collect_case_audio_references(config: dict):
@@ -167,6 +194,7 @@ class TaskQueryService:
                 merge_type=merge_type, stats=stats,
                 visibility=visibility,
             )
+            self._attach_list_time_estimate(result.get('items') or [])
             return {'success': True, 'message': '', 'data': result}
         except Exception as e:
             logger.error(f"查询任务列表失败: {e}", exc_info=True)
@@ -267,55 +295,10 @@ class TaskQueryService:
             if result is None:
                 return {'success': False, 'message': '未找到任务', 'data': None, 'code': 404}
 
-            # 计算时间字段
-            expected_total_time_str = None
-            expected_complete_time_str = None
-            used_time_str = None
+            # 计算时间字段（详情/列表同一口径，见 _resolve_time_fields）
             try:
-                # INT-2209：库内时间列一律 UTC naive（见 task_service.core.time_utils），
-                # 已用时长两侧同为 UTC 相减；展示用字符串仍按东八区墙钟输出。
-                now_utc = utcnow()
-                started_at_str = result.get('started_at')
-                completed_at_str = result.get('completed_at')
-
-                if started_at_str:
-                    started_at = to_utc_naive(started_at_str)
-                    completed_at = to_utc_naive(completed_at_str)
-
-                    if started_at is None:
-                        raise ValueError(f'started_at 非法: {started_at_str}')
-
-                    if completed_at:
-                        elapsed_seconds = max(0.0, (completed_at - started_at).total_seconds())
-                    elif result.get('status') in (TaskStatus.COMPLETED, TaskStatus.FAILED):
-                        elapsed_seconds = 0.0
-                    else:
-                        elapsed_seconds = max(0.0, (now_utc - started_at).total_seconds())
-
-                    used_time_str = self._format_duration(int(elapsed_seconds))
-
-                    # 时间预估（通过 execution_engine）
-                    try:
-                        from task_service.core.execution_engine import execution_engine
-
-                        task_orm = task_repository.get_task_orm(task_id)
-                        if task_orm:
-                            time_estimate = execution_engine.event_manager.calculate_time_estimate(task_orm)
-                            estimated_total_seconds = time_estimate.get('expected_total_time', 0) or 0
-                            expected_total_time_str = self._format_duration(estimated_total_seconds)
-
-                            if not completed_at:
-                                # 展示层：预计完成时间按东八区墙钟输出（历史口径不变）
-                                now_local = datetime.now(_UTC_PLUS_8).replace(tzinfo=None)
-                                expected_complete_dt = now_local + timedelta(seconds=estimated_total_seconds)
-                                expected_complete_time_str = expected_complete_dt.strftime('%Y-%m-%d %H:%M:%S')
-                            else:
-                                # completed_at 是库内 UTC naive，与上面分支同为东八区展示串
-                                expected_complete_time_str = to_local_naive(
-                                    completed_at).strftime('%Y-%m-%d %H:%M:%S')
-                    except Exception as e:
-                        logger.warning(f"计算时间预估失败: {e}")
-
+                expected_total_time_str, expected_complete_time_str, used_time_str = \
+                    self._resolve_time_fields(result)
             except Exception as e:
                 logger.warning(f"计算时间字段失败: {e}")
 
@@ -644,6 +627,74 @@ class TaskQueryService:
             h = secs // 3600
             m = (secs % 3600) // 60
             return f"{h}小时" + (f"{m}分钟" if m > 0 else "")
+
+    def _resolve_time_fields(self, row):
+        """任务时间字段统一口径（详情/列表共用），返回三元组。
+
+        (预计总时长, 预计完成时间, 已用时长)，均为展示串；未开始任务三者均为 None。
+
+        口径按 **执行域状态** 判定（不看 Task.status 过渡态，否则重新评估会被当成未结束）：
+        - 执行进行中（execution_status=running/queued）：已用按当前推算，预计完成走
+          calculate_time_estimate（内部终态短路 + TTL 缓存，重跑不会放大成全量画像查询）；
+        - 暂停：计时冻结在 updated_at，不做预估（否则暂停期间「已用」一直涨、「预计完成」一直漂）；
+        - 执行已结束（completed/failed/stopped，含缺 completed_at 的历史数据）：
+          时长定格在 completed_at / 最后更新时间，不再预估；
+        - 评估域状态（evaluating/reevaluating…）不改变上述口径。
+        """
+        started_at = to_utc_naive(row.get('started_at'))
+        if started_at is None:
+            return None, None, None
+        execution_status = row.get('execution_status') or row.get('status')
+        completed_at = to_utc_naive(row.get('completed_at'))
+        updated_at = to_utc_naive(row.get('updated_at'))
+
+        if completed_at is not None:
+            ended_at = completed_at
+            elapsed_seconds = max(0.0, (ended_at - started_at).total_seconds())
+        elif execution_status in _LIVE_EXECUTION_STATUSES:
+            ended_at = None
+            elapsed_seconds = max(0.0, (utcnow() - started_at).total_seconds())
+        else:
+            # 暂停 / 已结束但缺 completed_at：冻结在最后更新时间，避免持续增长
+            ended_at = updated_at or started_at
+            elapsed_seconds = max(0.0, (ended_at - started_at).total_seconds())
+
+        used_time_str = self._format_duration(int(elapsed_seconds))
+        if ended_at is not None:
+            frozen_str = self._format_duration(int(elapsed_seconds))
+            return (
+                frozen_str,
+                to_local_naive(ended_at).strftime(_DISPLAY_DATETIME_FORMAT),
+                used_time_str,
+            )
+
+        try:
+            from task_service.core.execution_engine import execution_engine
+
+            estimate = execution_engine.event_manager.calculate_time_estimate(
+                _TimeEstimateTask(row, started_at))
+            return (
+                self._format_duration(int(estimate.get('expected_total_time') or 0)),
+                estimate.get('expected_complete_time'),
+                used_time_str,
+            )
+        except Exception:
+            logger.warning("任务 %s 时间预估失败", row.get('id'), exc_info=True)
+            return None, None, used_time_str
+
+    def _attach_list_time_estimate(self, items) -> None:
+        """列表行补齐「预计总时长 / 预计完成时间」（与详情页同一口径）。
+
+        逐行失败只影响该行（置 None → 前端「—」），不拖垮整页列表。
+        """
+        for item in items:
+            try:
+                expected_total, expected_complete, _ = self._resolve_time_fields(item)
+            except Exception:
+                logger.warning("任务 %s 列表时间字段计算失败", item.get('id'), exc_info=True)
+                expected_total, expected_complete = None, None
+            item['expected_total_time'] = expected_total
+            item['expected_complete_time'] = expected_complete
 
 
 def _merge_case_aux_entries(target, dim_rows, aux_params_map, resource, result_data=None):

@@ -500,12 +500,20 @@ class TaskLifecycleMixin:
             session.close()
 
     def reset_task_to_pending(self, task_id: int) -> None:
-        """重置任务状态为 pending。"""
+        """重置任务状态为 pending（重跑/重新执行入口）。
+
+        计时字段随本轮执行作废：start_task 会以新的 started_at 起算本轮，
+        残留的 completed_at / actual_duration 会让重跑期间「已用时间」为 0、
+        「预计完成时间」停在上一轮。
+        """
         session = get_db_session()
         try:
             task = session.get(Task, task_id)
             if task:
                 task.status = SharedTaskStatus.PENDING
+                task.started_at = None
+                task.completed_at = None
+                task.actual_duration = None
                 session.commit()
         except Exception:
             session.rollback()

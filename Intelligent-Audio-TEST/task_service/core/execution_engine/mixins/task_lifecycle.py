@@ -67,8 +67,14 @@ class TaskLifecycleMixin:
                 )
 
                 # 更新任务状态为运行中，并记录开始时间
+                # 新一轮执行开始：同时清掉上一轮的 completed_at / actual_duration。
+                # 重跑（retry）入口只把 status 打回 pending，若这里不清，重跑期间会出现
+                # started_at(新) > completed_at(旧)：已用时间被 max(0) 成 0 秒、预计完成
+                # 时间停留在上一轮（过去）。
                 task.status = TaskStatus.RUNNING
                 task.started_at = utcnow()
+                task.completed_at = None
+                task.actual_duration = None
                 from shared.infrastructure.user_context import get_current_user_id
                 task.updated_by_user_id = get_current_user_id()
                 local_db_session.commit()

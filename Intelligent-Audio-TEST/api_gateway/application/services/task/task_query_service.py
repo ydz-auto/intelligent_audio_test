@@ -129,6 +129,9 @@ class TaskQueryService:
                         algorithm_params=item.get('algorithm_params') if item.get('algorithm_params') else None,
                         started_at=item.get('started_at'),
                         completed_at=item.get('completed_at'),
+                        # 列表时间预估（read model 之后由应用服务补齐，此处透传）
+                        expected_total_time=item.get('expected_total_time'),
+                        expected_complete_time=item.get('expected_complete_time'),
                         total_cases=item.get('total_cases'),
                         case_count=item.get('total_cases'),
                         device_count=item.get('device_count', len(devices)),

@@ -70,6 +70,9 @@ class TaskListItem(APIModel):
     algorithm_params: Optional[Dict[str, Any]] = Field(None)
     started_at: Optional[str] = Field(None)
     completed_at: Optional[str] = Field(None)
+    # 列表时间预估（与详情同源口径）：预计总时长 / 预计完成时间（东八区墙钟展示串）
+    expected_total_time: Optional[str] = Field(None)
+    expected_complete_time: Optional[str] = Field(None)
     total_cases: Optional[int] = Field(None)
     case_count: Optional[int] = Field(None)
     device_count: Optional[int] = Field(None)

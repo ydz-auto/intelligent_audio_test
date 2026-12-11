@@ -14,7 +14,7 @@ import re
 import json
 import time
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple
 
 from shared.models.database import create_db_session
@@ -35,7 +35,7 @@ from shared.utils.status_constants import (
     TaskStatus,
 )
 from shared.utils.status_utils import derive_task_dual_status, task_case_not_removed
-from shared.utils.time_utils import UTC8
+from shared.utils.time_utils import DEFAULT_FMT, UTC8
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +51,10 @@ STEP_EVALUATING = 'evaluating'
 
 # 预计总时长防闪烁阈值：变化小于 10% 沿用缓存值
 EXPECTED_TOTAL_SMOOTHING_RATIO = 0.1
+
+# 执行域「仍在跑」的状态：只有这两个状态推进已用时长并产出预估；
+# 暂停 / 执行结束（含重新评估中）时长定格，不再产出「预计」。
+_LIVE_EXECUTION_STATUSES = (ExecutionStatus.RUNNING, TaskStatus.QUEUED)
 
 # 时间预估兜底值（秒）
 DEFAULT_EXPECTED_TOTAL_SECONDS = 60
@@ -151,10 +155,18 @@ def _to_utc8(dt_value):
     return dt_value
 
 
+def _to_local_wall_clock(dt_value, fmt: str = DEFAULT_FMT) -> str:
+    """库内 UTC naive → 东八区墙钟展示串（与任务详情 expected_complete_time 同口径）。"""
+    if dt_value is None:
+        return ''
+    dt = dt_value if dt_value.tzinfo is not None else dt_value.replace(tzinfo=timezone.utc)
+    return dt.astimezone(UTC8).strftime(fmt)
+
+
 def _compute_elapsed_seconds(started_at, completed_at, updated_at, status) -> float:
     """计算已用时长。
 
-    已结束任务（completed_at 或终态时的 updated_at）使用结束时间作为参照，
+    已结束任务（completed_at 或终态/暂停时的 updated_at）使用结束时间作为参照，
     避免持续推送导致已用时长增长。
     """
     start = _to_utc8(started_at)
@@ -163,7 +175,10 @@ def _compute_elapsed_seconds(started_at, completed_at, updated_at, status) -> fl
     end_reference = start
     if completed_at:
         end_reference = _to_utc8(completed_at)
-    elif status in (TaskStatus.COMPLETED, TaskStatus.FAILED) and updated_at:
+    elif status in (
+        TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.STOPPED, TaskStatus.PAUSED,
+    ) and updated_at:
+        # 暂停/停止也要冻结：否则暂停期间「已用时间」一直增长
         end_reference = _to_utc8(updated_at)
     return max(0.0, (end_reference - start).total_seconds())
 
@@ -781,7 +796,7 @@ class ProgressMixin:
     def _finalize_and_emit(self, task_id, db_task, progress, min_interval, force, current_time, worker_instance_id=None):
         """时间预估、防闪烁平滑、变更检测、缓存与最终发射。"""
         elapsed_seconds, expected_total_seconds, expected_complete_time_str = \
-            self._compute_time_estimate(task_id, db_task)
+            self._compute_time_estimate(task_id, db_task, progress.execution_status)
 
         progress.expected_complete_time = expected_complete_time_str
         progress.expected_total_time = self._format_duration(expected_total_seconds)
@@ -793,20 +808,30 @@ class ProgressMixin:
         self._cache_progress(task_id, db_task, progress, current_time, worker_instance_id=worker_instance_id)
         self._emit(task_id, progress, worker_instance_id=worker_instance_id)
 
-    def _compute_time_estimate(self, task_id, db_task):
-        """计算已用时长与预计总时长（带防闪烁平滑）。"""
+    def _compute_time_estimate(self, task_id, db_task, execution_status=None):
+        """计算已用时长与预计总时长（带防闪烁平滑）。
+
+        预估只在「执行进行中」出现：暂停 / 执行已结束 / 重新评估中一律用实际
+        （或冻结）时长，避免评估侧状态变化把已定格的执行时长改写成预估值。
+        """
         elapsed_seconds = _compute_elapsed_seconds(
             db_task.started_at, db_task.completed_at, db_task.updated_at, db_task.status
         )
         expected_total_seconds = DEFAULT_EXPECTED_TOTAL_SECONDS
         expected_complete_time_str = ''
 
-        if db_task.started_at:
+        if db_task.started_at and execution_status in _LIVE_EXECUTION_STATUSES:
             self._log(level='DEBUG', content=f"任务 {task_id}: 开始计算时间预估，已用时间={elapsed_seconds:.2f}秒", task_id=task_id)
             estimate_result = self.calculate_time_estimate(db_task)
             expected_total_seconds = estimate_result.get('expected_total_time', DEFAULT_EXPECTED_TOTAL_SECONDS)
             expected_complete_time_str = estimate_result.get('expected_complete_time', '')
             self._log(level='DEBUG', content=f"任务 {task_id}: calculate_time_estimate返回，预计总时长={expected_total_seconds}秒", task_id=task_id)
+        elif db_task.started_at:
+            # 暂停 / 执行已结束（含重新评估中）：时长已定格，直接沿用实际已用时长，
+            # 不再产出「预计」，否则同一任务在跑完与重新评估两个时刻预估会来回跳。
+            expected_total_seconds = int(elapsed_seconds)
+            expected_complete_time_str = _to_local_wall_clock(
+                db_task.completed_at or db_task.updated_at)
 
         expected_total_seconds = self._smooth_expected_total(task_id, expected_total_seconds)
         return elapsed_seconds, expected_total_seconds, expected_complete_time_str
