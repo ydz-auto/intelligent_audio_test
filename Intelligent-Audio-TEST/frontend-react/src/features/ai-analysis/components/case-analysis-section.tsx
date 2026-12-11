@@ -1,4 +1,4 @@
-/** 用例详情的 AI 分析区（执行分析 + 评估分析）。 */
+/** 用例详情的灵犀分析区（执行分析 + 评估分析）。 */
 import { useRetryAnalysis, useTaskAnalysis } from '@/application/analysis/use-analysis'
 import { AnalysisCard } from '@/features/ai-analysis/components/analysis-card'
 import type { AnalysisRecord } from '@/domain/models/aiAnalysis'
@@ -24,13 +24,13 @@ export function CaseAnalysisSection(props: {
   return (
     <div className='space-y-3'>
       <AnalysisCard
-        title='AI 执行分析'
+        title='灵犀执行分析'
         records={execution}
         isLoading={query.isLoading}
         onRetry={retry.mutate}
       />
       <AnalysisCard
-        title='AI 评估分析'
+        title='灵犀评估分析'
         records={evaluation}
         isLoading={false}
         onRetry={retry.mutate}

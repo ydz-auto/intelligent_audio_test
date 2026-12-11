@@ -3,12 +3,22 @@
  * 灵犀Agent 复核会话为任务/用例级有界会话（§5.2）：对话由用户自配 LLM 供应商驱动（Demo），
  * 「保存复核结论」落位走真实后端端点（INT-800 done，非 Demo）——两者分离（§3.10/§5.6）。
  */
+import type { AnalysisRecord } from '@/domain/models/aiAnalysis'
+import {
+  ANALYSIS_SCOPE_LABELS,
+  ANALYSIS_SEVERITY_LABELS,
+  ANALYSIS_STATUS_LABELS,
+  ANALYSIS_VERDICT_LABELS,
+} from '@/domain/models/aiAnalysis'
 import type { AiReviewContext } from '@/domain/models/review'
 import { aiConfidenceLabel, AI_VERDICT_LABELS } from '@/domain/models/review'
 
-/** 首条用户指令（§5.3 预填可编辑） */
+/** 首条用户指令（§5.3 预填可编辑；明确要求结合灵犀分析结论） */
 export const REVIEW_INITIAL_PROMPT =
-  '请复核该用例的评估结果，给出复核通过/不通过/存疑结论 + 置信度 + 理由。'
+  '请结合灵犀分析结论复核该用例的评估结果，给出复核通过/不通过/存疑结论 + 置信度 + 理由。'
+
+/** 系统提示里单条分析结论的截断长度（避免长结论挤占上下文） */
+const ANALYSIS_CONCLUSION_EXCERPT_CHARS = 1200
 
 /** 快捷追问 chips（§5.4：照 08 §3.4 Suggestion 语义，点击即发送） */
 export const REVIEW_QUICK_PROMPTS = [
@@ -19,7 +29,32 @@ export const REVIEW_QUICK_PROMPTS = [
 
 /** 展开到 /ai-chat 预填指令（08 §3.7 URL 契约：/ai-chat?reviewTask={id}&reviewCase={caseId}） */
 export function buildReviewExpandPrompt(taskId: number, caseId: string): string {
-  return `请复核任务 #${taskId} 用例 ${caseId} 的评估结果，给出复核通过/不通过/存疑结论 + 置信度 + 理由。`
+  return `请结合灵犀分析结论复核任务 #${taskId} 用例 ${caseId} 的评估结果，给出复核通过/不通过/存疑结论 + 置信度 + 理由。`
+}
+
+/** 灵犀分析记录 → 状态行（作用域 / 状态 / 判定 / 级别） */
+function analysisHeadline(record: AnalysisRecord): string {
+  const parts = [ANALYSIS_SCOPE_LABELS[record.scope], ANALYSIS_STATUS_LABELS[record.status]]
+  if (record.verdict) parts.push(ANALYSIS_VERDICT_LABELS[record.verdict])
+  if (record.severity) parts.push(ANALYSIS_SEVERITY_LABELS[record.severity])
+  return parts.join(' / ')
+}
+
+/** 灵犀分析结论摘要（超长截断；无结论返回空串） */
+function analysisConclusion(record: AnalysisRecord): string {
+  const text = record.conclusion?.trim() ?? ''
+  if (!text) return ''
+  return text.length > ANALYSIS_CONCLUSION_EXCERPT_CHARS
+    ? `${text.slice(0, ANALYSIS_CONCLUSION_EXCERPT_CHARS)}…`
+    : text
+}
+
+/** 灵犀分析根因摘要（findings.rootCauses 首两条，供复核 LLM 参考） */
+function analysisRootCauses(record: AnalysisRecord): string[] {
+  return (record.findings?.rootCauses ?? [])
+    .map((c) => c.summary?.trim())
+    .filter((s): s is string => !!s)
+    .slice(0, 2)
 }
 
 /** 复核上下文摘要 → 首条 assistant 消息（§5.3：结构化渲染，非裸 JSON） */
@@ -45,13 +80,25 @@ export function buildContextSummaryMessage(context: AiReviewContext): string {
       .filter((r) => r.status === 'completed' && r.reasoning)
       .at(-1)?.reasoning ??
       null)
+  const analysisText =
+    context.analysisRecords.length > 0
+      ? context.analysisRecords
+          .map((r) => {
+            const conclusion = analysisConclusion(r)
+            return conclusion
+              ? `${analysisHeadline(r)}：${conclusion}`
+              : analysisHeadline(r)
+          })
+          .join('；')
+      : '无'
 
   return [
     `**复核对象：** ${context.caseName}｜CaseId ${context.caseId}`,
     `**设备×结果：** ${context.deviceResults.length} 条｜${deviceLabel}`,
     `**低分维度：** ${lowDimText}`,
     `**LLM 评语：** ${reasoning || '无'}`,
-    `**已有 AI 复核结论：** ${existingText}`,
+    `**灵犀分析：** ${analysisText}`,
+    `**已有灵犀复核结论：** ${existingText}`,
   ].join('\n\n')
 }
 
@@ -76,9 +123,26 @@ export function buildReviewSystemPrompt(context: AiReviewContext): string {
   const existingText = lastReview
     ? `${AI_VERDICT_LABELS[lastReview.verdict]}（${lastReview.createdAt ? formatReviewTime(lastReview.createdAt) : '—'}）`
     : '无'
+  const analysisLines =
+    context.analysisRecords.length > 0
+      ? context.analysisRecords
+          .map((r) => {
+            const conclusion = analysisConclusion(r)
+            const causes = analysisRootCauses(r)
+            const detail = [
+              conclusion ? `    结论：${conclusion}` : null,
+              causes.length > 0 ? `    根因：${causes.join('；')}` : null,
+            ]
+              .filter(Boolean)
+              .join('\n')
+            return `  - ${analysisHeadline(r)}${detail ? `\n${detail}` : ''}`
+          })
+          .join('\n')
+      : '  - 无用例级灵犀分析记录'
 
   return [
-    '你是智能音频测试平台的灵犀Agent，正在执行 AI 复核。请仅依据下方复核上下文与平台数据独立分析，',
+    '你是智能音频测试平台的灵犀Agent，正在执行灵犀复核。请仅依据下方复核上下文与平台数据独立分析，',
+    '复核时须把「灵犀分析结论」作为重要依据（可在结论中引用，但需独立验证，不盲从）；',
     '给出复核结论：复核通过 / 复核不通过 / 存疑 + 置信度 + 理由，并回答用户的追问；不确定的信息不要编造。',
     '',
     '【复核上下文】',
@@ -90,7 +154,9 @@ export function buildReviewSystemPrompt(context: AiReviewContext): string {
     `- 评估维度分数：`,
     dimLines,
     `- 现有复核/评语：${context.reasoning ?? '无'}`,
-    `- 已有 AI 复核结论：${existingText}`,
+    `- 灵犀分析结论：`,
+    analysisLines,
+    `- 已有灵犀复核结论：${existingText}`,
   ].join('\n')
 }
 

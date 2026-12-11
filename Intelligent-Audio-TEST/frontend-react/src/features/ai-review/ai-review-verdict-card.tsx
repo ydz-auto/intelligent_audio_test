@@ -25,10 +25,10 @@ export function AiReviewVerdictCard({
     <div className='rounded-xl border px-3 py-2.5'>
       <div className='flex flex-wrap items-center gap-2'>
         <Sparkles aria-hidden='true' className='text-primary size-4' />
-        <span className='text-sm font-medium'>AI 复核结论</span>
+        <span className='text-sm font-medium'>灵犀复核结论</span>
         {saving && (
           <span className='text-muted-foreground animate-pulse text-xs'>
-            AI 复核中…
+            灵犀复核中…
           </span>
         )}
       </div>
@@ -51,7 +51,7 @@ export function AiReviewVerdictCard({
         ))}
       </div>
       <p className='text-muted-foreground/70 mt-2 border-t pt-1.5 text-[11px]'>
-        保存后由后端复检链路落位 AI 复核记录（真实端点），供采纳为人工复核结果或驳回。
+        保存后由后端复检链路落位灵犀复核记录（真实端点），供采纳为人工复核结果或驳回。
       </p>
     </div>
   )

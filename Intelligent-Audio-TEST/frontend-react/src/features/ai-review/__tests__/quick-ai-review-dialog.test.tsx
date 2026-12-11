@@ -92,7 +92,7 @@ async function reachCompleted(verdict: AiReviewVerdict) {
   renderDialog(verdict)
   await userEvent.click(screen.getByRole('button', { name: '发起快速复核' }))
   await waitFor(() => {
-    expect(screen.getByText('AI 复核结论')).toBeInTheDocument()
+    expect(screen.getByText('灵犀复核结论')).toBeInTheDocument()
   })
 }
 
@@ -195,7 +195,7 @@ describe('QuickAiReviewDialog（快速复核，INT-1064 迁移）', () => {
     await userEvent.click(screen.getByRole('button', { name: '发起快速复核' }))
     await waitFor(
       () => {
-        expect(screen.getByText('AI 复核结论')).toBeInTheDocument()
+        expect(screen.getByText('灵犀复核结论')).toBeInTheDocument()
       },
       { timeout: 5000 }
     )
@@ -227,7 +227,7 @@ describe('QuickAiReviewDialog（快速复核，INT-1064 迁移）', () => {
     await userEvent.click(screen.getByRole('button', { name: '发起快速复核' }))
     await waitFor(
       () => {
-        expect(screen.getByText('AI 复核结论')).toBeInTheDocument()
+        expect(screen.getByText('灵犀复核结论')).toBeInTheDocument()
       },
       { timeout: 5000 }
     )

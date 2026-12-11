@@ -85,7 +85,7 @@ export function AiReviewSessionDialog({
             <div className='flex flex-wrap items-center gap-2'>
               <DialogTitle className='flex items-center gap-1.5 text-base font-semibold'>
                 <Sparkles aria-hidden='true' className='text-primary size-4' />
-                AI 复核
+                灵犀复核
                 {caseName && (
                   <span className='text-muted-foreground max-w-56 truncate text-sm font-normal'>
                     — {caseName}
@@ -101,7 +101,7 @@ export function AiReviewSessionDialog({
                   }
                 />
                 <TooltipContent>
-                  <p>复用平台统一「模型供应商」配置（与 /ai-chat 同源）；「保存复核结论」为真实 AI 复核记录</p>
+                  <p>复用平台统一「模型供应商」配置（与 /ai-chat 同源）；「保存复核结论」为真实灵犀复核记录</p>
                 </TooltipContent>
               </Tooltip>
               <div className='ms-auto flex items-center gap-0.5'>
@@ -184,7 +184,7 @@ export function AiReviewSessionDialog({
               {s.ai.error && (
                 <Alert variant='destructive'>
                   <AlertDescription className='flex items-center gap-2 text-xs'>
-                    AI 复核失败：{s.ai.error}
+                    灵犀复核失败：{s.ai.error}
                     <Button
                       variant='outline'
                       size='sm'
@@ -217,7 +217,7 @@ export function AiReviewSessionDialog({
                 )}
               {s.ai.phase === 'running' && (
                 <p className='text-muted-foreground animate-pulse text-xs'>
-                  AI 复核中…（后端复检链路执行中，完成后展示记录卡）
+                  灵犀复核中…（后端复检链路执行中，完成后展示记录卡）
                 </p>
               )}
               {s.ai.phase === 'idle' && latestAssistantText && s.canSave && (

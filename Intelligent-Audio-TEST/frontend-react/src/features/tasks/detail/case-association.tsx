@@ -24,9 +24,10 @@
  * 末例追加二次确认（「移除并停止任务」/「仅移除用例」）；取消不发请求。
  */
 import { ClipboardCheck, History, Search, Sparkles, Trash2, Zap } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { useTaskAnalysis } from '@/application/analysis/use-analysis'
 import { usePermissions } from '@/application/hooks/use-permissions'
 import { useTaskActions } from '@/application/tasks/use-task-actions'
 import {
@@ -198,6 +199,59 @@ function targetLabel(t: TaskCaseTarget): string {
   return t.targetType === 'api' ? `API ${t.apiId ?? t.deviceId ?? '—'}` : `设备 ${t.deviceId ?? '—'}`
 }
 
+/** 用例级 AI 分析聚合状态（一条用例可能有执行分析 + 评估分析两条记录） */
+type CaseAnalysisTone = 'running' | 'failed' | 'completed'
+
+/** 按 testCaseId 聚合分析状态：进行中优先，其次失败，最后已完成 */
+function aggregateCaseAnalysis(
+  records: Array<{ testCaseId: string; status: string }>
+): Map<string, CaseAnalysisTone> {
+  const toneMap = new Map<string, CaseAnalysisTone>()
+  for (const record of records) {
+    if (!record.testCaseId) continue
+    const current = toneMap.get(record.testCaseId)
+    if (record.status === 'running' || record.status === 'pending') {
+      toneMap.set(record.testCaseId, 'running')
+    } else if (record.status === 'failed' && current !== 'running') {
+      toneMap.set(record.testCaseId, 'failed')
+    } else if (record.status === 'completed' && current === undefined) {
+      toneMap.set(record.testCaseId, 'completed')
+    }
+  }
+  return toneMap
+}
+
+/**
+ * 徽标配色：进行中沿用平台 AI 品牌渐变（index.css `.ai-discount-core`，与顶栏灵犀Agent 同语言）；
+ * 已分析取主色淡底（AI 蓝紫色系）；失败保留 destructive 语义红，状态仍需一眼可分。
+ */
+const ANALYSIS_TONE_STYLE: Record<CaseAnalysisTone, { label: string; className: string }> = {
+  running: {
+    label: '灵犀分析中',
+    className: 'ai-discount-core ai-discount-word font-semibold text-white',
+  },
+  failed: { label: '灵犀分析失败', className: 'bg-destructive/10 text-destructive' },
+  completed: { label: '灵犀已分析', className: 'bg-primary/10 text-primary' },
+}
+
+function CaseAnalysisBadge({ tone }: { tone: CaseAnalysisTone }) {
+  const style = ANALYSIS_TONE_STYLE[tone]
+  return (
+    <span
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium',
+        style.className
+      )}
+    >
+      <span
+        aria-hidden='true'
+        className={cn('size-1.5 rounded-full bg-current', tone === 'running' && 'animate-pulse')}
+      />
+      {style.label}
+    </span>
+  )
+}
+
 /**
  * 关联用例行（INT-1492 对照 V9.7.10 `progress-item-small`：一行放下
  * 名称 / 执行状态 / 评估状态 / 耗时 / 轮次 / 操作，行高 54px）。
@@ -218,6 +272,7 @@ function TaskCaseRow({
   onReview,
   onAiReview,
   onQuickReview,
+  analysisTone,
 }: {
   c: TaskCaseBrief
   selected: boolean
@@ -233,6 +288,8 @@ function TaskCaseRow({
   onReview: () => void
   onAiReview: () => void
   onQuickReview: () => void
+  /** 该用例的 AI 分析聚合状态（无分析记录时不传） */
+  analysisTone?: CaseAnalysisTone
 }) {
   /** 耗时：任务侧 ms → 秒（features/testcases 口径格式化，null 落「—」） */
   const durationSeconds = c.duration != null ? Math.round(c.duration / 1000) : null
@@ -277,6 +334,7 @@ function TaskCaseRow({
               </span>
             )}
             {reviewed && <ReviewBadge />}
+            {analysisTone && <CaseAnalysisBadge tone={analysisTone} />}
           </div>
           <div className='text-muted-foreground flex min-w-0 items-center gap-2 text-[11px]'>
             <button
@@ -372,8 +430,8 @@ function TaskCaseRow({
             size='icon-sm'
             className='text-muted-foreground'
             disabled={reviewLoading}
-            aria-label='AI 复核'
-            title='AI 复核（灵犀Agent 对话式复核，可追问）'
+            aria-label='灵犀复核'
+            title='灵犀复核（灵犀Agent 对话式复核，可追问）'
             onClick={onAiReview}
           >
             <Sparkles aria-hidden='true' className='size-3.5' />
@@ -441,6 +499,12 @@ export function CaseAssociation({
   const [caseRemovePending, setCaseRemovePending] = useState(false)
 
   const cases = detail.cases ?? []
+  // AI 分析状态跟用例走：行内展示「分析中/已分析/失败」，不再用任务级状态条
+  const analysisQuery = useTaskAnalysis(detail.id)
+  const analysisByCase = useMemo(
+    () => aggregateCaseAnalysis(analysisQuery.data ?? []),
+    [analysisQuery.data]
+  )
   /** 状态筛选 + 搜索（名称/ID 子串，忽略大小写） */
   const filtered = cases.filter((c) => {
     if (!matchesStatusFilter(c, status)) return false
@@ -732,6 +796,7 @@ export function CaseAssociation({
       onReview={() => openCaseReview(c)}
       onAiReview={() => openAiReview(c)}
       onQuickReview={() => openQuickReview(c)}
+      analysisTone={analysisByCase.get(c.caseId)}
     />
   )
 

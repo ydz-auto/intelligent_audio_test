@@ -116,7 +116,7 @@ export async function requestAiReview(
   )
   const item = (dto.items ?? [])[0]
   if (!item) {
-    const message = dto.skipped?.[0]?.message ?? 'AI 复核发起失败：未返回复核记录'
+    const message = dto.skipped?.[0]?.message ?? '灵犀复核发起失败：未返回复核记录'
     throw new ApiError({ message })
   }
   return toAiReviewRecord(item)

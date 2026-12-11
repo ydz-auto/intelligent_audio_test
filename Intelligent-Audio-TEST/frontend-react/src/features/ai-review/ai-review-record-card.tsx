@@ -40,7 +40,7 @@ export function AiReviewRecordCard({
   return (
     <div className='rounded-xl border px-3 py-2.5'>
       <div className='flex flex-wrap items-center gap-2'>
-        <span className='text-sm font-medium'>AI 复核记录</span>
+        <span className='text-sm font-medium'>灵犀复核记录</span>
         {/* §5.7 注记 2：status 未知值容错回退原值展示（aiReviewStatusLabel） */}
         <StatusBadge
           label={aiReviewStatusLabel(record.status)}
@@ -98,12 +98,12 @@ export function AiReviewRecordCard({
         <div className='mt-3'>
           {disposition === 'adopted' && (
             <p className='bg-success/10 text-success rounded-lg px-3 py-2 text-xs'>
-              已采纳 AI 复核结论，复核已提交（落人工复核语义，统计按复核后判定重算）
+              已采纳灵犀复核结论，复核已提交（落人工复核语义，统计按复核后判定重算）
             </p>
           )}
           {disposition === 'rejected' && (
             <p className='bg-muted rounded-lg px-3 py-2 text-xs text-muted-foreground'>
-              已驳回 AI 复核结论，原判定不变（AI 记录标记已驳回备查）
+              已驳回灵犀复核结论，原判定不变（灵犀记录标记已驳回备查）
             </p>
           )}
         </div>

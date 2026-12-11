@@ -19,7 +19,6 @@ import { useTaskActions } from '@/application/tasks/use-task-actions'
 import { useTaskDetail } from '@/application/tasks/use-task-detail'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Collapsible,
   CollapsibleContent,
@@ -36,7 +35,6 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { TaskAnalysisCard } from '@/features/ai-analysis/components/task-analysis-card'
-import { TaskAnalysisStatusBar } from '@/features/ai-analysis/components/task-analysis-status-bar'
 import { CaseAssociation } from '@/features/tasks/detail/case-association'
 import { ContainerComposition } from '@/features/tasks/detail/container-composition'
 import { ContainerHeaderBadges } from '@/features/tasks/detail/container-header-badges'
@@ -51,37 +49,6 @@ import {
   TaskConfirmDialog,
   type TaskConfirmState,
 } from '@/features/tasks/components/task-confirm-dialogs'
-
-/** API 资源管理（§4.5，真实 apis 简报：名称 + 在线状态；INT-1241 起无条件渲染） */
-function ApiResources({ apis }: { apis: Array<{ id: number; name: string; status: string | null }> }) {
-  if (apis.length === 0) return null
-  return (
-    <Card size='sm' className='gap-3 py-3'>
-      <CardHeader className='px-4'>
-        <CardTitle className='text-sm font-medium'>API资源管理</CardTitle>
-      </CardHeader>
-      <CardContent className='px-4 pb-1'>
-        <div className='flex flex-col gap-2'>
-          {apis.map((api) => (
-            <div key={api.id} className='flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-sm'>
-              <span
-                aria-hidden='true'
-                className={cn(
-                  'size-2 rounded-full',
-                  api.status === 'online' ? 'bg-success' : 'bg-muted'
-                )}
-              />
-              <span className='font-medium'>{api.name}</span>
-              <span className='text-muted-foreground text-xs'>
-                {api.status === 'online' ? '在线' : '离线'}
-              </span>
-            </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
 
 export function TaskDetailContent({
   taskId,
@@ -226,9 +193,7 @@ export function TaskDetailContent({
           />
         )}
         {!isContainer && <ProgressCard detail={detail} />}
-        {!isContainer && <TaskAnalysisStatusBar taskId={taskId} />}
         {!isContainer && <TaskAnalysisCard taskId={taskId} />}
-        <ApiResources apis={detail.apis} />
         {/* 关联用例卡对容器降级为「用例清单」折叠区，置于组成区之后 */}
         {isContainer ? (
           <Collapsible open={casesOpen} onOpenChange={setCasesOpen}>

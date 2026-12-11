@@ -74,8 +74,8 @@ export function useAiReview(taskId: number, caseId: string) {
     } else if (current.status === 'failed' || current.status === 'canceled') {
       setError(
         current.status === 'failed'
-          ? 'AI 复核执行失败，请稍后重试'
-          : 'AI 复核已取消'
+          ? '灵犀复核执行失败，请稍后重试'
+          : '灵犀复核已取消'
       )
       setPhase('idle')
       setRecordId(undefined)
@@ -98,8 +98,8 @@ export function useAiReview(taskId: number, caseId: string) {
       } else if (result.status === 'failed' || result.status === 'canceled') {
         setError(
           result.status === 'failed'
-            ? 'AI 复核执行失败，请稍后重试'
-            : 'AI 复核已取消'
+            ? '灵犀复核执行失败，请稍后重试'
+            : '灵犀复核已取消'
         )
         setPhase('idle')
         setRecordId(undefined)
@@ -111,7 +111,7 @@ export function useAiReview(taskId: number, caseId: string) {
         queryKey: ['tasks', 'ai-reviews', 'history', historyTaskId],
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI 复核发起失败')
+      setError(err instanceof Error ? err.message : '灵犀复核发起失败')
       setPhase('idle')
     }
   }
@@ -135,7 +135,7 @@ export function useAiReview(taskId: number, caseId: string) {
       })
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI 复核采纳失败')
+      setError(err instanceof Error ? err.message : '灵犀复核采纳失败')
       return false
     }
   }
@@ -151,7 +151,7 @@ export function useAiReview(taskId: number, caseId: string) {
         queryKey: ['tasks', 'ai-reviews', 'history', historyTaskId],
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI 复核驳回失败')
+      setError(err instanceof Error ? err.message : '灵犀复核驳回失败')
     }
   }
 

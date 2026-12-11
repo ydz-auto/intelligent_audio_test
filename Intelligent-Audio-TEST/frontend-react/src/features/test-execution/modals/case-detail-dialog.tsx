@@ -618,10 +618,10 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
                     size='sm'
                     className='text-muted-foreground h-7 gap-1 text-xs'
                     onClick={() => void openAiReview()}
-                    title='AI 复核（灵犀Agent 对话式复核，可追问；建议层不直接修改统计）'
+                    title='灵犀复核（灵犀Agent 对话式复核，可追问；建议层不直接修改统计）'
                   >
                     <Sparkles aria-hidden='true' className='size-3' />
-                    AI 复核
+                    灵犀复核
                   </Button>
                 )}
               </div>

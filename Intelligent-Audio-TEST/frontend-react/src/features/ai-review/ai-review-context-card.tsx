@@ -8,6 +8,11 @@ import { FileSearch } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { StatusBadge } from '@/features/dashboard/components/ui/status-badge'
+import {
+  ANALYSIS_SEVERITY_LABELS,
+  ANALYSIS_STATUS_LABELS,
+  ANALYSIS_VERDICT_LABELS,
+} from '@/domain/models/aiAnalysis'
 import type { AiReviewContext } from '@/domain/models/review'
 import {
   AI_VERDICT_LABELS,
@@ -24,6 +29,7 @@ export function AiReviewContextCard({ context }: { context: AiReviewContext }) {
     context.dimensionScores.find((d) => d.score !== null && d.score < 0.6) ??
     context.dimensionScores[0]
   const lastReview = context.existingReviews.at(-1)
+  const latestAnalysis = context.analysisRecords.at(-1)
 
   return (
     <div className='rounded-xl border bg-muted/20 px-3 py-2.5 text-xs'>
@@ -65,9 +71,23 @@ export function AiReviewContextCard({ context }: { context: AiReviewContext }) {
               : '—'}
           </span>
         </span>
+        {latestAnalysis && (
+          <span>
+            灵犀分析：
+            <span className='text-foreground font-medium'>
+              {ANALYSIS_STATUS_LABELS[latestAnalysis.status]}
+            </span>
+            {latestAnalysis.verdict && (
+              <span className='ms-1'>{ANALYSIS_VERDICT_LABELS[latestAnalysis.verdict]}</span>
+            )}
+            {latestAnalysis.severity && (
+              <span className='ms-1'>{ANALYSIS_SEVERITY_LABELS[latestAnalysis.severity]}</span>
+            )}
+          </span>
+        )}
         {lastReview && (
           <span className='inline-flex items-center gap-1'>
-            已有 AI 复核结论：
+            已有灵犀复核结论：
             <StatusBadge
               label={AI_VERDICT_LABELS[lastReview.verdict]}
               variant={AI_VERDICT_VARIANTS[lastReview.verdict]}
@@ -76,6 +96,12 @@ export function AiReviewContextCard({ context }: { context: AiReviewContext }) {
           </span>
         )}
       </div>
+      {latestAnalysis?.conclusion && (
+        <p className='text-muted-foreground mt-1.5 line-clamp-2 border-t pt-1.5'>
+          <span className='text-muted-foreground/70'>灵犀分析结论：</span>
+          {latestAnalysis.conclusion}
+        </p>
+      )}
       {context.reasoning && (
         <p className='text-muted-foreground mt-1.5 line-clamp-2 border-t pt-1.5'>
           <span className='text-muted-foreground/70'>现有复核/评语：</span>

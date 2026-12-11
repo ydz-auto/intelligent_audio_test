@@ -1,4 +1,4 @@
-/** 任务详情的 AI 任务总结卡。 */
+/** 任务详情的灵犀任务总结卡。 */
 import { useRetryAnalysis, useTaskAnalysis } from '@/application/analysis/use-analysis'
 import { AnalysisCard } from '@/features/ai-analysis/components/analysis-card'
 
@@ -11,7 +11,7 @@ export function TaskAnalysisCard(props: { taskId: number }) {
   return (
     <div className='bg-card rounded-xl border p-4'>
       <AnalysisCard
-        title='AI 任务总结'
+        title='灵犀任务总结'
         records={records}
         isLoading={query.isLoading}
         onRetry={retry.mutate}

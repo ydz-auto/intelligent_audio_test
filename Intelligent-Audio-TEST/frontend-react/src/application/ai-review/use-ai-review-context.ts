@@ -3,6 +3,7 @@
  * 打开复核会话时聚合现有端点构造 AiReviewContext（无新后端，08 §3.8「可先行」）：
  *   GET /tasks/{id}/cases/{id}/results   → 设备×结果列表（result_id/复核标注/评语）
  *   GET /tasks/{id}/cases/{id}/detail    → 设备×维度表（低分维度识别，默认复核维度）
+ *   GET /analysis?task_id&test_case_id   → 灵犀分析结论（复核判定的依据）
  *   GET /tasks/results/{task_id}/ai-review-history → 已有 ai_reviews 结论（按 testCaseId 过滤，幂等复用）
  *   INT-1626：历史按结果归属任务查（容器行引用源任务结果，按容器 id 查恒空），
  *   task_id 取结果行 source_task_id（普通任务即自身）。
@@ -10,6 +11,7 @@
  */
 import { useQuery } from '@tanstack/react-query'
 
+import { useTaskAnalysis } from '@/application/analysis/use-analysis'
 import type { AiReviewContext } from '@/domain/models/review'
 import { fetchAiReviewHistory, fetchCaseResults } from '@/infrastructure/api/reviewApi'
 import { fetchCaseExecutionDetail } from '@/infrastructure/api/test-execution-api'
@@ -98,6 +100,14 @@ export function useAiReviewContext(
   const detail = detailQuery.data
   const history = historyQuery.data ?? []
 
+  // 灵犀分析记录按「结果归属任务 + 用例」取（容器行归属源任务；普通任务即页面任务）
+  const analysisTaskId = results?.results[0]?.sourceTaskId ?? taskId
+  const analysisQuery = useTaskAnalysis(analysisTaskId, {
+    testCaseId: caseId,
+    enabled: enabled && !!caseId,
+  })
+  const analysisRecords = analysisQuery.data ?? []
+
   // 无执行结果的用例不开放复核（§5.2 可发起对象：评估已完成/失败且存在执行结果）
   const hasResults = (results?.results.length ?? 0) > 0
 
@@ -116,6 +126,8 @@ export function useAiReviewContext(
             null,
           // 已有 ai_reviews 结论（按 testCaseId 过滤，幂等复用；任务历史可能含其他用例记录）
           existingReviews: history.filter((r) => r.testCaseId === caseId),
+          // 灵犀分析结论（执行/评估分析；无记录 = 空数组，复核仍可发起）
+          analysisRecords,
         }
       : null
 
@@ -123,12 +135,20 @@ export function useAiReviewContext(
     context,
     hasResults,
     isLoading:
-      resultsQuery.isLoading || detailQuery.isLoading || historyQuery.isLoading,
-    isError: resultsQuery.isError || detailQuery.isError || historyQuery.isError,
+      resultsQuery.isLoading ||
+      detailQuery.isLoading ||
+      historyQuery.isLoading ||
+      analysisQuery.isLoading,
+    isError:
+      resultsQuery.isError ||
+      detailQuery.isError ||
+      historyQuery.isError ||
+      analysisQuery.isError,
     refetch: () => {
       void resultsQuery.refetch()
       void detailQuery.refetch()
       void historyQuery.refetch()
+      void analysisQuery.refetch()
     },
   }
 }

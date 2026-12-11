@@ -687,7 +687,7 @@ export function SpecificCaseComparison({
                   onClick={() => void openAiReview(c)}
                 >
                   <Sparkles aria-hidden='true' className='size-3.5' />
-                  AI 复核
+                  灵犀复核
                 </Button>
                 <Button
                   variant='ghost'

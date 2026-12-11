@@ -5,6 +5,7 @@
  * （INT-824，ai_reviews 表：status/verdict/confidence/reasoning/adopted/rejected）。
  * snake_case↔camelCase 只在 infrastructure 层做，本层只见 camelCase 领域对象。
  */
+import type { AnalysisRecord } from '@/domain/models/aiAnalysis'
 
 /** 复核留痕字段名（后端 test_result_reviews.field_name 的领域口径：执行/评估状态改判） */
 export type ReviewFieldName = 'executionStatus' | 'evaluationStatus'
@@ -352,4 +353,6 @@ export interface AiReviewContext {
   reasoning: string | null
   /** 已有 ai_reviews 结论（GET /tasks/results/{task_id}/ai-review-history，按 testCaseId 过滤） */
   existingReviews: AiReviewRecord[]
+  /** 灵犀分析结论（analysis_records 按用例聚合；复核判定的重要依据，无记录时为空数组） */
+  analysisRecords: AnalysisRecord[]
 }

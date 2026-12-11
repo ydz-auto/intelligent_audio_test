@@ -143,7 +143,7 @@ export function TaskNameDialog({
                   setAnalysis((prev) => ({ ...prev, enabled: checked === true }))
                 }
               />
-              <span>启用 AI 分析（消耗任务创建人的模型额度）</span>
+              <span>启用灵犀分析（消耗任务创建人的模型额度）</span>
             </label>
             {analysis.enabled && (
               <div className='space-y-1.5 pl-6'>

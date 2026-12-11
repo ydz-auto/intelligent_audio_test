@@ -65,6 +65,7 @@ function makeDetail(overrides: Record<string, unknown> = {}) {
     executionStatus: 'completed',
     deviceTypes: [] as string[],
     config: {},
+    targetModes: [],
     algorithmType: null,
     algorithmParams: null,
     apis: [
@@ -97,25 +98,19 @@ function renderDetail(overrides: Record<string, unknown> = {}) {
   )
 }
 
-describe('TaskDetailContent API 资源区（INT-1241 移除任务类型概念）', () => {
+describe('TaskDetailContent 不再渲染 API资源管理 卡', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('apis 非空即显示 API资源管理（websocket_api-only 任务）', () => {
+  it('apis 非空也不显示 API资源管理（资源信息由任务信息卡/关联资源页签承载）', () => {
     renderDetail({ deviceTypes: ['websocket_api'], apis: [{ id: 1, name: 'ASR 接口', status: 'online' }] })
-    expect(screen.getByText('API资源管理')).toBeInTheDocument()
-    expect(screen.getByText('ASR 接口')).toBeInTheDocument()
+    expect(screen.queryByText('API资源管理')).not.toBeInTheDocument()
+    expect(screen.queryByText('ASR 接口')).not.toBeInTheDocument()
   })
 
-  it('apis 非空即显示 API资源管理（physical 任务亦显示，不再按类型显隐）', () => {
+  it('physical 任务同样不显示 API资源管理', () => {
     renderDetail({ deviceTypes: ['physical'], apis: [{ id: 2, name: 'TTS 接口', status: 'online' }] })
-    expect(screen.getByText('API资源管理')).toBeInTheDocument()
-    expect(screen.getByText('TTS 接口')).toBeInTheDocument()
-  })
-
-  it('apis 为空则不显示 API资源管理', () => {
-    renderDetail({ apis: [] })
     expect(screen.queryByText('API资源管理')).not.toBeInTheDocument()
   })
 })

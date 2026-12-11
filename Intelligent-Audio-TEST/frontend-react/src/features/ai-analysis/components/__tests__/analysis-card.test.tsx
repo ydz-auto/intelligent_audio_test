@@ -30,7 +30,7 @@ function longRecord(): AnalysisRecord {
 
 describe('AnalysisCard', () => {
   it('长结论默认折叠，点击展开全文后可收起', () => {
-    render(<AnalysisCard title='AI 执行分析' records={[longRecord()]} />)
+    render(<AnalysisCard title='灵犀执行分析' records={[longRecord()]} />)
 
     expect(screen.getByText('级别：注意')).toBeInTheDocument()
     expect(screen.queryByText(/结尾标记/)).toBeNull()
@@ -43,7 +43,7 @@ describe('AnalysisCard', () => {
   })
 
   it('条目超过折叠上限时提示剩余数量', () => {
-    render(<AnalysisCard title='AI 执行分析' records={[longRecord()]} />)
+    render(<AnalysisCard title='灵犀执行分析' records={[longRecord()]} />)
     expect(screen.getByText('还有 1 条，展开查看')).toBeInTheDocument()
   })
 })

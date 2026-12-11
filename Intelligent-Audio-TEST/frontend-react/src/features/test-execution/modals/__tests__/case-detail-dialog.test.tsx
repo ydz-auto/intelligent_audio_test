@@ -200,7 +200,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
   it('终态任务 + 有执行结果 + 权限 → 分节①区头右侧「AI 复核」钮显，点击打开复核会话', async () => {
     fetchTaskMock.mockResolvedValue(taskTerminal)
     renderDialog()
-    const btn = await screen.findByRole('button', { name: 'AI 复核' })
+    const btn = await screen.findByRole('button', { name: '灵犀复核' })
     expect(btn).toBeInTheDocument()
     await userEvent.click(btn)
     await waitFor(() => {
@@ -216,7 +216,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
       expect(fetchDetailMock).toHaveBeenCalled()
     })
     expect(screen.queryByRole('button', { name: '人工复核' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'AI 复核' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '灵犀复核' })).not.toBeInTheDocument()
   })
 
   it('INT-1279 P2：任务详情就绪后点「AI 复核」，按用例评估维度显式传 dimension_ids 给复核会话', async () => {
@@ -234,7 +234,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
       ],
     })
     renderDialog()
-    const btn = await screen.findByRole('button', { name: 'AI 复核' })
+    const btn = await screen.findByRole('button', { name: '灵犀复核' })
     expect(btn).toBeInTheDocument()
     await userEvent.click(btn)
     await waitFor(() => {
@@ -252,7 +252,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
       expect(fetchDetailMock).toHaveBeenCalled()
     })
     expect(screen.queryByRole('button', { name: '人工复核' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'AI 复核' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '灵犀复核' })).not.toBeInTheDocument()
   })
 
   it('无执行结果 → 人工复核/AI 复核入口均隐藏', async () => {
@@ -262,7 +262,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: '人工复核' })).not.toBeInTheDocument()
     })
-    expect(screen.queryByRole('button', { name: 'AI 复核' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '灵犀复核' })).not.toBeInTheDocument()
   })
 
   it('无 task.result.review 权限 → 人工复核入口隐藏、AI 复核仍显', async () => {
@@ -281,7 +281,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
       expect(fetchDetailMock).toHaveBeenCalled()
     })
     expect(screen.queryByRole('button', { name: '人工复核' })).not.toBeInTheDocument()
-    const aiBtn = await screen.findByRole('button', { name: 'AI 复核' })
+    const aiBtn = await screen.findByRole('button', { name: '灵犀复核' })
     expect(aiBtn).toBeInTheDocument()
   })
 
@@ -309,7 +309,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
       expect(screen.getByText('暂无执行结果')).toBeInTheDocument()
     })
     expect(screen.queryByRole('button', { name: '人工复核' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'AI 复核' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '灵犀复核' })).not.toBeInTheDocument()
   })
 
   // ---- INT-2194：历史任务 targets 占位行（name/id 全空）不得生成「设备 —」幽灵目标 ----

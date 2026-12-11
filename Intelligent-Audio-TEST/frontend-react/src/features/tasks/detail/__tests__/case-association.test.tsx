@@ -10,7 +10,7 @@ import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 
-import type { TaskDetailData } from '@/domain/models/task'
+import type { TaskCaseBrief, TaskDetailData } from '@/domain/models/task'
 import { CaseAssociation } from '../case-association'
 
 // 权限桩：全部放行
@@ -25,6 +25,12 @@ const scopedReviewHistoryMock = vi.hoisted(() => vi.fn())
 vi.mock('@/application/tasks/useReview', () => ({
   useReviewRecordScope: reviewRecordScopeMock,
   useScopedReviewHistory: scopedReviewHistoryMock,
+}))
+
+// AI 分析状态 hook 桩：默认无记录（用例行不显示徽章）
+const taskAnalysisMock = vi.hoisted(() => vi.fn())
+vi.mock('@/application/analysis/use-analysis', () => ({
+  useTaskAnalysis: taskAnalysisMock,
 }))
 
 // 复核弹窗/浮条桩：本测试聚焦资源区标签文案，不涉及复核交互
@@ -106,6 +112,7 @@ function makeDetail(overrides: Partial<TaskDetailData> = {}): TaskDetailData {
     evaluationStatus: 'completed',
     deviceTypes: [],
     config: {},
+    targetModes: [],
     algorithmType: null,
     algorithmParams: null,
     startedAt: null,
@@ -129,6 +136,26 @@ function makeDetail(overrides: Partial<TaskDetailData> = {}): TaskDetailData {
     concurrency: null,
     reviewCount: 0,
     ...overrides,
+  }
+}
+
+/** 最小用例行（AI 分析状态徽标断言用） */
+function caseBrief(caseId: string, name: string): TaskCaseBrief {
+  return {
+    caseId,
+    name,
+    status: 'completed',
+    executionStatus: 'completed',
+    evaluationStatus: 'completed',
+    startedAt: null,
+    completedAt: null,
+    duration: 1000,
+    roundsCount: 1,
+    errorMessage: null,
+    groupName: null,
+    tags: [],
+    evaluationDimensions: [],
+    reviewed: false,
   }
 }
 
@@ -161,6 +188,7 @@ describe('CaseAssociation 资源区文案（INT-1241 移除任务类型概念）
       isLoading: false,
       isError: false,
     })
+    taskAnalysisMock.mockReturnValue({ data: [], isLoading: false })
   })
 
   it('任意 deviceTypes 均显示中性页签「关联资源」', () => {
@@ -219,5 +247,54 @@ describe('CaseAssociation 资源区文案（INT-1241 移除任务类型概念）
   it('非容器任务：复核计数沿用后端 reviewCount', () => {
     renderDetail(makeDetail({ reviewCount: 3 }))
     expect(screen.getByText('已复核 3 条')).toBeInTheDocument()
+  })
+})
+
+describe('CaseAssociation 用例行 AI 分析状态', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reviewRecordScopeMock.mockReturnValue({
+      scope: { taskIds: [419], resultIds: null },
+      isContainer: false,
+      isLoading: false,
+      isError: false,
+    })
+    scopedReviewHistoryMock.mockReturnValue({
+      data: [],
+      scope: { taskIds: [419], resultIds: null },
+      reviewedResultCount: 0,
+      isLoading: false,
+      isError: false,
+    })
+  })
+
+  it('按用例聚合，行内显示分析中/失败/已分析', () => {
+    taskAnalysisMock.mockReturnValue({
+      data: [
+        { id: 1, testCaseId: 'c1', status: 'running', scope: 'case_execution' },
+        { id: 2, testCaseId: 'c2', status: 'failed', scope: 'case_execution' },
+        { id: 3, testCaseId: 'c3', status: 'completed', scope: 'case_execution' },
+      ],
+      isLoading: false,
+    })
+    renderDetail(
+      makeDetail({
+        cases: [
+          caseBrief('c1', '用例一'),
+          caseBrief('c2', '用例二'),
+          caseBrief('c3', '用例三'),
+        ],
+      })
+    )
+    expect(screen.getByText('灵犀分析中')).toBeInTheDocument()
+    expect(screen.getByText('灵犀分析失败')).toBeInTheDocument()
+    expect(screen.getByText('灵犀已分析')).toBeInTheDocument()
+  })
+
+  it('无分析记录的行不显示徽章', () => {
+    taskAnalysisMock.mockReturnValue({ data: [], isLoading: false })
+    renderDetail(makeDetail({ cases: [caseBrief('c1', '用例一')] }))
+    expect(screen.queryByText('灵犀分析中')).not.toBeInTheDocument()
+    expect(screen.queryByText('灵犀已分析')).not.toBeInTheDocument()
   })
 })

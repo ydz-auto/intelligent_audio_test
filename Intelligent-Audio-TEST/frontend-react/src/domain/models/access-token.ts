@@ -60,7 +60,7 @@ export const ACCESS_TOKEN_SCOPE_CATALOG: PermissionModule[] = [
       { code: 'task:import', name: '导入任务数据', module: '任务' },
       { code: 'task:cherry_pick', name: '挑选合并', module: '任务' },
       { code: 'task.result.review', name: '人工复核测试结果', module: '任务' },
-      { code: 'task.result.ai_review', name: 'AI 复核测试结果', module: '任务' },
+      { code: 'task.result.ai_review', name: '灵犀复核测试结果', module: '任务' },
       { code: 'task:share', name: '分享任务（数据可见性）', module: '任务' },
       { code: 'task:read_execute_view', name: '查看任务执行只读视图', module: '任务' },
     ],

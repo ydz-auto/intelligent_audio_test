@@ -98,7 +98,7 @@ export function ReviewHistoryDrawer({
               人工复核
             </TabsTrigger>
             <TabsTrigger value='ai' className='flex-1'>
-              AI 复核
+              灵犀复核
             </TabsTrigger>
           </TabsList>
 
@@ -151,7 +151,7 @@ export function ReviewHistoryDrawer({
             ) : aiItems.length === 0 ? (
               <div className='text-muted-foreground flex h-24 flex-col items-center justify-center gap-1 text-xs'>
                 <Sparkles aria-hidden='true' className='size-4' />
-                暂无 AI 复核记录
+                暂无灵犀复核记录
               </div>
             ) : (
               <div className='space-y-2 p-2'>

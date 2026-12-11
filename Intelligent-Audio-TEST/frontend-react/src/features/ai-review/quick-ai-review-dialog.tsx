@@ -113,8 +113,8 @@ export function QuickAiReviewDialog({
           } else if (current.status === 'failed' || current.status === 'canceled') {
             setError(
               current.status === 'failed'
-                ? 'AI 复核执行失败，请稍后重试'
-                : 'AI 复核已取消'
+                ? '灵犀复核执行失败，请稍后重试'
+                : '灵犀复核已取消'
             )
             setPhase('idle')
             setRecordId(null)
@@ -144,8 +144,8 @@ export function QuickAiReviewDialog({
       } else if (created.status === 'failed' || created.status === 'canceled') {
         setError(
           created.status === 'failed'
-            ? 'AI 复核执行失败，请稍后重试'
-            : 'AI 复核已取消'
+            ? '灵犀复核执行失败，请稍后重试'
+            : '灵犀复核已取消'
         )
         setPhase('idle')
       } else {
@@ -153,7 +153,7 @@ export function QuickAiReviewDialog({
         setRecordId(created.id)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI 复核发起失败，请稍后重试')
+      setError(err instanceof Error ? err.message : '灵犀复核发起失败，请稍后重试')
       setPhase('idle')
     }
   }
@@ -168,10 +168,10 @@ export function QuickAiReviewDialog({
         evaluationStatus: verdictToEvaluationStatus(record.verdict),
         comment: record.reasoning,
       })
-      toast.success('已采纳 AI 复核结论，复核已提交')
+      toast.success('已采纳灵犀复核结论，复核已提交')
       onOpenChange(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI 复核采纳失败，请稍后重试')
+      setError(err instanceof Error ? err.message : '灵犀复核采纳失败，请稍后重试')
       setPhase('completed')
     }
   }
@@ -181,9 +181,9 @@ export function QuickAiReviewDialog({
     try {
       await rejectAiReview(record.id)
       setPhase('rejected')
-      toast.success('已驳回 AI 复核结论')
+      toast.success('已驳回灵犀复核结论')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI 复核驳回失败，请稍后重试')
+      setError(err instanceof Error ? err.message : '灵犀复核驳回失败，请稍后重试')
     }
   }
 
@@ -200,7 +200,7 @@ export function QuickAiReviewDialog({
             快速复核
           </DialogTitle>
           <DialogDescription className='text-muted-foreground text-xs'>
-            一次性状态机快速复检（批量/低分初筛场景，不可追问）；正式复核请用 AI 复核会话（灵犀Agent 可追问）
+            一次性状态机快速复检（批量/低分初筛场景，不可追问）；正式复核请用灵犀复核会话（灵犀Agent 可追问）
           </DialogDescription>
         </DialogHeader>
 
@@ -245,7 +245,7 @@ export function QuickAiReviewDialog({
         {/* 状态机主体 */}
         {phase === 'idle' && (
           <p className='text-muted-foreground text-sm'>
-            将对选中的 {results.length} 条结果执行大模型复检，完成后展示 AI 结论，可采纳为人工复核结果或驳回。
+            将对选中的 {results.length} 条结果执行大模型复检，完成后展示灵犀结论，可采纳为人工复核结果或驳回。
           </p>
         )}
 
@@ -253,7 +253,7 @@ export function QuickAiReviewDialog({
           <div aria-busy='true' className='space-y-3 py-2'>
             <Skeleton className='h-5 w-40 rounded-md' />
             <Skeleton className='h-24 w-full rounded-lg' />
-            <p className='text-muted-foreground animate-pulse text-sm'>AI 复核中…</p>
+            <p className='text-muted-foreground animate-pulse text-sm'>灵犀复核中…</p>
           </div>
         )}
 
@@ -262,7 +262,7 @@ export function QuickAiReviewDialog({
             {/* AI 结论卡（§5.7 注记 2：status 未知值容错——completed 才展示结论字段） */}
             <div className='rounded-lg border px-3 py-2.5'>
               <div className='flex flex-wrap items-center gap-2'>
-                <span className='text-sm font-medium'>AI 复核结论</span>
+                <span className='text-sm font-medium'>灵犀复核结论</span>
                 <StatusBadge
                   label={aiReviewStatusLabel(record.status)}
                   variant={
@@ -287,7 +287,7 @@ export function QuickAiReviewDialog({
               </div>
               {/* 对比行：AI 判定 vs 原评估判定 */}
               <div className='mt-2 flex flex-wrap items-center gap-2 text-xs'>
-                <span className='text-muted-foreground'>AI 判定</span>
+                <span className='text-muted-foreground'>灵犀判定</span>
                 <StatusBadge
                   label={record.status === 'completed' ? AI_VERDICT_LABELS[record.verdict] : '—'}
                   variant={
@@ -323,12 +323,12 @@ export function QuickAiReviewDialog({
         )}
 
         {phase === 'adopted' && (
-          <p className='text-muted-foreground animate-pulse text-sm'>已采纳 AI 结论，正在转人工复核…</p>
+          <p className='text-muted-foreground animate-pulse text-sm'>已采纳灵犀结论，正在转人工复核…</p>
         )}
 
         {phase === 'rejected' && (
           <p className='text-muted-foreground py-2 text-sm'>
-            已驳回 AI 复核结论，原评估判定保持不变，AI 结论标记「已驳回」备查。
+            已驳回灵犀复核结论，原评估判定保持不变，灵犀结论标记「已驳回」备查。
           </p>
         )}
 
