@@ -92,11 +92,12 @@ function roundKindOf(round: TimelineRoundMeta): RoundKind {
 let activeSegmentAudio: HTMLAudioElement | null = null
 
 /** oss://case_result/... → 网关签名播放地址（浏览器可直接流式播放） */
-async function resolveOssPlayable(url: string): Promise<string> {
+export async function resolveOssPlayable(url: string): Promise<string> {
   if (!/^oss:\/\//i.test(url)) return resolvePlayableUrl(url)
-  const key = url.replace(/^oss:\/\//i, '')
+  // 必须带 oss:// 一起下发：下载端点按「scheme 后首段」判分类，
+  // 剥掉后 case_result/... 会被当成 audios 分类（oss://audios/case_result/...）→ NoSuchKey 500
   const data = await request<{ url?: string }>('GET', '/audios/stream-by-path', undefined, {
-    params: { path: key },
+    params: { path: url },
   })
   const signed = data?.url
   return signed ? resolvePlayableUrl(signed) : ''

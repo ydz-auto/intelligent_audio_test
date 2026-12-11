@@ -4,10 +4,16 @@
  * - 累计时长堆叠行：行 = 来源（参考 / 结果），段内标注重叠纯度，右侧显示行总时长。
  */
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { ReportCaseItem, ReportDetailData } from '@/domain/models/report'
-import { TimelineComparison } from '@/features/report-view/components/case-report-detail/timeline-comparison'
+import { request } from '@/infrastructure/api/client'
+import {
+  TimelineComparison,
+  resolveOssPlayable,
+} from '@/features/report-view/components/case-report-detail/timeline-comparison'
+
+vi.mock('@/infrastructure/api/client', () => ({ request: vi.fn() }))
 
 const CASE_ITEM = {
   id: 'case-1',
@@ -202,5 +208,20 @@ describe('voice_llm 轮次条带与点击播放', () => {
       />
     )
     expect(screen.queryByText('参考 · user')).toBeNull()
+  })
+})
+
+describe('oss 音频播放地址（点击色条播放）', () => {
+  it('oss:// 路径整串交给 stream-by-path（剥掉 scheme 会被当 audios 分类导致 500）', async () => {
+    vi.mocked(request).mockResolvedValue({
+      url: '/api/v1/audios/download?path=x&token=t',
+    } as never)
+    const src = await resolveOssPlayable(
+      'oss://case_result/539/abc/api/timeline_ai_1796977966481.wav'
+    )
+    expect(request).toHaveBeenCalledWith('GET', '/audios/stream-by-path', undefined, {
+      params: { path: 'oss://case_result/539/abc/api/timeline_ai_1796977966481.wav' },
+    })
+    expect(src).toBe('/api/v1/audios/download?path=x&token=t')
   })
 })
