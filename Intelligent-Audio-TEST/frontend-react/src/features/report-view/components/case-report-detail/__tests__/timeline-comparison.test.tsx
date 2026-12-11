@@ -3,7 +3,7 @@
  * - 资源下拉回显（INT-2676）：value 用「全部」哨兵，触发器应回显「全部资源」而非原始「全部」。
  * - 累计时长堆叠行：行 = 来源（参考 / 结果），段内标注重叠纯度，右侧显示行总时长。
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import type { ReportCaseItem, ReportDetailData } from '@/domain/models/report'
@@ -59,6 +59,7 @@ describe('累计时长堆叠行', () => {
 
 const VOICE_CASE = {
   ...CASE_ITEM,
+  algorithmType: 'voice_llm',
   algorithmResults: [
     {
       paramCode: 'stm_hyp',
@@ -115,10 +116,18 @@ const VOICE_CASE = {
 } as unknown as ReportCaseItem
 
 describe('voice_llm 轮次条带与点击播放', () => {
-  it('轮次条带按轮次类型标注「第N轮 · 正常/打断/拒识」', () => {
+  it('整段拼接默认视图：轮次条带 + 逐轮核对表', () => {
     render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} />)
     expect(screen.getByText('第1轮 · 正常')).toBeInTheDocument()
     expect(screen.getByText('第2轮 · 拒识')).toBeInTheDocument()
+    expect(screen.getByText('逐轮核对')).toBeInTheDocument()
+    expect(screen.getByText('本轮无回复')).toBeInTheDocument()
+  })
+
+  it('切到按轮分轨：拒识轮 ai 轨显示「无回复（拒识）」', () => {
+    render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} />)
+    fireEvent.click(screen.getByText('按轮分轨'))
+    expect(screen.getByText('无回复（拒识）')).toBeInTheDocument()
   })
 
   it('结果段渲染为可点击按钮（点击播放该段音频）', () => {

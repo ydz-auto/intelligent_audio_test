@@ -36,6 +36,7 @@ import type {
   ReportCaseItem,
   ReportDetailData,
 } from '@/domain/models/report'
+import { request } from '@/infrastructure/api/client'
 import { resolvePlayableUrl } from '@/infrastructure/api/audio-playable-url'
 
 import { resourceColumnLabel } from './case-report-utils'
@@ -77,14 +78,11 @@ const ROUND_KIND_LABEL: Record<RoundKind, string> = {
   reject: '拒识',
 }
 
-/** 轮次类型：用例参数 is_reject 优先，其次结果 mode / is_interruption */
+/** 轮次类型：用例参数 is_reject 优先；打断以执行实际观测的 mode 为准（用例参数兜底） */
 function roundKindOf(round: TimelineRoundMeta): RoundKind {
   if (round.is_reject === true || String(round.is_reject) === 'true') return 'reject'
-  if (
-    round.mode === 'interruption' ||
-    round.is_interruption === true ||
-    String(round.is_interruption) === 'true'
-  ) {
+  if (round.mode) return round.mode === 'interruption' ? 'interruption' : 'normal'
+  if (round.is_interruption === true || String(round.is_interruption) === 'true') {
     return 'interruption'
   }
   return 'normal'
@@ -93,9 +91,25 @@ function roundKindOf(round: TimelineRoundMeta): RoundKind {
 /** 全局唯一播放器：同一时刻只播一段，切换段时先停上一段 */
 let activeSegmentAudio: HTMLAudioElement | null = null
 
+/** oss://case_result/... → 网关签名播放地址（浏览器可直接流式播放） */
+async function resolveOssPlayable(url: string): Promise<string> {
+  if (!/^oss:\/\//i.test(url)) return resolvePlayableUrl(url)
+  const key = url.replace(/^oss:\/\//i, '')
+  const data = await request<{ url?: string }>('GET', '/audios/stream-by-path', undefined, {
+    params: { path: key },
+  })
+  const signed = data?.url
+  return signed ? resolvePlayableUrl(signed) : ''
+}
+
 /** 播放某个音频的 [start, end] 区间（秒） */
 async function playAudioRange(url: string, start: number, end: number): Promise<void> {
-  const src = await resolvePlayableUrl(String(url))
+  let src = ''
+  try {
+    src = await resolveOssPlayable(String(url))
+  } catch {
+    return
+  }
   if (!src) return
   activeSegmentAudio?.pause()
   const el = new Audio()
@@ -277,6 +291,13 @@ function RoundBands({
 }) {
   const rounds = timeline?.rounds ?? []
   if (rounds.length === 0) return null
+  // 轮次边界 = 下一轮开始（会话连续口径）：第 N 轮结束于第 N+1 轮的 input_start，
+  // 末轮结束于整段会话（AI 结束 / 输入结束取最大）
+  const sessionEndMs = rounds.reduce(
+    (max, round) =>
+      Math.max(max, round.ai_end_ms ?? 0, round.input_end_ms ?? 0, round.input_start_ms ?? 0),
+    0
+  )
   const bg: Record<RoundKind, string> = {
     normal: 'bg-muted/45',
     interruption: 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200',
@@ -288,10 +309,8 @@ function RoundBands({
       <div className='relative h-5 overflow-hidden rounded bg-muted/20'>
         {rounds.map((round, index) => {
           const startMs = round.input_start_ms ?? 0
-          const endMs = Math.max(
-            startMs + 1,
-            round.ai_end_ms ?? round.input_end_ms ?? startMs
-          )
+          const nextStartMs = rounds[index + 1]?.input_start_ms
+          const endMs = Math.max(startMs + 1, nextStartMs ?? sessionEndMs)
           const start = startMs / 1000
           const end = endMs / 1000
           const kind = roundKindOf(round)
@@ -321,6 +340,283 @@ function RoundBands({
           )
         })}
       </div>
+    </div>
+  )
+}
+
+/** 轮次类型小标签（正常 / 打断 / 拒识） */
+function roundKindChip(kind: RoundKind) {
+  const styles: Record<RoundKind, string> = {
+    normal: 'bg-muted text-muted-foreground',
+    interruption: 'bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200',
+    reject: 'bg-blue-100 text-blue-900 dark:bg-blue-500/20 dark:text-blue-200',
+  }
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] leading-none ${styles[kind]}`}
+    >
+      {ROUND_KIND_LABEL[kind]}
+    </span>
+  )
+}
+
+interface RoundView {
+  no: number
+  kind: RoundKind
+  start: number
+  end: number
+  inputStart: number
+  inputEnd: number
+  aiStart: number | null
+  aiEnd: number | null
+  latencyMs: number | null
+  replyDeferred: boolean
+}
+
+/** 轮次窗口：优先用 timeline；E2E 无 timeline 时按结果行的 @round:N 派生 */
+function roundsOf(group: TimelineDeviceGroup, timeline?: SessionTimeline): RoundView[] {
+  const meta = timeline?.rounds ?? []
+  if (meta.length > 0) {
+    const sessionEnd = Math.max(
+      0,
+      ...meta.map(
+        (round) => (round.ai_end_ms ?? round.input_end_ms ?? round.input_start_ms ?? 0) / 1000
+      )
+    )
+    return meta.map((round, index) => {
+      const start = (round.input_start_ms ?? 0) / 1000
+      const next = meta[index + 1]
+      // 轮次边界 = 下一轮输入起点（末轮取会话结束），区间首尾相接
+      const end = next
+        ? (next.input_start_ms ?? start) / 1000
+        : Math.max(sessionEnd, start + 0.001)
+      return {
+        no: Number(round.round_number ?? index + 1),
+        kind: roundKindOf(round),
+        start,
+        end: Math.max(end, start + 0.001),
+        inputStart: start,
+        inputEnd: (round.input_end_ms ?? round.input_start_ms ?? 0) / 1000,
+        aiStart: round.ai_start_ms != null ? round.ai_start_ms / 1000 : null,
+        aiEnd: round.ai_end_ms != null ? round.ai_end_ms / 1000 : null,
+        latencyMs: round.reply_latency_ms ?? null,
+        replyDeferred: Boolean(round.reply_deferred),
+      }
+    })
+  }
+  const derived = new Map<number, RoundView>()
+  for (const row of group.rows) {
+    const no = Number(row.paramCode?.match(/@round:(\d+)/)?.[1] ?? 0)
+    if (!no || derived.has(no)) continue
+    const userSegs = row.segments.filter((seg) => isUserSpeaker(seg.speaker))
+    const aiSegs = row.segments.filter((seg) => isAiSpeaker(seg.speaker))
+    const end = Math.max(0.001, ...row.segments.map((seg) => seg.end))
+    derived.set(no, {
+      no,
+      kind: 'normal',
+      start: 0,
+      end,
+      inputStart: 0,
+      inputEnd: Math.max(0, ...userSegs.map((seg) => seg.end)),
+      aiStart: aiSegs.length > 0 ? Math.min(...aiSegs.map((seg) => seg.start)) : null,
+      aiEnd: aiSegs.length > 0 ? Math.max(...aiSegs.map((seg) => seg.end)) : null,
+      latencyMs: null,
+      replyDeferred: aiSegs.length === 0,
+    })
+  }
+  return [...derived.values()].sort((a, b) => a.no - b.no)
+}
+
+function isUserSpeaker(speaker: string): boolean {
+  return speaker.toLowerCase().includes('user')
+}
+
+function isAiSpeaker(speaker: string): boolean {
+  return speaker.toLowerCase().includes('ai')
+}
+
+/** voice_llm 整段拼接：轮次条带 + 一条 user 轨 + 一条 ai 轨（同一会话时间轴） */
+function VoiceWholeView({
+  group,
+  timeline,
+  duration,
+  selectedSpeaker,
+  resolveAudio,
+}: {
+  group: TimelineDeviceGroup
+  timeline?: SessionTimeline
+  duration: number
+  selectedSpeaker: string
+  resolveAudio: (row: TimelineResultRow, speaker: string) => string | undefined
+}) {
+  const speakers = [
+    ...new Set(group.rows.flatMap((row) => row.speakerStats.map((item) => item.speaker))),
+  ].filter((speaker) => selectedSpeaker === '全部' || speaker === selectedSpeaker)
+
+  return (
+    <div className='space-y-2'>
+      <RoundBands timeline={timeline} duration={duration} />
+      <TimeRuler duration={duration} />
+      {speakers.map((speaker) => {
+        const segments = group.rows
+          .flatMap((row) => row.segments.filter((seg) => seg.speaker === speaker))
+          .sort((a, b) => a.start - b.start)
+        const row = group.rows.find((item) =>
+          item.segments.some((seg) => seg.speaker === speaker)
+        )
+        return (
+          <LaneRow
+            key={speaker}
+            label={`结果 · ${speaker}`}
+            segments={segments}
+            duration={duration}
+            opacity={1}
+            audio={row ? resolveAudio(row, speaker) : undefined}
+          />
+        )
+      })}
+      <TimeRuler duration={duration} />
+    </div>
+  )
+}
+
+/** voice_llm 按轮分轨：每轮一节（user / ai 两条轨，各自从该轮起点起算） */
+function VoiceRoundView({
+  group,
+  timeline,
+  selectedSpeaker,
+}: {
+  group: TimelineDeviceGroup
+  timeline?: SessionTimeline
+  selectedSpeaker: string
+}) {
+  const rounds = roundsOf(group, timeline)
+  if (rounds.length === 0) return null
+  const filterSpeakers = (speaker: string) =>
+    selectedSpeaker === '全部' || speaker === selectedSpeaker
+  return (
+    <div className='space-y-4'>
+      {rounds.map((round) => {
+        const span = Math.max(0.5, round.end - round.start)
+        const userSegment: TimelineSegment = {
+          speaker: 'user',
+          start: Math.max(0, round.inputStart - round.start),
+          end: Math.max(0.001, round.inputEnd - round.start),
+          text: '',
+        }
+        const aiSegments: TimelineSegment[] =
+          round.aiStart != null && round.aiEnd != null
+            ? [
+                {
+                  speaker: 'ai',
+                  start: round.aiStart - round.start,
+                  end: round.aiEnd - round.start,
+                  text: '',
+                },
+              ]
+            : []
+        const latencyText =
+          round.latencyMs == null
+            ? '延迟 —'
+            : round.latencyMs < 0
+              ? `跨轮延迟 ${(round.latencyMs / 1000).toFixed(2)}s`
+              : `延迟 ${(round.latencyMs / 1000).toFixed(2)}s`
+        const aiDuration =
+          round.aiStart != null && round.aiEnd != null ? round.aiEnd - round.aiStart : 0
+        return (
+          <div key={round.no} className='space-y-1'>
+            <div className='flex flex-wrap items-center gap-2'>
+              {roundKindChip(round.kind)}
+              <span className='text-xs font-medium'>第{round.no}轮</span>
+              <span className='text-[11px] text-muted-foreground'>
+                {formatSeconds(round.start)}–{formatSeconds(round.end)} · 用户{' '}
+                {formatSeconds(round.inputEnd - round.inputStart)} · 小艺{' '}
+                {formatSeconds(aiDuration)} · {latencyText}
+              </span>
+            </div>
+            {filterSpeakers('user') && (
+              <LaneRow label='user' segments={[userSegment]} duration={span} opacity={1} />
+            )}
+            {filterSpeakers('ai') &&
+              (aiSegments.length > 0 ? (
+                <LaneRow label='ai' segments={aiSegments} duration={span} opacity={1} />
+              ) : (
+                <div className={`grid ${LABEL_COL} items-center gap-2`}>
+                  <span className='text-right text-[11px] text-muted-foreground'>ai</span>
+                  <div className='relative flex h-6 items-center rounded-md bg-muted/40 px-2 text-[10px] text-muted-foreground'>
+                    无回复（{ROUND_KIND_LABEL[round.kind]}）
+                  </div>
+                </div>
+              ))}
+            <TimeRuler duration={span} />
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** voice_llm 逐轮核对表 */
+function VoiceRoundTable({
+  group,
+  timeline,
+}: {
+  group: TimelineDeviceGroup
+  timeline?: SessionTimeline
+}) {
+  const rounds = roundsOf(group, timeline)
+  if (rounds.length === 0) return null
+  return (
+    <div className='overflow-x-auto rounded border'>
+      <table className='w-full text-xs'>
+        <thead className='text-muted-foreground'>
+          <tr className='border-b'>
+            <th className='px-2 py-1 text-left font-medium'>轮次</th>
+            <th className='px-2 py-1 text-left font-medium'>类型</th>
+            <th className='px-2 py-1 text-left font-medium'>时间区间</th>
+            <th className='px-2 py-1 text-right font-medium'>用户时长</th>
+            <th className='px-2 py-1 text-right font-medium'>小艺时长</th>
+            <th className='px-2 py-1 text-right font-medium'>回复延迟</th>
+            <th className='px-2 py-1 text-left font-medium'>说明</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rounds.map((round) => {
+            const aiDuration =
+              round.aiStart != null && round.aiEnd != null ? round.aiEnd - round.aiStart : 0
+            const latency =
+              round.latencyMs == null
+                ? '—'
+                : round.latencyMs < 0
+                  ? `跨轮（${(round.latencyMs / 1000).toFixed(2)}s）`
+                  : formatSeconds(round.latencyMs / 1000)
+            const note = round.replyDeferred
+              ? '本轮无回复'
+              : round.kind === 'interruption'
+                ? '用户打断 AI 回复'
+                : round.kind === 'reject'
+                  ? '拒识轮'
+                  : '正常一问一答'
+            return (
+              <tr key={round.no} className='border-b last:border-b-0'>
+                <td className='px-2 py-1'>第 {round.no} 轮</td>
+                <td className='px-2 py-1'>{roundKindChip(round.kind)}</td>
+                <td className='px-2 py-1 text-muted-foreground'>
+                  {formatSeconds(round.start)} – {formatSeconds(round.end)}
+                </td>
+                <td className='px-2 py-1 text-right tabular-nums'>
+                  {formatSeconds(round.inputEnd - round.inputStart)}
+                </td>
+                <td className='px-2 py-1 text-right tabular-nums'>
+                  {aiDuration > 0 ? formatSeconds(aiDuration) : '—'}
+                </td>
+                <td className='px-2 py-1 text-right tabular-nums'>{latency}</td>
+                <td className='px-2 py-1 text-muted-foreground'>{note}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
     </div>
   )
 }
@@ -628,7 +924,6 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
   const { scale, zoom, resetZoom, selectedSpeaker, setSelectedSpeaker, build } =
     useTimelineComparison()
   const [resource, setResource] = useState(ALL_RESOURCES)
-  const [merged, setMerged] = useState(false)
 
   const headers = report.summary?.resource_headers ?? []
   const fieldMappingRef = report.summary?.field_mappings?.[0]?.algorithmType?.reference
@@ -787,6 +1082,11 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
     audioSources.timelineByDevice.get(group.rows[0]?.resource ?? '') ??
     audioSources.timelineByDevice.get(String(group.deviceId))
 
+  // voice_llm：整段拼接 / 按轮分轨（有 timeline 默认整段；E2E 无 timeline 默认按轮）
+  const isVoice = String(caseItem.algorithmType ?? '') === 'voice_llm'
+  const [viewPref, setViewPref] = useState<'whole' | 'round' | null>(null)
+  const voiceView = viewPref ?? (audioSources.timelineByDevice.size > 0 ? 'whole' : 'round')
+
   const audio = caseItem.audios?.find((item) => item.url) ?? caseItem.audios?.[0]
 
   return (
@@ -824,15 +1124,28 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
             ))}
           </SelectContent>
         </Select>
-        <Button
-          type='button'
-          size='sm'
-          variant={merged ? 'secondary' : 'outline'}
-          className='h-8'
-          onClick={() => setMerged((prev) => !prev)}
-        >
-          {merged ? '分轨视图' : '合并视图'}
-        </Button>
+        {isVoice && (
+          <div className='inline-flex overflow-hidden rounded-md border'>
+            <Button
+              type='button'
+              size='sm'
+              variant={voiceView === 'whole' ? 'secondary' : 'ghost'}
+              className='h-8 rounded-none'
+              onClick={() => setViewPref('whole')}
+            >
+              整段拼接
+            </Button>
+            <Button
+              type='button'
+              size='sm'
+              variant={voiceView === 'round' ? 'secondary' : 'ghost'}
+              className='h-8 rounded-none border-l'
+              onClick={() => setViewPref('round')}
+            >
+              按轮分轨
+            </Button>
+          </div>
+        )}
         <div className='ml-auto flex items-center gap-1'>
           <Button type='button' size='icon' variant='outline' className='size-7' onClick={() => zoom(-0.25)}>
             <Minus className='size-3' />
@@ -857,11 +1170,71 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
           <div className='flex flex-wrap items-baseline justify-between gap-2'>
             <p className='text-sm font-medium'>时间轴 · 说话人优先</p>
             <span className='text-[11px] text-muted-foreground'>
-              每个说话人 1 条参考轨 + 每设备×结果类型 · 色块可点击播放 · 轮次底色 = 正常/打断/拒识
+              {isVoice
+                ? '轮次底色 = 正常/打断/拒识 · 色块可点击播放'
+                : '每个说话人 1 条参考轨 + 每设备×结果类型 · 色块可点击播放'}
             </span>
           </div>
 
           {visibleGroups.map((group) => {
+            const timelineOfGroup = groupTimeline(group)
+            if (isVoice) {
+              const speakers = [
+                ...new Set(group.rows.flatMap((row) => row.speakerStats.map((item) => item.speaker))),
+              ]
+              return (
+                <div
+                  key={group.deviceId || group.label || group.rows[0]?.resource || 'default'}
+                  className='space-y-2'
+                >
+                  {group.label && (
+                    <p className='mt-1 text-xs font-medium text-muted-foreground'>{group.label}</p>
+                  )}
+                  <div className='flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground'>
+                    {speakers.map((speaker) => (
+                      <span key={speaker} className='inline-flex items-center gap-1'>
+                        <i
+                          className='inline-block size-2 rounded-full'
+                          style={{ backgroundColor: speakerColor(speaker) }}
+                        />
+                        {speaker}
+                      </span>
+                    ))}
+                    <span className='inline-flex items-center gap-1'>
+                      {roundKindChip('normal')}正常话轮
+                    </span>
+                    <span className='inline-flex items-center gap-1'>
+                      {roundKindChip('interruption')}打断轮
+                    </span>
+                    <span className='inline-flex items-center gap-1'>
+                      {roundKindChip('reject')}拒识轮
+                    </span>
+                  </div>
+                  <div className='overflow-x-auto'>
+                    <div
+                      style={{ width: `${Math.max(100, scale * 100)}%` }}
+                      className='min-w-full'
+                    >
+                      {voiceView === 'whole' && timelineOfGroup ? (
+                        <VoiceWholeView
+                          group={group}
+                          timeline={timelineOfGroup}
+                          duration={duration}
+                          selectedSpeaker={selectedSpeaker}
+                          resolveAudio={resolveLaneAudio}
+                        />
+                      ) : (
+                        <VoiceRoundView
+                          group={group}
+                          timeline={timelineOfGroup}
+                          selectedSpeaker={selectedSpeaker}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )
+            }
             const speakerNames = [
               ...new Set([
                 ...group.referenceSpeakerStats.map((item) => item.speaker),
@@ -937,35 +1310,24 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
                               <SpeakerPlayButton ranges={playRanges} audio={audio} />
                             </span>
                           </div>
-                          {merged ? (
+                          {referenceSegments.length > 0 && (
                             <LaneRow
-                              label='合并'
-                              segments={[...referenceSegments, ...resultLanes.flatMap((lane) => lane.segments)]}
+                              label='参考'
+                              segments={referenceSegments}
+                              duration={duration}
+                              opacity={REFERENCE_OPACITY}
+                            />
+                          )}
+                          {resultLanes.map((lane) => (
+                            <LaneRow
+                              key={`${lane.row.resource}-${lane.row.resultType ?? ''}-${lane.row.paramCode ?? ''}`}
+                              label={laneLabel(group, lane.row, multipleDevices)}
+                              segments={lane.segments}
                               duration={duration}
                               opacity={1}
+                              audio={resolveLaneAudio(lane.row, speaker)}
                             />
-                          ) : (
-                            <>
-                              {referenceSegments.length > 0 && (
-                                <LaneRow
-                                  label='参考'
-                                  segments={referenceSegments}
-                                  duration={duration}
-                                  opacity={REFERENCE_OPACITY}
-                                />
-                              )}
-                              {resultLanes.map((lane) => (
-                                <LaneRow
-                                  key={`${lane.row.resource}-${lane.row.resultType ?? ''}-${lane.row.paramCode ?? ''}`}
-                                  label={laneLabel(group, lane.row, multipleDevices)}
-                                  segments={lane.segments}
-                                  duration={duration}
-                                  opacity={1}
-                                  audio={resolveLaneAudio(lane.row, speaker)}
-                                />
-                              ))}
-                            </>
-                          )}
+                          ))}
                         </div>
                       )
                     })}
@@ -1001,6 +1363,22 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
             </span>
           </div>
           <DiffTables items={diffItems} />
+        </section>
+      )}
+
+      {/* ④ voice_llm 逐轮核对 */}
+      {isVoice && visibleGroups.length > 0 && (
+        <section className='space-y-2 rounded-md border p-3'>
+          <div className='flex flex-wrap items-baseline justify-between gap-2'>
+            <p className='text-sm font-medium'>逐轮核对</p>
+            <span className='text-[11px] text-muted-foreground'>
+              轮次类型 / 用户时长 / 小艺时长 / 回复延迟 / 打断点
+            </span>
+          </div>
+          <VoiceRoundTable
+            group={visibleGroups[0]}
+            timeline={groupTimeline(visibleGroups[0])}
+          />
         </section>
       )}
     </div>

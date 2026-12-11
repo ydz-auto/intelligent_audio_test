@@ -451,9 +451,14 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
   function voiceWhole() {
     const d = sample();
+    // 轮次边界 = 下一轮的输入起点（末轮到会话结束），保证区间首尾相接
+    const sessionEnd = d.rounds.reduce(
+      (max, r) => Math.max(max, r.input[1], r.ai ? r.ai[1] : 0), 0
+    );
     const bands = d.rounds.map((r, i) => {
       const start = r.input[0];
-      const end = Math.max(r.input[1], r.ai ? r.ai[1] : r.input[1]);
+      const next = d.rounds[i + 1];
+      const end = next ? next.input[0] : sessionEnd;
       const meta = ROUND_TYPE[r.type] || ROUND_TYPE.normal;
       return '<div class="roundBand type-' + r.type + (i % 2 ? ' odd' : '') + '" style="left:' +
         (start / d.duration) * 100 + '%;width:' + ((end - start) / d.duration) * 100 + '%"></div>' +
