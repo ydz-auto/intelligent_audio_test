@@ -32,6 +32,7 @@ import { useAlgorithmOptions } from '@/application/hooks/use-algorithm-options'
 import {
   dedupeFormFields,
   fetchAlgorithmFormSchema,
+  isSwitchOn,
   type AlgorithmFormField,
 } from '@/infrastructure/api/algorithm-form-api'
 import {
@@ -63,7 +64,7 @@ function AlgoParamInput({
       <div className='space-y-1.5'>
         <Label className='text-sm'>{field.label}</Label>
         <Switch
-          checked={Boolean(value ?? field.defaultValue)}
+          checked={isSwitchOn(value, field.defaultValue)}
           onCheckedChange={(v) => onChange(v)}
           aria-label={field.label}
         />

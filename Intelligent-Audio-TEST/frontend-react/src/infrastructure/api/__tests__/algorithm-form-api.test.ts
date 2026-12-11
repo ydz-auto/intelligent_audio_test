@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   dedupeFormFields,
+  isSwitchOn,
   type AlgorithmFormField,
 } from '@/infrastructure/api/algorithm-form-api'
 
@@ -45,5 +46,34 @@ describe('dedupeFormFields（INT-1686 P3）', () => {
 
   it('空输入返回空数组', () => {
     expect(dedupeFormFields([])).toEqual([])
+  })
+})
+
+describe('isSwitchOn（算法参数开关取值解析）', () => {
+  it('字符串 "false" 判为关闭（Boolean("false") 会误判为开启）', () => {
+    expect(isSwitchOn('false', true)).toBe(false)
+    expect(isSwitchOn(' FALSE ', true)).toBe(false)
+  })
+
+  it('字符串 "true" 判为开启', () => {
+    expect(isSwitchOn('true', false)).toBe(true)
+  })
+
+  it('常见假值字符串判为关闭', () => {
+    for (const v of ['0', 'no', 'off', '']) {
+      expect(isSwitchOn(v, true)).toBe(false)
+    }
+  })
+
+  it('仅缺省值回退 schema defaultValue', () => {
+    expect(isSwitchOn(undefined, true)).toBe(true)
+    expect(isSwitchOn(null, false)).toBe(false)
+  })
+
+  it('原生布尔与数字按真值解析', () => {
+    expect(isSwitchOn(false, true)).toBe(false)
+    expect(isSwitchOn(true, false)).toBe(true)
+    expect(isSwitchOn(0, true)).toBe(false)
+    expect(isSwitchOn(1, false)).toBe(true)
   })
 })

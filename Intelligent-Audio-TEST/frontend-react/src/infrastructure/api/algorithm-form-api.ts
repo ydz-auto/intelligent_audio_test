@@ -66,6 +66,24 @@ function toFormField(raw: Record<string, unknown>): AlgorithmFormField {
   }
 }
 
+/** 开关类参数取值 → 是否开启。
+ *
+ * algorithm_params 存量值混有字符串 "true"/"false"（历史写入）与原生布尔：
+ * 直接 `Boolean(value)` 会把字符串 "false" 误判为开启（拒识轮开关显示为开、
+ * 实际库里存的是 "false"，评估侧按非拒识轮跳过）。字符串按常见假值集解析，
+ * 其余按真值；仅 undefined/null 回退 schema defaultValue。
+ */
+export function isSwitchOn(value: unknown, defaultValue: unknown = false): boolean {
+  if (value === undefined || value === null) return Boolean(defaultValue)
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value !== 0 : false
+  if (typeof value === 'string') {
+    const text = value.trim().toLowerCase()
+    return !(text === '' || text === 'false' || text === '0' || text === 'no' || text === 'off')
+  }
+  return Boolean(value)
+}
+
 /** 按 fieldCode 去重（保留首次出现的顺序）。后端部分算法 schema 同时下发顶层扁平
  *  `fields` 与 `groups[].fields`，两处都含同一字段；直接拼接会让同一字段渲染出两个
  *  输入框（INT-1686）。fieldCode 为空的行无法判定同源，原样保留。 */
