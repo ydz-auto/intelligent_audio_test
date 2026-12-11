@@ -247,3 +247,82 @@ class TestEventListenerAndParse:
         event = client.recv(timeout=0.2)
         assert event['type'] == 'recv_timeout'
         client.close()
+
+
+class TestCrossRoundDone:
+    """跨轮迟到 done 回归：上一轮完成事件不得污染下一轮完成判定。
+
+    环境理解第二轮 AI 回复被截断为单帧（341ms）即此根因：上一轮
+    response.done 在下一轮才被消费，把下一轮首帧后立即标记为已完成。
+    """
+
+    def test_stale_done_after_round_reset_is_ignored(self):
+        client = RealtimeWSClient('ws://127.0.0.1:1')
+        base = time.time()
+        # 第一轮：delta → done 正常完成
+        client._parse_event({'type': 'response.audio.delta',
+                             'delta': 'AAAA', 'ts': base})
+        client._parse_event({'type': 'response.audio.done', 'ts': base + 0.1})
+        assert client.output['ai_complete'] is True
+        # 轮次边界重置后，上一轮迟到的 response.done 不得置完成
+        client.reset_round_state()
+        assert client.output['ai_complete'] is False
+        client._parse_event({'type': 'response.done', 'ts': base + 0.2})
+        assert client.output['ai_complete'] is False
+        # 第二轮自己的 delta → done 才生效
+        client._parse_event({'type': 'response.audio.delta',
+                             'delta': 'AAAA', 'ts': base + 1.0})
+        assert client.output['ai_complete'] is False
+        client._parse_event({'type': 'response.audio.done', 'ts': base + 1.1})
+        assert client.output['ai_complete'] is True
+
+    def test_wait_ai_complete_does_not_stop_at_stale_done(self):
+        client = RealtimeWSClient('ws://127.0.0.1:1')
+        base = time.time()
+        # 队首是上一轮迟到的 done，其后再是第二轮完整的两帧 + done
+        for event in (
+            {'type': 'response.done', 'ts': base},
+            {'type': 'response.audio.delta',
+             'delta': base64.b64encode(b'\x01\x02').decode('ascii'),
+             'ts': base + 0.1},
+            {'type': 'response.audio.delta',
+             'delta': base64.b64encode(b'\x03\x04').decode('ascii'),
+             'ts': base + 0.2},
+            {'type': 'response.audio.done', 'ts': base + 0.3},
+        ):
+            client._event_queue.put(event)
+        assert client.wait_ai_complete(start_timeout=2, end_timeout=2) is True
+        assert client.output['ai_complete'] is True
+        # 迟到的 done 不得让等待在首帧后提前返回（旧实现只收到 1 帧）
+        assert client.output['audio'] == b'\x01\x02\x03\x04'
+
+    def test_interruption_round_ignores_prev_reply_tail_before_commit(self):
+        """DD195 回归：打断轮推流期间上一轮尾音 + done 不得认作本轮完成。"""
+
+        class _FakeWS:
+            def send(self, _data):
+                pass
+
+        client = RealtimeWSClient('ws://127.0.0.1:1')
+        client._ws = _FakeWS()
+        client.begin_round(interruption=True)
+        base = time.time()
+        # 上一轮被打断的回复尾音与 done 在推流期间到达（先于本轮 commit）
+        client._parse_event({'type': 'response.audio.delta',
+                             'delta': base64.b64encode(b'\x01\x02').decode('ascii'),
+                             'ts': base})
+        client._parse_event({'type': 'response.audio.done', 'ts': base + 0.01})
+        assert client.output['ai_complete'] is False
+        # commit 后基线落为真实时间：之前音频全部归 before，仍未完成
+        client.commit_input()
+        assert client.output['ai_complete'] is False
+        assert client.ai_audio_split == {'before': 2, 'after': 0}
+        gate = client._reply_gate_ts
+        # 本轮新回复：created → delta → done 才置完成
+        client._parse_event({'type': 'response.created', 'ts': gate + 0.01})
+        client._parse_event({'type': 'response.audio.delta',
+                             'delta': base64.b64encode(b'\x03\x04').decode('ascii'),
+                             'ts': gate + 0.02})
+        client._parse_event({'type': 'response.audio.done', 'ts': gate + 0.03})
+        assert client.output['ai_complete'] is True
+        assert client.ai_audio_split == {'before': 2, 'after': 2}

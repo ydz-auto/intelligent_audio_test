@@ -12,17 +12,8 @@
  * report 域块组件（ExecutionResults/MultiRoundResult）消费 report 领域模型——在组合点把
  * test-execution 数据桥接成 report 用例卡形态（仅本模态窗内使用，不进 domain/infrastructure）。
  */
-import { Minus, Plus, RotateCcw } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
-import { Button } from '@/components/ui/button'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { StatusBadge } from '@/features/dashboard/components/ui/status-badge'
 import type {
   CaseDeviceResult,
@@ -35,18 +26,17 @@ import type {
 import { executionStatusLabel } from '@/domain/models/review'
 import type { ReportCaseItem, ReportDetailData } from '@/domain/models/report'
 import type { CaseDisplaySettings } from '@/application/report-view/use-case-display-settings'
-import { useTimelineComparison, hasTimelineData } from '@/application/report-view/use-timeline-comparison'
 import { MultiRoundResult } from '@/features/report-view/components/case-report-detail/multi-round-result'
 import { ExecutionResults } from '@/features/report-view/components/case-report-detail/execution-results'
 import { ALL_TARGETS } from '@/features/report-view/components/case-report-detail/target-tab-bar'
 import type { RoundTab } from '@/features/report-view/components/case-report-detail/case-report-utils'
 import { cn } from '@/lib/utils'
 
-/** ExecutionResults 子项裁剪：时间轴对比由本弹窗自行渲染（避免双份）；音频时间轴不再隐藏，
- *  与「报告具体用例」同源（输入音频可点击播放）；轮次 Tab 也由弹窗层 RoundTabBar 单一轴驱动 */
+/** ExecutionResults 子项裁剪：时间轴对比统一由 ExecutionResults 渲染（与报告详情同源富面板），
+ *  音频时间轴不再隐藏（输入音频可点击播放）；轮次 Tab 由弹窗层 RoundTabBar 单一轴驱动 */
 const HIDE_AUDIO_DISPLAY: CaseDisplaySettings = {
   hiddenBlocks: [],
-  hiddenExecution: ['timeline'],
+  hiddenExecution: [],
   hiddenMetrics: [],
   hiddenRounds: [],
   hiddenResources: [],
@@ -179,191 +169,6 @@ function ScoreMetricTable({
   )
 }
 
-/** 时间轴参考值提取：referenceParams 值对象（{text|value|json}）→ 可解析文本（rttm/stm/json） */
-function extractTimelineValue(v: unknown): unknown {
-  if (v && typeof v === 'object') {
-    const rec = v as { json?: unknown; text?: unknown; value?: unknown }
-    return rec.json ?? rec.text ?? rec.value ?? v
-  }
-  return v
-}
-
-/** 时间轴对比（§3.3.9；useTimelineComparison.build 平移，参考段经 extractTimelineValue 预处理） */
-function TimelineCompare({ detail }: { detail: CaseExecutionDetail }) {
-  const { scale, zoom, resetZoom, selectedSpeaker, setSelectedSpeaker, build } = useTimelineComparison()
-  const [resource, setResource] = useState('全部')
-
-  const timeline = useMemo(() => {
-    const refCodes = detail.fieldMapping?.reference ?? []
-    const refParams: Record<string, unknown> = {}
-    for (const code of refCodes) {
-      const v = detail.referenceParams?.[code]
-      if (v == null) continue
-      refParams[code] = extractTimelineValue(v)
-    }
-    return build(detail.algorithmResults, refParams, refCodes)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail])
-
-  if (!timeline) {
-    return (
-      <div className='text-muted-foreground flex h-20 items-center justify-center rounded-lg border text-xs'>
-        暂无时间轴数据
-      </div>
-    )
-  }
-
-  const speakers = timeline.speakers.filter(
-    (s) => s === '全部' || selectedSpeaker === '全部' || s === selectedSpeaker
-  )
-  const resources = [
-    '全部',
-    ...new Set([
-      ...(detail.results ?? []).map((r) => r.deviceName ?? r.apiName ?? '').filter(Boolean),
-      ...timeline.resultSegments.map((s) => s.resource ?? '').filter(Boolean),
-    ]),
-  ]
-  const maxDuration = timeline.effectiveDuration * scale
-
-  return (
-    <div className='space-y-2'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <p className='text-sm font-semibold'>时间轴对比</p>
-        <div className='flex items-center gap-1'>
-          <Button variant='ghost' size='sm' className='h-7 px-1.5' aria-label='缩小' onClick={() => zoom(0.8)}>
-            <Minus aria-hidden='true' className='size-3.5' />
-          </Button>
-          <span className='text-muted-foreground w-10 text-center text-xs tabular-nums'>{scale.toFixed(1)}x</span>
-          <Button variant='ghost' size='sm' className='h-7 px-1.5' aria-label='放大' onClick={() => zoom(1.25)}>
-            <Plus aria-hidden='true' className='size-3.5' />
-          </Button>
-          <Button variant='ghost' size='sm' className='h-7 px-1.5' aria-label='重置' onClick={resetZoom}>
-            <RotateCcw aria-hidden='true' className='size-3.5' />
-          </Button>
-        </div>
-      </div>
-
-      <div className='flex flex-wrap items-center gap-2'>
-        <Select value={resource} onValueChange={(v) => setResource(v ?? '')}>
-          <SelectTrigger className='h-8 w-44 text-xs'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {resources.map((r) => (
-              <SelectItem key={r} value={r}>{r === '全部' ? '全部资源' : r}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={selectedSpeaker} onValueChange={(v) => setSelectedSpeaker(v ?? '全部')}>
-          <SelectTrigger className='h-8 w-32 text-xs'>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {timeline.speakers.map((s) => (
-              <SelectItem key={s} value={s}>{s}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className='overflow-hidden rounded-lg border'>
-        <div className='overflow-x-auto'>
-          <div className='min-w-[560px] p-3'>
-            {speakers.map((speaker) => {
-              if (speaker === '全部') return null
-              const refs = timeline.referenceSegments.filter((s) => s.speaker === speaker)
-              const results = timeline.resultSegments.filter(
-                (s) => s.speaker === speaker && (resource === '全部' || s.resource === resource)
-              )
-              return (
-                <div key={speaker} className='space-y-1'>
-                  <p className='text-muted-foreground text-xs font-medium'>{speaker}</p>
-                  <div className='space-y-1'>
-                    <SegmentRow label='参考' segments={refs} maxDuration={maxDuration} tone='bg-muted' />
-                    <SegmentRow
-                      label='结果'
-                      segments={results}
-                      maxDuration={maxDuration}
-                      tone='bg-primary/40'
-                      matchTone='bg-primary/70'
-                    />
-                  </div>
-                </div>
-              )
-            })}
-            <div className='text-muted-foreground mt-2 flex justify-between text-[10px] font-mono tabular-nums'>
-              <span>0s</span>
-              <span>{maxDuration.toFixed(1)}s</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function SegmentRow({
-  label,
-  segments,
-  maxDuration,
-  tone,
-  matchTone,
-}: {
-  label: string
-  segments: { start: number; end: number; text: string; isMatch?: boolean }[]
-  maxDuration: number
-  tone: string
-  matchTone?: string
-}) {
-  return (
-    <div className='flex items-center gap-2 text-xs'>
-      <span className='text-muted-foreground w-8 shrink-0'>{label}</span>
-      <div className='relative h-6 flex-1 overflow-hidden rounded bg-muted/30'>
-        {segments.length === 0 && <span className='text-muted-foreground px-2 text-[10px]'>无数据</span>}
-        {segments.map((seg, i) => (
-          <div
-            key={i}
-            className={(seg.isMatch ? (matchTone ?? tone) : tone) + ' absolute top-1 h-4 overflow-hidden rounded-sm px-1.5 text-[10px] leading-4'}
-            style={{
-              left: `${(seg.start / maxDuration) * 100}%`,
-              width: `${((seg.end - seg.start) / maxDuration) * 100}%`,
-            }}
-            title={seg.text}
-          >
-            <span className='truncate'>{seg.text}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-/**
- * 时间轴数据是否存在（§3.3.9 判据；report ExecutionResults.hasTimeline 同口径）：
- * fieldMapping.result/reference 显式声明的 rttm/stm 码、algorithmResults rttm/stm/json 项、
- * referenceParams rttm/stm 键与 json 类键。
- */
-function hasTimelineEvidence(detail: CaseExecutionDetail): boolean {
-  const fm = detail.fieldMapping ?? { result: [], reference: [] }
-  if ((fm.result ?? []).some((code) => /rttm|stm/i.test(code))) return true
-  if ((fm.reference ?? []).some((code) => /rttm|stm/i.test(code))) return true
-  if (
-    (detail.algorithmResults ?? []).some((r) => {
-      const pt = r.paramType ?? ''
-      if (pt === 'rttm' || pt === 'stm') return true
-      if (pt === 'json') return hasTimelineData(r.value)
-      return false
-    })
-  ) {
-    return true
-  }
-  for (const [key, value] of Object.entries(detail.referenceParams ?? {})) {
-    if (/rttm|stm/i.test(key) && value) return true
-    if (/json/i.test(key) && value && hasTimelineData(extractTimelineValue(value))) return true
-  }
-  return false
-}
-
 /** test-execution 用例详情 → report 用例卡形态（组合点桥接；仅 ExecutionResults/MultiRoundResult 消费） */
 function toReportCaseItem(
   detail: CaseExecutionDetail,
@@ -432,7 +237,12 @@ function toReportDetailData(detail: CaseExecutionDetail): ReportDetailData {
       completed_cases: 0,
       failed_cases: 0,
       resources: devices.map((d) => d.deviceName),
-      resource_headers: devices.map((d) => ({ key: d.deviceName, label: d.deviceName })),
+      resource_headers: devices.map((d) => ({
+        key: d.deviceName,
+        label: d.deviceName,
+        id: d.deviceId ?? undefined,
+        result_type: d.resultType ?? undefined,
+      })),
       raw_data: [],
       metric_data: [],
       tag_metric_data: [],
@@ -516,8 +326,6 @@ export function CaseDetailExecutionResults({
     return { ...HIDE_AUDIO_DISPLAY, hiddenRounds }
   }, [reportRoundTabs])
 
-  const hasTimeline = useMemo(() => hasTimelineEvidence(scoped), [scoped])
-
   return (
     <div className='space-y-3'>
       {/* 评分指标（主/子维度层级分组表；轮次 Tab 在弹窗层渲染）。无设备列（API/voice_llm 用例
@@ -550,10 +358,8 @@ export function CaseDetailExecutionResults({
         />
 
         {/* 用例参数块由上方 ExecutionResults 独占渲染（含无数据时的块内「暂无数据」空态，
-            INT-2089）；弹窗侧不再补一份兜底空态，V9.7.10 该弹窗只有一处「用例参数」。 */}
-
-        {/* 时间轴对比（§3.3.9；随目标切换收窄） */}
-        {hasTimeline && <TimelineCompare detail={scoped} />}
+            INT-2089）；弹窗侧不再补一份兜底空态，V9.7.10 该弹窗只有一处「用例参数」。
+            时间轴对比同理由 ExecutionResults 内部统一渲染（与报告详情复用同一富面板）。 */}
       </div>
     </div>
   )

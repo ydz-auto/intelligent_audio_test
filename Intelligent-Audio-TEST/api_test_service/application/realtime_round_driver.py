@@ -61,9 +61,17 @@ class RealtimeRoundContext:
     round_number: int
     task_id: Any
     case_config: Dict[str, Any]
+    # 用例 UUID：结果音频按 {task_id}/{test_case_id}/api 归档，与结果文件同目录
+    test_case_id: Any = None
     algorithm_type: Optional[str] = None
     round_mode: str = RealtimeRoundMode.NORMAL.value
     defer_reply: bool = False
+    # 轮次序号（0 基）与用例总轮数：用于判定「非最后一轮」是否需等待播放耗尽
+    round_index: Optional[int] = None
+    total_rounds: Optional[int] = None
+    # 进入本轮前上一轮回复是否已结束（轮次边界 reset 会清掉 ai_complete，
+    # 打断轮据此区分「回复已说完」与「回复尚未开口」，避免无谓空等）
+    prev_reply_finished: bool = False
     state: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -115,13 +123,18 @@ class RealtimeVoiceLlmRoundDriver:
                 mode=plan.get('mode') or (
                     RealtimeRoundMode.INTERRUPTION.value
                     if play_during_reply else RealtimeRoundMode.NORMAL.value),
-                on_ai_not_started=plan.get('on_ai_not_started', 'skip'),
+                on_ai_not_started=plan.get('on_ai_not_started', 'continue'),
             )
         return self.build_plan(round_config)
 
     def pre_process(self, ctx: RealtimeRoundContext,
                     plan: RoundExecutionPlan) -> None:
-        """打断轮在推流前解析打断点配置（兜底链与既有语义一致）。"""
+        """轮次入场：重建本轮回复归属基线（正常轮=轮开始，打断轮=commit 时）。"""
+        begin_round = getattr(ctx.client, 'begin_round', None)
+        if callable(begin_round):
+            begin_round(
+                interruption=(ctx.round_mode
+                              == RealtimeRoundMode.INTERRUPTION.value))
         if ctx.round_mode != RealtimeRoundMode.INTERRUPTION.value:
             return
         cfg = self._cfg
@@ -200,7 +213,7 @@ class RealtimeVoiceLlmRoundDriver:
         already_speaking = bool(out['audio']) and not out['ai_complete']
         if already_speaking:
             ai_started = True
-        elif out['ai_complete']:
+        elif out['ai_complete'] or ctx.prev_reply_finished:
             # 上一轮回复已在进入本轮前结束（timing=response 落空），不再空等
             ai_started = False
         else:
@@ -228,16 +241,9 @@ class RealtimeVoiceLlmRoundDriver:
                 'error': 'AI 未按 timing 预期开始回复',
             }
             return
-        # 等待超时 / 模型行为不符合 timing 预期：跳过本轮，直接播下一轮。
-        # 不判失败，是否拒识/打断达标由评估维度基于已有音频判定。
-        state['skipped_result'] = {
-            'round_number': ctx.round_number,
-            'mode': RealtimeRoundMode.INTERRUPTION.value,
-            'interrupt_mode': state['interrupt_mode'],
-            'success': True,
-            'skipped': True,
-            'skip_reason': 'AI 未按 timing 预期开始回复，跳过本轮',
-        }
+        # 模型行为不符合 timing 预期：不再跳过本轮，退化为普通轮继续播放本轮
+        # 音频并在收轮时等待新的回复，保证每一轮输入都真实送给模型。
+        state['timing_missed'] = True
 
     def interrupt(self, ctx: RealtimeRoundContext,
                   plan: RoundExecutionPlan) -> None:
@@ -255,8 +261,12 @@ class RealtimeVoiceLlmRoundDriver:
         state['chunk_ms'] = chunk_ms
 
         # ② 等打断点：fixed_delay 保持现状 sleep；output_duration 轮询已返回
-        #    AI 音频长度（按采样率换算 ms）达 interrupt_after_ms
-        if interrupt_mode == RealtimeInterruptMode.OUTPUT_DURATION.value:
+        #    AI 音频长度（按采样率换算 ms）达 interrupt_after_ms。
+        #    timing 落空（模型已说完/未开口）时没有在流中的回复可对齐，
+        #    不再等待，直接按普通轮推送本轮音频。
+        if state.get('timing_missed'):
+            interrupt_trigger_ms = 0
+        elif interrupt_mode == RealtimeInterruptMode.OUTPUT_DURATION.value:
             sample_rate = resolve_audio_sample_rate(
                 ctx.api_config, direction='output')
             interrupt_trigger_ms = self._wait_output_duration(
@@ -323,9 +333,10 @@ class RealtimeVoiceLlmRoundDriver:
             self._wait_normal_finish(ctx, plan)
             return
 
-        # ⑤ 打断成功则等 AI 重新回复（INT-308 停止传播；INT-475 兜底超时收敛）
+        # ⑤ 每轮 commit 后都要等「归属本轮的新回复」收尾（有界超时，末轮同样），
+        #    上一轮迟到的 delta/done 已由传输层按归属基线过滤，不能再让本轮提前收轮
         renewed = False
-        if state['barge_in_detected']:
+        if plan.expect_reply:
             pacing = self._resolve_pacing(ctx.api_config, ctx.case_config)
             renewed = client.wait_ai_complete(
                 start_timeout=pacing.effective_fallback_end_timeout(
@@ -333,11 +344,30 @@ class RealtimeVoiceLlmRoundDriver:
                 end_timeout=pacing.effective_fallback_end_timeout(
                     float(self._cfg('ai_complete_timeout_seconds', 60))),
                 stop_check=self._stop_check(ctx.task_id))
+        else:
+            # 拒识轮（is_reject）：模型不应回复，只给有界观察窗口，
+            # 沉默也正常收轮（行为好坏由 reject_judge 判定）
+            window = plan.observe_window_s
+            if window is None:
+                window = float(self._cfg('reject_reply_window_seconds', 5))
+            client.wait_ai_complete(
+                start_timeout=float(window), end_timeout=float(window),
+                stop_check=self._stop_check(ctx.task_id))
         state['ai_renewed'] = renewed
         state['output'] = client.output
-        # 打断后音频量 = 重新回复部分（整轮累计扣除打断窗口结束时已有量）
-        state['after_size'] = max(
-            len(client.output['audio']) - state['at_window_end_size'], 0)
+        # 打断后音频量 = 本轮归属的新回复部分（commit 基线之后的 AI 音频）；
+        # 传输层未提供切分时退回「窗口结束后的新增量」口径
+        split = getattr(client, 'ai_audio_split', None)
+        if isinstance(split, dict):
+            state['before_size'] = int(split.get('before') or 0)
+            state['after_size'] = int(split.get('after') or 0)
+        else:
+            state['after_size'] = max(
+                len(client.output['audio']) - state['at_window_end_size'], 0)
+        # timing 落空已退化为普通轮：下一轮开始前等本轮回复播放耗尽，
+        # 避免下一轮输入与本次回复在会话时间轴上重叠
+        if state.get('timing_missed'):
+            self._wait_before_next_round(ctx, client.output)
 
     def _wait_normal_finish(self, ctx: RealtimeRoundContext,
                             plan: RoundExecutionPlan) -> None:
@@ -363,6 +393,8 @@ class RealtimeVoiceLlmRoundDriver:
             state['output'] = output
             state['success'] = bool(complete and output['ai_complete'])
             state['error'] = None if complete else 'AI 回复未在超时内完成'
+            if state['success']:
+                self._wait_before_next_round(ctx, output)
             return
         # 拒识轮（timing=silence 等）：模型不应回复；给一个有界观察窗口，
         # 沉默/回复都收音频，行为好坏由 reject_judge 判定，执行层不判失败
@@ -372,9 +404,12 @@ class RealtimeVoiceLlmRoundDriver:
         client.wait_ai_complete(
             start_timeout=float(window), end_timeout=float(window),
             stop_check=self._stop_check(ctx.task_id))
-        state['output'] = client.output
+        output = client.output
+        state['output'] = output
         state['success'] = True
         state['error'] = None
+        # 模型对环境音意外回话时同样等播放耗尽，避免下一轮输入与回复重叠
+        self._wait_before_next_round(ctx, output)
 
     def collect(self, ctx: RealtimeRoundContext,
                 plan: RoundExecutionPlan) -> RoundObservation:
@@ -427,6 +462,8 @@ class RealtimeVoiceLlmRoundDriver:
                 'ai_response_before_interrupt_size': state['before_size'],
                 'ai_response_after_interrupt_size': state['after_size'],
                 'ai_renewed': state['ai_renewed'],
+                # timing 落空（模型已说完/未开口）时本轮退化为普通轮继续播放
+                'timing_missed': bool(state.get('timing_missed')),
                 'answer_text': output['text'],
                 'error': None,
             }
@@ -471,6 +508,63 @@ class RealtimeVoiceLlmRoundDriver:
         """连接由执行器关闭，驱动无额外清理。"""
 
     # ── 内部辅助 ──
+    def _wait_before_next_round(self, ctx: RealtimeRoundContext,
+                                output: Dict[str, Any]) -> None:
+        """正常轮收轮前等待本轮 AI 音频播放耗尽。
+
+        服务端流式推流通常快于 1x 播放，收到 done 时音频往往仍有大段未播完；
+        若立即推送下一轮输入，会话时间轴上两轮音频会重叠（话轮接管多轮用例
+        模型尚未说完就输入下一轮即此因）。仅对确知「非最后一轮」的正常轮生效，
+        打断轮 / timing=response 顺延轮保持原有并发语义。
+        """
+        if not self._cfg_bool(self._cfg('round_playback_drain_enabled', True)):
+            return
+        if ctx.total_rounds is None or ctx.round_index is None:
+            return
+        try:
+            if ctx.round_index + 1 >= int(ctx.total_rounds):
+                return
+        except (TypeError, ValueError):
+            return
+        self._wait_ai_playback_drain(ctx, output)
+
+    def _wait_ai_playback_drain(self, ctx: RealtimeRoundContext,
+                                output: Dict[str, Any]) -> None:
+        """按「首帧到达时刻 + 音频内容时长」等待播放结束（有上限、可中断）。"""
+        marks = getattr(ctx.client, 'ai_audio_marks', None) or []
+        audio = (output or {}).get('audio') or b''
+        if not marks or not audio:
+            return
+        sample_rate = resolve_audio_sample_rate(ctx.api_config, direction='output')
+        audio_ms = audio_bytes_to_ms(len(audio), sample_rate)
+        if audio_ms <= 0:
+            return
+        remaining = marks[0][0] + audio_ms / 1000.0 - time.time()
+        try:
+            max_wait = float(self._cfg('round_playback_drain_max_seconds', 30))
+        except (TypeError, ValueError):
+            max_wait = 30.0
+        remaining = min(remaining, max(max_wait, 0.0))
+        if remaining <= 0:
+            return
+        stop_check = self._stop_check(ctx.task_id)
+        deadline = time.time() + remaining
+        while time.time() < deadline:
+            if stop_check is not None and stop_check():
+                return
+            time.sleep(min(0.2, max(deadline - time.time(), 0.0)))
+
+    @staticmethod
+    def _cfg_bool(value: Any) -> bool:
+        """配置布尔兼容解析（bool / int / 'true'|'1' 字符串三形态）。"""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return value != 0
+        if isinstance(value, str):
+            return value.strip().lower() in ('true', '1', 'yes', 'y', '是')
+        return False
+
     def _drain_pending_events(self, client, limit: int = 200) -> None:
         """非阻塞排空当前已到达事件（解析即生效，避免 commit 基线后误判迟到）。"""
         for _ in range(limit):

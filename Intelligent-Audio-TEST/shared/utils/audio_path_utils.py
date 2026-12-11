@@ -56,6 +56,19 @@ def _remap_legacy_static_root(audio_path: str) -> Optional[str]:
     return None
 
 
+def wav_duration_seconds(wav_path: str) -> float:
+    """本地 wav 文件时长（秒）；路径无效 / 读取失败返回 0.0。"""
+    import wave
+    try:
+        if not wav_path or not os.path.exists(wav_path):
+            return 0.0
+        with wave.open(wav_path, 'rb') as wf:
+            rate = wf.getframerate() or 1
+            return float(wf.getnframes()) / float(rate)
+    except Exception:
+        return 0.0
+
+
 def resolve_audio_local_path(audio_path: str) -> Optional[str]:
     """将音频 file_path 解析为本地可用文件路径；无法解析返回 None。
 

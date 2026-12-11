@@ -154,6 +154,18 @@ class RealtimeWSClient:
 
         # 会话级状态
         self._ai_complete = False
+        # 当前回复生命周期：本轮已收到音频 delta、尚未收到 done。
+        # 用于过滤跨轮迟到的 done（上一轮 response.done 在下一轮才被消费），
+        # 避免其把下一轮误判为「回复已完成」。
+        self._response_active = False
+        # 当前回复首个 delta 的到达时间（过滤先于本轮回复的迟到 done）
+        self._reply_first_ts: Optional[float] = None
+        # 本轮回复归属基线：到达时间早于基线的 delta/done 属上一轮回复，
+        # 只累计音频、不开启可完成的回复生命周期（厂商事件无 response_id，
+        # 只能按到达时间归属）。正常轮在轮开始时建立，打断轮推流期间为
+        # inf（暂不认任何回复），commit_input 时落为真实时间戳。
+        # None 仅表示「未启用轮次归属」（直连解析/单测旧路径），认全部事件。
+        self._reply_gate_ts: Optional[float] = None
         self.barge_in_detected = False
         self.barge_in_latency_ms: Optional[int] = None
         self._speech_started_ts: Optional[float] = None
@@ -274,6 +286,11 @@ class RealtimeWSClient:
     def commit_input(self):
         """标记输入结束（记录 commit 时间戳，用于首帧延迟计算）"""
         self.mark_commit()
+        if self._reply_gate_ts == float('inf'):
+            # 打断轮推流期间基线为 inf（不认任何回复）：输入推流结束才落
+            # 真实基线，推流期间到达的仍是上一轮被打断的回复，只累计音频。
+            # None 表示未启用轮次归属（直连调用），保持不归属过滤。
+            self._reply_gate_ts = time.time()
         self._send_json({'type': 'input_audio_buffer.commit'})
 
     def create_response(self, instructions: Optional[str] = None):
@@ -300,9 +317,38 @@ class RealtimeWSClient:
         self._commit_ts = None
         self._latency_ms = None
         self._ai_complete = False
+        self._response_active = False
+        self._reply_first_ts = None
+        self._reply_gate_ts = None
         self.barge_in_detected = False
         self.barge_in_latency_ms = None
         self._speech_started_ts = None
+
+    def begin_round(self, interruption: bool = False):
+        """进入新一轮：重建「本轮回复归属」基线。
+
+        - 正常轮：上一轮回复已收尾，进入本轮后的 delta 即本轮回复，
+          基线取轮开始时间（ALLOW_BARGE_IN 提前开口也归本轮）；
+        - 打断轮：进入时上一轮回复可能仍在流中（pending_reply 不做整轮
+          reset），基线延迟到 commit_input（输入推流结束）再建立，
+          之前的 delta/done 只累计音频，不得武装「本轮回复完成」。
+        """
+        if interruption:
+            # inf：推流期间上一轮回复可能仍在流中，任何 delta/done 都先不认，
+            # 待 commit_input（输入推流结束）再落真实基线
+            self._reply_gate_ts = float('inf')
+        else:
+            self._reply_gate_ts = time.time()
+
+    def _reply_belongs_to_round(self, ts: Optional[float]) -> bool:
+        """事件到达时间是否落入本轮回复归属窗口（基线之前=上一轮迟到事件）。
+
+        严格大于基线：Windows 下 time.time() 粒度约 15ms，commit 与推流末尾
+        事件可能落在同一刻度；等号事件应算上一轮，避免尾音被误归属。
+        """
+        if self._reply_gate_ts is None:
+            return True
+        return ts is not None and ts > self._reply_gate_ts
 
     def reset_barge_in_baseline(self):
         """只重置打断基线（保留仍跨轮流式到达的回复音频/帧累计）。
@@ -370,15 +416,42 @@ class RealtimeWSClient:
                 return False
         return False
 
+    def _wait_round_reply_start(self, start_timeout: float,
+                                stop_check: Optional[Callable[[], bool]] = None) -> bool:
+        """等「归属本轮的新回复」开口（基线之前的迟到 delta 只累计音频）。
+
+        wait_ai_speaking 供打断轮 wait_for_start 侦测上一轮仍在进行的回复；
+        本方法只认本轮回复归属基线之后到达的 delta，避免上一轮尾音把本轮
+        提前推进到「等完成」。
+        """
+        if self._reply_gate_ts is None:
+            return self.wait_ai_speaking(start_timeout, stop_check=stop_check)
+        deadline = time.time() + start_timeout
+        while time.time() < deadline:
+            if self._ai_complete:
+                return True
+            event = self.recv(timeout=1.0)
+            etype = event.get('type')
+            if etype == RealtimeFrameType.AI_AUDIO_DELTA.value:
+                if self._reply_belongs_to_round(event.get('ts')):
+                    return True
+            elif etype in (RealtimeFrameType.CONNECTION_CLOSED.value,
+                           RealtimeFrameType.ERROR.value):
+                return False
+            if stop_check is not None and stop_check():
+                return False
+        return False
+
     def wait_ai_complete(self, start_timeout: float = 25.0,
                          end_timeout: float = 60.0,
                          stop_check: Optional[Callable[[], bool]] = None) -> bool:
         """等 AI 完整回复：等开始（ai_audio_delta）→ 等结束（ai_audio_done）
 
+        完成标记只认当前回复生命周期内的 done（_parse_event 过滤跨轮迟到）
         stop_check（INT-308）：任务停止检测回调，等待期间命中即中断（返回 False）。
         """
         if not self._ai_complete:
-            if not self.wait_ai_speaking(start_timeout, stop_check=stop_check):
+            if not self._wait_round_reply_start(start_timeout, stop_check=stop_check):
                 return False
         deadline = time.time() + end_timeout
         while time.time() < deadline:
@@ -386,7 +459,9 @@ class RealtimeWSClient:
                 return True
             event = self.recv(timeout=1.0)
             etype = event.get('type')
-            if etype == RealtimeFrameType.AI_AUDIO_DONE.value:
+            # 迟到的 done 不置 _ai_complete（_parse_event 已过滤），此处同样不返回
+            if (etype == RealtimeFrameType.AI_AUDIO_DONE.value
+                    and self._ai_complete):
                 return True
             if etype == RealtimeFrameType.CONNECTION_CLOSED.value:
                 return False
@@ -466,16 +541,40 @@ class RealtimeWSClient:
                 pcm = base64.b64decode(audio_b64) if audio_b64 else b''
             except Exception:
                 pcm = b''
+            if not self._response_active:
+                # 新一轮回复的首个 delta：开启当前回复生命周期
+                self._response_active = True
+                self._reply_first_ts = ts
+            elif (not self._reply_belongs_to_round(self._reply_first_ts)
+                  and self._reply_belongs_to_round(ts)):
+                # 回复跨越轮次归属基线：基线后的首帧作为本轮回复起点，
+                # 上一轮尾音不武装「本轮回复完成」（迟到 done 由此失效）
+                self._reply_first_ts = ts
             self._ai_audio_chunks.append(pcm)
             self._ai_audio_marks.append((ts, len(pcm)))
-            self._mark_first_frame(ts)
+            if self._reply_belongs_to_round(self._reply_first_ts):
+                self._mark_first_frame(ts)
             payload = {'size': len(pcm)}
         elif ntype == RealtimeFrameType.AI_TEXT_DELTA.value:
             delta = event.get('delta', '')
             self._ai_text_chunks.append(delta)
             payload = {'delta': delta}
         elif ntype == RealtimeFrameType.AI_AUDIO_DONE.value:
-            self._ai_complete = True
+            # 只认本轮归属的回复生命周期内的 done：上一轮 response.audio.done /
+            # response.done 可能在下一轮才被消费（跨轮迟到），若不过滤会把
+            # 下一轮首帧后立即误判完成（环境理解第二轮被截断为单帧即此因）。
+            if (self._response_active
+                    and (self._reply_first_ts is None or ts >= self._reply_first_ts)):
+                owned = self._reply_belongs_to_round(self._reply_first_ts)
+                self._response_active = False
+                if owned:
+                    self._ai_complete = True
+        elif raw_type == 'response.created':
+            # 新回复创建：回复生命周期起点（仅文本回复无 audio delta 时也需据此
+            # 识别本轮新回复）；基线之前创建的属上一轮，不武装本轮完成
+            if self._reply_belongs_to_round(ts):
+                self._response_active = True
+                self._reply_first_ts = ts
         elif ntype == RealtimeFrameType.USER_SPEECH_STARTED.value:
             # 跨轮迟到事件（上一轮回复事件在下一轮 mark_commit 后才被消费）不参与
             # 本轮打断判定：其 ts 早于本轮 commit 基线，计入会得出负的打断时延。
@@ -486,6 +585,8 @@ class RealtimeWSClient:
                 if self._commit_ts is not None:
                     self.barge_in_latency_ms = int((ts - self._commit_ts) * 1000)
         elif ntype == RealtimeFrameType.RESPONSE_CANCELLED.value:
+            # 被打断的回复已终止：其随后的 done 属迟到事件，不得标记本轮完成
+            self._response_active = False
             if self._commit_ts is None or ts >= self._commit_ts:
                 self.barge_in_detected = True
         elif ntype == RealtimeFrameType.ERROR.value:
@@ -547,6 +648,22 @@ class RealtimeWSClient:
     def ai_audio_marks(self) -> List[tuple]:
         """本轮 AI 音频帧到达时间戳与字节数 [(ts, size), ...]（时间轴对齐用）"""
         return list(self._ai_audio_marks)
+
+    @property
+    def ai_audio_split(self) -> dict:
+        """按本轮回复归属基线切分 AI 音频字节数。
+
+        基线之前到达的是上一轮被打断的回复（before），基线之后到达的
+        是本轮新回复（after），供打断轮 before/after 音频量口径使用。
+        """
+        before = 0
+        after = 0
+        for ts, size in self._ai_audio_marks:
+            if self._reply_belongs_to_round(ts):
+                after += size
+            else:
+                before += size
+        return {'before': before, 'after': after}
 
     def raw_events(self) -> List[dict]:
         """本轮厂商原始事件全量（逐轮明细本地冷存用）。

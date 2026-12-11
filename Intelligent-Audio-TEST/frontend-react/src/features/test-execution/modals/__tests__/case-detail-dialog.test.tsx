@@ -758,7 +758,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
           paramCode: 'stm',
           paramType: 'stm',
           label: 'stm',
-          value: '说话人1 X 0 2 你好内容\n说话人1 X 2 1 再见内容',
+          value: 'A X 说话人1 0 2 你好内容\nA X 说话人1 2 4 再见内容',
           device: 'pura90豆包',
         },
       ],
@@ -768,9 +768,9 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     })
     fetchTaskMock.mockResolvedValue(taskTerminal)
     renderDialog()
-    // 时间轴对比：stm 结果字段触发 + 段文本渲染
+    // 时间轴对比：stm 结果字段触发 + 段文本渲染（富面板分段文案在 title 上）
     expect(await screen.findByText('时间轴对比')).toBeInTheDocument()
-    expect(screen.getByText('你好内容')).toBeInTheDocument()
+    expect(screen.getByTitle(/你好内容/)).toBeInTheDocument()
     // 音频时间轴：用例输入音频（audio_list；名字在段 title 上；与报告具体用例同源，可点击播放）
     expect(screen.getByText('音频时间轴')).toBeInTheDocument()
     // 同名音频在两处合法 UI 各出现一次：①「参考音频（用例输入）」列表项 title=文件名；

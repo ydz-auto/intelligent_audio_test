@@ -263,7 +263,9 @@ class TestEventAliasNormalization:
         assert client.output['ai_complete'] is False
 
     def test_response_done_still_completes_and_captures_usage(self):
+        """response.done 仍可完成：但须归属本轮回复生命周期（先有 created）。"""
         client = self._client()
+        client._parse_event({'type': 'response.created', 'ts': 1.9})
         client._parse_event({
             'type': 'response.done', 'ts': 2.0,
             'response': {'usage': {'duration_details': {'audio_duration_ms': 1000}}}})

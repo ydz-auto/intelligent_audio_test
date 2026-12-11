@@ -39,6 +39,7 @@ from shared.models.common_enums import (
     RealtimeRoundMode,
 )
 from shared.utils.config_manager import config_manager
+from shared.utils.timeline_text import build_timeline_text
 from shared.utils.api_key_provider import (
     endpoint_rotation_key,
     resolver_from_config,
@@ -255,6 +256,8 @@ class RealtimeSessionExecutor:
             def _create_context(round_idx, round_config, round_number, plan, state):
                 # 轮次边界重置（连接跨轮保持，状态按轮归零，会话级音频由本执行器
                 # 拼接）。timing=response 时上一轮回复仍在流中，此处不得清零。
+                # 打断轮进入前记录上一轮回复是否已结束（reset 会清 ai_complete）
+                prev_reply_finished = bool(client.output.get('ai_complete'))
                 if not state.get('pending_reply'):
                     client.reset_round_state()
                 else:
@@ -270,8 +273,11 @@ class RealtimeSessionExecutor:
                 return self._build_round_context(
                     client, api_config, round_config, round_number, task_id,
                     case_config, algorithm_type=algorithm_type, plan=plan,
+                    test_case_id=test_case_id,
                     defer_reply=bool(next_plan and next_plan.play_during_reply),
-                    prev_reply_pending=bool(state.get('pending_reply')))
+                    prev_reply_pending=bool(state.get('pending_reply')),
+                    round_index=round_idx, total_rounds=len(rounds),
+                    prev_reply_finished=prev_reply_finished)
 
             def _on_error(ctx, round_number, exc):
                 import traceback
@@ -324,7 +330,7 @@ class RealtimeSessionExecutor:
             # output 采样率可不同（本例 16k 上行 / 24k 回传），沿用 input 会导致
             # 播放变速变调，与 API 配置里的输出格式不一致。
             aggregated[RESULT_AUDIO_ARCHIVE_KEY] = self._save_ai_audio(
-                bytes(session_ai_audio), task_id, api_id,
+                bytes(session_ai_audio), task_id, test_case_id,
                 sample_rate=resolve_audio_sample_rate(api_config, direction='output'))
             # AI 输出音频归档路径并入 algorithm_result，随结果落库与评估入参下发
             aggregated['algorithm_result'][RESULT_AUDIO_ARCHIVE_KEY] = aggregated[RESULT_AUDIO_ARCHIVE_KEY]
@@ -336,10 +342,14 @@ class RealtimeSessionExecutor:
             # 会话级时间轴音频：用户输入与 AI 回传分别按真实发送/到达时刻对齐
             # （轮间静默保留），便于直接测量回复时延
             timeline = self._save_timeline_audios(
-                timeline_rounds, task_id, api_id, api_config)
+                timeline_rounds, task_id, test_case_id, api_config)
             if timeline:
                 aggregated['timeline'] = timeline
                 aggregated['algorithm_result']['timeline'] = timeline
+                # VOICE_LLM 说话人时间轴：会话 timeline → user/ai 双轨段 →
+                # STM/RTTM 文本（前端时间轴对比直接解析，不声明字段的算法自动忽略）
+                aggregated['algorithm_result'].update(build_timeline_text(
+                    self._timeline_segments(timeline), file_name='realtime_session'))
                 # turn_eval 多轮整体评估的入参口径（full_timeline_judge.evaluate）：
                 # 只取「末轮 rounds[-1] 的 user_wav + ai_wav」作为会话累积录音，
                 # 与合并后的全部 played_audios 做一次对齐 + ASR 后切轮。
@@ -507,14 +517,20 @@ class RealtimeSessionExecutor:
     def _build_round_context(self, client, api_config, round_config,
                              round_number, task_id, case_config,
                              algorithm_type=None, plan=None, defer_reply=False,
-                             prev_reply_pending=False) -> RealtimeRoundContext:
+                             prev_reply_pending=False, round_index=None,
+                             total_rounds=None, prev_reply_finished=False,
+                             test_case_id=None,
+                             ) -> RealtimeRoundContext:
         return RealtimeRoundContext(
             client=client, api_config=api_config, round_config=round_config,
             round_number=round_number, task_id=task_id, case_config=case_config,
+            test_case_id=test_case_id,
             algorithm_type=algorithm_type,
             round_mode=self._resolve_round_mode(
                 client, round_config, plan, prev_reply_pending),
-            defer_reply=defer_reply)
+            defer_reply=defer_reply,
+            round_index=round_index, total_rounds=total_rounds,
+            prev_reply_finished=prev_reply_finished)
 
     def _execute_round(self, client, api_config, round_config, round_number,
                        total_rounds, task_id, case_config,
@@ -539,12 +555,13 @@ class RealtimeSessionExecutor:
                 case_config, algorithm_type=algorithm_type, plan=plan)
         return self._execute_normal_round(
             client, api_config, round_config, round_number, task_id, case_config,
-            algorithm_type=algorithm_type, plan=plan, defer_reply=defer_reply)
+            algorithm_type=algorithm_type, plan=plan, defer_reply=defer_reply,
+            total_rounds=total_rounds)
 
     def _execute_normal_round(self, client, api_config, round_config,
                               round_number, task_id, case_config,
                               algorithm_type=None, plan=None,
-                              defer_reply=False) -> dict:
+                              defer_reply=False, total_rounds=None) -> dict:
         """正常轮：委托轮次驱动推流/等待/采集，执行器只组装结果并落库。
 
         INT-475 节奏：推流中按 RealtimePacingStrategy 插 recv() 检输出事件，
@@ -555,7 +572,9 @@ class RealtimeSessionExecutor:
             client=client, api_config=api_config, round_config=round_config,
             round_number=round_number, task_id=task_id, case_config=case_config,
             algorithm_type=algorithm_type,
-            round_mode=RealtimeRoundMode.NORMAL.value, defer_reply=defer_reply)
+            round_mode=RealtimeRoundMode.NORMAL.value, defer_reply=defer_reply,
+            round_index=(round_number - 1) if total_rounds is not None else None,
+            total_rounds=total_rounds)
         observation = self._round_driver().run(ctx, plan)
         return self._finalize_round_result(
             ctx, observation, api_config, round_config, algorithm_type)
@@ -573,7 +592,8 @@ class RealtimeSessionExecutor:
             client=client, api_config=api_config, round_config=round_config,
             round_number=round_number, task_id=task_id, case_config=case_config,
             algorithm_type=algorithm_type,
-            round_mode=RealtimeRoundMode.INTERRUPTION.value)
+            round_mode=RealtimeRoundMode.INTERRUPTION.value,
+            prev_reply_finished=bool(client.output.get('ai_complete')))
         observation = self._round_driver().run(ctx, plan)
         return self._finalize_round_result(
             ctx, observation, api_config, round_config, algorithm_type)
@@ -612,7 +632,7 @@ class RealtimeSessionExecutor:
         # 用户通道音频归档：评估 rounds[].user_wav 只认轮次 output，API 场景
         # 无设备录音，须由执行器把本轮实际推送的上行 PCM 落 wav 后回填。
         user_wav = self._save_user_audio(
-            meta['input_pcm'], ctx.task_id, api_config.id,
+            meta['input_pcm'], ctx.task_id, ctx.test_case_id,
             sample_rate=int(resolve_audio_sample_rate(api_config, direction='input')),
             round_number=ctx.round_number)
         if user_wav:
@@ -621,7 +641,7 @@ class RealtimeSessionExecutor:
         # （含其他轮回复）导致逐轮判定串轮；timing=response 的顺延轮不归档。
         if not meta.get('defer_reply'):
             ai_wav = self._save_ai_audio(
-                meta['ai_pcm'], ctx.task_id, api_config.id,
+                meta['ai_pcm'], ctx.task_id, ctx.test_case_id,
                 sample_rate=int(resolve_audio_sample_rate(api_config, direction='output')),
                 round_number=ctx.round_number)
             if ai_wav:
@@ -768,10 +788,10 @@ class RealtimeSessionExecutor:
             'ai_output_spl_db': ai_spl,
         }
 
-    def _save_ai_audio(self, output_audio: bytes, task_id, api_id,
+    def _save_ai_audio(self, output_audio: bytes, task_id, test_case_id,
                        sample_rate: int = 24000,
                        round_number=None) -> str:
-        """AI 输出 PCM → wav → 存储归档（case_result/{task}/{api}/realtime），返回存储路径
+        """AI 输出 PCM → wav → 存储归档（case_result/{task}/{case_id}/api），返回存储路径
 
         round_number 有值时归档为该轮独立 AI 音频，供评估 rounds[].ai_wav 使用；
         缺省保持原会话级命名（ai_output_{ts}.wav）。
@@ -788,17 +808,17 @@ class RealtimeSessionExecutor:
             from shared.infrastructure.storage import storage
             name = (f"ai_output_{round_number}_" if round_number is not None
                     else "ai_output_")
-            key = f"{task_id}/{api_id}/realtime/{name}{int(time.time() * 1000)}.wav"
+            key = f"{task_id}/{test_case_id}/api/{name}{int(time.time() * 1000)}.wav"
             return storage.save_bytes(buf.getvalue(), 'case_result', key,
                                       content_type='audio/wav', dual=True) or ''
         except Exception:
             logger.debug("保存 AI 输出音频失败", exc_info=True)
             return ''
 
-    def _save_user_audio(self, input_pcm: bytes, task_id, api_id,
+    def _save_user_audio(self, input_pcm: bytes, task_id, test_case_id,
                          sample_rate: int = 16000,
                          round_number=None) -> str:
-        """本轮用户上行 PCM → wav → 存储归档（case_result/{task}/{api}/realtime），返回路径。
+        """本轮用户上行 PCM → wav → 存储归档（case_result/{task}/{case_id}/api），返回路径。
 
         API 实时场景没有设备录音，AI 侧 ai_wav 由 _save_ai_audio 归档，用户侧
         若不归档，评估拿到的 rounds[].user_wav 恒为 None，turn_eval 等双路
@@ -808,7 +828,7 @@ class RealtimeSessionExecutor:
             return ''
         try:
             from shared.infrastructure.storage import storage
-            key = (f"{task_id}/{api_id}/realtime/user_input_"
+            key = (f"{task_id}/{test_case_id}/api/user_input_"
                    f"{round_number if round_number is not None else 0}_"
                    f"{int(time.time() * 1000)}.wav")
             return storage.save_bytes(self._wav_bytes(input_pcm, sample_rate),
@@ -818,7 +838,7 @@ class RealtimeSessionExecutor:
             logger.debug("保存用户输入音频失败", exc_info=True)
             return ''
 
-    def _save_timeline_audios(self, timelines, task_id, api_id,
+    def _save_timeline_audios(self, timelines, task_id, test_case_id,
                               api_config) -> dict:
         """会话级时间轴音频：用户输入 / AI 回传分别按真实发生时刻拼接。
 
@@ -893,13 +913,13 @@ class RealtimeSessionExecutor:
             # 读取的产物，冷存一份可断网复核，OSS 一份供跨节点访问。
             if any(user_buf):
                 buf = self._wav_bytes(bytes(user_buf), in_rate)
-                key = f"{task_id}/{api_id}/realtime/timeline_user_{stamp}.wav"
+                key = f"{task_id}/{test_case_id}/api/timeline_user_{stamp}.wav"
                 timeline['user_input_wav'] = storage.save_bytes(
                     buf, 'case_result', key, content_type='audio/wav',
                     dual=True) or ''
             if any(ai_buf):
                 buf = self._wav_bytes(bytes(ai_buf), out_rate)
-                key = f"{task_id}/{api_id}/realtime/timeline_ai_{stamp}.wav"
+                key = f"{task_id}/{test_case_id}/api/timeline_ai_{stamp}.wav"
                 timeline['ai_output_wav'] = storage.save_bytes(
                     buf, 'case_result', key, content_type='audio/wav',
                     dual=True) or ''
@@ -907,6 +927,27 @@ class RealtimeSessionExecutor:
         except Exception:
             logger.debug("保存会话时间轴音频失败", exc_info=True)
             return {}
+
+    @staticmethod
+    def _timeline_segments(timeline) -> list:
+        """会话时间轴 → 说话人段（user/ai 双轨，单位秒）。
+
+        rounds 内毫秒字段均相对会话 t0：user 段取 input_start→input_end，
+        AI 段取 ai_start→ai_end（AI 回复单独一轨），与时间轴双轨音频同一口径。
+        """
+        segments = []
+        for meta in timeline.get('rounds') or []:
+            in_start = meta.get('input_start_ms')
+            in_end = meta.get('input_end_ms')
+            if in_start is not None and in_end is not None and in_end > in_start:
+                segments.append({'speaker': 'user', 'start': in_start / 1000.0,
+                                 'end': in_end / 1000.0, 'text': ''})
+            ai_start = meta.get('ai_start_ms')
+            ai_end = meta.get('ai_end_ms')
+            if ai_start is not None and ai_end is not None and ai_end > ai_start:
+                segments.append({'speaker': 'ai', 'start': ai_start / 1000.0,
+                                 'end': ai_end / 1000.0, 'text': ''})
+        return segments
 
     @staticmethod
     def _wav_bytes(pcm: bytes, sample_rate: int) -> bytes:

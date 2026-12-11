@@ -15,10 +15,11 @@ SeedRealtimeWSClient；生命周期 / 密钥池轮换 / 代理 / 同形方法面
    真实推流期间自动让位（按 chunk 间隔判定），close 时停止。
 4. 完成边界：网关 response.done（携带 usage）晚于 response.output_audio.done
    约 1s（本地多轮实证）；线上网关实测只下发 output_audio.done、不下发
-   response.done。故完成判定双通道：response.done 直接认；output_audio.done
-   带守卫认（本轮已 commit 且本轮已有 AI 输出、事件不早于本轮 commit 基线），
-   既避免「上一轮迟到完成事件把下一轮误判完成」，也不会在只发
-   output_audio.done 的网关上永远等不到完成。
+   response.done。故完成判定双通道：response.done 经基类「本轮回复归属」
+   过滤后认（须有本轮 response.created/delta 开启的回复生命周期）；
+   output_audio.done 再带一层守卫认（本轮已 commit 且本轮已有 AI 输出、
+   事件不早于本轮 commit 基线），既避免「上一轮迟到完成事件把下一轮
+   误判完成」，也不会在只发 output_audio.done 的网关上永远等不到完成。
 
 别名改写必须发生在基类 _parse_event 之前——音频累计、首帧延迟、barge-in
 状态副作用都在基类归一化内，适配器层 recv 改名会丢失音频采集。

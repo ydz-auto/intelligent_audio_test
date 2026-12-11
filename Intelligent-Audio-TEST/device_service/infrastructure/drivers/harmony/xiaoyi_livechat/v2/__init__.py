@@ -19,6 +19,8 @@ from device_service.config.config import Config
 from shared.infrastructure.storage import storage
 from shared.utils.time_utils import ms_to_utc8_str, MS_FMT
 from shared.utils.config_manager import config_manager
+from shared.utils.audio_path_utils import wav_duration_seconds
+from shared.utils.timeline_text import build_timeline_text
 
 
 @register_driver
@@ -349,6 +351,43 @@ class XiaoyilivechatV2(HarmonyDriver):
 
         return True
 
+    def _voice_timeline_fields(self, ts, wav_duration) -> dict:
+        """生成 VOICE_LLM 说话人时间轴字段（stm_hyp / rttm_hyp）。
+
+        v2 只有整段录屏 wav，无法分离用户/AI 双轨，按 AI 首帧切分：
+        - 用户段：0 → AI 首帧相对播放起点的偏移
+        - AI 段：AI 首帧 → 录音 wav 末尾
+        AI 首帧缺失时退化为整段用户轨；wav 时长缺失时返回空串字段（前端忽略）。
+        """
+        start_ms = ts.get('start_ms')
+        end_ms = ts.get('end_ms')
+        duration = float(wav_duration or 0.0)
+        first_frame_ms = getattr(self, '_recorder_first_frame_ms', None)
+        segments = []
+        if duration > 0 and start_ms and first_frame_ms:
+            ai_start = max(0.0, (first_frame_ms - start_ms) / 1000.0)
+            if ai_start < duration:
+                segments.append({
+                    'speaker': 'user',
+                    'start': 0.0,
+                    'end': ai_start,
+                    'text': getattr(self, 'question_text', None) or '',
+                })
+                segments.append({
+                    'speaker': 'ai',
+                    'start': ai_start,
+                    'end': duration,
+                    'text': getattr(self, 'answer_text', None) or '',
+                })
+        if not segments and start_ms is not None and end_ms is not None and end_ms > start_ms:
+            segments.append({
+                'speaker': 'user',
+                'start': 0.0,
+                'end': (end_ms - start_ms) / 1000.0,
+                'text': getattr(self, 'question_text', None) or '',
+            })
+        return build_timeline_text(segments, file_name='livechat')
+
     def get_results(self, device_sn, task_id=None, test_case_id=None, **kwargs) -> list:
         # 打印接收到的播放时间戳(验证链路)
         ts = self._extract_playback_timestamps(kwargs)
@@ -422,6 +461,8 @@ class XiaoyilivechatV2(HarmonyDriver):
                 }]
             # mp4 无损转 wav
             wav_path = self._mp4_to_wav(local_path, task_id=task_id, test_case_id=test_case_id)
+            # 本地目录即将删除，先量出录音时长供时间轴生成
+            record_duration_s = wav_duration_seconds(wav_path)
             print(f"[录屏] mp4 路径: {local_path}")
             print(f"[录屏] wav 路径: {wav_path}")
             # 采集完后上传到 OSS，然后清理本地临时目录
@@ -444,6 +485,7 @@ class XiaoyilivechatV2(HarmonyDriver):
                 'answer': answer_text,
                 'oss_prefix': oss_key_prefix,
                 'local_dir': None,
+                **self._voice_timeline_fields(ts, record_duration_s)
             }]
         except Exception as e:
             import traceback

@@ -137,7 +137,8 @@ class APISessionExecutor:
                 )
 
                 aggregated = self._aggregate_round_results(
-                    round_results, session, api_config=api_config, task_id=task_id)
+                    round_results, session, api_config=api_config, task_id=task_id,
+                    test_case_id=test_case_id)
                 result_id = self._executor._result_processor.create_multi_round_test_result(
                     task_id=task_id, test_case_id=test_case_id, api_config_id=api_id,
                     algorithm_type=algorithm_type, aggregated=aggregated, success=all_rounds_success,
@@ -661,7 +662,7 @@ class APISessionExecutor:
                        else level, message)
 
     def _aggregate_round_results(self, round_results, session, api_config=None,
-                                 task_id=None):
+                                 task_id=None, test_case_id=None):
         """汇总多轮会话结果"""
         total_latency = sum(r.get('latency', 0) for r in round_results)
         success_count = sum(1 for r in round_results if r.get('success', False))
@@ -707,7 +708,8 @@ class APISessionExecutor:
         # 顺序拼接后实测 RMS → SPL；实测值并入 algorithm_result（落库与评估
         # 入参消费 algorithm_result），顶层同名字段供 SSE/查询侧对称可比
         rms_dbfs, spl_db, ai_wav = self._compute_output_spl_evidence(
-            round_results, api_config=api_config, task_id=task_id)
+            round_results, api_config=api_config, task_id=task_id,
+            test_case_id=test_case_id)
         aggregated['ai_output_rms_dbfs'] = rms_dbfs
         aggregated['ai_output_spl_db'] = spl_db
         aggregated[RESULT_AUDIO_ARCHIVE_KEY] = ai_wav
@@ -721,7 +723,7 @@ class APISessionExecutor:
         return aggregated
 
     def _compute_output_spl_evidence(self, round_results, api_config=None,
-                                     task_id=None):
+                                     task_id=None, test_case_id=None):
         """AI 输出音频实测口径（与 Realtime 对称）：返回 (rms_dbfs, spl_db, ai_wav)。
 
         数据源为内嵌执行回传的轮次级输出音频存储引用（rounds[].output_audio_path，
@@ -760,7 +762,7 @@ class APISessionExecutor:
             mapping = None
         ai_spl = self._spl_service.rms_dbfs_to_spl(ai_rms, mapping)
         return ai_rms, ai_spl, self._save_ai_output_wav(
-            pcm, api_id=api_id, task_id=task_id,
+            pcm, test_case_id=test_case_id, task_id=task_id,
             sample_rate=self._resolve_output_sample_rate(api_config))
 
     @staticmethod
@@ -780,7 +782,7 @@ class APISessionExecutor:
         """
         return resolve_audio_sample_rate(api_config, direction='output')
 
-    def _save_ai_output_wav(self, pcm: bytes, api_id=None, task_id=None,
+    def _save_ai_output_wav(self, pcm: bytes, test_case_id=None, task_id=None,
                             sample_rate: int = 24000) -> 'str | None':
         """AI 输出音频归档（对齐 Realtime ai_wav 口径）：wav 容器落存储。"""
         if not pcm:
@@ -797,7 +799,7 @@ class APISessionExecutor:
                 w.setframerate(int(sample_rate))
                 w.writeframes(pcm)
             from shared.infrastructure.storage import storage
-            key = (f"{task_id or 'api'}/{api_id or 'api'}/api_session/"
+            key = (f"{task_id or 'api'}/{test_case_id or 'api'}/api/"
                    f"ai_output_{int(_time.time() * 1000)}.wav")
             return storage.save_bytes(buf.getvalue(), 'case_result', key,
                                       content_type='audio/wav') or None

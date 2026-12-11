@@ -200,6 +200,9 @@ def seed_voice_llm():
             ('voice_llm', 'input_text', '录屏文件', 'text', 'output', False, None, 10, False),
             ('voice_llm', 'question', '用户提问', 'text', 'output', False, None, 11, False),
             ('voice_llm', 'answer', '小艺回答', 'text', 'output', False, None, 12, False),
+            # 说话人时间轴（多轨）：user 段 + ai 段 → STM/RTTM 文本，供前端时间轴对比
+            ('voice_llm', 'stm_hyp', '说话人时间轴(STM)', 'stm', 'output', False, None, 16, False),
+            ('voice_llm', 'rttm_hyp', '说话人时间轴(RTTM)', 'rttm', 'output', False, None, 17, False),
         ]
 
         dev_inserted = 0
@@ -244,6 +247,9 @@ def seed_voice_llm():
             ('voice_llm', 'input_audio', '输入音频', 'audio_file', 'input', False, None, 11, False),
             # 输出字段（仅算法本身的输出，response_latency 等由执行引擎采集）
             ('voice_llm', 'response_audio', '回复音频', 'audio_file', 'output', False, None, 21, False),
+            # 说话人时间轴（E2E / API 两链路同口径）：user/ai 双轨段 → STM/RTTM 文本
+            ('voice_llm', 'stm_hyp', '说话人时间轴(STM)', 'stm', 'output', False, None, 23, False),
+            ('voice_llm', 'rttm_hyp', '说话人时间轴(RTTM)', 'rttm', 'output', False, None, 24, False),
         ]
 
         # 清理旧的 llm_response 字段（voice_llm 不使用此 API 输出字段，由设备驱动 answer 提供）
@@ -322,6 +328,11 @@ def seed_voice_llm():
             ('voice_llm', 'input_lastword', '输入末尾词时间戳', 'json',
              'voice_llm', 'json', 'segments[].input_lastword', 'first',
              '输入末尾词时间戳'),
+            # 说话人时间轴参考（STM）：field_path 留空 → 由标注 segments 整体生成 STM
+            # （含 speaker/start/end），供前端时间轴对比画参考轨
+            ('voice_llm', 'stm_ref', '说话人时间轴参考(STM)', 'stm',
+             'voice_llm', 'json', None, 'join',
+             '从音频标注 segments 生成说话人时间轴参考（STM）'),
             # 打断评估（interruption_metrics 维度）参考参数
             # is_return_to_topic: 每轮标注"是否回到原话题"，从音频标注 segments[].is_return_to_topic 派生
             # 经 source='reference' 映射按轮传给 eval（_build_rounds_list 读取）
@@ -425,9 +436,9 @@ if __name__ == '__main__':
     print("此脚本将注册：")
     print("1. voice_llm 算法定义")
     print("2. 用例参数说明（case_algorithm_params 不再软删，定义由 INT-2095 种子维护）")
-    print("3. 7 个设备输出字段（start_ms/end_ms/first_frame_ms/wav_path/input_text/question/answer）")
-    print("4. 3 个 API 输入/输出字段（会话协议字段由执行引擎管理）")
-    print("5. 4 个参考参数定义（correct_answer/query/pause/input_lastword，从音频标注提取）")
+    print("3. 9 个设备输出字段（start_ms/end_ms/first_frame_ms/wav_path/input_text/question/answer/stm_hyp/rttm_hyp）")
+    print("4. 5 个 API 输入/输出字段（会话协议字段由执行引擎管理；含 stm_hyp/rttm_hyp 时间轴）")
+    print("5. 参考参数定义（correct_answer/query/pause/input_lastword/stm_ref 等，从音频标注提取）")
     print("6. 清理无维度参数映射（已由维度级映射管理）")
     print("7. 算法-维度关联（所有维度）")
     print()

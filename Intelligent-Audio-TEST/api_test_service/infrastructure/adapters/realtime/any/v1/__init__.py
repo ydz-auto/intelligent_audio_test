@@ -230,6 +230,17 @@ class RealtimeAdapterBase(ApiVendorAdapter):
     def reset_round_state(self) -> None:
         self._client.reset_round_state()
 
+    def begin_round(self, interruption: bool = False) -> None:
+        """进入新一轮：透传传输层重建本轮回复归属基线（正常轮=轮开始，
+        打断轮 commit 时；见 RealtimeWSClient.begin_round）。"""
+        if self._client is not None:
+            self._client.begin_round(interruption)
+
+    def reset_barge_in_baseline(self) -> None:
+        """只清打断基线（保留跨轮流式到达的回复音频/帧），透传传输层。"""
+        if self._client is not None:
+            self._client.reset_barge_in_baseline()
+
     @staticmethod
     def _as_bool(value) -> bool:
         """布尔兼容解析（int/bool/str，单一来源：RealtimeWSClient._as_bool）。"""
@@ -292,6 +303,13 @@ class RealtimeAdapterBase(ApiVendorAdapter):
         if self._client is None:
             return []
         return list(getattr(self._client, 'ai_audio_marks', []) or [])
+
+    @property
+    def ai_audio_split(self) -> dict:
+        """本轮回复归属基线前后的 AI 音频字节数（透传传输层，打断轮口径）"""
+        if self._client is None:
+            return {'before': 0, 'after': 0}
+        return self._client.ai_audio_split
 
     @property
     def last_error(self) -> Optional[str]:

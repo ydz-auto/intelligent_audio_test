@@ -331,10 +331,13 @@ export function ExecutionResults({
       })
     )
       return true
-    // 参考字段：key 含 rttm/stm 直接算；json 类 key 需值结构校验
+    // 参考字段：key 含 rttm/stm 直接算；json 类 key / __by_device__ 多设备分组需值结构校验
     for (const [key, value] of Object.entries(caseItem.referenceParams ?? {})) {
-      if (/rttm|stm/i.test(key) && value) return true
-      if (/json/i.test(key) && value && hasTimelineData((value as ReportReferenceParam).json ?? (value as ReportReferenceParam).value)) return true
+      if (!value) continue
+      if (/rttm|stm/i.test(key)) return true
+      if (/json/i.test(key) && hasTimelineData((value as ReportReferenceParam).json ?? (value as ReportReferenceParam).value)) return true
+      // __by_device__（后端多设备分组）或未知包装：按结构兜底判定
+      if (hasTimelineData(value)) return true
     }
     return false
   }, [fieldMapping, caseItem.algorithmResults, caseItem.referenceParams])

@@ -32,6 +32,7 @@ class _FakeClient:
         self._commit_ts = None
         self.committed = False
         self.chunks = []
+        self.speak_wait_calls = 0
 
     def recv(self, timeout=None):
         if not self._events:
@@ -54,6 +55,7 @@ class _FakeClient:
         self.committed = True
 
     def wait_ai_speaking(self, start_timeout=None, stop_check=None):
+        self.speak_wait_calls += 1
         return True
 
     def wait_ai_complete(self, start_timeout=None, end_timeout=None,
@@ -122,7 +124,68 @@ def test_render_failure_marks_flow_failed():
     assert client.chunks == []
 
 
-def test_plan_skips_when_ai_not_started():
-    """模型未按 timing 开口：计划策略为跳过本轮而非判执行失败。"""
+def test_normal_round_drains_playback_only_before_last_round():
+    """非最后一轮正常轮收轮前等播放耗尽；最后一轮不等。"""
+    calls = []
+    driver = _driver({'round_number': 1})
+    driver._wait_ai_playback_drain = (
+        lambda ctx, output: calls.append(ctx.round_number))
+    client = _FakeClient()
+
+    def _run(round_number, round_index, total_rounds):
+        ctx = RealtimeRoundContext(
+            client=client, api_config=SimpleNamespace(id=7),
+            round_config={'round_number': round_number},
+            round_number=round_number, task_id='T1', case_config={},
+            round_mode=RealtimeRoundMode.NORMAL.value,
+            round_index=round_index, total_rounds=total_rounds)
+        return driver.run(ctx)
+
+    _run(1, 0, 2)
+    assert calls == [1]
+    calls.clear()
+    _run(2, 1, 2)
+    assert calls == []
+
+
+def test_plan_continues_when_ai_not_started():
+    """模型未按 timing 开口：计划策略为继续播放本轮音频，而非跳过。"""
     plan = build_voice_llm_round_plan({'round_number': 1})
-    assert plan.on_ai_not_started == 'skip'
+    assert plan.on_ai_not_started == 'continue'
+
+
+def test_timing_missed_still_plays_round_audio():
+    """timing 落空：本轮音频仍要推给模型并等回复，不标记跳过。"""
+    round_config = {'round_number': 3, 'interruption_delay_ms': 1}
+    client = _FakeClient()
+    client.output['audio'] = bytearray()
+    client.output['ai_complete'] = True
+    client._events = []
+    ctx = RealtimeRoundContext(
+        client=client, api_config=SimpleNamespace(id=7),
+        round_config=round_config, round_number=3, task_id='T1',
+        case_config={}, round_mode=RealtimeRoundMode.INTERRUPTION.value)
+    observation = _driver(round_config).run(ctx)
+    assert client.committed is True
+    assert len(client.chunks) == 1
+    assert observation.success is True
+    assert observation.skipped is False
+    assert observation.metadata['result']['timing_missed'] is True
+
+
+def test_prev_reply_finished_skips_start_wait():
+    """轮次边界 reset 清掉 ai_complete 后，上一轮回复已结束的信号不再空等开口。"""
+    round_config = {'round_number': 4, 'interruption_delay_ms': 1}
+    client = _FakeClient()
+    client.output['audio'] = bytearray()
+    client.output['ai_complete'] = False
+    client._events = []
+    ctx = RealtimeRoundContext(
+        client=client, api_config=SimpleNamespace(id=7),
+        round_config=round_config, round_number=4, task_id='T1',
+        case_config={}, round_mode=RealtimeRoundMode.INTERRUPTION.value,
+        prev_reply_finished=True)
+    observation = _driver(round_config).run(ctx)
+    assert client.speak_wait_calls == 0
+    assert client.committed is True
+    assert observation.metadata['result']['timing_missed'] is True

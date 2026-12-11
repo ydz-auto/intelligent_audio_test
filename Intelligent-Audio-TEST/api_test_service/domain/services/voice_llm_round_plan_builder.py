@@ -55,7 +55,7 @@ def build_voice_llm_round_plan(round_config) -> RoundExecutionPlan:
         expect_reply=not is_reject,
         # 一期仅表达计划意图；实际模式仍由传输对象按厂商方言归一化
         mode="interruption" if play_during_reply else "normal",
-        # 模型未按 timing 预期开口：跳过本轮直接播下一轮，不判执行失败
-        # （是否拒识/打断达标由评估维度判定）
-        on_ai_not_started="skip",
+        # 模型未按 timing 预期开口：退化为普通轮继续播放本轮音频并等回复，
+        # 保证每一轮输入都真实送给模型，不跳过本轮（是否打断达标由评估维度判定）
+        on_ai_not_started="continue",
     )
