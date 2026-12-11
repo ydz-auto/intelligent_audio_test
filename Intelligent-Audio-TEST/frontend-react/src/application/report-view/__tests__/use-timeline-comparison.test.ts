@@ -328,12 +328,75 @@ describe('build 多设备 / 多结果类型 / 差异表', () => {
     expect(referenceRow.parts).toEqual([
       { speaker: 'REF_A', colorSpeaker: 'REF_A', purity: 1, duration: 2 },
     ])
-    // 结果行段色 = 最接近的参考说话人，段内保留重叠纯度
-    expect(realtimeRow.parts.map((part) => part.speaker)).toEqual(['Y', 'X'])
+    // 结果行段色 = 最接近的参考说话人，段内保留重叠纯度；堆叠顺序 = 说话人出现时间（X 先于 Y）
+    expect(realtimeRow.parts.map((part) => part.speaker)).toEqual(['X', 'Y'])
     expect(realtimeRow.parts.map((part) => part.colorSpeaker)).toEqual(['REF_A', 'REF_A'])
-    expect(realtimeRow.parts.map((part) => part.purity)).toEqual([0.5, 1])
+    expect(realtimeRow.parts.map((part) => part.purity)).toEqual([1, 0.5])
     expect(realtimeRow.total).toBe(3)
     expect(finalRow.total).toBe(2)
+  })
+
+  it('同一结果的 STM / RTTM 文本段一致 → 只保留一行（不出现重复轨）', () => {
+    const { result } = renderHook(() => useTimelineComparison())
+    const built = result.current.build(
+      [
+        algoResult({
+          device: 'dev-101',
+          paramCode: 'stm_hyp',
+          value: 'realtime_session 1 user 0.000 3.439\nrealtime_session 1 ai 3.987 16.989',
+          deviceId: 101,
+          resultType: 'api',
+        }),
+        algoResult({
+          device: 'dev-101',
+          paramCode: 'rttm_hyp',
+          paramType: 'rttm',
+          value:
+            'SPEAKER realtime_session 1 0.000 3.439 <NA> <NA> user <NA>\n' +
+            'SPEAKER realtime_session 1 3.987 13.002 <NA> <NA> ai <NA>',
+          deviceId: 101,
+          resultType: 'api',
+        }),
+      ],
+      {},
+      ['stm'],
+      HEADERS
+    )
+    const group = built.groups.find((item) => item.deviceId === '101')!
+    expect(group.rows).toHaveLength(1)
+    expect(group.durationRows).toHaveLength(1)
+    // 段按时间轴顺序堆叠：user（0-3.439）在前，ai（3.987-16.989）在后
+    const [row] = group.durationRows
+    expect(row.parts.map((part) => part.speaker)).toEqual(['user', 'ai'])
+    expect(row.parts.map((part) => part.duration)).toEqual([3.44, 13])
+    expect(row.total).toBe(16.44)
+  })
+
+  it('RTTM 的 end = start + dur 浮点尾差（0.1+0.2）不把同一轨判成两轨', () => {
+    const { result } = renderHook(() => useTimelineComparison())
+    const built = result.current.build(
+      [
+        algoResult({
+          device: 'dev-101',
+          paramCode: 'stm_hyp',
+          value: 'A 1 user 0.100 0.300 内容',
+          deviceId: 101,
+          resultType: 'api',
+        }),
+        algoResult({
+          device: 'dev-101',
+          paramCode: 'rttm_hyp',
+          paramType: 'rttm',
+          value: 'SPEAKER A 1 0.100 0.200 <NA> <NA> user <NA>',
+          deviceId: 101,
+          resultType: 'api',
+        }),
+      ],
+      {},
+      ['stm'],
+      HEADERS
+    )
+    expect(built.groups[0].rows).toHaveLength(1)
   })
 
   it('结果说话人与参考无重叠 → 段色为空（前端灰色兜底）', () => {

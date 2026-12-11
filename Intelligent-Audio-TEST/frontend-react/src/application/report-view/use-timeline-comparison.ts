@@ -70,6 +70,8 @@ export interface TimelineSpeakerStat {
   speaker: string
   duration: number
   colorIndex: number
+  /** 该说话人最早出现的起始时间（秒），用于堆叠段按时间轴顺序排列 */
+  firstStart: number
 }
 
 /** 结果说话人差异行（差异表） */
@@ -83,6 +85,8 @@ export interface TimelineDiffRow {
   purity: number
   /** 结果说话人累计时长（秒） */
   duration: number
+  /** 该说话人最早出现的起始时间（秒），用于堆叠段按时间轴顺序排列 */
+  firstStart: number
   /** 重叠分布（按参考说话人降序） */
   distribution: Array<{ speaker: string; overlap: number }>
 }
@@ -386,16 +390,23 @@ export function computeOptimalSpeakerMapping(
 
 function speakerStatsOf(segments: TimelineSegment[]): TimelineSpeakerStat[] {
   const durations = new Map<string, number>()
+  const firstStarts = new Map<string, number>()
   for (const seg of segments) {
     durations.set(seg.speaker, (durations.get(seg.speaker) ?? 0) + Math.max(0, seg.end - seg.start))
+    const prevStart = firstStarts.get(seg.speaker)
+    if (prevStart === undefined || seg.start < prevStart) {
+      firstStarts.set(seg.speaker, seg.start)
+    }
   }
+  // 堆叠段按说话人首次出现的时间排序（行内即时间轴顺序），同一时刻再按时长降序
   return [...durations.entries()]
     .map(([speaker, duration]) => ({
       speaker,
       duration: round(duration),
       colorIndex: speakerColorIndex(speaker),
+      firstStart: round(firstStarts.get(speaker) ?? 0, 3),
     }))
-    .sort((a, b) => b.duration - a.duration)
+    .sort((a, b) => a.firstStart - b.firstStart || b.duration - a.duration)
 }
 
 /** 结果说话人差异统计（最接近参考说话人 / 重叠时长 / 纯度 / 分布） */
@@ -408,6 +419,10 @@ function diffRowsOf(
     .map((speaker) => {
       const own = resultSegments.filter((seg) => seg.speaker === speaker)
       const duration = own.reduce((sum, seg) => sum + Math.max(0, seg.end - seg.start), 0)
+      const firstStart = own.reduce(
+        (min, seg) => Math.min(min, seg.start),
+        Number.POSITIVE_INFINITY
+      )
       const distribution = new Map<string, number>()
       for (const seg of own) {
         for (const ref of referenceSegments) {
@@ -427,6 +442,7 @@ function diffRowsOf(
         overlap: nearest?.overlap ?? 0,
         purity: duration > 0 && nearest ? Math.min(1, round(nearest.overlap / duration, 3)) : 0,
         duration: round(duration),
+        firstStart: round(Number.isFinite(firstStart) ? firstStart : 0, 3),
         distribution: ranked,
       }
     })
@@ -451,13 +467,18 @@ function referenceDurationRow(stats: TimelineSpeakerStat[]): TimelineDurationRow
 }
 
 /** 结果累计时长行（段色取最接近参考说话人，未匹配为空 → 前端灰色，段内标纯度） */
-function resultDurationRow(row: TimelineResultRow): TimelineDurationRow {
-  const parts: TimelineDurationPart[] = row.diff.map((item) => ({
-    speaker: item.resultSpeaker,
-    colorSpeaker: item.referenceSpeaker ?? '',
-    purity: item.purity,
-    duration: item.duration,
-  }))
+function resultDurationRow(row: TimelineResultRow, hasReference = true): TimelineDurationRow {
+  // 段按时间轴顺序堆叠（说话人首次出现时间升序），不是按时长降序
+  const parts: TimelineDurationPart[] = [...row.diff]
+    .sort((a, b) => a.firstStart - b.firstStart || b.duration - a.duration)
+    .map((item) => ({
+      speaker: item.resultSpeaker,
+      // 参考轨为空时（如未配置参考的 API 结果）退回说话人自身配色，避免整条灰掉无法分辨
+      colorSpeaker:
+        item.referenceSpeaker ?? (hasReference ? '' : item.resultSpeaker),
+      purity: item.purity,
+      duration: item.duration,
+    }))
   return {
     key: `result:${row.paramCode || `${row.resource}:${row.resultType ?? ''}`}`,
     label: row.label,
@@ -591,6 +612,8 @@ export function useTimelineComparison() {
 
       // ---------- 结果：按设备 + 结果类型分行 ----------
       const rows: TimelineResultRow[] = []
+      // 同一结果的 STM / RTTM 是同一轨的两种文本形态，段完全一致时只保留一条（避免重复行）
+      const seenTracks = new Map<string, Set<string>>()
       for (const item of algorithmResults ?? []) {
         const source = item as ReportAlgorithmResult & {
           deviceId?: number | string | null
@@ -605,6 +628,15 @@ export function useTimelineComparison() {
         const paramCode = String(item.paramCode ?? '')
         // 多轮结果字段码形如 `stm_hyp@round:2` → 行标签追加轮次，避免同名行混淆
         const roundNo = paramCode.match(/@round:(\d+)/)?.[1]
+        const trackKey = `${deviceId}|${resource}|${resultType ?? ''}|${roundNo ?? ''}`
+        // 毫秒精度对齐：RTTM 的 end = start + dur 有浮点尾差，直接比原值会把同一轨判成两轨
+        const signature = segments
+          .map((seg) => `${seg.speaker}:${seg.start.toFixed(3)}:${seg.end.toFixed(3)}`)
+          .join(',')
+        const seen = seenTracks.get(trackKey) ?? new Set<string>()
+        if (seen.has(signature)) continue
+        seen.add(signature)
+        seenTracks.set(trackKey, seen)
         const typedSegments = segments.map((seg) => ({
           ...seg,
           rawSpeaker: seg.speaker,
@@ -668,11 +700,12 @@ export function useTimelineComparison() {
             row.diff = diffRowsOf(row.segments, group.referenceSegments)
           }
           // 累计时长：参考一行 + 每个结果行一行（行内按说话人堆叠）
+          const hasReference = group.referenceSegments.length > 0
           group.durationRows = [
             ...(group.referenceSpeakerStats.length > 0
               ? [referenceDurationRow(group.referenceSpeakerStats)]
               : []),
-            ...group.rows.map(resultDurationRow),
+            ...group.rows.map((row) => resultDurationRow(row, hasReference)),
           ]
           return group
         })
