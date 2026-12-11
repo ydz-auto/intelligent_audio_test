@@ -218,24 +218,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
             <option value="js046">JS046 · 静默拒识（2 轮：拒识 + 正常）</option>
           </select>
         </label>
-        <span class="seg" role="group" aria-label="视图">
-          <button type="button" aria-pressed="true" data-view="whole">整段拼接</button>
-          <button type="button" aria-pressed="false" data-view="round">按轮分轨</button>
-        </span>
         <span class="spacer"></span>
         <span class="field" id="voice-span">横轴 0 – 60.0s（会话连续时间）</span>
       </div>
 
       <div class="legend" id="voice-legend"></div>
       <div id="voice-timeline"></div>
-    </div>
-
-    <div class="card">
-      <div class="cardHead">
-        <span class="cardTitle">逐轮核对</span>
-        <span class="cardNote">轮次类型 / 用户时长 / 小艺时长 / 回复延迟 / 打断点</span>
-      </div>
-      <div id="voice-rounds-table"></div>
     </div>
   </section>
 
@@ -440,7 +428,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     }
   };
 
-  let voiceView = 'whole';
   let voiceSampleKey = 'dd171';
   const sample = () => VOICE_SAMPLES[voiceSampleKey];
 
@@ -487,72 +474,19 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
       axis(d.duration);
   }
 
-  function voiceByRound() {
-    const d = sample();
-    return d.rounds.map((r) => {
-      const start = r.input[0];
-      const end = Math.max(r.input[1], r.ai ? r.ai[1] : r.input[1]);
-      const span = Math.max(0.5, end - start);
-      const meta = ROUND_TYPE[r.type] || ROUND_TYPE.normal;
-      const userLane = track([{ start: r.input[0] - start, end: r.input[1] - start, color: USER.color, speaker: 'user' }], span, { label: 'user' });
-      const aiLane = r.ai
-        ? track([{ start: r.ai[0] - start, end: r.ai[1] - start, color: AI.color, speaker: 'ai' }], span, { label: 'ai' })
-        : '<div class="laneRow"><span class="laneLabel">ai</span><div class="track"><span class="noReply">无回复（' + meta.label + '）</span></div></div>';
-      const latencyText = r.latency === null || r.latency === undefined
-        ? '延迟 —'
-        : r.latency < 0 ? '跨轮延迟 ' + fmt(r.latency) + 's' : '延迟 ' + fmt(r.latency) + 's';
-      return '<div class="speakerSection"><div class="speakerHead">' + roundTypeChip(r.type) +
-        '<span class="name">第' + r.no + '轮</span>' +
-        '<span class="durations">' + fmt(start) + '–' + fmt(end) + 's · 用户 ' + fmt(r.input[1] - r.input[0]) +
-        's · 小艺 ' + (r.ai ? fmt(r.ai[1] - r.ai[0]) : '0.0') + 's · ' + latencyText + '</span></div>' +
-        userLane + aiLane + axis(span, span > 6 ? 2 : 1) + '</div>';
-    }).join('');
-  }
-
-  function renderVoiceTable() {
-    const d = sample();
-    const rows = d.rounds.map((r) => {
-      const aiDur = r.ai ? r.ai[1] - r.ai[0] : 0;
-      const latency = r.latency === null || r.latency === undefined
-        ? '—'
-        : r.latency < 0 ? '跨轮（' + fmt(r.latency) + 's）' : fmt(r.latency) + 's';
-      const end = Math.max(r.input[1], r.ai ? r.ai[1] : r.input[1]);
-      return '<tr><td>第 ' + r.no + ' 轮</td><td>' + roundTypeChip(r.type) + '</td>' +
-        '<td class="muted">' + fmt(r.input[0]) + ' – ' + fmt(end) + 's</td>' +
-        '<td class="num">' + fmt(r.input[1] - r.input[0]) + 's</td>' +
-        '<td class="num">' + (r.ai ? fmt(aiDur) + 's' : '—') + '</td>' +
-        '<td class="num">' + latency + '</td>' +
-        '<td class="muted">' + r.note + '</td></tr>';
-    }).join('');
-    document.getElementById('voice-rounds-table').innerHTML =
-      '<table><thead><tr><th>轮次</th><th>类型</th><th>时间区间</th><th class="num">用户时长</th>' +
-      '<th class="num">小艺时长</th><th class="num">回复延迟</th><th>说明</th></tr></thead><tbody>' +
-      rows + '</tbody></table>';
-  }
-
   function renderVoice() {
-    const whole = voiceView === 'whole';
     const d = sample();
-    document.getElementById('voice-span').textContent = whole
-      ? '横轴 0 – ' + fmt(d.duration) + 's（会话连续时间）'
-      : '按轮视图：每轮从该轮起点起算';
+    document.getElementById('voice-span').textContent =
+      '横轴 0 – ' + fmt(d.duration) + 's（会话连续时间）';
     document.getElementById('voice-legend').innerHTML =
       '<span class="item"><i class="swatch" style="background:var(--user)"></i>user（用户输入）</span>' +
       '<span class="item"><i class="swatch" style="background:var(--ai)"></i>ai（小艺回复）</span>' +
       '<span class="item">' + roundTypeChip('normal') + '正常话轮</span>' +
       '<span class="item">' + roundTypeChip('interruption') + '打断轮</span>' +
       '<span class="item">' + roundTypeChip('reject') + '拒识轮</span>';
-    document.getElementById('voice-timeline').innerHTML = whole ? voiceWhole() : voiceByRound();
-    renderVoiceTable();
+    document.getElementById('voice-timeline').innerHTML = voiceWhole();
   }
 
-  document.querySelectorAll('.seg [data-view]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      voiceView = btn.dataset.view;
-      document.querySelectorAll('.seg [data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-      renderVoice();
-    });
-  });
   const sampleSelect = document.getElementById('voice-sample');
   if (sampleSelect) {
     sampleSelect.addEventListener('change', () => {

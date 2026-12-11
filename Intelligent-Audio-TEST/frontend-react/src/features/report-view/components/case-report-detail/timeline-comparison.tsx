@@ -360,81 +360,6 @@ function roundKindChip(kind: RoundKind) {
   )
 }
 
-interface RoundView {
-  no: number
-  kind: RoundKind
-  start: number
-  end: number
-  inputStart: number
-  inputEnd: number
-  aiStart: number | null
-  aiEnd: number | null
-  latencyMs: number | null
-  replyDeferred: boolean
-}
-
-/** 轮次窗口：优先用 timeline；E2E 无 timeline 时按结果行的 @round:N 派生 */
-function roundsOf(group: TimelineDeviceGroup, timeline?: SessionTimeline): RoundView[] {
-  const meta = timeline?.rounds ?? []
-  if (meta.length > 0) {
-    const sessionEnd = Math.max(
-      0,
-      ...meta.map(
-        (round) => (round.ai_end_ms ?? round.input_end_ms ?? round.input_start_ms ?? 0) / 1000
-      )
-    )
-    return meta.map((round, index) => {
-      const start = (round.input_start_ms ?? 0) / 1000
-      const next = meta[index + 1]
-      // 轮次边界 = 下一轮输入起点（末轮取会话结束），区间首尾相接
-      const end = next
-        ? (next.input_start_ms ?? start) / 1000
-        : Math.max(sessionEnd, start + 0.001)
-      return {
-        no: Number(round.round_number ?? index + 1),
-        kind: roundKindOf(round),
-        start,
-        end: Math.max(end, start + 0.001),
-        inputStart: start,
-        inputEnd: (round.input_end_ms ?? round.input_start_ms ?? 0) / 1000,
-        aiStart: round.ai_start_ms != null ? round.ai_start_ms / 1000 : null,
-        aiEnd: round.ai_end_ms != null ? round.ai_end_ms / 1000 : null,
-        latencyMs: round.reply_latency_ms ?? null,
-        replyDeferred: Boolean(round.reply_deferred),
-      }
-    })
-  }
-  const derived = new Map<number, RoundView>()
-  for (const row of group.rows) {
-    const no = Number(row.paramCode?.match(/@round:(\d+)/)?.[1] ?? 0)
-    if (!no || derived.has(no)) continue
-    const userSegs = row.segments.filter((seg) => isUserSpeaker(seg.speaker))
-    const aiSegs = row.segments.filter((seg) => isAiSpeaker(seg.speaker))
-    const end = Math.max(0.001, ...row.segments.map((seg) => seg.end))
-    derived.set(no, {
-      no,
-      kind: 'normal',
-      start: 0,
-      end,
-      inputStart: 0,
-      inputEnd: Math.max(0, ...userSegs.map((seg) => seg.end)),
-      aiStart: aiSegs.length > 0 ? Math.min(...aiSegs.map((seg) => seg.start)) : null,
-      aiEnd: aiSegs.length > 0 ? Math.max(...aiSegs.map((seg) => seg.end)) : null,
-      latencyMs: null,
-      replyDeferred: aiSegs.length === 0,
-    })
-  }
-  return [...derived.values()].sort((a, b) => a.no - b.no)
-}
-
-function isUserSpeaker(speaker: string): boolean {
-  return speaker.toLowerCase().includes('user')
-}
-
-function isAiSpeaker(speaker: string): boolean {
-  return speaker.toLowerCase().includes('ai')
-}
-
 /** voice_llm 整段拼接：轮次条带 + 一条 user 轨 + 一条 ai 轨（同一会话时间轴） */
 function VoiceWholeView({
   group,
@@ -476,147 +401,6 @@ function VoiceWholeView({
         )
       })}
       <TimeRuler duration={duration} />
-    </div>
-  )
-}
-
-/** voice_llm 按轮分轨：每轮一节（user / ai 两条轨，各自从该轮起点起算） */
-function VoiceRoundView({
-  group,
-  timeline,
-  selectedSpeaker,
-}: {
-  group: TimelineDeviceGroup
-  timeline?: SessionTimeline
-  selectedSpeaker: string
-}) {
-  const rounds = roundsOf(group, timeline)
-  if (rounds.length === 0) return null
-  const filterSpeakers = (speaker: string) =>
-    selectedSpeaker === '全部' || speaker === selectedSpeaker
-  return (
-    <div className='space-y-4'>
-      {rounds.map((round) => {
-        const span = Math.max(0.5, round.end - round.start)
-        const userSegment: TimelineSegment = {
-          speaker: 'user',
-          start: Math.max(0, round.inputStart - round.start),
-          end: Math.max(0.001, round.inputEnd - round.start),
-          text: '',
-        }
-        const aiSegments: TimelineSegment[] =
-          round.aiStart != null && round.aiEnd != null
-            ? [
-                {
-                  speaker: 'ai',
-                  start: round.aiStart - round.start,
-                  end: round.aiEnd - round.start,
-                  text: '',
-                },
-              ]
-            : []
-        const latencyText =
-          round.latencyMs == null
-            ? '延迟 —'
-            : round.latencyMs < 0
-              ? `跨轮延迟 ${(round.latencyMs / 1000).toFixed(2)}s`
-              : `延迟 ${(round.latencyMs / 1000).toFixed(2)}s`
-        const aiDuration =
-          round.aiStart != null && round.aiEnd != null ? round.aiEnd - round.aiStart : 0
-        return (
-          <div key={round.no} className='space-y-1'>
-            <div className='flex flex-wrap items-center gap-2'>
-              {roundKindChip(round.kind)}
-              <span className='text-xs font-medium'>第{round.no}轮</span>
-              <span className='text-[11px] text-muted-foreground'>
-                {formatSeconds(round.start)}–{formatSeconds(round.end)} · 用户{' '}
-                {formatSeconds(round.inputEnd - round.inputStart)} · 小艺{' '}
-                {formatSeconds(aiDuration)} · {latencyText}
-              </span>
-            </div>
-            {filterSpeakers('user') && (
-              <LaneRow label='user' segments={[userSegment]} duration={span} opacity={1} />
-            )}
-            {filterSpeakers('ai') &&
-              (aiSegments.length > 0 ? (
-                <LaneRow label='ai' segments={aiSegments} duration={span} opacity={1} />
-              ) : (
-                <div className={`grid ${LABEL_COL} items-center gap-2`}>
-                  <span className='text-right text-[11px] text-muted-foreground'>ai</span>
-                  <div className='relative flex h-6 items-center rounded-md bg-muted/40 px-2 text-[10px] text-muted-foreground'>
-                    无回复（{ROUND_KIND_LABEL[round.kind]}）
-                  </div>
-                </div>
-              ))}
-            <TimeRuler duration={span} />
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-/** voice_llm 逐轮核对表 */
-function VoiceRoundTable({
-  group,
-  timeline,
-}: {
-  group: TimelineDeviceGroup
-  timeline?: SessionTimeline
-}) {
-  const rounds = roundsOf(group, timeline)
-  if (rounds.length === 0) return null
-  return (
-    <div className='overflow-x-auto rounded border'>
-      <table className='w-full text-xs'>
-        <thead className='text-muted-foreground'>
-          <tr className='border-b'>
-            <th className='px-2 py-1 text-left font-medium'>轮次</th>
-            <th className='px-2 py-1 text-left font-medium'>类型</th>
-            <th className='px-2 py-1 text-left font-medium'>时间区间</th>
-            <th className='px-2 py-1 text-right font-medium'>用户时长</th>
-            <th className='px-2 py-1 text-right font-medium'>小艺时长</th>
-            <th className='px-2 py-1 text-right font-medium'>回复延迟</th>
-            <th className='px-2 py-1 text-left font-medium'>说明</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rounds.map((round) => {
-            const aiDuration =
-              round.aiStart != null && round.aiEnd != null ? round.aiEnd - round.aiStart : 0
-            const latency =
-              round.latencyMs == null
-                ? '—'
-                : round.latencyMs < 0
-                  ? `跨轮（${(round.latencyMs / 1000).toFixed(2)}s）`
-                  : formatSeconds(round.latencyMs / 1000)
-            const note = round.replyDeferred
-              ? '本轮无回复'
-              : round.kind === 'interruption'
-                ? '用户打断 AI 回复'
-                : round.kind === 'reject'
-                  ? '拒识轮'
-                  : '正常一问一答'
-            return (
-              <tr key={round.no} className='border-b last:border-b-0'>
-                <td className='px-2 py-1'>第 {round.no} 轮</td>
-                <td className='px-2 py-1'>{roundKindChip(round.kind)}</td>
-                <td className='px-2 py-1 text-muted-foreground'>
-                  {formatSeconds(round.start)} – {formatSeconds(round.end)}
-                </td>
-                <td className='px-2 py-1 text-right tabular-nums'>
-                  {formatSeconds(round.inputEnd - round.inputStart)}
-                </td>
-                <td className='px-2 py-1 text-right tabular-nums'>
-                  {aiDuration > 0 ? formatSeconds(aiDuration) : '—'}
-                </td>
-                <td className='px-2 py-1 text-right tabular-nums'>{latency}</td>
-                <td className='px-2 py-1 text-muted-foreground'>{note}</td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
     </div>
   )
 }
@@ -1082,10 +866,8 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
     audioSources.timelineByDevice.get(group.rows[0]?.resource ?? '') ??
     audioSources.timelineByDevice.get(String(group.deviceId))
 
-  // voice_llm：整段拼接 / 按轮分轨（有 timeline 默认整段；E2E 无 timeline 默认按轮）
+  // voice_llm：整段拼接（会话连续时间轴）；无 timeline 时退回按行分轨
   const isVoice = String(caseItem.algorithmType ?? '') === 'voice_llm'
-  const [viewPref, setViewPref] = useState<'whole' | 'round' | null>(null)
-  const voiceView = viewPref ?? (audioSources.timelineByDevice.size > 0 ? 'whole' : 'round')
 
   const audio = caseItem.audios?.find((item) => item.url) ?? caseItem.audios?.[0]
 
@@ -1124,28 +906,6 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
             ))}
           </SelectContent>
         </Select>
-        {isVoice && (
-          <div className='inline-flex overflow-hidden rounded-md border'>
-            <Button
-              type='button'
-              size='sm'
-              variant={voiceView === 'whole' ? 'secondary' : 'ghost'}
-              className='h-8 rounded-none'
-              onClick={() => setViewPref('whole')}
-            >
-              整段拼接
-            </Button>
-            <Button
-              type='button'
-              size='sm'
-              variant={voiceView === 'round' ? 'secondary' : 'ghost'}
-              className='h-8 rounded-none border-l'
-              onClick={() => setViewPref('round')}
-            >
-              按轮分轨
-            </Button>
-          </div>
-        )}
         <div className='ml-auto flex items-center gap-1'>
           <Button type='button' size='icon' variant='outline' className='size-7' onClick={() => zoom(-0.25)}>
             <Minus className='size-3' />
@@ -1178,7 +938,7 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
 
           {visibleGroups.map((group) => {
             const timelineOfGroup = groupTimeline(group)
-            if (isVoice) {
+            if (isVoice && timelineOfGroup) {
               const speakers = [
                 ...new Set(group.rows.flatMap((row) => row.speakerStats.map((item) => item.speaker))),
               ]
@@ -1215,7 +975,7 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
                       style={{ width: `${Math.max(100, scale * 100)}%` }}
                       className='min-w-full'
                     >
-                      {voiceView === 'whole' && timelineOfGroup ? (
+                      {timelineOfGroup ? (
                         <VoiceWholeView
                           group={group}
                           timeline={timelineOfGroup}
@@ -1223,13 +983,7 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
                           selectedSpeaker={selectedSpeaker}
                           resolveAudio={resolveLaneAudio}
                         />
-                      ) : (
-                        <VoiceRoundView
-                          group={group}
-                          timeline={timelineOfGroup}
-                          selectedSpeaker={selectedSpeaker}
-                        />
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -1340,8 +1094,8 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
         </section>
       )}
 
-      {/* ② 各说话人累计时长 */}
-      {durationRows.length > 0 && (
+      {/* ② 各说话人累计时长（仅说话人分割算法） */}
+      {!isVoice && durationRows.length > 0 && (
         <section className='space-y-2 rounded-md border p-3'>
           <div className='flex flex-wrap items-baseline justify-between gap-2'>
             <p className='text-sm font-medium'>各说话人累计时长</p>
@@ -1353,8 +1107,8 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
         </section>
       )}
 
-      {/* ③ 结果说话人差异 */}
-      {diffItems.length > 0 && (
+      {/* ③ 结果说话人差异（仅说话人分割算法） */}
+      {!isVoice && diffItems.length > 0 && (
         <section className='space-y-2 rounded-md border p-3'>
           <div className='flex flex-wrap items-baseline justify-between gap-2'>
             <p className='text-sm font-medium'>结果说话人差异</p>
@@ -1363,22 +1117,6 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
             </span>
           </div>
           <DiffTables items={diffItems} />
-        </section>
-      )}
-
-      {/* ④ voice_llm 逐轮核对 */}
-      {isVoice && visibleGroups.length > 0 && (
-        <section className='space-y-2 rounded-md border p-3'>
-          <div className='flex flex-wrap items-baseline justify-between gap-2'>
-            <p className='text-sm font-medium'>逐轮核对</p>
-            <span className='text-[11px] text-muted-foreground'>
-              轮次类型 / 用户时长 / 小艺时长 / 回复延迟 / 打断点
-            </span>
-          </div>
-          <VoiceRoundTable
-            group={visibleGroups[0]}
-            timeline={groupTimeline(visibleGroups[0])}
-          />
         </section>
       )}
     </div>
