@@ -7,6 +7,11 @@
  */
 import type { CherryPickContainer } from '@/domain/models/cherryPick'
 import type {
+  ExecutionMode,
+  TargetMode,
+  TargetType,
+} from '@/domain/models/testExecution'
+import type {
   CherryPickTask,
   MergeType,
   PublishedTaskDetail,
@@ -173,6 +178,31 @@ export function toTaskListPage(
   }
 }
 
+const TARGET_TYPES: TargetType[] = ['device', 'api']
+const EXECUTION_MODES: ExecutionMode[] = ['parallel', 'serial']
+
+/**
+ * config.target_modes（snake_case）→ camelCase 领域数组。
+ * 非法项直接丢弃（后端写入前已做枚举/覆盖校验，这里只做防御性读取）。
+ */
+function toTargetModes(config: Record<string, unknown>): TargetMode[] {
+  const raw = config.target_modes
+  if (!Array.isArray(raw)) return []
+  const modes: TargetMode[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    const targetType = record.target_type as TargetType
+    const mode = record.mode as ExecutionMode
+    const targetId = Number(record.target_id)
+    if (!TARGET_TYPES.includes(targetType)) continue
+    if (!EXECUTION_MODES.includes(mode)) continue
+    if (!Number.isInteger(targetId)) continue
+    modes.push({ targetType, targetId, mode })
+  }
+  return modes
+}
+
 /** TaskDetail：后端 snake_case 字段逐一映射 + apiCount/concurrency 派生 */
 export function toTaskDetail(dto: TaskDetailDto): TaskDetailData {
   const config = dto.config ?? {}
@@ -185,6 +215,7 @@ export function toTaskDetail(dto: TaskDetailDto): TaskDetailData {
     evaluationStatus: dto.evaluation_status as TaskDetailData['evaluationStatus'],
     deviceTypes: dto.device_types ?? [],
     config,
+    targetModes: toTargetModes(config),
     algorithmType: dto.algorithm_type,
     algorithmParams: dto.algorithm_params,
     startedAt: dto.started_at,

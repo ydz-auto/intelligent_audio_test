@@ -14,6 +14,7 @@
  * 请求一律经 infrastructure/api/client.ts；snake_case 只在 infrastructure 层出现，
  * 页面层只见 camelCase；动作端点响应 data 本层不消费，成功即返回。
  */
+import type { TargetMode } from '@/domain/models/testExecution'
 import { apiClient } from '@/infrastructure/api/client'
 
 /** 单个删除（软删 → 回收站）：DELETE /tasks/{id} */
@@ -21,14 +22,23 @@ export async function deleteTask(taskId: number): Promise<void> {
   await apiClient.delete<unknown>(`/tasks/${taskId}`)
 }
 
-/** 更新任务（重命名/描述）：PUT /tasks/{id} {name?, description?}（task:update，INT-1277） */
+/**
+ * 更新任务：PUT /tasks/{id}（task:update）。
+ * - 名称/描述：INT-1277；
+ * - 逐目标执行方式（target_modes，INT-1115）：仅执行前可改，服务端校验覆盖全部目标。
+ */
 export async function updateTask(
   taskId: number,
-  patch: { name?: string; description?: string }
+  patch: { name?: string; description?: string; targetModes?: TargetMode[] }
 ): Promise<void> {
   await apiClient.put<unknown>(`/tasks/${taskId}`, {
     name: patch.name,
     description: patch.description,
+    target_modes: patch.targetModes?.map((item) => ({
+      target_type: item.targetType,
+      target_id: item.targetId,
+      mode: item.mode,
+    })),
   })
 }
 

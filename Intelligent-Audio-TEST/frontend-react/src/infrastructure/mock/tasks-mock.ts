@@ -759,6 +759,7 @@ export const MOCK_TASK_DETAIL: TaskDetailData = {
   evaluationStatus: 'evaluating',
   deviceTypes: ['smart_speaker'],
   config: { concurrency: 4, rounds: 3 },
+  targetModes: [],
   algorithmType: 'asr_streaming',
   algorithmParams: { beam_size: 8, chunk_len: 960 },
   startedAt: '2026-10-15T08:42:00',

@@ -34,6 +34,7 @@ import {
   useReviewRecordScope,
   useScopedReviewHistory,
 } from '@/application/tasks/useReview'
+import { AiButton } from '@/components/common/ai-button'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -425,30 +426,26 @@ function TaskCaseRow({
           </Button>
         )}
         {canAiReview && isTerminal && (
-          <Button
-            variant='ghost'
+          <AiButton
             size='icon-sm'
-            className='text-muted-foreground'
             disabled={reviewLoading}
             aria-label='灵犀复核'
             title='灵犀复核（灵犀Agent 对话式复核，可追问）'
             onClick={onAiReview}
           >
             <Sparkles aria-hidden='true' className='size-3.5' />
-          </Button>
+          </AiButton>
         )}
         {canAiReview && isTerminal && (
-          <Button
-            variant='ghost'
+          <AiButton
             size='icon-sm'
-            className='text-muted-foreground/70'
             disabled={reviewLoading}
             aria-label='快速复核'
             title='快速复核（一次性状态机，无需追问的快速复检）'
             onClick={onQuickReview}
           >
             <Zap aria-hidden='true' className='size-3.5' />
-          </Button>
+          </AiButton>
         )}
         <Button
           variant='ghost'

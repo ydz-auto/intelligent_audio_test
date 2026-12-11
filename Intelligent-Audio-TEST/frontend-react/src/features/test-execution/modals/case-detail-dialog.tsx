@@ -36,6 +36,7 @@ import { stream, streamByPath } from '@/infrastructure/api/audios-api'
 import { fetchCaseExecutionDetail, fetchCaseLogs } from '@/infrastructure/api/test-execution-api'
 import { fetchTaskDetail } from '@/infrastructure/api/tasks-list-api'
 import { usePermissions } from '@/application/hooks/use-permissions'
+import { AiButton } from '@/components/common/ai-button'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -613,16 +614,15 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
                   </Button>
                 )}
                 {canAiReview && (
-                  <Button
-                    variant='ghost'
+                  <AiButton
                     size='sm'
-                    className='text-muted-foreground h-7 gap-1 text-xs'
+                    className='text-foreground h-7 gap-1 px-2 text-xs'
                     onClick={() => void openAiReview()}
                     title='灵犀复核（灵犀Agent 对话式复核，可追问；建议层不直接修改统计）'
                   >
                     <Sparkles aria-hidden='true' className='size-3' />
                     灵犀复核
-                  </Button>
+                  </AiButton>
                 )}
               </div>
               {hasExecutionData ? (

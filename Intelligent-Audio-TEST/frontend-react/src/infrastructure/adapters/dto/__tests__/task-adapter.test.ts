@@ -94,7 +94,10 @@ const detailDto: TaskDetailDto = {
   execution_status: 'completed',
   evaluation_status: 'completed',
   device_types: ['e2e'],
-  config: { concurrent_tasks: 3 },
+  config: {
+    concurrent_tasks: 3,
+    target_modes: [{ target_type: 'device', target_id: 9, mode: 'serial' }],
+  },
   algorithm_type: 'asr_streaming',
   algorithm_params: null,
   started_at: '2026-10-30T10:00:00',
@@ -220,6 +223,10 @@ describe('toTaskDetail', () => {
     // 派生字段（config 内部是后端配置原文，键不转换）
     expect(detail.concurrency).toBe(3)
     expect(detail.apiCount).toBe(1)
+    // INT-1115：逐目标执行方式从 config.target_modes 映射为 camelCase
+    expect(detail.targetModes).toEqual([
+      { targetType: 'device', targetId: 9, mode: 'serial' },
+    ])
 
     const brief = detail.cases[0]
     expect(brief.caseId).toBe('929e5dbb-2279-4b66-8cb4-23da895db367')

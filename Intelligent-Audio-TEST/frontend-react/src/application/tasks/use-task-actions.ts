@@ -9,6 +9,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
+import type { TargetMode } from '@/domain/models/testExecution'
 import { ApiError } from '@/infrastructure/api/api-error'
 import {
   batchDeleteTasks,
@@ -155,6 +156,17 @@ export function useTaskActions() {
     onError: (error) => toast.error(toErrorMessage(error, '更新任务失败')),
   })
 
+  /** 执行前修改逐目标执行方式（PUT /tasks/{id} {target_modes}；服务端校验状态门禁 + 覆盖） */
+  const updateTargetModes = useMutation({
+    mutationFn: ({ taskId, modes }: { taskId: number; modes: TargetMode[] }) =>
+      updateTask(taskId, { targetModes: modes }),
+    onSuccess: () => {
+      toast.success('执行方式已更新')
+      invalidateTasks()
+    },
+    onError: (error) => toast.error(toErrorMessage(error, '更新执行方式失败')),
+  })
+
   return {
     remove,
     batchRemove,
@@ -168,5 +180,6 @@ export function useTaskActions() {
     stop,
     removeCase,
     rename,
+    updateTargetModes,
   }
 }

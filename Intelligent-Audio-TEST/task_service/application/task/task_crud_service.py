@@ -129,9 +129,11 @@ class TaskCrudService:
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def update(self, task_id: int, data: dict) -> dict:
-        """更新任务名称/描述。
+        """更新任务名称/描述，及执行前的逐目标执行方式（config.target_modes）。
 
         INT-423：私有任务非 owner 更新返回 403。
+        INT-1115：target_modes 仅允许在非运行态修改（TARGET_MODES_EDITABLE_TASK_STATUSES），
+        且必须恰好覆盖任务全部执行目标一次；校验通过后与名称/描述同事务落库。
         """
         try:
             task = task_repository.get_task_orm(task_id)
@@ -145,16 +147,52 @@ class TaskCrudService:
             except PermissionError as e:
                 return {'success': False, 'message': str(e), 'data': None, 'code': 403}
 
-            updated = task_repository.update_task(
-                task_id, name=data.get('name'), description=data.get('description'),
-                visibility=data.get('visibility'),
-            )
+            update_kwargs = {
+                'name': data.get('name'),
+                'description': data.get('description'),
+                'visibility': data.get('visibility'),
+            }
+            if 'target_modes' in data:
+                error = self._apply_target_modes_update(task, data.get('target_modes'), update_kwargs)
+                if error is not None:
+                    return error
+
+            updated = task_repository.update_task(task_id, **update_kwargs)
             if not updated:
                 return {'success': False, 'message': '未找到任务', 'data': None, 'code': 404}
             return {'success': True, 'message': '任务已更新', 'data': {'id': task_id, 'name': data.get('name')}}
         except Exception as e:
             logger.error(f"更新任务失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
+
+    @staticmethod
+    def _apply_target_modes_update(task, raw_target_modes, update_kwargs: dict):
+        """校验执行方式并写入 update_kwargs['config']；失败返回错误响应 dict。"""
+        from shared.utils.status_constants import TARGET_MODES_EDITABLE_TASK_STATUSES
+        from task_service.domain.services.target_modes import (
+            TargetModesValidationError,
+            apply_target_modes,
+            normalize_target_modes,
+            validate_target_modes_coverage,
+        )
+
+        if task.status not in TARGET_MODES_EDITABLE_TASK_STATUSES:
+            return {
+                'success': False,
+                'message': f'当前任务状态（{task.status}）不允许修改执行方式，请先停止任务',
+                'data': None, 'code': 400,
+            }
+        try:
+            items = normalize_target_modes(raw_target_modes)
+            # 空数组/None = 清空配置（全目标并行），无需覆盖校验
+            if items:
+                validate_target_modes_coverage(
+                    items, task_repository.list_case_target_keys(task.id))
+        except TargetModesValidationError as e:
+            return {'success': False, 'message': str(e), 'data': None, 'code': 400}
+
+        update_kwargs['config'] = apply_target_modes(task.config, items)
+        return None
 
     def delete(self, task_id: int) -> dict:
         """软删除任务。

@@ -131,13 +131,16 @@ function LaneBlock({ lane }: { lane: ExecutionLane }) {
   )
 }
 
-export function ExecutionDiagram({
-  devices,
-  apis,
+/** 纯展示层：供创建页与「重新执行」弹窗共用（数据由调用方按各自受控源派生）。 */
+export function ExecutionDiagramView({
+  lanes,
+  isEmpty,
   className,
-}: ExecutionDiagramProps) {
-  const { lanes, isEmpty } = useExecutionDiagram(devices, apis)
-
+}: {
+  lanes: ExecutionLane[]
+  isEmpty: boolean
+  className?: string
+}) {
   return (
     <section
       aria-label='执行示意'
@@ -178,4 +181,13 @@ export function ExecutionDiagram({
       )}
     </section>
   )
+}
+
+export function ExecutionDiagram({
+  devices,
+  apis,
+  className,
+}: ExecutionDiagramProps) {
+  const { lanes, isEmpty } = useExecutionDiagram(devices, apis)
+  return <ExecutionDiagramView lanes={lanes} isEmpty={isEmpty} className={className} />
 }

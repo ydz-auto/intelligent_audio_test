@@ -21,6 +21,7 @@ function makeDetail(overrides: Partial<TaskDetailData> = {}): TaskDetailData {
     evaluationStatus: 'completed',
     deviceTypes: [],
     config: {},
+    targetModes: [],
     algorithmType: null,
     algorithmParams: null,
     startedAt: null,

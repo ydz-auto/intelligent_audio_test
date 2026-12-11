@@ -6,6 +6,8 @@
  * 状态枚举原值见 Vue frontend/src/domain/enums.ts（domain 层单一来源，这里照搬枚举语义）。
  */
 
+import type { TargetMode } from './testExecution'
+
 /** 执行状态枚举（后端 task.py `execution_status`：pending/queued/running/completed/failed/paused/stopped/skipped/merged） */
 export type TaskExecutionStatus =
   | 'pending'
@@ -178,6 +180,11 @@ export interface TaskDetailData {
   evaluationStatus: TaskEvaluationStatus | null
   deviceTypes: string[]
   config: Record<string, unknown>
+  /**
+   * 逐目标执行方式（INT-1115：config.target_modes → camelCase）。
+   * 缺省空数组 = 全目标并行；列表顺序即串行链顺序。
+   */
+  targetModes: TargetMode[]
   algorithmType: string | null
   algorithmParams: Record<string, unknown> | null
   startedAt: string | null

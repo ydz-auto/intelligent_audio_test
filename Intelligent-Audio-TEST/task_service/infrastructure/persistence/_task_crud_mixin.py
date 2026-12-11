@@ -527,10 +527,12 @@ class TaskCrudMixin:
     # ========== task_crud_service 兼容方法 ==========
 
     def update_task(self, task_id: int, name: str = None,
-                    description: str = None, visibility: str = None) -> bool:
-        """更新任务名称/描述（updated_by_user_id 记录操作人，INT-141）。
+                    description: str = None, visibility: str = None,
+                    config: Optional[Dict[str, Any]] = None) -> bool:
+        """更新任务名称/描述/可见性/配置（updated_by_user_id 记录操作人，INT-141）。
 
         visibility（INT-466）：可见性切换（shared/private；None 不更新）。
+        config：整份任务配置（调用方已合并 target_modes 等变更；None 不更新）。
 
         Returns:
             True 如果任务存在且已更新；False 如果任务不存在。
@@ -547,6 +549,8 @@ class TaskCrudMixin:
                 task.description = description
             if visibility is not None:
                 task.visibility = visibility
+            if config is not None:
+                task.config = config or None
             task.updated_by_user_id = get_current_user_id()
             task.updated_at = utcnow()
             session.commit()
@@ -556,6 +560,38 @@ class TaskCrudMixin:
             raise
         finally:
             session.close()
+
+    def list_case_target_keys(self, task_id: int) -> List[Tuple[str, str]]:
+        """任务未移除 TaskCase 行的执行目标键 (target_type, str(target_id))。
+
+        与执行引擎 `_row_target_key` 同口径：
+        - device_type='physical'（含历史 NULL）→ ('device', device_id)
+        - device_type ∈ {http_api, websocket_api} → ('api', device_id)
+        device_id 为空的行不可解析目标，不返回（引擎同样不按目标门控）。
+        """
+        from shared.models.common_enums import DeviceType, TargetType
+        from shared.utils.status_utils import task_case_not_removed
+
+        session = get_db_session()
+        try:
+            rows = session.query(TaskCase.device_type, TaskCase.device_id).filter(
+                TaskCase.task_id == task_id,
+                task_case_not_removed(TaskCase),
+            ).all()
+        finally:
+            session.close()
+
+        keys: List[Tuple[str, str]] = []
+        for device_type, device_id in rows:
+            if not device_id:
+                continue
+            normalized_type = device_type or DeviceType.PHYSICAL.value
+            if normalized_type == DeviceType.PHYSICAL.value:
+                keys.append((TargetType.DEVICE.value, str(device_id)))
+            elif normalized_type in (DeviceType.HTTP_API.value,
+                                     DeviceType.WEBSOCKET_API.value):
+                keys.append((TargetType.API.value, str(device_id)))
+        return keys
 
     def update_cases(self, task_id: int, action: str,
                      case_ids: List[str],

@@ -14,6 +14,7 @@ import { ReexecuteScopeDialog } from '../reexecute-scope-dialog'
 
 const retryTaskMock = vi.hoisted(() => vi.fn())
 const reevaluateTaskMock = vi.hoisted(() => vi.fn())
+const updateTaskMock = vi.hoisted(() => vi.fn())
 const useTaskDetailMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/application/tasks/use-task-detail', () => ({
@@ -23,6 +24,10 @@ vi.mock('@/application/tasks/use-task-detail', () => ({
 vi.mock('@/infrastructure/api/tasks-control-api', () => ({
   retryTask: retryTaskMock,
   reevaluateTask: reevaluateTaskMock,
+}))
+
+vi.mock('@/infrastructure/api/tasks-actions-api', () => ({
+  updateTask: updateTaskMock,
 }))
 
 function renderDialog(actionType: 'retry' | 'reevaluate') {
@@ -49,7 +54,9 @@ describe('ReexecuteScopeDialog', () => {
   beforeEach(() => {
     retryTaskMock.mockReset()
     reevaluateTaskMock.mockReset()
+    updateTaskMock.mockReset()
     useTaskDetailMock.mockReset()
+    updateTaskMock.mockResolvedValue(undefined)
     useTaskDetailMock.mockReturnValue({
       data: { cases: [], reviewCount: 0 },
       isLoading: false,
@@ -73,6 +80,62 @@ describe('ReexecuteScopeDialog', () => {
     await waitFor(() => {
       expect(onOpenChange).toHaveBeenCalledWith(false)
     })
+  })
+
+  it('重新执行前先保存逐目标执行方式，再发起重试', async () => {
+    useTaskDetailMock.mockReturnValue({
+      data: {
+        cases: [
+          {
+            caseId: 'case-1',
+            targets: [
+              { targetType: 'device', deviceId: '13', apiId: null, targetName: '小艺' },
+              { targetType: 'device', deviceId: '9', apiId: null, targetName: '拒识' },
+            ],
+          },
+        ],
+        targetModes: [],
+        reviewCount: 0,
+      },
+      isLoading: false,
+      isError: false,
+    })
+    renderDialog('retry')
+
+    // 目标在「每行模式选择」与「执行示意」各出现一次
+    expect(screen.getAllByText('小艺')).toHaveLength(2)
+    expect(screen.getByText('执行示意')).toBeInTheDocument()
+
+    await userEvent.click(screen.getAllByRole('radio', { name: '串行' })[0])
+    // 切换后示意图实时重绘：串行链出现
+    expect(screen.getByText('串行 · 依次执行')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '确认' }))
+
+    await waitFor(() => {
+      expect(updateTaskMock).toHaveBeenCalledWith(417, {
+        targetModes: [
+          { targetType: 'device', targetId: 13, mode: 'serial' },
+          { targetType: 'device', targetId: 9, mode: 'parallel' },
+        ],
+      })
+    })
+    expect(retryTaskMock).toHaveBeenCalledTimes(1)
+    // 必须先落执行方式再发起重试（引擎按 task.config.target_modes 派发）
+    expect(updateTaskMock.mock.invocationCallOrder[0]).toBeLessThan(
+      retryTaskMock.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('未修改执行方式时不发额外更新请求', async () => {
+    renderDialog('retry')
+
+    await userEvent.click(screen.getByRole('button', { name: '确认' }))
+
+    await waitFor(() => {
+      expect(retryTaskMock).toHaveBeenCalledTimes(1)
+    })
+    expect(updateTaskMock).not.toHaveBeenCalled()
   })
 
   it('重新评估成功后失效任务列表 query', async () => {

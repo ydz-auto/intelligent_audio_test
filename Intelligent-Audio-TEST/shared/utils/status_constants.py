@@ -81,6 +81,14 @@ class ResultExcludeStatus:
 # 任务终态状态集合（completed/failed/stopped）
 FINISHED_TASK_STATUSES = frozenset({TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.STOPPED})
 
+# 逐目标执行方式（config.target_modes）可编辑的任务状态集合。
+# 仅允许「执行前」修改：待执行 + 可重新执行/重试的非运行态；
+# 运行/排队/暂停/评估过渡中一律禁改（改配置对已派发用例无效，且会与引擎抢读）。
+TARGET_MODES_EDITABLE_TASK_STATUSES = frozenset({
+    TaskStatus.PENDING, TaskStatus.COMPLETED, TaskStatus.FAILED,
+    TaskStatus.STOPPED, TaskStatus.SKIPPED,
+})
+
 # 结果类型缺值哨兵（INT-1510 §8.2.2）：UX「结果类型待补充」桶的对外取值。
 # 落库为 NULL（test_results.result_type），读侧输出本值，过滤参数同值命中缺值桶。
 # 定义在本模块（零依赖）以免读侧为拿一个常量而 import 对象存储基础设施。

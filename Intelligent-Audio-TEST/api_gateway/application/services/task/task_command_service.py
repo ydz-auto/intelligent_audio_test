@@ -9,6 +9,7 @@ from api_gateway.infrastructure.acl import TaskConfigAclRepositoryImpl
 from api_gateway.schemas.task import (
     TaskCreateRequest,
     TaskCreateData,
+    TaskUpdateRequest,
     TaskUpdateCasesRequest,
     TaskBatchActionRequest,
     TaskUpdateCasesData,
@@ -345,7 +346,14 @@ class TaskCommandService:
         pre_data = preload_private_state(
             lambda: _task_acl.get_task_detail(task_id).get('data') or {})
 
-        result = _task_acl.update(task_id, json_data)
+        try:
+            payload = TaskUpdateRequest.model_validate(json_data).model_dump(
+                exclude_unset=True)
+        except ValidationError as e:
+            first = e.errors()[0] if e.errors() else {}
+            return error_response(first.get('msg', '参数校验失败'), http_code=422)
+
+        result = _task_acl.update(task_id, payload)
 
         if not result.get('success'):
             code = result.get('code', 400)

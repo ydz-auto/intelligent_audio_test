@@ -45,6 +45,20 @@ function buildLane(targetType: TargetType, laneTargets: DiagramTarget[]): Execut
   }
 }
 
+/**
+ * 目标列表 → 双道执行示意（纯函数，供创建页 hook 与「重新执行」弹窗复用）。
+ * 空道折叠；lane 内顺序 = 目标列表顺序 = 串行链顺序。
+ */
+export function buildExecutionLanes(targets: DiagramTarget[]): ExecutionLane[] {
+  const lanes = [
+    buildLane('device', targets.filter((t) => t.targetType === 'device')),
+    buildLane('api', targets.filter((t) => t.targetType === 'api')),
+  ]
+  return lanes.filter(
+    (lane) => lane.parallelTargets.length + lane.serialTargets.length > 0
+  )
+}
+
 export function useExecutionDiagram(devices: Device[], apis: ApiConfig[]) {
   const { payload } = useTargetModes()
 
@@ -87,22 +101,7 @@ export function useExecutionDiagram(devices: Device[], apis: ApiConfig[]) {
   )
 
   /** 双道：设备道 / API 道各自独立（互不等待；空道折叠，不出现在 lanes 中） */
-  const deviceLane = useMemo(
-    () => buildLane('device', targets.filter((t) => t.targetType === 'device')),
-    [targets]
-  )
-  const apiLane = useMemo(
-    () => buildLane('api', targets.filter((t) => t.targetType === 'api')),
-    [targets]
-  )
-
-  const lanes = useMemo<ExecutionLane[]>(
-    () =>
-      [deviceLane, apiLane].filter(
-        (lane) => lane.parallelTargets.length + lane.serialTargets.length > 0
-      ),
-    [deviceLane, apiLane]
-  )
+  const lanes = useMemo<ExecutionLane[]>(() => buildExecutionLanes(targets), [targets])
 
   return {
     lanes,

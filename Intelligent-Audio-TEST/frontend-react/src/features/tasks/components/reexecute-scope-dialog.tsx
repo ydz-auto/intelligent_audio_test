@@ -49,8 +49,23 @@ import {
   retryTask,
   type ReexecuteScopeMode,
 } from '@/infrastructure/api/tasks-control-api'
+import { updateTask } from '@/infrastructure/api/tasks-actions-api'
 import { cn } from '@/lib/utils'
+import {
+  buildExecutionLanes,
+  type DiagramTarget,
+} from '@/application/test-execution/useExecutionDiagram'
+import type { DeviceType } from '@/domain/models/device'
+import type { ExecutionMode } from '@/domain/models/testExecution'
+import { ExecutionDiagramView } from '@/features/test-execution/components/execution-diagram'
 import type { TaskCaseBrief } from '@/domain/models/task'
+import {
+  buildTargetModePayload,
+  collectTargets,
+  orderTargets,
+  TargetModesEditor,
+  toModeMap,
+} from '@/features/tasks/detail/target-modes-editor'
 import {
   caseEvaluationStatusLabel,
   caseEvaluationStatusTone,
@@ -86,6 +101,9 @@ const CASE_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'skipped', label: '已跳过' },
   { value: 'stopped', label: '已停止' },
 ]
+
+/** 执行示意图标类型（设备路由）；非法/缺省回落 physical */
+const DEVICE_ICON_KINDS: DeviceType[] = ['physical', 'http_api', 'websocket_api']
 
 const EXECUTION_STATUS_LABEL: Record<string, string> = {
   pending: '等待中',
@@ -139,6 +157,8 @@ export function ReexecuteScopeDialog({
   const [openGroupKeys, setOpenGroupKeys] = useState<Set<string>>(new Set())
   const [selectedDimensionIds, setSelectedDimensionIds] = useState<number[]>([])
   const [reextractDeviceOutput, setReextractDeviceOutput] = useState(false)
+  /** 执行前逐目标并行/串行（仅重新执行；与任务已有 config.target_modes 同源） */
+  const [targetModes, setTargetModes] = useState<Record<string, ExecutionMode>>({})
   const [hardConfirmOpen, setHardConfirmOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   /** 维度候选集每次弹窗打开只初始化一次默认全选（用户后续改动不被覆盖） */
@@ -149,6 +169,45 @@ export function ReexecuteScopeDialog({
 
   /** 本任务已执行用例集（task 详情 task.cases；非全库用例） */
   const taskCases = useMemo(() => detail?.cases ?? [], [detail])
+
+  /** 执行目标列表（按已有配置顺序；同 SN 多行去重），重新执行时逐目标设并行/串行 */
+  const targetEntries = useMemo(
+    () => orderTargets(collectTargets(detail), detail?.targetModes ?? []),
+    [detail]
+  )
+  const targetModePayload = useMemo(
+    () => buildTargetModePayload(targetEntries, targetModes),
+    [targetEntries, targetModes]
+  )
+  const initialTargetModePayload = useMemo(
+    () => buildTargetModePayload(targetEntries, toModeMap(detail?.targetModes ?? [])),
+    [targetEntries, detail?.targetModes]
+  )
+  const targetModesDirty =
+    !isReevaluate &&
+    JSON.stringify(targetModePayload) !== JSON.stringify(initialTargetModePayload)
+
+  /** 执行示意：复用创建页同一套双道派生（设备道/API 道），随下方模式切换实时重绘 */
+  const diagramTargets = useMemo<DiagramTarget[]>(
+    () =>
+      targetEntries.map((target) => ({
+        targetType: target.targetType,
+        targetId: target.targetId,
+        name: target.name,
+        mode: targetModes[target.key] ?? 'parallel',
+        iconKind:
+          target.targetType === 'api'
+            ? 'api'
+            : DEVICE_ICON_KINDS.includes(target.deviceType as DeviceType)
+              ? (target.deviceType as DeviceType)
+              : 'physical',
+      })),
+    [targetEntries, targetModes]
+  )
+  const diagramLanes = useMemo(
+    () => buildExecutionLanes(diagramTargets),
+    [diagramTargets]
+  )
 
   /** 搜索（名称或用例 ID 子串，忽略大小写）+ 状态筛选后的用例集 */
   const filteredCases = useMemo(() => {
@@ -204,6 +263,12 @@ export function ReexecuteScopeDialog({
     setSelectedDimensionIds([])
     setReextractDeviceOutput(false)
   }, [open])
+
+  // 执行方式每次打开以当前配置为初值；详情是异步加载的，targetModes 就绪后同步一次初值
+  useEffect(() => {
+    if (!open) return
+    setTargetModes(toModeMap(detail?.targetModes ?? []))
+  }, [open, detail?.targetModes])
 
   // 重评估维度默认全选（§5.7）：候选集就绪后初始化一次，用户改动不被后续渲染覆盖
   useEffect(() => {
@@ -362,6 +427,10 @@ export function ReexecuteScopeDialog({
         mode: scope,
         caseIds: scope === SCOPE_SELECTED ? selectedCaseIds : [],
       }
+      // 执行方式先落库再发起重试：引擎派发时从 task.config.target_modes 读取
+      if (targetModesDirty) {
+        await updateTask(taskId, { targetModes: targetModePayload })
+      }
       if (isReevaluate) {
         // 空数组 = 全选（不过滤），仅显式子集时下发
         const dimensionIds =
@@ -461,6 +530,28 @@ export function ReexecuteScopeDialog({
                 )
               })}
             </div>
+
+            {/* 执行前逐目标并行/串行（仅重新执行；同 SN 设备仍由物理锁串行） */}
+            {!isReevaluate && (
+              <div className='flex flex-col gap-2 rounded-lg border bg-muted/30 p-3'>
+                <p className='text-sm font-medium'>执行方式</p>
+                <p className='text-muted-foreground text-xs leading-relaxed'>
+                  逐目标设置并行或串行；串行目标按下方顺序依次执行。同一 SN 的设备仍由物理锁强制串行。
+                </p>
+                <TargetModesEditor
+                  targets={targetEntries}
+                  modes={targetModes}
+                  disabled={submitting}
+                  onChange={(key, mode) =>
+                    setTargetModes((prev) => ({ ...prev, [key]: mode }))
+                  }
+                />
+                <ExecutionDiagramView
+                  lanes={diagramLanes}
+                  isEmpty={diagramTargets.length === 0}
+                />
+              </div>
+            )}
 
             {/* 手动选择用例（§5.7：搜索 + 平铺/标签/分组视图 + 状态筛选 + 全选 + 行 Checkbox 列表） */}
             {scope === SCOPE_SELECTED && (

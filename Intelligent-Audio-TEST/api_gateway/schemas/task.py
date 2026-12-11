@@ -351,6 +351,19 @@ class TaskCreateRequest(APIModel):
         return self
 
 
+class TaskUpdateRequest(APIModel):
+    """更新任务请求（PUT /tasks/{id}）。
+
+    target_modes 与创建口径一致（TargetModeItem）。服务端额外校验：
+    仅非运行态可改（TARGET_MODES_EDITABLE_TASK_STATUSES），且必须恰好覆盖
+    任务全部执行目标一次（按 task_case_relations 行解析）。
+    """
+    name: Optional[str] = Field(None)
+    description: Optional[str] = Field(None)
+    visibility: Optional[str] = Field(None)
+    target_modes: Optional[List[TargetModeItem]] = Field(None)
+
+
 class TaskValidateError(APIModel):
     """任务资源归属校验错误项（实验室扩展 INT-540 §4.5）。
 
