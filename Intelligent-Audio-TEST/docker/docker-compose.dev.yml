@@ -1,0 +1,227 @@
+# ============================================================================
+# 本地 dev 叠加层（唯一承载“本地运行假设”的文件）
+#
+# 用法（与 base 同项目）：
+#   docker compose -p intelligent-audio-test \
+#     -f docker/docker-compose.yml -f docker/docker-compose.dev.yml up -d
+#
+# 约定：
+# - docker-compose.yml（base）只放环境无关的公共编排；
+# - 本文件放宿主端口、宿主进程地址（e2e/audio_agent/device）、dev 认证默认、
+#   本地静态目录绑挂、本地 eval_server；
+# - 生产差异在 docker-compose.prod.yml，两边互不引用。
+# ============================================================================
+x-dev-host: &dev-host
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
+
+x-dev-storage: &dev-storage
+  - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
+
+services:
+  postgres:
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+
+  redis:
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+
+  rustfs:
+    ports:
+      - "${RUSTFS_PORT:-9000}:9000"   # S3 API
+      - "${RUSTFS_CONSOLE_PORT:-9001}:9001"   # Console
+
+  db_bootstrap:
+    environment:
+      # 本地引导用户（生产 db_bootstrap 为 no-op，不会种这些账号）
+      DEV_DEFAULT_USERNAME: ${DEV_DEFAULT_USERNAME:-admin}
+      DEV_DEFAULT_ROLE: ${DEV_DEFAULT_ROLE:-admin}
+      DEV_DEFAULT_PASSWORD: ${DEV_DEFAULT_PASSWORD:-admin123}
+      # INT-156 种子 AUTH_MODE 感知：prod 形态不种子 dev 引导用户
+      AUTH_MODE: ${AUTH_MODE:-off}
+      # 评估维度种子端点：本地默认指向 dev 叠加层里的 eval_server
+      EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://eval_server:8888}
+
+  audio_service:
+    # 宿主 audio_agent 已占用 50052，开发栈映射到 50054，避免自环
+    ports:
+      - "127.0.0.1:${AUDIO_SERVICE_PUBLISHED_PORT:-50054}:50052"
+    environment:
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+    volumes: *dev-storage
+
+  api_gateway:
+    <<: *dev-host
+    ports:
+      - "${API_GATEWAY_PORT:-5000}:5000"
+    environment:
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      # e2e 默认跑宿主机 :50051（stack.py 拉起）；隔离栈由 run_stack_iso 覆盖为容器
+      E2E_TEST_SERVICE_HOST: ${E2E_TEST_SERVICE_HOST:-host.docker.internal}
+      E2E_TEST_SERVICE_GRPC_PORT: ${E2E_TEST_SERVICE_GRPC_PORT:-50051}
+      # 硬件面（播放/试听/SPL）与设备采集在宿主进程
+      AUDIO_AGENT_HOST: ${EXECUTOR_HOST:-host.docker.internal}
+      AUDIO_AGENT_GRPC_PORT: 50052
+      DEVICE_SERVICE_HOST: host.docker.internal
+      DEVICE_SERVICE_GRPC_PORT: 50053
+      AUTH_MODE: ${AUTH_MODE:-off}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+      JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-24}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+    volumes: *dev-storage
+
+  task_service:
+    <<: *dev-host
+    ports:
+      - "${TASK_SERVICE_HTTP_PORT:-5001}:5001"
+      - "${TASK_SERVICE_GRPC_PORT:-51061}:51061"
+    environment:
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      E2E_TEST_SERVICE_HOST: ${E2E_TEST_SERVICE_HOST:-host.docker.internal}
+      E2E_TEST_SERVICE_GRPC_PORT: ${E2E_TEST_SERVICE_GRPC_PORT:-50051}
+      AUDIO_AGENT_HOST: ${EXECUTOR_HOST:-host.docker.internal}
+      AUDIO_AGENT_GRPC_PORT: 50052
+      DEVICE_SERVICE_HOST: host.docker.internal
+      DEVICE_SERVICE_GRPC_PORT: 50053
+    volumes: *dev-storage
+
+  evaluation_service:
+    <<: *dev-host
+    ports:
+      - "${EVALUATION_SERVICE_HTTP_PORT:-5004}:5004"
+      - "${EVALUATION_SERVICE_GRPC_PORT:-51091}:51091"
+    environment:
+      AUDIO_AGENT_HOST: ${EXECUTOR_HOST:-host.docker.internal}
+      AUDIO_AGENT_GRPC_PORT: 50052
+      DEVICE_SERVICE_HOST: host.docker.internal
+      DEVICE_SERVICE_GRPC_PORT: 50053
+      # 本地评估编排：直连 dev 叠加层里的 eval_server 容器
+      EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://eval_server:8888}
+      EVAL_FALLBACK_URLS: ${EVAL_FALLBACK_URLS:-http://eval_server:8888}
+      # 评估运行时配置（LLM Judge 端点/Key/模型）从网关内部端点拉取
+      PLATFORM_INTERNAL_URL: http://api_gateway:5000
+      INTERNAL_EVAL_CONFIG_TOKEN: ${INTERNAL_EVAL_CONFIG_TOKEN:-}
+    volumes: *dev-storage
+
+  e2e_test_service:
+    <<: *dev-host
+    ports:
+      - "${E2E_TEST_HTTP_PORT:-5002}:5002"
+      - "${E2E_TEST_GRPC_PORT:-50051}:50051"
+    environment:
+      AUDIO_AGENT_HOST: ${EXECUTOR_HOST:-host.docker.internal}
+      AUDIO_AGENT_GRPC_PORT: 50052
+      DEVICE_SERVICE_HOST: host.docker.internal
+      DEVICE_SERVICE_GRPC_PORT: 50053
+    volumes: *dev-storage
+
+  report_service:
+    <<: *dev-host
+    ports:
+      - "${REPORT_SERVICE_HTTP_PORT:-5006}:5006"
+      - "${REPORT_SERVICE_GRPC_PORT:-51068}:51068"
+    environment:
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      AUDIO_AGENT_HOST: ${EXECUTOR_HOST:-host.docker.internal}
+      AUDIO_AGENT_GRPC_PORT: 50052
+      DEVICE_SERVICE_HOST: host.docker.internal
+      DEVICE_SERVICE_GRPC_PORT: 50053
+    volumes: *dev-storage
+
+  algorithm_service:
+    <<: *dev-host
+    ports:
+      - "${ALGORITHM_SERVICE_HTTP_PORT:-5007}:5007"
+      - "${ALGORITHM_SERVICE_GRPC_PORT:-51067}:51067"
+    environment:
+      AUDIO_AGENT_HOST: ${EXECUTOR_HOST:-host.docker.internal}
+      AUDIO_AGENT_GRPC_PORT: 50052
+    volumes: *dev-storage
+
+  auth_service:
+    <<: *dev-host
+    ports:
+      - "${AUTH_SERVICE_HTTP_PORT:-5009}:5009"
+      - "${AUTH_SERVICE_GRPC_PORT:-51069}:51069"
+    environment:
+      # INT-180：/api/auth/mode 自检端点数据源，与 api_gateway 同一变量
+      AUTH_MODE: ${AUTH_MODE:-off}
+    volumes: *dev-storage
+
+  agent_service:
+    environment:
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      LOG_ENVIRONMENT: ${LOG_ENVIRONMENT:-dev}
+
+  analysis_service:
+    environment:
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      LOG_ENVIRONMENT: ${LOG_ENVIRONMENT:-dev}
+
+  api_test_service:
+    <<: *dev-host
+    environment:
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      AUDIO_AGENT_HOST: ${EXECUTOR_HOST:-host.docker.internal}
+      AUDIO_AGENT_GRPC_PORT: 50052
+      DEVICE_SERVICE_HOST: host.docker.internal
+      DEVICE_SERVICE_GRPC_PORT: 50053
+    volumes: *dev-storage
+
+  frontend:
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+
+  # ==================== 本地评估服务（eval_server）====================
+  # 依赖宿主 ASR 进程（asr_server，默认 http://host.docker.internal:10095）。
+  # 镜像构建（复用 iat-base，避开外网基础镜像）：
+  #   docker build -f docker/Dockerfile.eval_server \
+  #     -t intelligent-audio-test-eval_server:latest ../../eval_server
+  eval_server:
+    restart: unless-stopped
+    image: intelligent-audio-test-eval_server:latest
+    ports:
+      - "8888:8888"
+    environment:
+      ASR_SERVER_URL: ${ASR_SERVER_URL:-http://host.docker.internal:10095}
+      ASR_TIMEOUT: "120"
+      PLATFORM_INTERNAL_URL: http://api_gateway:5000
+      EVAL_INTERNAL_TOKEN: ${INTERNAL_EVAL_CONFIG_TOKEN:-}
+      REDIS_URL: redis://redis:6379/0
+      STATIC_BASE_PATH: /data/static
+      LOG_DIR: /data/static/logs/eval_server
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-auto}
+      OSS_ENDPOINT: ${OSS_ENDPOINT:-http://rustfs:9000}
+      OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      OSS_REGION: ${OSS_REGION:-us-east-1}
+      OSS_ACCESS_KEY: ${OSS_ACCESS_KEY:-intelligent_audio_test}
+      OSS_SECRET_KEY: ${OSS_SECRET_KEY:-intelligent_audio_test666}
+      OSS_BUCKET_NAME: ${OSS_BUCKET_NAME-intelligent-audio-test}
+      OSS_KEY_PREFIX: ${OSS_KEY_PREFIX:-intelligent_audio_test}
+      OSS_ADDRESSING_STYLE: ${OSS_ADDRESSING_STYLE:-}
+      AWS_REQUEST_CHECKSUM_CALCULATION: ${AWS_REQUEST_CHECKSUM_CALCULATION:-when_required}
+      AWS_RESPONSE_CHECKSUM_VALIDATION: ${AWS_RESPONSE_CHECKSUM_VALIDATION:-when_required}
+      LLM_JUDGE_API_KEY: ""
+    volumes:
+      - eval_static:/data/static
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+volumes:
+  eval_static:

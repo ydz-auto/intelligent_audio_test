@@ -64,7 +64,7 @@
 | device_service | 50053 | 50053 | gRPC-only，TCP 探测 |
 
 - 51061-51101 为 Hyper-V/WSL 排除端口段规避后的现役注册值（整体 +1000 平移）。
-- 宿主端口全部可经 `*_PORT` 环境变量覆盖（见 `docker/.env.compose.example`），缺省映射与宿主形态完全一致——下游用例不改即可跑通。
+- 宿主端口全部可经 `*_PORT` 环境变量覆盖（见 `docker/.env.dev.example`），缺省映射与宿主形态完全一致——下游用例不改即可跑通。
 - 健康检查：HTTP 服务容器内 `urllib` 探 `/health`；gRPC-only 服务探 gRPC 端口 TCP；`stop_grace_period: 30s`（uvicorn/gRPC 响应 SIGTERM 优雅退出）。
 
 ### 3.4 frontend（1）
@@ -116,7 +116,7 @@
 
 ## 6. 实现锚点
 
-`docker/docker-compose.yml`（编排，`*_PORT`/`POSTGRES_DB` 参数化 + `db_bootstrap` 门控）· `docker/run_stack.py`（薄封装）· `docker/run_stack_iso.py` + `docker/docker-compose.iso.yml` + `docker/Dockerfile.mock_eval`（多栈并行测试隔离，§5.1）· `tools/iso_stack_smoke.py`（隔离栈验收冒烟）· `docker/Dockerfile.<服务名>`（每个容器化后端一份独立镜像，含 ffmpeg/adb/portaudio）· `docker/Dockerfile.frontend` · `docker/Dockerfile.db_bootstrap` · `docker/db_bootstrap_entrypoint.py`（引导链）· `docker/nginx-frontend.conf`（反代契约 + gzip / 分级缓存，§8.2）· `docker/deploy_demo_frontends.ps1`（演示双址 15173 / 16173 幂等部署，§8.1）· `docker/.env.compose.example`（变量清单）· `run_all.py:524`（只读端口检查）· `shared/config/service_ports.py`（端口注册表）
+`docker/docker-compose.yml`（base：环境无关编排）· `docker/docker-compose.dev.yml`（本地端口/宿主地址/eval_server）· `docker/docker-compose.prod.yml`（生产端口/COS/执行机/profile）· `docker/run_stack.py`（薄封装）· `docker/run_stack_iso.py` + `docker/docker-compose.iso.yml` + `docker/Dockerfile.mock_eval`（多栈并行测试隔离，§5.1）· `tools/iso_stack_smoke.py`（隔离栈验收冒烟）· `docker/Dockerfile.<服务名>`（每个容器化后端一份独立镜像，含 ffmpeg/adb/portaudio）· `docker/Dockerfile.frontend` · `docker/Dockerfile.db_bootstrap` · `docker/db_bootstrap_entrypoint.py`（引导链）· `docker/nginx-frontend.conf`（反代契约 + gzip / 分级缓存，§8.2）· `docker/deploy_demo_frontends.ps1`（演示双址 15173 / 16173 幂等部署，§8.1）· `docker/.env.dev.example` / `docker/.env.prod.example`（dev/prod 变量模板）· `run_all.py:524`（只读端口检查）· `shared/config/service_ports.py`（端口注册表）
 
 ## 7. 落地缺陷与修复（2026-10-16，INT-472 实测发现）
 
@@ -134,7 +134,7 @@
 3. **测试栈 infra 复用容器栈后的隔离库预建**
    - compose postgres 占 5432 后，宿主 postgres 不再起（parallel_stack `_ensure_postgres` 探测 5432 已监听即跳过）；parallel_stack 服务连接 127.0.0.1:5432 的隔离库 `intelligent_audio_test_test` 需在容器 postgres 预建（CREATE DATABASE + 建表/迁移），见 §5。
 4. **`PIP_INDEX_URL` 构建参数未接线**
-   - compose 声明了 `PIP_INDEX_URL` build-arg（`.env.compose.example` 有模板注释），但 `Dockerfile.service` / `Dockerfile.db_bootstrap` 的 `pip install` 未消费它，且 FROM 前声明的 `ARG` 在构建阶段内不生效 → 镜像内 pip 固定走默认源（内网/镜像源加速失效）。
+   - compose 声明了 `PIP_INDEX_URL` build-arg（`.env.dev.example` 有模板注释），但 `Dockerfile.service` / `Dockerfile.db_bootstrap` 的 `pip install` 未消费它，且 FROM 前声明的 `ARG` 在构建阶段内不生效 → 镜像内 pip 固定走默认源（内网/镜像源加速失效）。
    - 修复：两 Dockerfile 在阶段内补 `ARG PIP_INDEX_URL` + `pip install --index-url "${PIP_INDEX_URL}"`；仓库根 .env 配 `PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple`。
 5. **requirements.txt 残留 `hypium` 阻断容器 pip 解析**
    - 2026-10-15 已拍板把 `hypium` 拆出主 requirements（`requirements-device.txt`，device_service 鸿蒙链路专属），但主 requirements.txt 未实际移除（line 63 仍在）——容器内全新 pip 解析触发 hypium→xdevice 依赖与主 requirements 的 `ResolutionImpossible` 冲突（宿主 env 无 hypium，代码懒加载兜底不受影响）。

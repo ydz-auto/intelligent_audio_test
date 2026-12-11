@@ -51,6 +51,7 @@ import time
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPOSE_FILE = os.path.join(PROJECT_ROOT, 'docker', 'docker-compose.yml')
+DEV_OVERRIDE = os.path.join(PROJECT_ROOT, 'docker', 'docker-compose.dev.yml')
 ISO_OVERRIDE = os.path.join(PROJECT_ROOT, 'docker', 'docker-compose.iso.yml')
 PLAN_DIR = os.path.join(PROJECT_ROOT, 'logs', 'iso_stacks')
 
@@ -58,7 +59,7 @@ ISOLATED_TEST_DB_NAME = 'intelligent_audio_test_test'
 POSTGRES_USER = 'intelligent_audio_test'
 POSTGRES_PASSWORD = 'intelligent_audio_test666'
 
-# base 端口（与 docker/docker-compose.yml 发布映射 / shared/config/service_ports.py 一致）
+# base 端口（与 docker/docker-compose.dev.yml 发布映射 / shared/config/service_ports.py 一致）
 # 宿主可覆盖的 HTTP 端口环境变量 → base 端口
 HTTP_PORTS = {
     'API_GATEWAY_PORT': 5000,
@@ -187,7 +188,7 @@ def _stack_env(project: str, offset: int, auth_mode: str, db: str) -> dict:
 
 def _compose(project: str, args: list, env: dict) -> int:
     cmd = ['docker', 'compose', '-p', project,
-           '-f', COMPOSE_FILE, '-f', ISO_OVERRIDE] + args
+           '-f', COMPOSE_FILE, '-f', DEV_OVERRIDE, '-f', ISO_OVERRIDE] + args
     print(f'[ISO-STACK] {" ".join(cmd)}', flush=True)
     return subprocess.run(cmd, env=env).returncode
 
@@ -233,7 +234,8 @@ def _env_from_plan(plan: dict) -> dict:
 
 def _compose_exec_tcp(project: str, service: str, port: int, env: dict, timeout: float = 8.0) -> bool:
     result = subprocess.run(
-        ['docker', 'compose', '-p', project, '-f', COMPOSE_FILE, '-f', ISO_OVERRIDE,
+        ['docker', 'compose', '-p', project, '-f', COMPOSE_FILE,
+         '-f', DEV_OVERRIDE, '-f', ISO_OVERRIDE,
          'exec', '-T', service, 'python', '-c',
          f"import socket; s=socket.create_connection(('127.0.0.1',{port}),{timeout}); s.close()"],
         capture_output=True, timeout=timeout + 10, env=env)

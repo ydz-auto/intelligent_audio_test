@@ -111,7 +111,7 @@ def test_build_and_health_scripts_register_agent_service():
 
 
 def test_env_examples_document_switch_and_secret():
-    compose_env = _read('docker', '.env.compose.example')
+    compose_env = _read('docker', '.env.dev.example')
     for key in ('AGENT_ENABLED', 'AGENT_CREDENTIAL_MASTER_KEY',
                 'AGENT_T2_RUNTIME', 'LOG_ENVIRONMENT'):
         assert key in compose_env, key

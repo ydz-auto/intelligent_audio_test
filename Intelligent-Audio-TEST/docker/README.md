@@ -8,6 +8,20 @@
 
 **构建入口：`python docker/build_stack.py`**（下文所有命令都在仓库根执行）。
 
+## 0. compose 分层（dev / prod 文件已分开）
+
+| 文件 | 职责 |
+|---|---|
+| `docker-compose.yml` | **base**：环境无关编排（build、healthcheck、depends_on、网络、卷、服务发现） |
+| `docker-compose.dev.yml` | **dev**：宿主端口、host.docker.internal、dev 认证默认、本地静态目录、本地 eval_server |
+| `docker-compose.prod.yml` | **prod**：生产端口、执行机地址、COS、profile、eval_server |
+| `docker-compose.iso.yml` / `simprod.yml` / `audio-cache.yml` / `executor.yml` / `eval.yml` | 场景叠加层 |
+
+- 本地：`run_stack.py` 已自动使用 `base + dev`；手动命令要带两个 `-f`。
+- 生产：`base + prod`（命令不变）。
+- 隔离栈：`base + dev + iso`（`run_stack_iso.py` 已内置）。
+- 环境变量模板：本地 `docker/.env.dev.example`，生产 `docker/.env.prod.example`。
+
 ## 1. 为什么有这份文档
 
 2026-10-24 INT-1754 发版时，常规 `docker compose build` **连续两次失败**，最后只能拿既有镜像

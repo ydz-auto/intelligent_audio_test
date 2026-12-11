@@ -3,7 +3,7 @@
 
 背景：INT-1822（D2 source_map 一致性审计）实测发现，D0 A4 要求的
 `DATA_TRANSFER_SERVER_ID`（本端稳定标识，换容器 / 换机不能变）在部署侧根本没配，
-容器回落成 `task_service-<容器 hostname>`；而仓库模板 `docker/.env.compose.example`
+容器回落成 `task_service-<容器 hostname>`；而仓库模板 `docker/.env.dev.example`
 也没有这个键——照模板部署必然重犯。另外 `docker/docker-compose.yml` 的注释把方向
 写反了（写成「导入写 manifest.serverInfo.source」），与实现和设计文档 §5.3 相反：
 **导出**写 `manifest.serverInfo.source`，**导入侧读它**作 `source_map.source_server`。
@@ -21,7 +21,7 @@ import re
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
-_ENV_EXAMPLE_PATH = os.path.join(PROJECT_ROOT, 'docker', '.env.compose.example')
+_ENV_EXAMPLE_PATH = os.path.join(PROJECT_ROOT, 'docker', '.env.dev.example')
 _COMPOSE_PATH = os.path.join(PROJECT_ROOT, 'docker', 'docker-compose.yml')
 
 _KEY = 'DATA_TRANSFER_SERVER_ID'

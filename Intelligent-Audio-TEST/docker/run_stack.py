@@ -33,7 +33,11 @@ import sys
 import time
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-COMPOSE_FILE = os.path.join(BASE_DIR, 'docker', 'docker-compose.yml')
+# base 只放环境无关编排；本地端口/宿主地址/本地 eval_server 在 dev 叠加层
+COMPOSE_FILES = [
+    os.path.join(BASE_DIR, 'docker', 'docker-compose.yml'),
+    os.path.join(BASE_DIR, 'docker', 'docker-compose.dev.yml'),
+]
 
 # INT-1820：compose 项目名必须显式钉住。不传 -p 时 compose 按 compose 文件父目录名推导
 # （= "docker"），与现役栈项目 intelligent-audio-test 不一致——那样 build 会产出栈根本不用的
@@ -75,6 +79,8 @@ HTTP_PROBES = [
     ('transfer_agent', 5010, 'TRANSFER_AGENT_HTTP_PORT'),
     # INT-2456：agent_service 只经网关访问（不发布宿主端口，身份头不可伪造）。
     ('agent_service', 5011, None),
+    # 本地评估编排（dev 叠加层）：宿主发布 8888，容器内同端口探测
+    ('eval_server', 8888, None),
 ]
 # e2e_test_service 默认跑宿主机（stack.py 拉起），固定原生端口；容器形态仅隔离栈使用
 HOST_E2E_HTTP_PORT = 5002
@@ -132,7 +138,8 @@ def _load_env_file():
 
 def _compose(*args):
     """执行 docker compose 子命令（继承当前环境；透传退出码）。"""
-    cmd = ['docker', 'compose', '-p', _project(), '-f', COMPOSE_FILE, *args]
+    cmd = ['docker', 'compose', '-p', _project(),
+           *[flag for path in COMPOSE_FILES for flag in ('-f', path)], *args]
     print(f"[STACK] {' '.join(cmd)}", flush=True)
     result = subprocess.run(cmd, cwd=BASE_DIR)
     return result.returncode
@@ -295,7 +302,9 @@ def _compose_exec_tcp(service, port, timeout=5.0):
     构建期变量时的插值报错（exec 本身只需要运行中的容器）。
     """
     result = subprocess.run(
-        ['docker', 'compose', '-p', _project(), '-f', COMPOSE_FILE, 'exec', '-T', service,
+        ['docker', 'compose', '-p', _project(),
+         *[flag for path in COMPOSE_FILES for flag in ('-f', path)],
+         'exec', '-T', service,
          'python', '-c',
          f"import socket; s=socket.create_connection(('127.0.0.1',{port}),{timeout}); s.close()"],
         capture_output=True, timeout=timeout + 10,

@@ -1464,7 +1464,7 @@ M3 门，登记在此、由后续前端卡收口：
 | INT-2505 | P2-d `dashboard_query` 权限码 `dashboard:read`（网关实为 `home:read`） | 登记 §16 D1（工具当前 `enabled=false`，启用时改码，属工具实现不在本卡范围） |
 | INT-2505 | P2-e §11 审批决策端点 | **已落地**：M2 INT-2466 已实现 `POST /agent/approvals/{id}/decision`（`agent_service/interfaces/api/routes.py`） |
 | INT-2505 | P2-f §15 M0 工具数 3 → 4 | **已修**：M0 行改为「4 个（3 业务 + `tool_search`）」 |
-| INT-2504 | P2-1 生产 fail-fast 依赖 `LOG_ENVIRONMENT=prod`，compose 默认仍是 `dev` | 登记 §16 D2：`docker/.env.compose.example` 已注明生产必须设 `prod`；现网部署清单随下次部署卡显式设置 |
+| INT-2504 | P2-1 生产 fail-fast 依赖 `LOG_ENVIRONMENT=prod`，compose 默认仍是 `dev` | 登记 §16 D2：`docker/.env.prod.example` 已注明生产必须设 `prod`；现网部署清单随下次部署卡显式设置 |
 | INT-2504 | P2-3 §10 缺 `api_key_mask` 字段 | **已修**：§10 `agent_llm_provider` 补 `api_key_mask` |
 | INT-2502 | P2-4 `/api/v1/trash` 前缀不存在 | **已修（INT-2501）**：`shared/agent_tools/contract.py` 已无该前缀；`mcp_registry` 的 `favorites / trash` 只是域描述 |
 | INT-2476 | 09 工具 31 / 207 / 14 口径 | **已核对一致**，本次未改数字（09 §9.1 复述） |
@@ -1492,7 +1492,7 @@ M3 门，登记在此、由后续前端卡收口：
 | D2 | 生产 fail-fast 依赖 `LOG_ENVIRONMENT=prod`，compose 默认 `dev` | `docker/docker-compose.yml` agent_service 段 | 现网缺该值时主密钥缺失不会在启动期暴露（运行期仍 fail-closed）；下次部署卡显式设置并补启动校验用例 |
 
 **关于 INT-2522 D4 / D5**：`AGENT_TOOL_GATEWAY_BASE_URL` 已在
-`docker/.env.compose.example` 列入（注释示例）；部署 / 配置口径见本方案 §12.1 的
+`docker/.env.dev.example` 列入（注释示例）；部署 / 配置口径见本方案 §12.1 的
 「部署与编排」条与 `docker/README.md` §8.1。**INT-2544**：配置真身是
 `agent_service/config/config.py`（不是 `agent_service/config.py`），本方案与代码一致。
 

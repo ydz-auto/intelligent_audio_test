@@ -67,7 +67,10 @@ _PYW = str(Path(PY).with_name('pythonw.exe'))
 RUNNER = _PYW if Path(_PYW).is_file() else PY
 
 PROJECT = os.environ.get('COMPOSE_PROJECT_NAME', 'intelligent-audio-test')
-COMPOSE_FILE = REPO / 'docker' / 'docker-compose.yml'
+COMPOSE_FILES = [
+    REPO / 'docker' / 'docker-compose.yml',
+    REPO / 'docker' / 'docker-compose.dev.yml',
+]
 LOG_DIR = REPO / 'logs' / 'host_services'
 # 执行机形态标记：remote.env 只存在于“数据面在服务器”的部署（官方覆盖机制），
 # 存在即视为执行机——本机不跑任何容器，也不需要 Docker。此时整体跳过 compose
@@ -195,7 +198,8 @@ def published_ports() -> dict[int, int]:
     """
     if not HAS_DOCKER:
         return {}
-    cmd = ['docker', 'compose', '-p', PROJECT, '-f', str(COMPOSE_FILE),
+    cmd = ['docker', 'compose', '-p', PROJECT,
+           *[flag for path in COMPOSE_FILES for flag in ('-f', str(path))],
            'config', '--format', 'json']
     try:
         result = subprocess.run(cmd, cwd=str(REPO), capture_output=True,

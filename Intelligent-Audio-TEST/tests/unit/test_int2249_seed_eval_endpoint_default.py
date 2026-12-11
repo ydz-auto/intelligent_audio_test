@@ -35,7 +35,9 @@ os.environ.setdefault('DATABASE_URI', 'postgresql://u:p@localhost:1/unused')
 
 BOOTSTRAP_PATH = os.path.join(PROJECT_ROOT, 'docker',
                               'db_bootstrap_entrypoint.py')
-COMPOSE_PATH = os.path.join(PROJECT_ROOT, 'docker', 'docker-compose.yml')
+# dev 叠加层承载 db_bootstrap 的评估端点种子缺省（base 已环境无关化）
+COMPOSE_PATH = os.path.join(PROJECT_ROOT, 'docker',
+                            'docker-compose.dev.yml')
 ENV_EXAMPLE_PATH = os.path.join(PROJECT_ROOT, '.env.example')
 
 # 引导链步骤表里出现 / 需要保持一致的全部维度种子脚本

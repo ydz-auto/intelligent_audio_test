@@ -218,8 +218,9 @@ python native_stack.py stop
 启动顺序固定为「本地数据面 → 隧道 → 业务栈 → 宿主三件套」：
 
 ```powershell
-# 1) 数据面：只起本地 PG/Redis（compose 项目 intelligent-audio-test，自动读 docker/.env）
-docker compose -p intelligent-audio-test -f docker/docker-compose.yml up -d postgres redis
+# 1) 数据面：只起本地 PG/Redis（dev 叠加层提供宿主端口；自动读 docker/.env）
+docker compose -p intelligent-audio-test -f docker/docker-compose.yml \
+  -f docker/docker-compose.dev.yml up -d postgres redis
 # 2) 隧道：先起反向 5700/6379 与正向 18888/18889，再起业务
 pwsh -File ssh_tunnels_local.ps1 start
 # 3) 业务容器：必须叠加 prod 覆盖层（提供 x-backend-env / MEDIA_STREAM_PUBLIC_BASE）

@@ -46,6 +46,12 @@ x-backend-env: &backend-env
   INTERNAL_EVAL_CONFIG_TOKEN: ${INTERNAL_EVAL_CONFIG_TOKEN}
   PLATFORM_INTERNAL_URL: http://api_gateway:5000
   LOCAL_STORAGE_ROOT: /app/storage/static
+  # 认证与运行档位（生产 .env 必须显式设置；缺省保持现网 dev 以零行为变化）
+  AUTH_MODE: ${AUTH_MODE:-dev}
+  JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+  JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-24}
+  JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+  LOG_ENVIRONMENT: ${LOG_ENVIRONMENT:-prod}
   # 执行机（blue）地址：e2e / audio_agent / device 均为执行机上的常驻服务，
   # 服务器只经内网 IP 调用，不在本地起容器，也不依赖宿主 SSH 反向隧道。
   # 换执行机只改 .env 的 EXECUTOR_HOST，不用动编排。
@@ -77,11 +83,23 @@ services:
 
   agent_service:
     profiles: ["agent"]
+    environment:
+      <<: *backend-env
 
   # LLM 分析依赖 agent_service 的内部补全端点与平台 Skill 挂载，
   # 与 agent 同 profile 启停；未启动时网关查询返回 503，不影响人工流程。
   analysis_service:
     profiles: ["agent"]
+    environment:
+      <<: *backend-env
+
+  postgres:
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+
+  redis:
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
 
   api_gateway:
     environment:
@@ -90,6 +108,8 @@ services:
       AGENT_ENABLED: ${AGENT_ENABLED:-false}
       # api_test_service 已迁到执行机（10.0.0.9，经 SSH 反向隧道 51071 接入）
       API_TEST_SERVICE_HOST: ${API_TEST_SERVICE_HOST:-10.0.0.9}
+    ports:
+      - "${API_GATEWAY_PORT:-5000}:5000"
     volumes: *local-volume
 
   task_service:
@@ -97,6 +117,9 @@ services:
       <<: *backend-env
       # api_test_service 已迁到执行机（10.0.0.9，经 SSH 反向隧道 51071 接入）
       API_TEST_SERVICE_HOST: ${API_TEST_SERVICE_HOST:-10.0.0.9}
+    ports:
+      - "${TASK_SERVICE_HTTP_PORT:-5001}:5001"
+      - "${TASK_SERVICE_GRPC_PORT:-51061}:51061"
     volumes: *local-volume
 
   evaluation_service:
@@ -109,6 +132,9 @@ services:
       STORAGE_LOCAL_CACHE_ENABLED: ${EVAL_LOCAL_CACHE_ENABLED:-false}
       STORAGE_LOCAL_CACHE_WRITE: ${EVAL_LOCAL_CACHE_WRITE:-false}
       STORAGE_LOCAL_CACHE_ROOT: ${EVAL_LOCAL_CACHE_ROOT:-/app/storage/local}
+    ports:
+      - "${EVALUATION_SERVICE_HTTP_PORT:-5004}:5004"
+      - "${EVALUATION_SERVICE_GRPC_PORT:-51091}:51091"
     volumes: *local-volume
 
   # 生产不部署 e2e：e2e 常驻在执行机（EXECUTOR_HOST:50051），
@@ -144,21 +170,37 @@ services:
       # 报告读结果文件本地优先：先命中 storage_local 冷存副本，缺的自动回源对象存储
       STORAGE_LOCAL_CACHE_ENABLED: ${REPORT_LOCAL_CACHE_ENABLED:-false}
       STORAGE_LOCAL_CACHE_ROOT: ${REPORT_LOCAL_CACHE_ROOT:-/app/storage/local}
+    ports:
+      - "${REPORT_SERVICE_HTTP_PORT:-5006}:5006"
+      - "${REPORT_SERVICE_GRPC_PORT:-51068}:51068"
     volumes: *local-volume
 
   algorithm_service:
     environment:
       <<: *backend-env
+    ports:
+      - "${ALGORITHM_SERVICE_HTTP_PORT:-5007}:5007"
+      - "${ALGORITHM_SERVICE_GRPC_PORT:-51067}:51067"
     volumes: *local-volume
 
   auth_service:
     environment:
       <<: *backend-env
+    ports:
+      - "${AUTH_SERVICE_HTTP_PORT:-5009}:5009"
+      - "${AUTH_SERVICE_GRPC_PORT:-51069}:51069"
     volumes: *local-volume
+
+  frontend:
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
 
   rustfs:
     environment:
       RUSTFS_UNSAFE_BYPASS_DISK_CHECK: "true"
+    ports:
+      - "${RUSTFS_PORT:-9000}:9000"
+      - "${RUSTFS_CONSOLE_PORT:-9001}:9001"
 
   eval_server:
     build:

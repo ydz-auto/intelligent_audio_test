@@ -165,8 +165,9 @@ def test_agent_internal_membership_is_closed_set():
         if 'agent_internal' in (service.get('networks') or []))
     # rustfs（INT-2591）：agent_service 不挂 default，Skills 资源读写需经
     # http://rustfs:9000，容器内必须能解析该主机名。
-    assert members == ['agent_service', 'api_gateway', 'postgres', 'redis',
-                       'rustfs']
+    # analysis_service：内部一次性补全经 http://agent_service:5011 调用。
+    assert members == ['agent_service', 'analysis_service', 'api_gateway',
+                       'postgres', 'redis', 'rustfs']
     for name in ('api_gateway', 'postgres', 'redis', 'rustfs'):
         assert 'default' in _networks(compose, name), name
 

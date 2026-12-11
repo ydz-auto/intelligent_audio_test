@@ -13,11 +13,15 @@ run_all 启动清场也不会击穿栈（清场模式已废除）。
 
 ```bash
 # 1. 环境变量（仓库根 .env 或 export；AUTH_MODE 必填，前端运行时经 GET /auth/mode 读取）
-#    完整清单见 docker/.env.compose.example
+#    本地模板见 docker/.env.dev.example；生产模板见 docker/.env.prod.example
 export AUTH_MODE=dev
 
 # 2. 拉起全栈（构建 + 分离模式启动；容器归 daemon 托管）
+#    base（环境无关）+ dev 叠加层（本地端口/宿主地址/eval_server）
 python docker/run_stack.py up --build
+#    手动 compose 等价写法：
+#    docker compose -p intelligent-audio-test \
+#      -f docker/docker-compose.yml -f docker/docker-compose.dev.yml up -d
 
 # 3. 健康探测（13+ 端点：10 个 HTTP /health + 前端 + 11 gRPC TCP + 3 infra）
 python docker/run_stack.py health
@@ -59,9 +63,10 @@ python docker/run_stack.py down -v --yes
 | redis | 6379 | 6379 |
 | rustfs | 9000 (S3) / 9001 (Console) | 同左 |
 
-上表为快照口径，gRPC 端口以 `shared/config/service_ports.py` 为唯一注册表
+上表为 dev 叠加层（`docker-compose.dev.yml`）的宿主映射快照，gRPC 端口以
+`shared/config/service_ports.py` 为唯一注册表
 （51061-51101 为 Hyper-V 排除段规避后的现役注册值）。宿主端口全部可用环境
-变量覆盖（`*_PORT`，见 `.env.compose.example`）——切换窗口期与宿主旧栈并存
+变量覆盖（`*_PORT`，见 `.env.dev.example`）——切换窗口期与宿主旧栈并存
 验证时，用端口覆盖拉第二套栈即可。
 
 ## 运行时纪律（成员裁定口径）

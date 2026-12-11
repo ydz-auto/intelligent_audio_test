@@ -6,16 +6,14 @@
 种子（或 env 未透传的环境）会把整批维度写成不可达的历史外部端点
 （`http://100.70.20.135:8888`，已下线），评估阶段整批 Connection refused。
 
-缺省指向宿主 mock 裁判替身 `http://host.docker.internal:<MOCK_EVAL_SERVER_HTTP_PORT>`：
-容器内解析到宿主、端口取自 `shared/config/service_ports.py` 唯一来源。
+缺省指向本地再叠加层的评估编排容器 `http://eval_server:8888`：
+容器内可直接解析；宿主侧（脱离 compose 手工跑种子）可通过 EVAL_SERVER_URL 覆盖。
 """
 
 import os
 
-from shared.config.service_ports import MOCK_EVAL_SERVER_HTTP_PORT
-
-# 与 docker/docker-compose.yml 的 db_bootstrap.EVAL_SERVER_URL 缺省值同源
-DEFAULT_EVAL_SERVER_URL = f'http://host.docker.internal:{MOCK_EVAL_SERVER_HTTP_PORT}'
+# 与 docker/docker-compose.dev.yml 的 db_bootstrap.EVAL_SERVER_URL 缺省值同源
+DEFAULT_EVAL_SERVER_URL = 'http://eval_server:8888'
 
 
 def resolve_eval_server_url(environ=None):

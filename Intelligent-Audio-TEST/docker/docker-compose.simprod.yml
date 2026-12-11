@@ -1,7 +1,7 @@
 # Simulated-production deployment overlay for Intelligent-Audio-TEST.
-# Loaded AFTER docker-compose.yml and docker-compose.override.yml:
+# Loaded AFTER docker-compose.yml and docker-compose.prod.yml:
 #   docker compose -p intelligent-audio-test -f docker-compose.yml \
-#     -f docker-compose.override.yml -f docker-compose.simprod.yml up -d
+#     -f docker-compose.prod.yml -f docker-compose.simprod.yml up -d
 #
 # Intent (INT-2076 sim-prod go-live):
 #   - postgres: the deployed stack OWNS the migrated sim-prod data

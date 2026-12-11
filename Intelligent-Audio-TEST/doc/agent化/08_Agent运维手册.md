@@ -53,7 +53,7 @@ agent_service 都按需引用同一模块，不各写一套字符串比较。
 
 只在 `D:\00_code\V10.11.2\Intelligent-Audio-TEST\docker` 操作（部署基线 = `V10.11.2`）：
 
-1. 改 `docker/.env`（该文件不入库，示例见 `.env.compose.example`）：
+1. 改 `docker/.env`（该文件不入库，示例见 `.env.dev.example`）：
    ```ini
    AGENT_ENABLED=true
    # 灰度（不需要灰度就留空/删掉这两行 = 全员放行）
