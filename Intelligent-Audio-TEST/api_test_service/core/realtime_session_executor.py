@@ -295,6 +295,19 @@ class RealtimeSessionExecutor:
                 hooks_state['pending_reply'] = bool(result.get('reply_deferred'))
                 timeline = result.pop('_timeline', None)
                 if timeline:
+                    # 轮次类型 / 用例参数随 timeline 一起下发：报告端只注册 timeline
+                    # 一个 json 字段即可拿到「每轮窗口 + 正常/打断/拒识」全部信息
+                    cfg = ctx.round_config or {}
+                    params = {
+                        str(p.get('field_code')): p.get('field_value')
+                        for p in (cfg.get('algorithm_params') or [])
+                        if isinstance(p, dict)
+                    }
+                    timeline['mode'] = result.get('mode') or 'normal'
+                    timeline['reply_deferred'] = bool(result.get('reply_deferred'))
+                    for code in ('is_reject', 'is_interruption', 'timing', 'type', 'stop_intent'):
+                        if code in params:
+                            timeline[code] = params[code]
                     timeline_rounds.append(timeline)
                 round_output = client.output
                 # 回复被顺延到下一轮（timing=response）时音频累计不清零，这段
@@ -896,6 +909,11 @@ class RealtimeSessionExecutor:
                 }
                 if meta['ai_start_ms'] is not None and meta['input_end_ms'] is not None:
                     meta['reply_latency_ms'] = meta['ai_start_ms'] - meta['input_end_ms']
+                # 轮次类型与用例参数（正常 / 打断 / 拒识）随每轮窗口一起下发
+                for key in ('mode', 'reply_deferred', 'is_reject',
+                            'is_interruption', 'timing', 'type', 'stop_intent'):
+                    if t.get(key) is not None:
+                        meta[key] = t.get(key)
                 rounds_meta.append(meta)
                 if ai_marks and ai_pcm:
                     start = _offset(ai_marks[0][0], out_rate) * 2

@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>报告 · 时间轴对比 · 可视稿 v2</title>
+<style>
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --ink: #111827;
+  --ink2: #374151;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --line2: #f1f3f5;
+  --ok: #15803d;
+  /* 会议纪要：说话人 1 / 说话人 2 */
+  --spk1: #1a7f37;
+  --spk1-ref: #a9cfb6;
+  --spk2: #7eb6f5;
+  --spk2-ref: #cfe4fb;
+  --none: #9ca3af;
+  /* voice_llm：user / ai */
+  --user: #dc2626;
+  --user-ref: #f0b4b4;
+  --ai: #2563eb;
+  --ai-ref: #b9cff5;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.page { max-width: 1080px; margin: 0 auto; padding: 28px 20px 64px; }
+h1 { font-size: 20px; margin: 0 0 6px; letter-spacing: -.01em; }
+.sub { color: var(--muted); font-size: 13px; margin: 0 0 18px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+.card + .card { margin-top: 16px; }
+
+.scenes { display: inline-flex; background: #eef0f3; border-radius: 9px; padding: 3px; gap: 3px; margin-bottom: 16px; }
+.scenes button {
+  appearance: none; border: 0; background: transparent; color: var(--ink2);
+  font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 7px; cursor: pointer;
+}
+.scenes button[aria-selected="true"] { background: #fff; box-shadow: 0 1px 2px rgba(16,24,40,.08); font-weight: 600; }
+
+/* 卡片头 */
+.cardHead { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.cardTitle { font-size: 14.5px; font-weight: 600; }
+.cardNote { color: var(--muted); font-size: 12px; margin-left: auto; }
+
+/* 图例 */
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 10px; font-size: 12px; color: var(--ink2); }
+.legend .item { display: inline-flex; align-items: center; gap: 6px; }
+.swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.swatch.bar { width: 16px; height: 9px; border-radius: 2px; }
+
+/* 工具条 */
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; }
+.toolbar .spacer { flex: 1; }
+.field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.select { font: inherit; font-size: 12px; color: var(--ink2); background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.seg button { appearance: none; border: 0; background: #fff; font: inherit; font-size: 12px; color: var(--ink2); padding: 5px 11px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: #eef2ff; color: #1d4ed8; font-weight: 600; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink2); cursor: pointer; }
+
+/* 说话人 section */
+.speakerSection { padding: 10px 0 6px; border-top: 1px solid var(--line2); }
+.speakerSection:first-of-type { border-top: 0; padding-top: 2px; }
+.speakerHead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.speakerHead .dot { width: 9px; height: 9px; border-radius: 50%; }
+.speakerHead .name { font-size: 13px; font-weight: 600; }
+.speakerHead .durations { color: var(--muted); font-size: 11.5px; }
+.playBtn {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--line); background: #fff; border-radius: 6px;
+  font: inherit; font-size: 11.5px; color: var(--ink2); padding: 3px 9px; cursor: pointer;
+}
+.playBtn:hover { background: #f8fafc; }
+
+/* 轨道 */
+.laneRow { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; }
+.laneRow + .laneRow { margin-top: 5px; }
+.laneLabel { text-align: right; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.track {
+  position: relative; height: 26px; border-radius: 6px; background: #f7f8fa;
+  overflow: hidden;
+}
+.track::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(90deg, #eceef1 1px, transparent 1px);
+  background-size: var(--grid, 20%) 100%;
+}
+.track::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: repeating-linear-gradient(90deg, rgba(17,24,39,.018) 0 var(--grid, 20%), transparent var(--grid, 20%) calc(var(--grid, 20%) * 2));
+}
+.pill {
+  position: absolute; top: 4px; height: 18px; border-radius: 9px;
+  font-size: 9.5px; line-height: 18px; padding: 0 7px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; color: #fff;
+  box-shadow: 0 1px 1px rgba(16,24,40,.06);
+}
+.pill.light { color: #1f2937; }
+.pill:hover { outline: 2px solid rgba(17,24,39,.25); outline-offset: 1px; }
+
+/* 底部刻度 */
+.axisRow { display: grid; grid-template-columns: 96px 1fr; gap: 10px; }
+.axis { position: relative; height: 18px; }
+.axis span {
+  position: absolute; top: 2px; transform: translateX(-50%);
+  font-size: 10.5px; color: var(--muted); white-space: nowrap;
+}
+.axis span:first-child { transform: none; }
+.axis span:last-child { transform: translateX(-100%); }
+
+/* 累计时长 */
+.durRow { display: grid; grid-template-columns: 96px 1fr 56px; align-items: center; gap: 10px; }
+.durRow + .durRow { margin-top: 6px; }
+.durTrack { position: relative; height: 24px; border-radius: 6px; }
+.durSeg {
+  position: absolute; top: 0; height: 24px; border-radius: 12px;
+  display: flex; align-items: center; overflow: hidden; white-space: nowrap;
+  font-size: 11px; padding: 0 10px;
+}
+.durSeg.light { color: #14532d; }
+.durTotal { text-align: right; font-size: 12px; color: var(--muted); }
+
+/* 轮次类型 chip / 轮次底色 / 打断与拒识标记 */
+.rtchip { display: inline-flex; align-items: center; border-radius: 4px; padding: 1px 6px; font-size: 10.5px; line-height: 1.5; }
+.chip-normal { background: #eef1f4; color: #4b5563; }
+.chip-int { background: #fdece1; color: #b45309; }
+.chip-reject { background: #e7eefc; color: #1d4ed8; }
+.roundBand { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.roundBand.type-normal { background: rgba(17, 24, 39, .035); }
+.roundBand.type-interruption { background: rgba(245, 158, 11, .13); }
+.roundBand.type-reject { background: rgba(37, 99, 235, .10); }
+.roundBand.odd { opacity: .55; }
+.roundMark { position: absolute; top: 0; bottom: 0; width: 1px; background: #d97706; pointer-events: none; }
+.roundMark.reject { background: #2563eb; }
+.roundMarkTag { position: absolute; top: -1px; font-size: 9px; color: #b45309; background: #fdf3e7; border-radius: 3px; padding: 0 3px; pointer-events: none; }
+.roundMarkTag.reject { color: #1d4ed8; background: #eaf0fd; }
+.roundChip { position: absolute; top: -1px; font-size: 9.5px; color: #475569; background: #f1f4f8; border-radius: 3px; padding: 0 4px; pointer-events: none; }
+.noReply { position: absolute; left: 6px; top: 3px; font-size: 10px; color: #9ca3af; }
+
+/* 差异表 */
+.groupRow td {
+  background: #f8f9fb; font-weight: 600; font-size: 12px; color: var(--ink2);
+  padding: 6px 10px;
+}
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line2); vertical-align: middle; }
+th { font-size: 11px; color: var(--muted); font-weight: 500; background: #fafbfc; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.tag { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.purity { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
+.purity .meter { width: 74px; height: 6px; border-radius: 3px; background: #eef1f4; overflow: hidden; }
+.purity .meter i { display: block; height: 100%; border-radius: 3px; }
+.dist { color: var(--muted); font-size: 10.5px; margin-top: 2px; }
+.muted { color: var(--muted); }
+.bad { color: #b45309; }
+
+.notes ul { margin: 0; padding-left: 18px; color: var(--ink2); font-size: 12.5px; }
+.notes li { margin: 5px 0; }
+.notes code { background: #f3f4f6; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 11.5px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>报告详情 · 时间轴对比（可视稿 v2）</h1>
+  <p class="sub">会议纪要说话人分割按截图还原；voice_llm 补多轮。两者共用同一套「说话人优先 + 真实时间尺」渲染。</p>
+
+  <div class="scenes" role="tablist">
+    <button role="tab" aria-selected="true" data-scene="diar">① 会议纪要说话人分割</button>
+    <button role="tab" aria-selected="false" data-scene="voice">② voice_llm · 多轮</button>
+  </div>
+
+  <!-- ===================== 场景 1：会议纪要 ===================== -->
+  <section id="scene-diar">
+    <div class="card">
+      <div class="cardHead">
+        <span class="cardTitle">时间轴 · 说话人优先</span>
+        <span class="cardNote">每个说话人 1 条参考轨 + 每设备×结果类型</span>
+      </div>
+      <div id="diar-timeline"></div>
+    </div>
+
+    <div class="card">
+      <div class="cardHead">
+        <span class="cardTitle">各说话人累计时长</span>
+        <span class="cardNote">段色 = 最接近的参考说话人 · 段内 = 重叠纯度</span>
+      </div>
+      <div class="legend" id="diar-dur-legend"></div>
+      <div id="diar-duration"></div>
+    </div>
+
+    <div class="card">
+      <div class="cardHead">
+        <span class="cardTitle">结果说话人差异</span>
+        <span class="cardNote">结果说话人 → 最接近参考说话人 / 重叠时长 / 重叠纯度</span>
+      </div>
+      <div id="diar-diff"></div>
+    </div>
+  </section>
+
+  <!-- ===================== 场景 2：voice_llm ===================== -->
+  <section id="scene-voice" hidden>
+    <div class="card">
+      <div class="toolbar">
+        <label class="field">用例
+          <select class="select" id="voice-sample">
+            <option value="dd171">DD171 · 多次停止（5 轮：正常 + 打断）</option>
+            <option value="js046">JS046 · 静默拒识（2 轮：拒识 + 正常）</option>
+          </select>
+        </label>
+        <span class="seg" role="group" aria-label="视图">
+          <button type="button" aria-pressed="true" data-view="whole">整段拼接</button>
+          <button type="button" aria-pressed="false" data-view="round">按轮分轨</button>
+        </span>
+        <span class="spacer"></span>
+        <span class="field" id="voice-span">横轴 0 – 60.0s（会话连续时间）</span>
+      </div>
+
+      <div class="legend" id="voice-legend"></div>
+      <div id="voice-timeline"></div>
+    </div>
+
+    <div class="card">
+      <div class="cardHead">
+        <span class="cardTitle">逐轮核对</span>
+        <span class="cardNote">轮次类型 / 用户时长 / 小艺时长 / 回复延迟 / 打断点</span>
+      </div>
+      <div id="voice-rounds-table"></div>
+    </div>
+  </section>
+
+  <div class="card notes">
+    <ul>
+      <li><b>标题与结构</b>：会议纪要 = 说话人优先（每个参考说话人一节：参考轨 + 每设备×结果类型一条轨）；累计时长 = 行是来源、段是说话人；差异表按「设备 · 结果类型」分组。</li>
+      <li><b>时间尺</b>：所有轨共用真实秒数，底部刻度 + 竖向网格；参考轨用同色半透明，结果轨用实色。</li>
+      <li><b>voice_llm 多轮</b>：整段视图 = 会话连续时间（轮间静默保留），上方底色 + 竖线标出轮次与「打断点」；按轮视图 = 每轮从该轮起点起算，逐轮核对「用户说多久 / 小艺回多久 / 回复延迟」。</li>
+      <li><b>轮次类型</b>：正常话轮（灰）/ 打断轮（橙，user 在 ai 回复中开口）/ 拒识轮（蓝，来自用例配置 <code>is_reject</code>）；打断轮在时间轴上打竖线标记，拒识轮若 <code>reply_deferred</code> 则在 ai 轨标「无回复」。</li>
+      <li><b>跨轮回复</b>：<code>reply_latency_ms</code> 为负表示 AI 上一轮回复跨到本轮（先开口、后被本轮输入打断），表格里显示「跨轮（-11.15s）」而不是正常延迟。</li>
+      <li><b>去重</b>：同一结果的 <code>stm_hyp</code> / <code>rttm_hyp</code> 是同一条轨，只画一行。</li>
+      <li><b>无参考</b>：不画参考轨，也不出现「参考 0.00s」占位；结果说话人用自身配色。</li>
+    </ul>
+  </div>
+</div>
+
+<script>
+(function () {
+  const fmt = (v) => { const r = Math.round(v * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); };
+
+  function axis(duration, step, columns) {
+    step = step || 2;
+    const ticks = [];
+    for (let t = 0; t <= duration + 0.001; t += step) ticks.push(t);
+    if (ticks[ticks.length - 1] < duration - 0.05) ticks.push(duration);
+    return '<div class="axisRow" style="grid-template-columns:' + (columns || '96px 1fr') + '">' +
+      '<span></span><div class="axis">' +
+      ticks.map((t) => '<span style="left:' + (t / duration) * 100 + '%">' + fmt(t) + 's</span>').join('') +
+      '</div></div>';
+  }
+
+  function track(segments, duration, opts) {
+    opts = opts || {};
+    const grid = duration > 0 ? (2 / duration) * 100 : 25;
+    const pills = segments.map((seg) => {
+      const left = duration > 0 ? (seg.start / duration) * 100 : 0;
+      const width = duration > 0 ? Math.max(0.6, ((seg.end - seg.start) / duration) * 100) : 0;
+      const style = 'left:' + left + '%;width:' + width + '%;background:' + seg.color + ';' +
+        (seg.light ? '' : '') + (seg.opacity ? 'opacity:' + seg.opacity + ';' : '');
+      const cls = 'pill' + (seg.light ? ' light' : '');
+      const tip = seg.speaker + ' ' + fmt(seg.start) + '–' + fmt(seg.end) + 's';
+      return '<div class="' + cls + '" style="' + style + '" title="' + tip + '">' +
+        (width > 7 ? (seg.label || '') : '') + '</div>';
+    }).join('');
+    return '<div class="laneRow"><span class="laneLabel">' + (opts.label || '') + '</span>' +
+      '<div class="track" style="--grid:' + grid + '%">' + pills + '</div></div>';
+  }
+
+  function speakerHead(name, color, durations, withPlay) {
+    return '<div class="speakerHead"><i class="dot" style="background:' + color + '"></i>' +
+      '<span class="name">' + name + '</span>' +
+      '<span class="durations">' + durations + '</span>' +
+      (withPlay ? '<button type="button" class="playBtn" title="播放该说话人的参考音频片段">▶ 分轨</button>' : '') +
+      '</div>';
+  }
+
+  /* ==================== 会议纪要数据（对应截图） ==================== */
+  const SPK1 = { name: '说话人1', color: 'var(--spk1)', ref: 'var(--spk1-ref)', hex: '#1a7f37' };
+  const SPK2 = { name: '说话人2', color: 'var(--spk2)', ref: 'var(--spk2-ref)', hex: '#7eb6f5' };
+  const DIAR_DURATION = 10;
+  const DIAR_SOURCES = ['参考', 'pura90-实时', 'pura90-最终', 'Mate70-实时'];
+
+  const DIAR = {
+    说话人1: {
+      summary: '参考 7.60s · 实时 7.70s · 最终 7.70s · Mate70 7.40s',
+      lanes: {
+        参考: [[0.1, 2.0], [2.5, 4.5], [5.1, 7.2], [7.8, 9.9]],
+        'pura90-实时': [[0.1, 2.1], [2.5, 4.6], [5.2, 7.3], [7.9, 9.9]],
+        'pura90-最终': [[0.1, 2.1], [2.5, 4.6], [5.2, 7.3], [7.9, 9.9]],
+        'Mate70-实时': [[0.1, 2.0], [2.5, 4.5], [5.2, 7.2], [7.9, 9.9]]
+      }
+    },
+    说话人2: {
+      summary: '参考 2.20s · 实时 2.30s · 最终 2.30s · Mate70 2.50s',
+      lanes: {
+        参考: [[2.2, 3.4], [5.4, 6.6], [7.9, 9.9]],
+        'pura90-实时': [[2.2, 3.5], [5.5, 6.7], [7.9, 9.9]],
+        'pura90-最终': [[2.2, 3.5], [5.5, 6.7], [7.9, 9.9]],
+        'Mate70-实时': [[2.2, 3.6], [5.4, 6.7], [7.9, 9.9]]
+      }
+    }
+  };
+
+  const DURATION_ROWS = [
+    { label: '参考', total: 9.8, parts: [
+      { speaker: '说话人1', duration: 7.6, text: '说话人1 7.60s', color: 'var(--spk1-ref)', light: true },
+      { speaker: '说话人2', duration: 2.2, text: '说话人2 2.20s', color: 'var(--spk2-ref)', light: true, dark: true }
+    ] },
+    { label: 'pura90-实时', total: 10.0, parts: [
+      { speaker: '说话人1', duration: 7.7, text: '说话人1 97%', color: 'var(--spk1)' },
+      { speaker: '说话人2', duration: 2.3, text: '说话人2 91%', color: 'var(--spk2)', dark: true }
+    ] },
+    { label: 'pura90-最终', total: 10.0, parts: [
+      { speaker: '说话人1', duration: 7.7, text: '说话人1 99%', color: 'var(--spk1)' },
+      { speaker: '说话人2', duration: 2.3, text: '说话人2 96%', color: 'var(--spk2)', dark: true }
+    ] },
+    { label: 'Mate70-实时', total: 9.9, parts: [
+      { speaker: '说话人1', duration: 7.4, text: '说话人1 96%', color: 'var(--spk1)' },
+      { speaker: '说话人2', duration: 2.5, text: '说话人2 80%', color: 'var(--spk2)', dark: true }
+    ] }
+  ];
+
+  const DIFF_ROWS = [
+    { group: 'pura90 · 实时', rows: [
+      { speaker: '结果说话人1', color: SPK1.hex, duration: '7.70s', ref: '说话人1', overlap: '7.50s', purity: 97 },
+      { speaker: '结果说话人2', color: SPK2.hex, duration: '2.30s', ref: '说话人2', overlap: '2.10s', purity: 91 }
+    ] },
+    { group: 'pura90 · 最终', rows: [
+      { speaker: '结果说话人1', color: SPK1.hex, duration: '7.70s', ref: '说话人1', overlap: '7.60s', purity: 99 },
+      { speaker: '结果说话人2', color: SPK2.hex, duration: '2.30s', ref: '说话人2', overlap: '2.20s', purity: 96 }
+    ] },
+    { group: 'Mate70 · 实时', rows: [
+      { speaker: '结果说话人1', color: SPK1.hex, duration: '7.40s', ref: '说话人1', overlap: '7.10s', purity: 96 },
+      { speaker: '结果说话人2', color: SPK2.hex, duration: '2.50s', ref: '说话人2', overlap: '2.00s', purity: 80,
+        dist: '重叠分布：说话人2 80% / 说话人1 20%' }
+    ] }
+  ];
+
+  function renderDiar() {
+    const tl = Object.entries(DIAR).map(([name, cfg]) => {
+      const spk = name === '说话人1' ? SPK1 : SPK2;
+      const lanes = DIAR_SOURCES.map((src) => {
+        const isRef = src === '参考';
+        const segs = cfg.lanes[src].map(([s, e]) => ({
+          start: s, end: e, color: isRef ? spk.ref : spk.color,
+          speaker: name, light: isRef || name === '说话人2'
+        }));
+        return track(segs, DIAR_DURATION, { label: src });
+      }).join('');
+      return '<div class="speakerSection">' + speakerHead(name, spk.hex, cfg.summary, true) + lanes + axis(DIAR_DURATION) + '</div>';
+    }).join('');
+    document.getElementById('diar-timeline').innerHTML = tl;
+
+    document.getElementById('diar-dur-legend').innerHTML =
+      '<span class="item"><i class="swatch bar" style="background:var(--spk1)"></i>匹配到说话人1</span>' +
+      '<span class="item"><i class="swatch bar" style="background:var(--spk2)"></i>匹配到说话人2</span>' +
+      '<span class="item"><i class="swatch bar" style="background:var(--none)"></i>未匹配</span>';
+
+    const maxTotal = Math.max.apply(null, DURATION_ROWS.map((r) => r.total));
+    document.getElementById('diar-duration').innerHTML = DURATION_ROWS.map((row) => {
+      let cursor = 0;
+      const segs = row.parts.map((p) => {
+        const left = (cursor / maxTotal) * 100;
+        const width = (p.duration / maxTotal) * 100;
+        cursor += p.duration;
+        const cls = 'durSeg' + (p.light ? ' light' : '') + (p.dark ? ' dark' : '');
+        const color = p.light && p.dark ? '#0c3f6e' : (p.light ? '#14532d' : '#fff');
+        return '<div class="' + cls + '" style="left:' + left + '%;width:' + width + '%;background:' + p.color +
+          ';color:' + color + '">' + p.text + '</div>';
+      }).join('');
+      return '<div class="durRow"><span class="laneLabel">' + row.label + '</span>' +
+        '<div class="durTrack">' + segs + '</div>' +
+        '<span class="durTotal">' + row.total.toFixed(2) + 's</span></div>';
+    }).join('') + axis(DIAR_DURATION, 2, '96px 1fr 56px');
+
+    const html = '<table><thead><tr><th>结果说话人</th><th class="num">累计时长</th><th>最接近参考说话人</th>' +
+      '<th class="num">重叠时长</th><th class="num">重叠纯度</th></tr></thead><tbody>' +
+      DIFF_ROWS.map((g) => '<tr class="groupRow"><td colspan="5">' + g.group + '</td></tr>' +
+        g.rows.map((r) => '<tr><td><span class="tag"><i class="dot" style="background:' + r.color + '"></i>' + r.speaker + '</span></td>' +
+          '<td class="num">' + r.duration + '</td>' +
+          '<td>' + r.ref + (r.dist ? '<div class="dist">' + r.dist + '</div>' : '') + '</td>' +
+          '<td class="num">' + r.overlap + '</td>' +
+          '<td class="num"><span class="purity">' + r.purity + '%<span class="meter"><i style="width:' + r.purity +
+          '%;background:' + r.color + '"></i></span></span></td></tr>').join('')
+      ).join('') + '</tbody></table>';
+    document.getElementById('diar-diff').innerHTML = html;
+  }
+
+  /* ==================== voice_llm 多轮（正常 / 打断 / 拒识） ==================== */
+  const USER = { name: 'user', color: 'var(--user)', hex: '#dc2626' };
+  const AI = { name: 'ai', color: 'var(--ai)', hex: '#2563eb' };
+  const ROUND_TYPE = {
+    normal: { label: '正常', chip: 'chip-normal' },
+    interruption: { label: '打断', chip: 'chip-int' },
+    reject: { label: '拒识', chip: 'chip-reject' }
+  };
+
+  // 取真实任务 535 的两条链路：DD171（多次停止 / 打断轮）、JS046（静默拒识 / 拒识轮）
+  const VOICE_SAMPLES = {
+    dd171: {
+      name: 'DD171_恢复前文-多次停止_暂停后继续_购物消费_男_换手机暂停恢复',
+      duration: 60.0,
+      rounds: [
+        { no: 1, type: 'normal', input: [0.0, 4.163], ai: null, latency: null, note: '回复延迟到 5.18s 才开口' },
+        { no: 2, type: 'interruption', input: [13.576, 16.328], ai: [5.18, 31.98], latency: -11.148, note: 'AI 回复中被用户打断' },
+        { no: 3, type: 'interruption', input: [25.552, 27.182], ai: [28.329, 31.929], latency: 1.147, note: '再次打断后重新开口' },
+        { no: 4, type: 'normal', input: [33.225, 34.641], ai: [35.428, 38.998], latency: 0.787, note: '正常一问一答' },
+        { no: 5, type: 'normal', input: [50.579, 52.0], ai: [52.991, 60.006], latency: 0.991, note: '正常一问一答' }
+      ],
+      userSegments: [[0.0, 4.163], [13.576, 16.328], [25.552, 27.182], [33.225, 34.641], [50.579, 52.0]],
+      aiSegments: [[5.18, 31.98], [28.329, 31.929], [35.428, 38.998], [52.991, 60.006]]
+    },
+    js046: {
+      name: 'JS046_静默状态一次拒识-非目标人拒识-上下文拒识_非目标人-0.5m近场讲话',
+      duration: 30.7,
+      rounds: [
+        { no: 1, type: 'reject', input: [0.0, 1.94], ai: [3.018, 6.385], latency: 1.078, note: '非目标人拒识：小艺简短回应、不展开' },
+        { no: 2, type: 'normal', input: [14.937, 16.689], ai: [17.192, 30.612], latency: 0.503, note: '目标用户正常问答' }
+      ],
+      userSegments: [[0.0, 1.94], [14.937, 16.689]],
+      aiSegments: [[3.018, 6.385], [17.192, 30.612]]
+    }
+  };
+
+  let voiceView = 'whole';
+  let voiceSampleKey = 'dd171';
+  const sample = () => VOICE_SAMPLES[voiceSampleKey];
+
+  function roundTypeChip(type) {
+    const meta = ROUND_TYPE[type] || ROUND_TYPE.normal;
+    return '<span class="rtchip ' + meta.chip + '">' + meta.label + '</span>';
+  }
+
+  function voiceWhole() {
+    const d = sample();
+    const bands = d.rounds.map((r, i) => {
+      const start = r.input[0];
+      const end = Math.max(r.input[1], r.ai ? r.ai[1] : r.input[1]);
+      const meta = ROUND_TYPE[r.type] || ROUND_TYPE.normal;
+      return '<div class="roundBand type-' + r.type + (i % 2 ? ' odd' : '') + '" style="left:' +
+        (start / d.duration) * 100 + '%;width:' + ((end - start) / d.duration) * 100 + '%"></div>' +
+        '<div class="roundChip" style="left:calc(' + (start / d.duration) * 100 + '% + 2px)">第' + r.no + '轮 · ' + meta.label + '</div>';
+    }).join('');
+    const marks = d.rounds
+      .filter((r) => r.type !== 'normal')
+      .map((r) => {
+        const left = (r.input[0] / d.duration) * 100;
+        return '<div class="roundMark' + (r.type === 'reject' ? ' reject' : '') + '" style="left:' + left + '%"></div>' +
+          '<div class="roundMarkTag ' + (r.type === 'reject' ? 'reject' : '') + '" style="left:calc(' + left +
+          '% + 2px)">' + (r.type === 'reject' ? '拒识' : '打断') + '</div>';
+      }).join('');
+
+    const userSegs = d.userSegments.map(([s, e]) => ({ start: s, end: e, color: USER.color, speaker: 'user' }));
+    const aiSegs = d.aiSegments.map(([s, e]) => ({ start: s, end: e, color: AI.color, speaker: 'ai' }));
+
+    return '<div class="laneRow"><span></span><div class="track" style="height:16px">' + bands + marks + '</div></div>' +
+      '<div style="margin-left:106px"><div class="legend" style="margin:2px 0 6px">' +
+      '<span class="item"><i class="swatch" style="background:var(--user)"></i>user（用户输入）</span>' +
+      '<span class="item"><i class="swatch" style="background:var(--ai)"></i>ai（小艺回复）</span>' +
+      '<span class="item">上方底色 / 竖线 = 轮次与打断点</span></div></div>' +
+      axis(d.duration) +
+      track(userSegs, d.duration, { label: '结果 · user' }) +
+      track(aiSegs, d.duration, { label: '结果 · ai' }) +
+      axis(d.duration);
+  }
+
+  function voiceByRound() {
+    const d = sample();
+    return d.rounds.map((r) => {
+      const start = r.input[0];
+      const end = Math.max(r.input[1], r.ai ? r.ai[1] : r.input[1]);
+      const span = Math.max(0.5, end - start);
+      const meta = ROUND_TYPE[r.type] || ROUND_TYPE.normal;
+      const userLane = track([{ start: r.input[0] - start, end: r.input[1] - start, color: USER.color, speaker: 'user' }], span, { label: 'user' });
+      const aiLane = r.ai
+        ? track([{ start: r.ai[0] - start, end: r.ai[1] - start, color: AI.color, speaker: 'ai' }], span, { label: 'ai' })
+        : '<div class="laneRow"><span class="laneLabel">ai</span><div class="track"><span class="noReply">无回复（' + meta.label + '）</span></div></div>';
+      const latencyText = r.latency === null || r.latency === undefined
+        ? '延迟 —'
+        : r.latency < 0 ? '跨轮延迟 ' + fmt(r.latency) + 's' : '延迟 ' + fmt(r.latency) + 's';
+      return '<div class="speakerSection"><div class="speakerHead">' + roundTypeChip(r.type) +
+        '<span class="name">第' + r.no + '轮</span>' +
+        '<span class="durations">' + fmt(start) + '–' + fmt(end) + 's · 用户 ' + fmt(r.input[1] - r.input[0]) +
+        's · 小艺 ' + (r.ai ? fmt(r.ai[1] - r.ai[0]) : '0.0') + 's · ' + latencyText + '</span></div>' +
+        userLane + aiLane + axis(span, span > 6 ? 2 : 1) + '</div>';
+    }).join('');
+  }
+
+  function renderVoiceTable() {
+    const d = sample();
+    const rows = d.rounds.map((r) => {
+      const aiDur = r.ai ? r.ai[1] - r.ai[0] : 0;
+      const latency = r.latency === null || r.latency === undefined
+        ? '—'
+        : r.latency < 0 ? '跨轮（' + fmt(r.latency) + 's）' : fmt(r.latency) + 's';
+      const end = Math.max(r.input[1], r.ai ? r.ai[1] : r.input[1]);
+      return '<tr><td>第 ' + r.no + ' 轮</td><td>' + roundTypeChip(r.type) + '</td>' +
+        '<td class="muted">' + fmt(r.input[0]) + ' – ' + fmt(end) + 's</td>' +
+        '<td class="num">' + fmt(r.input[1] - r.input[0]) + 's</td>' +
+        '<td class="num">' + (r.ai ? fmt(aiDur) + 's' : '—') + '</td>' +
+        '<td class="num">' + latency + '</td>' +
+        '<td class="muted">' + r.note + '</td></tr>';
+    }).join('');
+    document.getElementById('voice-rounds-table').innerHTML =
+      '<table><thead><tr><th>轮次</th><th>类型</th><th>时间区间</th><th class="num">用户时长</th>' +
+      '<th class="num">小艺时长</th><th class="num">回复延迟</th><th>说明</th></tr></thead><tbody>' +
+      rows + '</tbody></table>';
+  }
+
+  function renderVoice() {
+    const whole = voiceView === 'whole';
+    const d = sample();
+    document.getElementById('voice-span').textContent = whole
+      ? '横轴 0 – ' + fmt(d.duration) + 's（会话连续时间）'
+      : '按轮视图：每轮从该轮起点起算';
+    document.getElementById('voice-legend').innerHTML =
+      '<span class="item"><i class="swatch" style="background:var(--user)"></i>user（用户输入）</span>' +
+      '<span class="item"><i class="swatch" style="background:var(--ai)"></i>ai（小艺回复）</span>' +
+      '<span class="item">' + roundTypeChip('normal') + '正常话轮</span>' +
+      '<span class="item">' + roundTypeChip('interruption') + '打断轮</span>' +
+      '<span class="item">' + roundTypeChip('reject') + '拒识轮</span>';
+    document.getElementById('voice-timeline').innerHTML = whole ? voiceWhole() : voiceByRound();
+    renderVoiceTable();
+  }
+
+  document.querySelectorAll('.seg [data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      voiceView = btn.dataset.view;
+      document.querySelectorAll('.seg [data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      renderVoice();
+    });
+  });
+  const sampleSelect = document.getElementById('voice-sample');
+  if (sampleSelect) {
+    sampleSelect.addEventListener('change', () => {
+      voiceSampleKey = sampleSelect.value;
+      renderVoice();
+    });
+  }
+
+  document.querySelectorAll('.scenes [data-scene]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const scene = btn.dataset.scene;
+      document.querySelectorAll('.scenes [data-scene]').forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
+      document.getElementById('scene-diar').hidden = scene !== 'diar';
+      document.getElementById('scene-voice').hidden = scene !== 'voice';
+    });
+  });
+
+  renderDiar();
+  renderVoice();
+})();
+</script>
+</body>
+</html>

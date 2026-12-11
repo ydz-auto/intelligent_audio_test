@@ -46,7 +46,7 @@ describe('时间轴对比资源下拉回显（INT-2676）', () => {
 describe('累计时长堆叠行', () => {
   it('参考一行 + 结果一行，段内标纯度、右侧标行总时长', () => {
     render(<TimelineComparison caseItem={CASE_ITEM} report={REPORT} />)
-    expect(screen.getByText(/行 = 来源/)).toBeInTheDocument()
+    expect(screen.getByText('各说话人累计时长')).toBeInTheDocument()
     // 参考行：段内标说话人与时长
     expect(screen.getByText('REF_A 4.00s')).toBeInTheDocument()
     // 结果行：段内标说话人与重叠纯度
@@ -54,5 +54,78 @@ describe('累计时长堆叠行', () => {
     // 行总时长：参考 4.00s、结果 2.00s
     expect(screen.getAllByText('4.00s').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('2.00s').length).toBeGreaterThanOrEqual(1)
+  })
+})
+
+const VOICE_CASE = {
+  ...CASE_ITEM,
+  algorithmResults: [
+    {
+      paramCode: 'stm_hyp',
+      paramType: 'stm',
+      label: '说话人时间轴(STM)',
+      device: 'result_1',
+      deviceId: 1,
+      resultType: 'api',
+      roundNumber: 0,
+      dimensionName: '',
+      rounds: [],
+      value:
+        'realtime_session 1 user 0.000 3.439\nrealtime_session 1 ai 3.987 16.989\n' +
+        'realtime_session 1 user 18.000 20.000',
+    },
+    {
+      paramCode: 'timeline',
+      paramType: 'json',
+      label: '会话时间轴（轮次窗口）',
+      device: 'result_1',
+      deviceId: 1,
+      resultType: 'api',
+      roundNumber: 0,
+      dimensionName: '',
+      rounds: [],
+      value: {
+        user_input_wav: 'oss://case_result/1/1/api/timeline_user.wav',
+        ai_output_wav: 'oss://case_result/1/1/api/timeline_ai.wav',
+        rounds: [
+          {
+            round_number: 1,
+            input_start_ms: 0,
+            input_end_ms: 3439,
+            ai_start_ms: 3987,
+            ai_end_ms: 16989,
+            reply_latency_ms: 548,
+            mode: 'normal',
+          },
+          {
+            round_number: 2,
+            input_start_ms: 18000,
+            input_end_ms: 20000,
+            ai_start_ms: null,
+            ai_end_ms: null,
+            mode: 'normal',
+            is_reject: 'true',
+            reply_deferred: true,
+          },
+        ],
+      },
+    },
+  ],
+  referenceParams: {},
+} as unknown as ReportCaseItem
+
+describe('voice_llm 轮次条带与点击播放', () => {
+  it('轮次条带按轮次类型标注「第N轮 · 正常/打断/拒识」', () => {
+    render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} />)
+    expect(screen.getByText('第1轮 · 正常')).toBeInTheDocument()
+    expect(screen.getByText('第2轮 · 拒识')).toBeInTheDocument()
+  })
+
+  it('结果段渲染为可点击按钮（点击播放该段音频）', () => {
+    render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} />)
+    const playable = screen
+      .getAllByRole('button')
+      .filter((el) => (el.getAttribute('title') ?? '').includes('点击播放该段音频'))
+    expect(playable.length).toBeGreaterThan(0)
   })
 })
