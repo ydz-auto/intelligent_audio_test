@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -48,6 +49,8 @@ export function GenerateReportDialog({
   const [taskId, setTaskId] = useState<number | null>(null)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  /** 生成灵犀分析（HTML 分析报告；报告页优先展示，可切回详细数据） */
+  const [aiAnalysis, setAiAnalysis] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   /** 异步生成 SSE 等待的 AbortController（弹窗关闭/卸载时中止，防订阅泄漏） */
   const submitAbortRef = useRef<AbortController | undefined>(undefined)
@@ -76,6 +79,7 @@ export function GenerateReportDialog({
       setTaskId(null)
       setName('')
       setDescription('')
+      setAiAnalysis(false)
     }
     onOpenChange(next)
   }
@@ -104,7 +108,8 @@ export function GenerateReportDialog({
       const outcome = await generate(
         taskId,
         name || `${selectedTask?.name} 报告`,
-        description || undefined
+        description || undefined,
+        aiAnalysis
       )
       if (outcome.reportId !== undefined) {
         // 任务已有报告（status='exists'）：同步可跳转，无需等待，取消预订阅
@@ -216,6 +221,22 @@ export function GenerateReportDialog({
               />
             </div>
           </div>
+
+          {/* 报告级灵犀分析（可选）：生成后输出 HTML 分析报告，报告页优先展示 */}
+          <label className='flex items-start gap-2 rounded-lg border p-3'>
+            <Checkbox
+              checked={aiAnalysis}
+              className='mt-0.5'
+              onCheckedChange={(checked) => setAiAnalysis(checked === true)}
+            />
+            <span className='space-y-0.5'>
+              <span className='block text-sm font-medium'>生成灵犀分析（输出 HTML 分析报告）</span>
+              <span className='text-muted-foreground block text-xs'>
+                由报告创建人的模型供应商生成；查看报告时优先展示灵犀分析，可一键切回详细数据。
+                生成需要额外时间，失败不影响报告本身。
+              </span>
+            </span>
+          </label>
         </div>
 
         <DialogFooter>

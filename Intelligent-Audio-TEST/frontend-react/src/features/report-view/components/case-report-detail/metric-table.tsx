@@ -114,6 +114,17 @@ export function MetricTable({
     return config?.score_unit ?? config?.unit
   }
 
+  /**
+   * 用例级指标展示值：比率类维度（score_unit='%'）在库里存的是 0~1 小数
+   * （如打断成功数量 1/2 轮 = 0.5），需 ×100 展示为 50%，与报告概览的百分比口径一致。
+   * 已是百分比（>1）的历史数据不再放大。
+   */
+  const metricDisplayValue = (metricName: string, value?: number) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return value
+    if (metricUnit(metricName) !== '%') return value
+    return value >= 0 && value <= 1 ? value * 100 : value
+  }
+
   const metricValue = (metricKey: string, resource?: string) => {
     if (resource) return resourceMetrics[resource]?.[metricKey]
     const first = resources[0]
@@ -228,7 +239,7 @@ export function MetricTable({
       {resources.map((r) => {
         // 独立分组标题行（metricKey 为空）无值；主维度兼分组标题行照常渲染数值
         if (!row.metricKey) return <td key={r} />
-        const v = metricValue(row.metricKey, r)
+        const v = metricDisplayValue(row.metricKey, metricValue(row.metricKey, r))
         const unit = metricUnit(row.metricKey)
         return (
           <td key={r} className='px-3 py-2 font-mono text-xs tabular-nums'>

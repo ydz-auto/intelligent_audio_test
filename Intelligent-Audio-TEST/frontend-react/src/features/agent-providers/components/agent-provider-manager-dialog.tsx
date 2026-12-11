@@ -3,7 +3,7 @@
  * 复用列表、表单与删除确认，与 /agent-providers 页面共享同一套 query 缓存与
  * mutation 口径；因此弹窗内新增的供应商会立即出现在页面与会话摘要中。
  */
-import { Plus } from 'lucide-react'
+import { Plus, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
 
 import {
@@ -127,6 +127,16 @@ export function AgentProviderManagerDialog({
               {AGENT_PROVIDERS_COPY.listDescription}
             </DialogDescription>
           </DialogHeader>
+
+          <div className='border-warning/30 bg-warning/10 flex items-start gap-2 rounded-lg border px-3 py-2'>
+            <ShieldAlert
+              aria-hidden='true'
+              className='text-warning mt-0.5 size-4 shrink-0'
+            />
+            <p className='text-foreground/80 text-xs leading-5'>
+              {AGENT_PROVIDERS_COPY.zoneNotice}
+            </p>
+          </div>
 
           <div className='flex items-center justify-end'>
             <Button onClick={handleAdd} size='sm' type='button'>

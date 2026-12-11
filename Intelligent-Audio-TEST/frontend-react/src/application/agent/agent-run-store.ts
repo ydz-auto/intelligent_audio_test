@@ -84,6 +84,7 @@ import {
   useWorkbenchAiChatSession,
   type AiChatSessionStore,
 } from '@/infrastructure/stores/aiChatSessionStore'
+import { setLocalChatRunActive } from '@/infrastructure/storage/ai-chat-tab-sync'
 
 import {
   appendTimelineEntry,
@@ -398,7 +399,7 @@ export type AgentRunStore = ReturnType<typeof createAgentRunStore>
  * 主对话落 useAiChatSession，浮窗侧边会话落 useWorkbenchAiChatSession（内存态）。
  */
 export function createAgentRunStore(chatSession: AiChatSessionStore) {
-  return create<AgentRunStoreState>()((set, get) => {
+  const store = create<AgentRunStoreState>()((set, get) => {
   // ===== 非渲染态控制器字段（模块单一实例；两宿主共享） =====
   /** 轮次令牌：新发送 / 复位后旧异步结果一律丢弃 */
   let token = 0
@@ -732,6 +733,7 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
       resumingAuto: false,
     })
     active = false
+    setLocalChatRunActive(false)
     session().setAgentRunId(null)
     closeStream()
     // 刷新恢复后续跑的 run 没有事件流：气泡由本处收口到 Auto 终态（P2）
@@ -864,6 +866,7 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
     assistantKey = null
     set({ error: message, phase: AGENT_RUN_PHASE.ERROR })
     active = false
+    setLocalChatRunActive(false)
     session().setAgentRunId(null)
     closeStream()
   }
@@ -1288,6 +1291,8 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
     const runToken = token + 1
     token = runToken
     active = true
+    // 本标签页成为这轮 run 的宿主：持久化层据此做写入栅栏（在跑的窗口说了算）
+    setLocalChatRunActive(true)
     cancelRequested = false
     lastEventId = null
     lastSequence = -1
@@ -1689,6 +1694,7 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
   const reset = (options?: { keepSession?: boolean }) => {
     token += 1
     active = false
+    setLocalChatRunActive(false)
     cancelRequested = false
     detachCancelPending = false
     if (hostDetachTimer) {
@@ -1909,6 +1915,9 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
    */
   const restore = async (): Promise<void> => {
     if (active) return
+    // 本地快照在 IndexedDB 里异步载入：先等它落位，避免服务端历史先占位把工具卡 / 产物卡挤掉
+    await chatSession.getState().waitForConversation()
+    if (active) return
     const sessionId = session().agentSessionId
     if (!sessionId) return
     if (restoredSessionId === sessionId) return
@@ -2009,9 +2018,10 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
   const openSession = async (sessionId: string): Promise<void> => {
     if (active) return
     reset({ keepSession: true })
-    session().clearMessages()
-    session().setAgentSession(sessionId)
-    session().setAgentRunId(null)
+    // 原子换绑（会话 + 该会话本地快照，IndexedDB 异步载入）。
+    // 不能先 clearMessages 再换绑：那会把刚离开的会话本地存档写成空列表，
+    // 切回来时产物卡 / 工具卡全丢。
+    await session().switchSession(sessionId)
     await restore()
   }
 
@@ -2043,6 +2053,19 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
     detachHost,
   }
   })
+
+  /**
+   * 另一个窗口换绑了会话：清掉本页残留的 run 面板状态（审批卡 / 时间线 / 终态徽标），
+   * 否则被动窗口会显示「上一个会话的运行时间线」。本页自己发起的换绑不会推进
+   * remoteSessionRevision，所以在办 run 不会被误清。
+   */
+  chatSession.subscribe((state, prev) => {
+    if (state.remoteSessionRevision === prev.remoteSessionRevision) return
+    if (store.getState().phase === AGENT_RUN_PHASE.IDLE) return
+    store.getState().reset({ keepSession: true })
+  })
+
+  return store
 }
 
 /** 整页 `/ai-chat` 主对话的 run */

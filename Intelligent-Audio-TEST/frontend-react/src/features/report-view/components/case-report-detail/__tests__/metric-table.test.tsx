@@ -106,3 +106,42 @@ describe('评分指标恒对比模式：单资源也出轮次 Tab（INT-2120）'
     expect(screen.getByText('8.00')).toBeInTheDocument()
   })
 })
+
+describe('比率维度（score_unit=%）用例级展示：0~1 小数 ×100', () => {
+  // 维度配置：ratio 口径，用例级存 0~1 比率小数（1/2 轮 = 0.5），展示应与概览一致为百分比
+  const percentReport = {
+    id: 1,
+    name: '报告',
+    type: 'task',
+    task_name: '任务',
+    status: 'completed',
+    created_at: '2026-10-28T00:00:00',
+    summary: {
+      all_metrics: [
+        { name: '打断成功数量', unit: '%', score_unit: '%', decimal_places: 2 },
+        { name: '回复时延', unit: 'ms', score_unit: 'ms', decimal_places: 0 },
+      ],
+      resource_headers: [],
+    },
+  } as unknown as ReportDetailData
+
+  const caseItem = makeCase([
+    ['打断成功数量@overall', 0.5],
+    ['打断成功数量@round:1', 1],
+    ['打断成功数量@round:2', 0],
+    ['回复时延@overall', 798],
+  ])
+
+  it('整体 0.5 → 50.00%，非百分比维度保持原值', () => {
+    render(<Harness caseItem={caseItem} report={percentReport} />)
+    expect(screen.getByText('50.00')).toBeInTheDocument()
+    expect(screen.getByText('798')).toBeInTheDocument()
+    expect(screen.getAllByText('%').length).toBeGreaterThan(0)
+  })
+
+  it('切「第 1 轮」后 1 → 100.00%', () => {
+    render(<Harness caseItem={caseItem} report={percentReport} />)
+    fireEvent.click(screen.getByRole('tab', { name: '第 1 轮' }))
+    expect(screen.getByText('100.00')).toBeInTheDocument()
+  })
+})

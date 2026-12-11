@@ -4,6 +4,7 @@
  * + 右导航 scrollspy + 底部操作条 + 导出/打印 + 弹窗群（导出/发布/重新生成/重命名）。
  */
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Sparkles } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -28,6 +29,7 @@ import { ReportProgressDialog } from '@/features/reports/components/modals/repor
 import { ReportShareDialog } from './components/modals/report-share-dialog'
 
 import { ReportReadingNav, type ReadingNavSection } from './components/report-reading-nav'
+import { ReportAiAnalysis } from './components/report-ai-analysis'
 import { COMPARISON_TABLES_SECTION_ID, REPORT_READING_NAV } from './report-nav-sections'
 import { ReportViewBody } from './components/report-view-body'
 
@@ -90,7 +92,14 @@ export function ReportViewPage() {
   const [renameOpen, setRenameOpen] = useState(false)
   const [activeSection, setActiveSection] = useState('report-overview')
   const [progress, setProgress] = useState(0)
+  /** 报告视图：auto=有灵犀分析就优先展示；ai/detail=用户手动选择 */
+  const [reportView, setReportView] = useState<'auto' | 'ai' | 'detail'>('auto')
   const containerRef = useRef<HTMLDivElement>(null)
+
+  // 切换报告时回到自动视图（有灵犀分析优先生效）
+  useEffect(() => {
+    setReportView('auto')
+  }, [reportId])
 
   // HTML 导出（INT-2418）：页面所见 DOM 快照 → zip。导出固定浅色（对齐 report-print.css 的 print 口径），
   // 结束复原用户原主题偏好（含 system），页面折叠/分页等状态由 React state 自然回退。
@@ -226,12 +235,48 @@ export function ReportViewPage() {
     )
   }
 
+  // 灵犀分析视图：生成中/已完成时优先展示；用户可切回详细数据
+  const aiStatus = report.ai_analysis?.status ?? 'none'
+  const aiAvailable = aiStatus === 'completed' || aiStatus === 'running'
+  const showAiView = reportView === 'ai' || (reportView === 'auto' && aiAvailable)
+
   return (
     <div
       ref={containerRef}
       className='report-view-container min-h-0 flex-1 overflow-auto print:mx-auto print:max-w-none'
     >
-      <ReportViewBody
+      {showAiView ? (
+        <ReportAiAnalysis
+          report={report}
+          onShowDetails={() => setReportView('detail')}
+          onBack={handleBack}
+          backLabel={backLabel}
+        />
+      ) : (
+        <>
+          {aiStatus !== 'none' && (
+            <div className='mx-auto w-full max-w-[1200px] px-4 pt-4 sm:px-6 print:hidden'>
+              <div className='bg-muted/30 flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs'>
+                <Sparkles aria-hidden='true' className='text-primary size-3.5' />
+                <span className='text-muted-foreground'>
+                  {aiStatus === 'completed'
+                    ? '当前为详细数据视图'
+                    : '灵犀分析生成中，完成后可在本页查看'}
+                </span>
+                {aiStatus === 'completed' && (
+                  <Button
+                    className='ms-auto'
+                    size='sm'
+                    variant='secondary'
+                    onClick={() => setReportView('ai')}
+                  >
+                    查看灵犀分析
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+          <ReportViewBody
         report={report}
         isExporting={htmlExport.exporting}
         editing={editing}
@@ -300,6 +345,8 @@ export function ReportViewPage() {
           </>
         }
       />
+        </>
+      )}
 
       <ExportReportDialog
         open={exportOpen}

@@ -73,15 +73,19 @@ def _dim_decimal_places(dim):
 
 class MetricsMixin:
     @staticmethod
-    def extract_dimension_values(result_id, all_dimensions, dim_results_map=None):
+    def extract_dimension_values(result_id, all_dimensions, dim_results_map=None,
+                                 aggregated_values=None):
         """提取测试结果的维度得分。
 
         与查询链（ReportHelpers.extract_dimension_values / report_aggregation.stats_mixin）
-        共用同一实现（多轮场景取值优先级：有 overall 取 overall，无 overall 取各轮算术平均），
-        保证报告主生成链与查询链口径一致。
+        共用同一实现（多轮场景取值优先级：overall 维度行 → aggregated 整体聚合值 →
+        各轮算术平均），保证报告主生成链与查询链口径一致。
         """
         from report_service.application.services.report_helpers import ReportHelpers
-        return ReportHelpers.extract_dimension_values(result_id, all_dimensions, dim_results_map)
+        return ReportHelpers.extract_dimension_values(
+            result_id, all_dimensions, dim_results_map,
+            aggregated_values=aggregated_values,
+        )
 
     @staticmethod
     def calculate_core_metrics(results, all_dimensions, resources, dim_results_map=None, tasks_map=None, use_time_prefix=False):
@@ -194,9 +198,12 @@ class MetricsMixin:
                 results_by_group[category] = []
             results_by_group[category].append(result)
 
-            # 6. 提取维度值
+            # 6. 提取维度值（整体值优先 aggregated，再回退逐轮算术平均）
             result_id = _r_get(result, 'id')
-            dim_values = ReportUtils.extract_dimension_values(result_id, all_dimensions, dim_results_map)
+            dim_values = ReportUtils.extract_dimension_values(
+                result_id, all_dimensions, dim_results_map,
+                aggregated_values=ReportUtils.extract_aggregated_overall(result),
+            )
 
             # 7. 更新累加器 (Category & Tags & Resource)
             # 初始化累加器结构
@@ -572,7 +579,10 @@ class MetricsMixin:
                 # 直接使用原始维度名称初始化
                 group_scores[group_id] = {_dim_name(dim): [] for dim in all_dimensions}
 
-            dim_values = ReportUtils.extract_dimension_values(_r_get(result, 'id'), all_dimensions, dim_results_map)
+            dim_values = ReportUtils.extract_dimension_values(
+                _r_get(result, 'id'), all_dimensions, dim_results_map,
+                aggregated_values=ReportUtils.extract_aggregated_overall(result),
+            )
 
             for dim_name, score in dim_values.items():
                 if score is not None and dim_name in group_scores[group_id]:
@@ -658,7 +668,10 @@ class MetricsMixin:
         for dim in all_dimensions:
             scores = []
             for result in results:
-                vals = ReportUtils.extract_dimension_values(_r_get(result, 'id'), all_dimensions, dim_results_map)
+                vals = ReportUtils.extract_dimension_values(
+                    _r_get(result, 'id'), all_dimensions, dim_results_map,
+                    aggregated_values=ReportUtils.extract_aggregated_overall(result),
+                )
                 # 直接使用原始维度名称获取值
                 if vals.get(_dim_name(dim)) is not None:
                     scores.append(vals[_dim_name(dim)])

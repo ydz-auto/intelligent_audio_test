@@ -130,6 +130,36 @@ class ReportPersistMixin:
         session.flush()
         return True
 
+    @with_session(auto_commit=True)
+    def update_ai_analysis(self, report_id: int, payload: dict) -> bool:
+        """写入报告级灵犀分析（config['ai_analysis']：status/html/model/error）。
+
+        报告 AI 分析属于报告本身，复用 analysis 列承载的 config JSON 存储，
+        不新增表；读路径由 ``_aggregate_to_dict`` 透出 ``ai_analysis``。
+
+        Returns:
+            True 表示写入成功，False 表示报告不存在/已删除。
+        """
+        session = get_db_session()
+        po = session.get(self.PO_CLASS, report_id)
+        if po is None or po.deleted:
+            return False
+        config = _safe_json_loads(po.analysis, {})
+        if not isinstance(config, dict):
+            config = {}
+        config['ai_analysis'] = payload
+        po.analysis = _safe_json_dumps(config) or ''
+        session.flush()
+        return True
+
+    @with_session
+    def get_owner_id_raw(self, report_id: int) -> int:
+        """报告创建人（灵犀分析按该用户的模型供应商渲染）；不存在返回 0。"""
+        po = get_db_session().get(self.PO_CLASS, report_id)
+        if po is None:
+            return 0
+        return int(getattr(po, 'created_by_user_id', 0) or 0)
+
     @staticmethod
     def _apply_summary_snapshot(session, report_id: int, summary: dict) -> None:
         """将归一化后的 summary 快照写入 4 张子表（存在才更新，不新建）。"""

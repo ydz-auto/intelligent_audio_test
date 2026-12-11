@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { AgentProviderFormDialog } from '../agent-provider-form-dialog'
+import { AGENT_PROVIDERS_COPY } from '../../constants'
 
 function renderDialog() {
   const onDiscoverModels = vi.fn().mockResolvedValue({
@@ -32,6 +33,14 @@ function renderDialog() {
 }
 
 describe('AgentProviderFormDialog 自动发现模型', () => {
+  it('表单顶部提示黄区接入约束：只能配置黄区 AI，禁止蓝区 / 绿区', () => {
+    renderDialog()
+
+    const notice = screen.getByText(AGENT_PROVIDERS_COPY.zoneNotice)
+    expect(notice.textContent).toContain('只能配置黄区 AI 供应商')
+    expect(notice.textContent).toContain('禁止配置蓝区、绿区')
+  })
+
   it('按表单协议 / Base URL / Key 探测并回填首个模型', async () => {
     const { onDiscoverModels } = renderDialog()
     const user = userEvent.setup()

@@ -177,18 +177,25 @@ class ReportCommandHandler:
         self.repository.save(aggregate)
         return aggregate.id
 
-    def handle_generate_task_report(self, task_id: int, name: str = None, description: str = None) -> dict:
+    def handle_generate_task_report(self, task_id: int, name: str = None,
+                                    description: str = None,
+                                    ai_analysis: bool = False) -> dict:
         """处理生成任务报告命令。
 
-        委托 ReportTaskGenerator 执行异步生成。
+        委托 ReportTaskGenerator 执行异步生成；``ai_analysis=True`` 时报告落库后
+        再异步渲染报告级灵犀分析（HTML，写回报告 config）。
         """
         from report_service.application.services.report_task_generator import ReportTaskGenerator
-        return ReportTaskGenerator.generate_task_report(task_id, name, description)
+        return ReportTaskGenerator.generate_task_report(
+            task_id, name, description, ai_analysis=ai_analysis)
 
-    def handle_generate_compare_report(self, task_ids: list, name: str = None, description: str = None) -> dict:
-        """处理生成对比报告命令。"""
+    def handle_generate_compare_report(self, task_ids: list, name: str = None,
+                                       description: str = None,
+                                       ai_analysis: bool = False) -> dict:
+        """处理生成对比报告命令（ai_analysis 同任务报告）。"""
         from report_service.application.services.report_compare_generator import ReportCompareGenerator
-        return ReportCompareGenerator.compare(task_ids, name, description)
+        return ReportCompareGenerator.compare(
+            task_ids, name, description, ai_analysis=ai_analysis)
 
     def handle_generate_secondary_compare_report(self, report_ids: list, description: str = None) -> dict:
         """处理生成二次对比报告命令。"""

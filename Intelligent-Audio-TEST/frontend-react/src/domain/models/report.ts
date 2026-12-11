@@ -380,6 +380,28 @@ export interface ReportSummary {
   task_count?: number
 }
 
+/** 报告级灵犀分析状态（report_service 详情 ai_analysis.status） */
+export type ReportAiAnalysisStatus = 'none' | 'running' | 'completed' | 'failed'
+
+/**
+ * 报告级灵犀分析（生成报告时勾选「生成灵犀分析」）。
+ * 输出是一份完整 HTML 分析报告：completed 时报告页优先展示它，
+ * 用户可一键切回原报告详细数据视图。
+ */
+export interface ReportAiAnalysis {
+  status: ReportAiAnalysisStatus
+  /** 自包含 HTML 分析报告（status=completed 才有；渲染前必须净化） */
+  html?: string
+  /** 实际使用的模型（provider/model） */
+  model?: string
+  /** 失败原因（status=failed） */
+  error?: string
+  skill_name?: string
+  skill_version?: string
+  /** 最近一次状态更新时间（YYYY-MM-DD HH:mm:ss） */
+  updated_at?: string
+}
+
 /** GET /reports/{id}（report.py ReportDetailData） */
 export interface ReportDetailData {
   id: number
@@ -393,6 +415,8 @@ export interface ReportDetailData {
   description?: string
   status: ReportStatus
   analysis?: string
+  /** 报告级灵犀分析（未生成/历史报告为 status=none） */
+  ai_analysis?: ReportAiAnalysis
   created_at: string
   updated_at?: string
   deleted?: boolean

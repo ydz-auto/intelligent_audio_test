@@ -104,9 +104,10 @@ describe('useChatState（URL 契约预填 + 两形态同 store）', () => {
     expect(fullPage.current.messages).toEqual([userMsg])
     expect(floating.current.messages).toEqual([userMsg])
 
-    // 500ms 防抖持久化到 iatp:ai-chat:v1:messages（单写入点）
-    await waitFor(() => {
-      expect(aiChatPrefs.loadMessages()?.map((m) => m.key)).toContain(userMsg.key)
+    // 500ms 防抖持久化到会话快照（单写入点；IndexedDB 异步写）
+    await waitFor(async () => {
+      const persisted = await aiChatPrefs.loadMessages()
+      expect(persisted?.map((m) => m.key)).toContain(userMsg.key)
     })
   })
 })

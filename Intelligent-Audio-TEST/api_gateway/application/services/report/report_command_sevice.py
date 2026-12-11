@@ -260,6 +260,7 @@ class ReportCommandService:
                     'task_ids': req.task_ids,
                     'name': req.name or '',
                     'description': req.description or '',
+                    'ai_analysis': bool(req.ai_analysis),
                 })),
                 timeout=Config.GRPC_REPORT_COMPARE_TIMEOUT_SECONDS)
             if not resp.success:
@@ -323,7 +324,8 @@ class ReportCommandService:
             resp = stub.GenerateTaskReport(report_pb.GenerateTaskReportRequest(
                 task_id=int(req.task_id),
                 name=req.name or '',
-                description=req.description or ''))
+                description=req.description or '',
+                ai_analysis=bool(req.ai_analysis)))
             if not resp.success:
                 return error_response(resp.message or '生成任务报告失败')
             data = _loads(resp.data, {}) or {}
@@ -357,6 +359,9 @@ class ReportCommandService:
                 return error_response('报告未关联任务，无法重新生成', 400)
             name = report.get('name') or ''
             description = report.get('description') or ''
+            # 原报告带灵犀分析（none 以外）→ 重新生成时继续生成，避免悄悄丢掉分析视图
+            previous_ai = (report.get('ai_analysis') or {}).get('status')
+            keep_ai_analysis = previous_ai not in (None, '', 'none')
 
             del_resp = stub.DeleteReport(report_pb.DeleteReportRequest(
                 report_id=int(report_id)))
@@ -365,7 +370,8 @@ class ReportCommandService:
             resp = stub.GenerateTaskReport(report_pb.GenerateTaskReportRequest(
                 task_id=int(task_id),
                 name=name,
-                description=description))
+                description=description,
+                ai_analysis=keep_ai_analysis))
             if not resp.success:
                 return error_response(resp.message or '重新生成报告失败')
             result = _loads(resp.data, {}) or {}

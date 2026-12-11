@@ -816,6 +816,11 @@ For commercial licensing, please contact support@quantumnous.com
   }
 }
 
+/* AI 图标描边渐变：只染图标不染按钮底（渐变定义见 components/common/ai-icon-gradient.tsx） */
+.ai-icon-flow svg {
+  stroke: url(#ai-flow-stroke);
+}
+
 /* Ultra reference: blue-violet fill with light drifting inside the surface. */
 .ai-discount-glow {
   background: transparent;

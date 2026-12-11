@@ -257,7 +257,8 @@ class ReportCompareHelpers:
 
                 r_id = result.get('id') if isinstance(result, dict) else result.id
                 dim_values = ReportHelpers.extract_dimension_values(
-                    r_id, all_dimensions, dim_results_map=dim_results_map
+                    r_id, all_dimensions, dim_results_map=dim_results_map,
+                    aggregated_values=ReportUtils.extract_aggregated_overall(result),
                 )
                 case_metrics[resource] = dim_values
 

@@ -13,12 +13,16 @@ const aiChatSearchSchema = z.object({
    * AI 复核会话「展开到 /ai-chat」进入态——把复核上下文+结论带入主会话继续追问） */
   reviewTask: z.coerce.string().optional().catch(undefined),
   reviewCase: z.coerce.string().optional().catch(undefined),
+  /** URL 契约：/ai-chat?analysisTask={id}&analysisCase={caseId}（灵犀分析「追问」入口——
+   * 分析结论已并入主对话，进入即预填追问指令） */
+  analysisTask: z.coerce.string().optional().catch(undefined),
+  analysisCase: z.coerce.string().optional().catch(undefined),
 })
 
 /**
  * /ai-chat AI 对话页（08_AI对话页.md §3.1）：
- * report:read 守卫（无权限 → /403?from）；validateSearch 携带 report/task/reviewTask/reviewCase；
- * key={report ?? task ?? reviewTask ?? ''} 换上下文即重开会话（照 playground key 语义）。
+ * report:read 守卫（无权限 → /403?from）；validateSearch 携带 report/task/reviewTask/reviewCase/analysisTask/analysisCase；
+ * key={report ?? task ?? reviewTask ?? analysisTask ?? ''} 换上下文即重开会话（照 playground key 语义）。
  */
 export const Route = createFileRoute('/_authenticated/ai-chat')({
   validateSearch: aiChatSearchSchema,
@@ -37,8 +41,16 @@ function AiChatPageRouteComponent() {
         task: search.task,
         reviewTask: search.reviewTask,
         reviewCase: search.reviewCase,
+        analysisTask: search.analysisTask,
+        analysisCase: search.analysisCase,
       }}
-      key={search.report ?? search.task ?? search.reviewTask ?? 'empty'}
+      key={
+        search.report ??
+        search.task ??
+        search.reviewTask ??
+        search.analysisTask ??
+        'empty'
+      }
     />
   )
 }

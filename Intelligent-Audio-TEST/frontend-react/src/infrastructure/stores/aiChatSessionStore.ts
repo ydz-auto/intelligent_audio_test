@@ -28,6 +28,7 @@ import {
   createEphemeralAiChatPrefs,
   type AiChatPrefs,
 } from '@/infrastructure/storage/aiChatPrefs'
+import { isLocalChatRunActive } from '@/infrastructure/storage/ai-chat-tab-sync'
 
 /** URL 契约上下文（§3.7：/ai-chat?report={id} / /ai-chat?task={id} / /ai-chat?reviewTask={id}&reviewCase={caseId}） */
 export type AiChatInitialContext = {
@@ -36,6 +37,9 @@ export type AiChatInitialContext = {
   /** AI 复核会话「展开到 /ai-chat」进入态（08 §3.7 URL 契约扩展） */
   reviewTask?: string
   reviewCase?: string
+  /** 灵犀分析「追问」进入态（分析结论已并入主对话，只绑定任务上下文 + 预填追问指令） */
+  analysisTask?: string
+  analysisCase?: string
 }
 
 /**
@@ -75,6 +79,12 @@ function parseRequestedContext(
   const reviewTaskId = Number(reviewTask)
   if (reviewTask && Number.isFinite(reviewTaskId)) {
     return { kind: 'task', id: reviewTaskId }
+  }
+
+  const analysisTask = context?.analysisTask
+  const analysisTaskId = Number(analysisTask)
+  if (analysisTask && Number.isFinite(analysisTaskId)) {
+    return { kind: 'task', id: analysisTaskId }
   }
   return null
 }
@@ -144,6 +154,14 @@ type AiChatSessionState = {
   /** URL 上下文名称解析状态（INT-1936；页面据此标失败态） */
   contextStatus: AiChatContextStatus
   /**
+   * 其他标签页换绑会话的版本号（本页跟随远端切换时 +1）：
+   * 平台 run store 订阅它来清掉上一会话残留的审批 / 时间线 / 终态面板，
+   * 本页自己发起的换绑不会 +1（不能误伤在办 run）。
+   */
+  remoteSessionRevision: number
+  /** 本地会话快照（IndexedDB）载入中：页面显示骨架而不是空态 */
+  conversationLoading: boolean
+  /**
    * 文档预览焦点：产物卡「查看文档」或 Agent 导出结果写入，
    * 页面据此展开右侧文档面板并定位到该文档（不持久化）。
    */
@@ -165,6 +183,14 @@ type AiChatSessionState = {
   dismissSkillSuggestion: (messageKey: string) => void
   /** 绑定 / 结束平台 Agent 会话（null 结束；下次发送新建会话） */
   setAgentSession: (sessionId: string | null) => void
+  /**
+   * 切到历史会话（原子换绑会话 + 载入该会话的本地快照）：
+   * 不再先清空消息再换会话——那样会把刚离开的会话本地存档写成空列表。
+   * 返回的 promise 在本地快照载入完成后 resolve。
+   */
+  switchSession: (sessionId: string | null) => Promise<void>
+  /** 等当前会话的本地快照载入完成（run store 恢复前先等它，避免服务端历史抢占工具卡） */
+  waitForConversation: () => Promise<void>
   /** 记录 / 清空当前 run id */
   setAgentRunId: (runId: string | null) => void
   /** URL 契约（§3.7）：绑定 report/task 上下文（同上下文沿用存档保持会话；名称走真实接口解析） */
@@ -180,6 +206,18 @@ export type AiChatSessionStore = ReturnType<typeof createAiChatSessionStore>
 export function createAiChatSessionStore(prefs: AiChatPrefs) {
   /** 启动时还原平台 Agent 会话（INT-2507：刷新后续用同一服务端会话） */
   const storedAgentSession = prefs.loadAgentSession()
+  const storedSessionId = storedAgentSession?.sessionId ?? null
+  /**
+   * 本地已见快照水位（savedAt）：跨标签写入栅栏用——别的窗口已经写过更新的快照时，
+   * 本窗口不拿旧列表覆盖（在办 run 的宿主 / 用户主动删改除外）。
+   */
+  let baseSavedAt = 0
+  /** 正在应用其他标签页的快照：这次变化不回写、不广播（防止互相回声覆盖） */
+  let applyingRemote = false
+  /** 本地快照载入令牌：切会话 / 远端跟随会作废上一次在途载入 */
+  let hydrateToken = 0
+  /** 当前会话本地快照的载入 promise（run store 恢复前先等它） */
+  let conversationReady: Promise<void> = Promise.resolve()
 
   const store = create<AiChatSessionState>()((set, get) => {
   /**
@@ -210,11 +248,14 @@ export function createAiChatSessionStore(prefs: AiChatPrefs) {
 
   return {
     config: prefs.loadConfig() ?? { ...DEFAULT_CONFIG },
-    messages: prefs.loadMessages() ?? [],
-    agentSessionId: storedAgentSession?.sessionId ?? null,
+    // 消息快照在 IndexedDB 里异步载入（见下方 hydrateConversation）；先渲染骨架
+    messages: [],
+    agentSessionId: storedSessionId,
     agentRunId: storedAgentSession?.runId ?? null,
     appliedContextKey: undefined,
     contextStatus: 'idle',
+    remoteSessionRevision: 0,
+    conversationLoading: true,
     studioFocus: null,
     openStudioDocument: (focus) => set({ studioFocus: { ...focus } }),
     sessionArtifacts: aiChatPrefs.loadArtifacts(storedAgentSession?.sessionId ?? null),
@@ -255,12 +296,38 @@ export function createAiChatSessionStore(prefs: AiChatPrefs) {
       set({
         agentSessionId: sessionId,
         agentRunId: sessionId ? get().agentRunId : null,
-        sessionArtifacts: aiChatPrefs.loadArtifacts(sessionId),
+        sessionArtifacts: prefs.loadArtifacts(sessionId),
       }),
+    switchSession: (sessionId) => {
+      applyingRemote = true
+      set({
+        agentSessionId: sessionId,
+        agentRunId: null,
+        messages: [],
+        sessionArtifacts: prefs.loadArtifacts(sessionId),
+      })
+      applyingRemote = false
+      baseSavedAt = 0
+      // 旧会话的本地快照保持原样（切回来还能看到产物卡），只更新「当前会话」绑定
+      prefs.saveAgentSession(sessionId ? { sessionId, runId: null } : null)
+      prefs.publishCrossTab({ type: 'session', sessionId, runId: null })
+      // 消息快照在 IndexedDB 里：异步载入，载入前页面显示骨架
+      conversationReady = hydrateConversation(sessionId, true)
+      return conversationReady
+    },
+    waitForConversation: () => conversationReady,
     setAgentRunId: (runId) => set({ agentRunId: runId }),
     applyInitialContext: (context) => {
-      if (!context?.report && !context?.task && !context?.reviewTask) return
-      const requestedId = context.report ?? context.task ?? context.reviewTask
+      if (
+        !context?.report &&
+        !context?.task &&
+        !context?.reviewTask &&
+        !context?.analysisTask
+      ) {
+        return
+      }
+      const requestedId =
+        context.report ?? context.task ?? context.reviewTask ?? context.analysisTask
       if (get().appliedContextKey === requestedId) return
       const requested = parseRequestedContext(context)
       set({
@@ -273,8 +340,53 @@ export function createAiChatSessionStore(prefs: AiChatPrefs) {
   }
   })
 
-  // 单写入点持久化（§3.7）：messages 500ms 防抖、config 即时；每个实例独立一份存档。
+  // 单写入点持久化（§3.7）：messages 500ms 防抖、config 即时；一条会话一条记录，
+  // 两个窗口打开不同会话时互不覆盖（照 newAPI ai-chat 的会话记录口径）。
   let messageSaveTimer: number | null = null
+
+  /**
+   * 载入某会话的本地快照（IndexedDB 异步）：`replace=false` 时只在消息仍为空时回填，
+   * 避免覆盖服务端历史或用户刚发出的消息；`replace=true`（切会话）时以本地快照为准。
+   */
+  const hydrateConversation = async (
+    sessionId: string | null,
+    replace: boolean
+  ): Promise<void> => {
+    const token = ++hydrateToken
+    store.setState({ conversationLoading: true })
+    try {
+      const snapshot = await prefs.loadConversation(sessionId)
+      if (token !== hydrateToken) return
+      if (store.getState().agentSessionId !== sessionId) return
+      if (snapshot) baseSavedAt = Math.max(baseSavedAt, snapshot.savedAt)
+      if (!replace && store.getState().messages.length > 0) return
+      applyingRemote = true
+      store.setState({ messages: snapshot?.messages ?? [] })
+      applyingRemote = false
+    } finally {
+      if (token === hydrateToken) store.setState({ conversationLoading: false })
+    }
+  }
+
+  /** 落盘当前消息到「当前会话」快照，并广播给其他标签页（跨窗口镜像） */
+  const persistMessages = async (
+    messages: ChatMessage[],
+    force = false
+  ): Promise<void> => {
+    const sessionId = store.getState().agentSessionId
+    const remoteSavedAt = await prefs.loadConversationSavedAt(sessionId)
+    // 写入栅栏：别的窗口写过更新的快照，而本页没有在办 run、也不是用户主动删改（force）时，
+    // 承认对方更新、不覆盖——被动标签页不拿旧列表夺写（在跑的标签页说了算）。
+    if (!force && !isLocalChatRunActive() && remoteSavedAt > baseSavedAt) {
+      baseSavedAt = remoteSavedAt
+      return
+    }
+    const savedAt = await prefs.saveConversation(sessionId, messages)
+    // 写期间换了会话（切历史 / 新建）：这条旧写不推进水位、不广播
+    if (store.getState().agentSessionId !== sessionId) return
+    baseSavedAt = savedAt
+    prefs.publishCrossTab({ type: 'conversation', sessionId, savedAt })
+  }
 
   /** 立即落盘当前消息列表，并撤掉待写的防抖定时器（INT-2665） */
   const flushMessages = (): void => {
@@ -282,10 +394,12 @@ export function createAiChatSessionStore(prefs: AiChatPrefs) {
       window.clearTimeout(messageSaveTimer)
       messageSaveTimer = null
     }
-    prefs.saveMessages(store.getState().messages)
+    void persistMessages(store.getState().messages)
   }
 
   store.subscribe((state, prev) => {
+    // 正在应用其他标签页的快照：不回写、不广播，避免两页来回覆盖
+    if (applyingRemote) return
     if (state.messages !== prev.messages) {
       if (messageSaveTimer !== null) window.clearTimeout(messageSaveTimer)
       // 列表变短（删除消息 / 编辑重发的截断重建）立即落盘（INT-2665）：500ms 防抖窗口内
@@ -294,28 +408,121 @@ export function createAiChatSessionStore(prefs: AiChatPrefs) {
       // 于是「删了又回来」并且此后每次刷新都还在。即时写与防抖写语义一致，只是提前落盘。
       if (state.messages.length < prev.messages.length) {
         messageSaveTimer = null
-        prefs.saveMessages(state.messages)
+        void persistMessages(state.messages, true)
       } else {
         messageSaveTimer = window.setTimeout(() => {
-          prefs.saveMessages(state.messages)
+          void persistMessages(store.getState().messages)
         }, 500)
       }
     }
     if (state.config !== prev.config) {
       prefs.saveConfig(state.config)
     }
-    // 平台 Agent 会话 id 随会话持久化（INT-2507）：刷新 / 换宿主后仍续用同一服务端会话
-    if (
-      state.agentSessionId !== prev.agentSessionId ||
-      state.agentRunId !== prev.agentRunId
-    ) {
+    // 会话换绑（新建 / 结束）：消息随会话迁移（草稿 → 新建会话），并同步给其他标签页
+    if (state.agentSessionId !== prev.agentSessionId) {
+      baseSavedAt = 0
+      if (state.messages.length > 0) {
+        void prefs
+          .saveConversation(state.agentSessionId, state.messages)
+          .then((savedAt) => {
+            if (store.getState().agentSessionId === state.agentSessionId) {
+              baseSavedAt = savedAt
+            }
+          })
+      }
       prefs.saveAgentSession(
         state.agentSessionId
           ? { sessionId: state.agentSessionId, runId: state.agentRunId }
           : null
       )
+      prefs.publishCrossTab({
+        type: 'session',
+        sessionId: state.agentSessionId,
+        runId: state.agentRunId,
+      })
+    } else if (state.agentRunId !== prev.agentRunId) {
+      // 平台 Agent 会话 id / run id 随会话持久化（INT-2507）：刷新后仍能续用 / 核对
+      prefs.saveAgentSession(
+        state.agentSessionId
+          ? { sessionId: state.agentSessionId, runId: state.agentRunId }
+          : null
+      )
+      // 同会话的 run 起止也同步给其他窗口（文档面板 / 进度读取的 run id 保持一致）
+      if (state.agentSessionId) {
+        prefs.publishCrossTab({
+          type: 'session',
+          sessionId: state.agentSessionId,
+          runId: state.agentRunId,
+        })
+      }
     }
   })
+
+  /** 跟随其他标签页的会话切换：换绑并载入该会话的本地快照 */
+  const adoptRemoteSession = async (event: {
+    sessionId: string | null
+    runId: string | null
+  }): Promise<void> => {
+    if (
+      store.getState().agentSessionId === event.sessionId &&
+      store.getState().agentRunId === event.runId
+    ) {
+      return
+    }
+    if (messageSaveTimer !== null) {
+      window.clearTimeout(messageSaveTimer)
+      messageSaveTimer = null
+    }
+    applyingRemote = true
+    store.setState({
+      agentSessionId: event.sessionId,
+      agentRunId: event.runId,
+      messages: [],
+      sessionArtifacts: prefs.loadArtifacts(event.sessionId),
+      // 远端换绑：通知 run store 清掉上一会话残留的审批 / 时间线
+      remoteSessionRevision: store.getState().remoteSessionRevision + 1,
+    })
+    applyingRemote = false
+    baseSavedAt = 0
+    conversationReady = hydrateConversation(event.sessionId, true)
+    await conversationReady
+  }
+
+  /** 跟随其他标签页的会话快照更新（比本页水位新才落） */
+  const adoptRemoteConversation = async (
+    sessionId: string | null,
+    savedAt: number
+  ): Promise<void> => {
+    if (savedAt <= baseSavedAt) return
+    if (store.getState().agentSessionId !== sessionId) return
+    if (messageSaveTimer !== null) {
+      window.clearTimeout(messageSaveTimer)
+      messageSaveTimer = null
+    }
+    const snapshot = await prefs.loadConversation(sessionId)
+    if (!snapshot) return
+    if (store.getState().agentSessionId !== sessionId) return
+    applyingRemote = true
+    baseSavedAt = Math.max(baseSavedAt, snapshot.savedAt)
+    store.setState({ messages: snapshot.messages })
+    applyingRemote = false
+  }
+
+  /**
+   * 跟随其他标签页（照「同一个会话两个窗口互相看到」）：会话切换 / 快照更新时同步本页。
+   * 本页有在办 run 时以本页为准，不被远端覆盖。
+   */
+  prefs.subscribeCrossTab((event) => {
+    if (isLocalChatRunActive()) return
+    if (event.type === 'session') {
+      void adoptRemoteSession(event)
+      return
+    }
+    void adoptRemoteConversation(event.sessionId, event.savedAt)
+  })
+
+  // 启动时异步载入当前会话的本地快照（IndexedDB）；载入前页面显示骨架
+  conversationReady = hydrateConversation(storedSessionId, false)
 
   // 页面隐藏 / 卸载前冲刷待写消息（INT-2665 兜底）：防抖窗口内关闭标签页、刷新或切后台
   // 被回收时，最新列表不会丢；侧边会话的 prefs 是内存空实现，这里天然是 no-op。

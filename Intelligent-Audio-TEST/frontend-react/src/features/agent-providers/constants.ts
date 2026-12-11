@@ -16,6 +16,12 @@ export const AGENT_PROVIDERS_COPY = {
     '配置平台 Agent 使用的模型供应商（用户自带 Key）。密钥加密保存，页面只显示掩码，任何日志与截图都不会出现明文。',
   securityNotice:
     '协议支持 OpenAI 兼容与 Anthropic；Key 以 AES-256-GCM 加密落库，编辑时留空表示不修改。',
+  /**
+   * 分区接入约束（负责人口径）：黄区部署只能接入黄区内的 AI 服务，
+   * 禁止把蓝区 / 绿区 AI 或中转 / 代理地址配进来。
+   */
+  zoneNotice:
+    '黄区环境：只能配置黄区 AI 供应商；禁止配置蓝区、绿区的 AI 服务（含中转 / 代理到蓝绿区的地址）。',
 
   listTitle: '我的供应商',
   listDescription: '默认供应商用于所有新的 Agent 会话。',

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { AnalysisRecord } from '@/domain/models/aiAnalysis'
 
@@ -45,5 +45,27 @@ describe('AnalysisCard', () => {
   it('条目超过折叠上限时提示剩余数量', () => {
     render(<AnalysisCard title='灵犀执行分析' records={[longRecord()]} />)
     expect(screen.getByText('还有 1 条，展开查看')).toBeInTheDocument()
+  })
+
+  it('已完成分析记录显示「追问灵犀」，点击回调该条记录', () => {
+    const onFollowUp = vi.fn()
+    const record = longRecord()
+    render(
+      <AnalysisCard title='灵犀执行分析' records={[record]} onFollowUp={onFollowUp} />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '追问灵犀' }))
+    expect(onFollowUp).toHaveBeenCalledWith(record)
+  })
+
+  it('未完成（失败）记录不显示「追问灵犀」', () => {
+    render(
+      <AnalysisCard
+        title='灵犀执行分析'
+        records={[{ ...longRecord(), status: 'failed', conclusion: null }]}
+        onFollowUp={() => {}}
+      />
+    )
+    expect(screen.queryByRole('button', { name: '追问灵犀' })).not.toBeInTheDocument()
   })
 })

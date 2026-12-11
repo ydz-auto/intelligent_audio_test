@@ -21,6 +21,9 @@ except ImportError:
 from fastapi import FastAPI  # noqa: E402
 
 from analysis_service.config.config import Config  # noqa: E402
+from analysis_service.interfaces.api.internal_routes import (  # noqa: E402
+    router as internal_router,
+)
 from analysis_service.interfaces.api.routes import router as analysis_router  # noqa: E402
 from shared.models.database import init_db  # noqa: E402
 
@@ -83,6 +86,9 @@ def create_app() -> FastAPI:
 
     app.include_router(analysis_router, prefix='/api/v1/analysis',
                        tags=['analysis'])
+    # 报告灵犀分析（report_service 内部调用；X-Internal-Token 校验）
+    app.include_router(internal_router, prefix='/internal/analysis',
+                       tags=['internal'])
     return app
 
 

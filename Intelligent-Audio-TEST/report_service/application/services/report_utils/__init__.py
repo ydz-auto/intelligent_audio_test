@@ -2,10 +2,11 @@
 from report_service.application.services.report_utils.resource_mixin import ResourceMixin
 from report_service.application.services.report_utils.metrics_mixin import MetricsMixin
 from report_service.application.services.report_utils.flatten_mixin import FlattenMixin
+from report_service.application.services.report_utils.aggregated_mixin import AggregatedMixin
 
 
-class ReportUtils(ResourceMixin, MetricsMixin, FlattenMixin):
-    """报告工具类，聚合资源命名、指标计算和数据扁平化方法。"""
+class ReportUtils(ResourceMixin, MetricsMixin, FlattenMixin, AggregatedMixin):
+    """报告工具类，聚合资源命名、指标计算、数据扁平化与整体聚合值读取方法。"""
     pass
 
 

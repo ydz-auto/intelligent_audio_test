@@ -16,6 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { AiButton } from '@/components/common/ai-button'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -271,10 +272,16 @@ export function AiReviewSessionDialog({
                 关闭
               </Button>
             ) : (
-              <Button size='sm' disabled={!s.canSave} onClick={s.handleSave}>
+              <AiButton
+                variant='outline'
+                size='sm'
+                className='text-foreground'
+                disabled={!s.canSave}
+                onClick={s.handleSave}
+              >
                 <Sparkles aria-hidden='true' className='size-3.5' />
                 保存复核结论
-              </Button>
+              </AiButton>
             )}
           </DialogFooter>
         </div>

@@ -98,13 +98,17 @@ function ChatContextBadge({
 }
 
 type AiChatPageProps = {
-  /** URL 契约：/ai-chat?report={id} / /ai-chat?task={id} / /ai-chat?reviewTask={id}&reviewCase={caseId}（§3.7） */
+  /** URL 契约：/ai-chat?report={id} / /ai-chat?task={id} / /ai-chat?reviewTask={id}&reviewCase={caseId}
+   * / /ai-chat?analysisTask={id}&analysisCase={caseId}（§3.7） */
   initialContext?: {
     report?: string
     task?: string
     /** AI 复核会话「展开到 /ai-chat」进入态（08 §3.7 URL 契约扩展，INT-1064） */
     reviewTask?: string
     reviewCase?: string
+    /** 灵犀分析「追问」进入态（分析结论已并入主对话） */
+    analysisTask?: string
+    analysisCase?: string
   }
 }
 
@@ -121,6 +125,7 @@ export function AiChatPage({ initialContext }: AiChatPageProps) {
     messages,
     contextStatus,
     initialPrompt,
+    conversationLoading,
     updateMessages,
     updateConfig,
     clearMessages,
@@ -130,7 +135,8 @@ export function AiChatPage({ initialContext }: AiChatPageProps) {
   const agentSessionId = useAiChatSession((state) => state.agentSessionId)
   const agentRunId = useAiChatSession((state) => state.agentRunId)
   /** 历史消息回填中：切会话时显示骨架，避免先闪「开始对话」空态 */
-  const isLoadingMessages = useAgentRunStore((state) => state.messagesLoading)
+  const isLoadingMessages =
+    useAgentRunStore((state) => state.messagesLoading) || conversationLoading
 
   // 报告上下文选择器（真实 GET /reports + GET /tasks）
   const {

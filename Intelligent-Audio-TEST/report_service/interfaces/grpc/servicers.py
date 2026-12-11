@@ -117,6 +117,8 @@ def _aggregate_to_dict(aggregate: Optional[ReportAggregate]) -> Optional[Dict[st
         # 文本结论（update 落 config，读取时回传，供前端编辑回显）
         'analysis': config.get('analysis') or '',
         'conclusion': config.get('conclusion') or config.get('analysis') or '',
+        # 报告级灵犀分析（HTML；未生成时 status=none，前端回退原报告视图）
+        'ai_analysis': config.get('ai_analysis') or {'status': 'none'},
         'created_at': str(aggregate.created_at) if aggregate.created_at is not None else None,
         # INT-423 数据可见性：透出 visibility/owner，供网关路由级 owner 校验与前端徽标
         'visibility': getattr(aggregate, 'visibility', None) or 'shared',
@@ -398,6 +400,7 @@ class ReportServicer(report_grpc.ReportConfigServiceServicer):
                 task_id=getattr(request, 'task_id'),
                 name=getattr(request, 'name', None) or None,
                 description=getattr(request, 'description', None) or None,
+                ai_analysis=bool(getattr(request, 'ai_analysis', False)),
             )
             return self._resp(
                 result.get('success', False),
@@ -417,6 +420,7 @@ class ReportServicer(report_grpc.ReportConfigServiceServicer):
                     task_ids=data.get('task_ids', []),
                     name=data.get('name'),
                     description=data.get('description'),
+                    ai_analysis=bool(data.get('ai_analysis')),
                 )
             return self._resp(
                 result.get('success', False),

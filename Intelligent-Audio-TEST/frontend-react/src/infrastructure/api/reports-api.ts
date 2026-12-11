@@ -23,6 +23,8 @@
  * 已知后端缺口（本卡评论留证据）：report-studio 端点不存在（reportStudioApi.ts 桩，FEAT 卡已开）。
  */
 import type {
+  ReportAiAnalysis,
+  ReportAiAnalysisStatus,
   ReportAlgorithmDefinition,
   ReportCaseCategory,
   ReportCaseItem,
@@ -527,6 +529,8 @@ export async function generateTaskReport(payload: {
   task_id: number
   name?: string
   description?: string
+  /** 是否同时生成报告级灵犀分析（HTML；异步产出，报告详情 ai_analysis 透出） */
+  ai_analysis?: boolean
 }): Promise<GenerateTaskReportResult> {
   return request<GenerateTaskReportResult>('POST', '/reports/generate-task', payload)
 }
@@ -903,6 +907,21 @@ function toReportDetailData(raw: unknown): ReportDetailData {
   }
   return {
     ...(rec as unknown as ReportDetailData),
+    // 报告级灵犀分析：历史报告无该字段，统一补 status=none（页面据此回退原报告视图）
+    ai_analysis: normalizeAiAnalysis(rec.ai_analysis),
     summary: normalizedSummary,
+  }
+}
+
+/** 详情 ai_analysis 归一（缺失/未知状态按 none 处理，避免页面拿到 undefined 分支） */
+function normalizeAiAnalysis(raw: unknown): ReportAiAnalysis {
+  const rec = (raw ?? {}) as Record<string, unknown>
+  const status = String(rec.status ?? 'none')
+  const allowed: ReportAiAnalysisStatus[] = ['none', 'running', 'completed', 'failed']
+  return {
+    ...(rec as unknown as ReportAiAnalysis),
+    status: allowed.includes(status as ReportAiAnalysisStatus)
+      ? (status as ReportAiAnalysisStatus)
+      : 'none',
   }
 }

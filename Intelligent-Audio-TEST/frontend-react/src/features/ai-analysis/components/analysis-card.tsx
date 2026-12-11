@@ -10,6 +10,7 @@ import {
   type AnalysisSeverity,
   type AnalysisStatus,
 } from '@/domain/models/aiAnalysis'
+import { AiButton } from '@/components/common/ai-button'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
@@ -50,6 +51,8 @@ interface AnalysisCardProps {
   records: AnalysisRecord[]
   isLoading?: boolean
   onRetry?: (analysisId: number) => void
+  /** 「追问灵犀」：把该条分析结论并入灵犀Agent 主对话继续追问（无 handler 时不显示入口） */
+  onFollowUp?: (record: AnalysisRecord) => void
 }
 
 function FindingList(props: {
@@ -107,7 +110,11 @@ function FindingList(props: {
   )
 }
 
-function RecordBlock(props: { record: AnalysisRecord; onRetry?: (id: number) => void }) {
+function RecordBlock(props: {
+  record: AnalysisRecord
+  onRetry?: (id: number) => void
+  onFollowUp?: (record: AnalysisRecord) => void
+}) {
   const record = props.record
   const [expanded, setExpanded] = useState(false)
   const findings = record.findings
@@ -136,6 +143,10 @@ function RecordBlock(props: { record: AnalysisRecord; onRetry?: (id: number) => 
     expanded || conclusion.length <= COLLAPSED_CONCLUSION_CHARS
       ? conclusion
       : `${conclusion.slice(0, COLLAPSED_CONCLUSION_CHARS)}…`
+  /** 追问入口：仅已完成且确有结论的记录可带入主对话追问 */
+  const canFollowUp =
+    record.status === 'completed' && conclusion.trim().length > 0 && !!props.onFollowUp
+  const canRetry = record.status === 'failed' && !!props.onRetry
 
   return (
     <div className='space-y-2 rounded-lg border p-3'>
@@ -213,17 +224,30 @@ function RecordBlock(props: { record: AnalysisRecord; onRetry?: (id: number) => 
           </span>
         )}
         {record.updatedAt && <span>{record.updatedAt}</span>}
-        {record.status === 'failed' && props.onRetry && (
-          <Button
-            variant='ghost'
-            size='sm'
-            className='ml-auto h-6 gap-1 px-1 text-[11px]'
-            onClick={() => props.onRetry?.(record.id)}
-          >
-            <RefreshCw aria-hidden='true' className='size-3' />
-            重新分析
-          </Button>
-        )}
+        {canFollowUp || canRetry ? (
+          <span className='ml-auto flex items-center gap-1'>
+            {canFollowUp && (
+              <AiButton
+                size='xs'
+                className='text-foreground h-6 px-2'
+                onClick={() => props.onFollowUp?.(record)}
+              >
+                <Sparkles aria-hidden='true' className='size-3' />
+                追问灵犀
+              </AiButton>
+            )}
+            {canRetry && (
+              <AiButton
+                size='xs'
+                className='text-foreground h-6 px-2'
+                onClick={() => props.onRetry?.(record.id)}
+              >
+                <RefreshCw aria-hidden='true' className='size-3' />
+                重新分析
+              </AiButton>
+            )}
+          </span>
+        ) : null}
       </div>
     </div>
   )
@@ -242,7 +266,12 @@ export function AnalysisCard(props: AnalysisCardProps) {
       ) : (
         <div className='space-y-2'>
           {props.records.map((record) => (
-            <RecordBlock key={record.id} record={record} onRetry={props.onRetry} />
+            <RecordBlock
+              key={record.id}
+              record={record}
+              onRetry={props.onRetry}
+              onFollowUp={props.onFollowUp}
+            />
           ))}
         </div>
       )}

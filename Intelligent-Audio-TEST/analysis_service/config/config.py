@@ -56,3 +56,17 @@ class Config(BaseConfig):
 
     # ===== 查询接口 =====
     QUERY_MAX_ROWS = _get_int('ANALYSIS_QUERY_MAX_ROWS', 500)
+
+    # ===== 报告 AI 分析（report_service 内部调用，输出 HTML）=====
+    # 平台 Skill 目录名（skills/report-analysis/SKILL.md）
+    REPORT_SKILL_NAME = os.environ.get('ANALYSIS_REPORT_SKILL', 'report-analysis')
+    # 入站内部调用令牌（report_service → 本服务）；缺省复用 agent 内部令牌
+    INTERNAL_SERVICE_TOKEN = (os.environ.get('INTERNAL_ANALYSIS_TOKEN')
+                              or os.environ.get('INTERNAL_AGENT_TOKEN', ''))
+    # 报告 HTML 输出上限（HTML 结构比 JSON 结论长，单独配置）
+    REPORT_MAX_OUTPUT_TOKENS = _get_int(
+        'ANALYSIS_REPORT_MAX_OUTPUT_TOKENS', 8192)
+    # 送模型的报告上下文 JSON 上限（超长截断，统计口径以 summary 为准）
+    # 60k：话轮接管报告的维度定义 + 按资源取值 + 异常用例抽样，30k 容易把 cases 截掉
+    REPORT_PAYLOAD_MAX_CHARS = _get_int(
+        'ANALYSIS_REPORT_PAYLOAD_MAX_CHARS', 60000)

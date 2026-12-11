@@ -126,8 +126,19 @@ export function useReportActions() {
 
   /** 生成报告（POST /reports/generate-task；异步契约 INT-935：返回 taskId 待 SSE 事件，任务已有报告时直接给 id） */
   const generate = useCallback(
-    async (taskId: number, name?: string, description?: string): Promise<GenerateReportOutcome> => {
-      const result = await generateTaskReport({ task_id: taskId, name, description })
+    async (
+      taskId: number,
+      name?: string,
+      description?: string,
+      /** 是否同时生成报告级灵犀分析（HTML，报告页优先展示） */
+      aiAnalysis?: boolean
+    ): Promise<GenerateReportOutcome> => {
+      const result = await generateTaskReport({
+        task_id: taskId,
+        name,
+        description,
+        ai_analysis: aiAnalysis,
+      })
       toast.success('报告已生成')
       refresh()
       if (result.status === 'exists' && result.id !== undefined) {

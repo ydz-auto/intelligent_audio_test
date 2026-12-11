@@ -10,6 +10,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 from shared.infrastructure.user_context import capture_identity, run_with_identity
+from shared.utils.number_utils import to_finite_float
 from shared.utils.result_data_store import load_full_result_data
 from shared.utils.testcase_helpers import select_adjusted_reference_params
 from shared.domain.algorithm_result_builder import (
@@ -20,6 +21,7 @@ from shared.domain.algorithm_result_builder import (
 
 from report_service.application.services.report_helpers import (
     ReportHelpers, ReportLookupCache)
+from report_service.application.services.report_utils import ReportUtils
 from report_service.infrastructure.clients.grpc_clients import (
     _grpc_algo_get_reference_params_for_report,
     _grpc_get_dimension_params,
@@ -47,6 +49,17 @@ _RESULT_FILE_READ_CONCURRENCY = max(
 def _obj_get(obj, key, default=None):
     """兼容 dict 与 ORM/DTO 两种对象取值。"""
     return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+
+
+def _average_round_value(values):
+    """逐轮维度值算术平均（无有效样本返回 None）。
+
+    与 ``ReportHelpers.extract_dimension_values`` 的逐轮回退同口径，用于整体评估
+    空提交（round_number=NULL 行 value 为空）时兜底，避免报告整列显示「—」。
+    """
+    if not values:
+        return None
+    return round(sum(values) / len(values), 4)
 
 
 class ReportDataCaseMixin:
@@ -277,6 +290,19 @@ class ReportDataCaseMixin:
                 _obj_get(dr, 'round_number') is not None for dr in result_dims
             )
 
+            # 整体口径兜底数据（优先级：维度行 overall 值 → aggregated → 逐轮算术平均）：
+            # aggregated 由评估侧 RoundAggregator 写入 algorithm_result，整体评估空提交时
+            # 维度行（round_number=NULL）可能是 score=0 / value=NULL，不能直接展示。
+            aggregated_overall = ReportUtils.extract_aggregated_overall(result)
+            round_values_by_dim = {}
+            for dr in result_dims:
+                if _obj_get(dr, 'round_number') is None:
+                    continue
+                round_dim_name = _obj_get(dr, 'dimension_name')
+                round_value = to_finite_float(_obj_get(dr, 'dimension_value'))
+                if round_dim_name and round_value is not None:
+                    round_values_by_dim.setdefault(round_dim_name, []).append(round_value)
+
             # 从 result_data 补充 eval_data 中的维度值
             result_data_raw = result.get('result_data') if isinstance(result, dict) else result.result_data
             result_data_path = result.get('result_data_path') if isinstance(result, dict) else getattr(result, 'result_data_path', None)
@@ -301,6 +327,10 @@ class ReportDataCaseMixin:
                 seen_dim_names.add(dim_name)
                 if dim_value is None and dim_name in eval_data_dim_values:
                     dim_value = eval_data_dim_values[dim_name]
+                if dim_value is None and dim_name in aggregated_overall:
+                    dim_value = aggregated_overall[dim_name]
+                if dim_value is None:
+                    dim_value = _average_round_value(round_values_by_dim.get(dim_name))
 
                 dim_obj = dim_by_id.get(_obj_get(dr, 'dimension_id'))
                 if dim_obj is None and dim_name is not None:
@@ -333,6 +363,25 @@ class ReportDataCaseMixin:
                 resource_metrics.append({
                     "id": _dim_id(dim_obj) if dim_obj else None,
                     "metric": dim_name,
+                    "value": dim_value,
+                    "round_number": None,
+                    "dimension_type": dim_type,
+                    "parent_dimension_id": parent_dim_id,
+                    "parent_dimension_name": dim_id_to_name.get(parent_dim_id) if parent_dim_id else None,
+                })
+
+            # 整体聚合值存在但维度结果行整体缺失（整体评估空提交/无整体行）→ 补 @overall 指标
+            for dim_name, dim_value in aggregated_overall.items():
+                if dim_name not in dim_name_set or dim_value is None:
+                    continue
+                metric_key = f"{dim_name}@overall" if is_multi_round else dim_name
+                if any(m.get('metric') == metric_key for m in resource_metrics):
+                    continue
+                dim_obj = next((d for d in all_dimensions if _dim_name(d) == dim_name), None)
+                dim_type, parent_dim_id = _dim_type_and_parent(dim_obj) if dim_obj else ('main', None)
+                resource_metrics.append({
+                    "id": _dim_id(dim_obj) if dim_obj else None,
+                    "metric": metric_key,
                     "value": dim_value,
                     "round_number": None,
                     "dimension_type": dim_type,

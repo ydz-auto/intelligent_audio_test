@@ -274,7 +274,8 @@ class ReportCompareGenerator(
     """
 
     @staticmethod
-    def compare(task_ids: list, name: str = None, description: str = None) -> dict:
+    def compare(task_ids: list, name: str = None, description: str = None,
+                ai_analysis: bool = False) -> dict:
         """生成对比报告。
 
         原实现从 HTTP request 解析参数并返回 (response, http_code)；
@@ -330,6 +331,24 @@ class ReportCompareGenerator(
             log_and_emit('INFO', 'report',
                          f'[compare] Compare report generated successfully, report_id={new_report_id}',
                          task_id=track_id)
+
+            # 报告级灵犀分析（勾选时异步渲染 HTML；失败只落 ai_analysis 状态）
+            if ai_analysis:
+                try:
+                    from report_service.application.services.report_ai_analysis import (
+                        build_compare_context,
+                        report_ai_analysis_service,
+                    )
+                    report_ai_analysis_service.trigger(
+                        new_report_id,
+                        report_type='comparison',
+                        name=name,
+                        context=build_compare_context(tasks, summary),
+                    )
+                except Exception as _ai_err:  # noqa: BLE001
+                    log_and_emit('WARNING', 'report',
+                                 f'[compare] 报告灵犀分析提交失败: {_ai_err}',
+                                 task_id=track_id)
 
             return {
                 'success': True,

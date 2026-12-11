@@ -337,7 +337,8 @@ def _watchdog_scan_once():
                     task_id=task_id)
 
 
-def _submit_generation(task_id, lock, name, description, submit_log_message):
+def _submit_generation(task_id, lock, name, description, submit_log_message,
+                       ai_analysis=False):
     """登记轨迹并提交线程池；提交失败回收轨迹与锁并上报失败（INT-117 失败可上报）。
 
     INT-1572 返工三轮：把发起请求的操作人身份带进生成线程。生成线程里的跨域
@@ -350,7 +351,7 @@ def _submit_generation(task_id, lock, name, description, submit_log_message):
         _report_executor.submit(
             run_with_identity, identity,
             ReportTaskGenerator._generate_task_report_async,
-            task_id, name, description, lock
+            task_id, name, description, lock, ai_analysis
         )
     except Exception as submit_err:
         _generation_tracker.finish(task_id)
@@ -430,7 +431,8 @@ class ReportTaskGenerator:
     """
 
     @staticmethod
-    def generate_task_report(task_id: int, name: str = None, description: str = None) -> dict:
+    def generate_task_report(task_id: int, name: str = None, description: str = None,
+                             ai_analysis: bool = False) -> dict:
         """生成任务报告。
 
         迁移说明：不再从 HTTP request 解析参数，改为直接接收参数；
@@ -460,7 +462,8 @@ class ReportTaskGenerator:
 
         log_and_emit('INFO', 'report', f'[generate_task_report] Submitting async task for task_id={task_id}', task_id=task_id)
         if not _submit_generation(task_id, lock, name, description,
-                                  f'[generate_task_report] task_id={task_id}'):
+                                  f'[generate_task_report] task_id={task_id}',
+                                  ai_analysis=ai_analysis):
             return {'success': False, 'data': None, 'message': '报告生成任务提交失败，请稍后重试'}
         log_and_emit('INFO', 'report', f'[generate_task_report] Async task submitted for task_id={task_id}', task_id=task_id)
 
@@ -904,7 +907,8 @@ class ReportTaskGenerator:
         return summary
 
     @staticmethod
-    def _generate_task_report_async(task_id, name, description, lock):
+    def _generate_task_report_async(task_id, name, description, lock,
+                                    ai_analysis=False):
         """异步生成任务报告。
 
         迁移说明：去掉手动的 commit/rollback，仓储方法自行管理事务；
@@ -973,6 +977,26 @@ class ReportTaskGenerator:
             log_and_emit('DEBUG', 'report', f'[generate_task_report_async] Created detail data for report_id={new_report_id}', task_id=task_id)
 
             report_id = new_report_id
+
+            # 报告级灵犀分析（用户勾选时异步渲染 HTML；失败只落 ai_analysis 状态，不影响报告）
+            if ai_analysis:
+                try:
+                    from report_service.application.services.report_ai_analysis import (
+                        build_task_context,
+                        report_ai_analysis_service,
+                    )
+                    report_ai_analysis_service.trigger(
+                        report_id,
+                        report_type='standard',
+                        name=name,
+                        # 用例条目带逐用例维度取值（接管率/时延等），比原始结果行更适合分析
+                        context=build_task_context(
+                            task, summary, data_dict.get('cases')),
+                    )
+                except Exception as _ai_err:  # noqa: BLE001 - 分析提交失败不阻塞报告
+                    log_and_emit('WARNING', 'report',
+                                 f'[generate_task_report_async] 报告灵犀分析提交失败: {_ai_err}',
+                                 task_id=task_id)
 
             # 报告生成后保持草稿态（draft），由用户确认后再手动发布
             log_and_emit('INFO', 'report', f'[generate_task_report_async] Report generated as draft, report_id={report_id}', task_id=task_id)

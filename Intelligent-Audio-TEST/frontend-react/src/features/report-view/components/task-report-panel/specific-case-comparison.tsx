@@ -29,6 +29,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
+import { AiButton } from '@/components/common/ai-button'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -680,24 +681,22 @@ export function SpecificCaseComparison({
             )}
             {isTaskReport && canAiReview && (
               <>
-                <Button
-                  variant='ghost'
+                <AiButton
                   size='sm'
-                  className='h-7 gap-1 px-2 text-xs'
+                  className='text-foreground h-7 gap-1 px-2 text-xs'
                   onClick={() => void openAiReview(c)}
                 >
                   <Sparkles aria-hidden='true' className='size-3.5' />
                   灵犀复核
-                </Button>
-                <Button
-                  variant='ghost'
+                </AiButton>
+                <AiButton
                   size='sm'
-                  className='text-muted-foreground/70 h-7 gap-1 px-2 text-xs'
+                  className='text-foreground h-7 gap-1 px-2 text-xs'
                   onClick={() => void openQuickReview(c)}
                   title='快速复核（一次性状态机，无需追问的快速复检）'
                 >
                   快速复核
-                </Button>
+                </AiButton>
               </>
             )}
             <Button

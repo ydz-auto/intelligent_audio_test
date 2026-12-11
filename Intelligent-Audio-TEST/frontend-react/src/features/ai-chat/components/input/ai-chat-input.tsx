@@ -5,7 +5,7 @@
  * 报告上下文选择器不在输入区：它是报告工作模式的绑定入口（DocumentPanel 头行）。
  * compact：全局 Agent 工作台浮窗紧凑形态（§3.1B，输入区 min-h-14）。
  */
-import { Send, Square } from 'lucide-react'
+import { Send, ShieldAlert, Square } from 'lucide-react'
 import { type KeyboardEvent, type RefObject } from 'react'
 
 import {
@@ -16,6 +16,7 @@ import {
 } from '@/components/ai-elements/prompt-input'
 
 import { getInputControlState, getSubmittableInputText } from '@/features/ai-chat/lib/input'
+import { AGENT_PROVIDERS_COPY } from '@/features/agent-providers/constants'
 import { AgentProviderModelPicker } from '@/features/agent-providers/components/agent-provider-model-picker'
 import {
   CHAT_CHANNEL,
@@ -179,6 +180,19 @@ export function AiChatInput({
           />
         </div>
       )}
+      {/* 分区接入约束（与供应商管理页同一文案）：黄区只允许配置黄区 AI */}
+      <p
+        className='text-muted-foreground flex items-start gap-1.5 px-2 text-[0.7rem] leading-4'
+        title={AGENT_PROVIDERS_COPY.zoneNotice}
+      >
+        <ShieldAlert
+          aria-hidden='true'
+          className='text-warning mt-px size-3.5 shrink-0'
+        />
+        <span className={compact ? 'truncate' : ''}>
+          {AGENT_PROVIDERS_COPY.zoneNotice}
+        </span>
+      </p>
       <PromptInput
         className='border-border/70 bg-background/95 dark:bg-background/80 ring-foreground/5 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.65)] ring-1 rounded-xl overflow-hidden transition-all duration-200 focus-within:border-primary/45 focus-within:ring-primary/15 focus-within:shadow-[0_22px_70px_-34px_rgba(0,0,0,0.75)]'
         onSubmit={handleSubmit}

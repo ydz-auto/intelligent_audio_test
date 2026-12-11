@@ -485,14 +485,21 @@ class ReportHelpers:
 
     # 公共函数：提取维度得分
     @staticmethod
-    def extract_dimension_values(result_id, all_dimensions, dim_results_map=None, fill_missing=True):
+    def extract_dimension_values(result_id, all_dimensions, dim_results_map=None, fill_missing=True,
+                                 aggregated_values=None):
         """提取测试结果的维度得分（多轮场景取值优先级）：
 
-        1. 有 overall（round_number=None）记录 → 取 overall 的值
-        2. 无 overall → 取各轮（round_number != None）记录的算术平均
-        3. 只有一轮 → 取该轮的值
+        1. 有 overall（round_number=None）记录且值非空 → 取 overall 的值
+        2. 缺失时取 algorithm_result.aggregated 的 ``avg_{dim}``（RoundAggregator 聚合）
+        3. 仍缺失 → 取各轮（round_number != None）记录的算术平均
+        4. 只有一轮 → 取该轮的值
+
+        Args:
+            aggregated_values: 可选，``ReportUtils.extract_aggregated_overall(result)``
+                的结果；调用方持有完整 result 对象时传入，保证与报告用例级指标同口径。
         """
         dim_values = {}
+        aggregated_values = aggregated_values or {}
 
         if all_dimensions is None:
             log_not_emit('ERROR', 'report_controller_base', f'all_dimensions is None in extract_dimension_values for result {result_id}', category='report')
@@ -534,6 +541,8 @@ class ReportHelpers:
         for dim_id, dim_name in dim_id_to_name.items():
             if dim_overall.get(dim_id) is not None:
                 dim_values[dim_name] = dim_overall[dim_id]
+            elif aggregated_values.get(dim_name) is not None:
+                dim_values[dim_name] = aggregated_values[dim_name]
             elif dim_rounds.get(dim_id):
                 scores = dim_rounds[dim_id]
                 dim_values[dim_name] = round(sum(scores) / len(scores), 4)

@@ -11,5 +11,10 @@ export function useReportDetail(reportId: number) {
     queryKey: ['reports', 'detail', reportId],
     queryFn: () => fetchReportDetail(reportId),
     staleTime: 30_000,
+    // 报告灵犀分析生成中：短轮询推进 running → completed（完成即停）
+    refetchInterval: (query) => {
+      const status = query.state.data?.ai_analysis?.status
+      return status === 'running' ? 4_000 : false
+    },
   })
 }

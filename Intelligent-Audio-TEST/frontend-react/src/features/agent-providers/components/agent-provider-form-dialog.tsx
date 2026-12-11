@@ -6,7 +6,13 @@
  *   恢复默认（回到 null）；超目录默认仅告警不阻断保存。
  */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Eye, EyeOff, RefreshCw, RotateCcw } from 'lucide-react'
+import {
+  Eye,
+  EyeOff,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+} from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useForm, type UseFormReturn } from 'react-hook-form'
 import { toast } from 'sonner'
@@ -266,6 +272,16 @@ export function AgentProviderFormDialog({
               : AGENT_PROVIDERS_COPY.addDescription}
           </DialogDescription>
         </DialogHeader>
+
+        <div className='border-warning/30 bg-warning/10 flex items-start gap-2 rounded-lg border px-3 py-2'>
+          <ShieldAlert
+            aria-hidden='true'
+            className='text-warning mt-0.5 size-4 shrink-0'
+          />
+          <p className='text-foreground/80 text-xs leading-5'>
+            {AGENT_PROVIDERS_COPY.zoneNotice}
+          </p>
+        </div>
 
         <form className='grid gap-4' onSubmit={handleSubmit}>
           <div className='grid gap-1.5'>

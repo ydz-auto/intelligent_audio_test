@@ -13,7 +13,7 @@ import { Main } from '@/components/layout/components/main'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
-import { KeyRound, Plus } from 'lucide-react'
+import { KeyRound, Plus, ShieldAlert } from 'lucide-react'
 
 import type { AgentProvider, AgentProviderInput } from '@/domain/models/agentProvider'
 
@@ -124,6 +124,15 @@ export function AgentProvidersPage() {
               {AGENT_PROVIDERS_COPY.addButton}
             </Button>
           </header>
+
+          <div className='border-warning/30 bg-warning/10 flex items-start gap-2.5 rounded-xl border px-3 py-2.5'>
+            <IconBadge decorative size='sm' tone='warning'>
+              <ShieldAlert aria-hidden='true' />
+            </IconBadge>
+            <p className='text-foreground/80 text-xs leading-5'>
+              {AGENT_PROVIDERS_COPY.zoneNotice}
+            </p>
+          </div>
 
           <div className='border-primary/20 bg-primary/5 flex items-start gap-2.5 rounded-xl border px-3 py-2.5'>
             <IconBadge decorative size='sm' tone='info'>

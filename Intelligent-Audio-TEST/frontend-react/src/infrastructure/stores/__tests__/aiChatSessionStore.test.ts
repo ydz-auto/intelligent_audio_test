@@ -8,8 +8,10 @@ import { waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChatMessage } from '@/domain/models/aiChat'
+import { AI_CHAT_STORAGE_KEYS } from '@/domain/models/aiChat'
 import { ApiError } from '@/infrastructure/api/api-error'
 import { aiChatPrefs } from '@/infrastructure/storage/aiChatPrefs'
+import { setLocalChatRunActive } from '@/infrastructure/storage/ai-chat-tab-sync'
 import { useAiChatSession } from '@/infrastructure/stores/aiChatSessionStore'
 
 const fetchReportDetailMock = vi.hoisted(() => vi.fn())
@@ -27,6 +29,9 @@ function resetStore(): void {
   useAiChatSession.setState({
     config: { providerId: undefined, modelId: undefined },
     messages: [],
+    agentSessionId: null,
+    agentRunId: null,
+    conversationLoading: false,
     appliedContextKey: undefined,
     contextStatus: 'idle',
   })
@@ -214,14 +219,14 @@ describe('aiChatSessionStore 「沉淀为 Skill」建议忽略（INT-2584）', (
     expect(useAiChatSession.getState().messages).toBe(afterFirst)
   })
 
-  it('忽略随既有消息持久化：刷新（重新载入）后该消息回到无卡片状态', () => {
+  it('忽略随既有消息持久化：刷新（重新载入）后该消息回到无卡片状态', async () => {
     vi.useFakeTimers()
     useAiChatSession.setState({ messages: [suggestedMessage('m1')] })
 
     useAiChatSession.getState().dismissSkillSuggestion('m1')
-    vi.advanceTimersByTime(600)
+    await vi.advanceTimersByTimeAsync(600)
 
-    const restored = aiChatPrefs.loadMessages()
+    const restored = await aiChatPrefs.loadMessages()
     expect(restored).toHaveLength(1)
     expect(restored?.[0]?.skillSuggestion).toBeUndefined()
   })
@@ -247,30 +252,145 @@ describe('aiChatSessionStore 消息落盘时机（INT-2665 删除后立即可刷
     resetStore()
   })
 
-  it('删除消息后立即落盘：不必等 500ms 防抖，刷新重载的存档不含被删消息', () => {
+  it('删除消息后立即落盘：不必等 500ms 防抖，刷新重载的存档不含被删消息', async () => {
     useAiChatSession.setState({ messages: [userMessage, reply] })
 
     useAiChatSession
       .getState()
       .updateMessages((prev) => prev.filter((item) => item.key !== 'u1'))
 
-    // 防抖窗口内同步读存档：已是删除后的列表（服务端早已隐藏该消息，旧存档会把它复活）
-    const persisted = aiChatPrefs.loadMessages()
-    expect(persisted?.map((item) => item.key)).toEqual(['a1'])
+    // 防抖窗口内读存档：已是删除后的列表（服务端早已隐藏该消息，旧存档会把它复活）
+    await vi.waitFor(async () => {
+      const persisted = await aiChatPrefs.loadMessages()
+      expect(persisted?.map((item) => item.key)).toEqual(['a1'])
+    })
   })
 
-  it('新增消息仍走 500ms 防抖：未到窗口不落盘（防抖策略不变）', () => {
+  it('新增消息仍走 500ms 防抖：未到窗口不落盘（防抖策略不变）', async () => {
+    vi.useFakeTimers()
     useAiChatSession.setState({ messages: [userMessage] })
 
-    expect(aiChatPrefs.loadMessages()).toBeNull()
+    // 未到防抖窗口：新消息不在存档里（可能存在上一次清空留下的空快照）
+    expect((await aiChatPrefs.loadMessages())?.map((item) => item.key) ?? []).not
+      .toContain('u1')
+    // 防抖到点后落盘（IndexedDB 写是异步的，推进定时器同时冲刷微任务）
+    await vi.advanceTimersByTimeAsync(600)
+    expect((await aiChatPrefs.loadMessages())?.map((item) => item.key)).toEqual([
+      'u1',
+    ])
   })
 
-  it('页面隐藏（pagehide）冲刷待写消息：防抖窗口内关标签页 / 刷新不丢最新列表', () => {
+  it('页面隐藏（pagehide）冲刷待写消息：防抖窗口内关标签页 / 刷新不丢最新列表', async () => {
     useAiChatSession.setState({ messages: [reply] })
 
-    expect(aiChatPrefs.loadMessages()).toBeNull()
+    expect((await aiChatPrefs.loadMessages())?.map((item) => item.key) ?? []).not
+      .toContain('a1')
     window.dispatchEvent(new Event('pagehide'))
 
-    expect(aiChatPrefs.loadMessages()?.map((item) => item.key)).toEqual(['a1'])
+    await vi.waitFor(async () => {
+      const persisted = await aiChatPrefs.loadMessages()
+      expect(persisted?.map((item) => item.key)).toEqual(['a1'])
+    })
+  })
+})
+
+describe('aiChatSessionStore 多窗口（同一会话互相看到，旧快照不夺写）', () => {
+  const remoteReply: ChatMessage = {
+    key: 'remote-a1',
+    from: 'assistant',
+    versions: [{ id: 'remote-a1-v1', content: '另一窗口的回答' }],
+    status: 'complete',
+  }
+  const localReply: ChatMessage = {
+    key: 'local-a1',
+    from: 'assistant',
+    versions: [{ id: 'local-a1-v1', content: '本窗口的回答' }],
+    status: 'complete',
+  }
+
+  /** 模拟其他标签页的会话快照写入并广播 */
+  function broadcast(event: Record<string, unknown>): void {
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: AI_CHAT_STORAGE_KEYS.tabEvent,
+        newValue: JSON.stringify({ ...event, nonce: Date.now() }),
+      })
+    )
+  }
+
+  beforeEach(() => {
+    setLocalChatRunActive(false)
+    useAiChatSession.setState({
+      agentSessionId: null,
+      agentRunId: null,
+      messages: [],
+    })
+    window.localStorage.clear()
+  })
+
+  afterEach(() => {
+    setLocalChatRunActive(false)
+    vi.useRealTimers()
+  })
+
+  it('另一窗口更新同一会话：本页跟随显示新快照（不判失败、不覆盖）', async () => {
+    await useAiChatSession.getState().switchSession('s-1')
+    const savedAt = await aiChatPrefs.saveConversation('s-1', [remoteReply])
+
+    broadcast({ type: 'conversation', sessionId: 's-1', savedAt })
+
+    await vi.waitFor(() => {
+      expect(useAiChatSession.getState().messages.map((item) => item.key)).toEqual([
+        'remote-a1',
+      ])
+    })
+    expect(
+      (await aiChatPrefs.loadConversation('s-1'))?.messages[0]?.status
+    ).toBe('complete')
+  })
+
+  it('本页有在办 run 时以本页为准：不采用另一窗口的快照', async () => {
+    await useAiChatSession.getState().switchSession('s-1')
+    setLocalChatRunActive(true)
+    const savedAt = await aiChatPrefs.saveConversation('s-1', [remoteReply])
+
+    broadcast({ type: 'conversation', sessionId: 's-1', savedAt })
+
+    expect(useAiChatSession.getState().messages).toEqual([])
+  })
+
+  it('被动标签页不拿旧列表覆盖其他窗口已写入的新快照（写入栅栏）', async () => {
+    vi.useFakeTimers()
+    await useAiChatSession.getState().switchSession('s-1')
+    await aiChatPrefs.saveConversation('s-1', [remoteReply])
+
+    // 本页仍是旧列表，新增一条后触发的防抖写不得把远端更新的快照覆盖掉
+    useAiChatSession.setState({ messages: [localReply] })
+    await vi.advanceTimersByTimeAsync(600)
+
+    expect(
+      (await aiChatPrefs.loadConversation('s-1'))?.messages.map(
+        (item) => item.key
+      )
+    ).toEqual(['remote-a1'])
+  })
+
+  it('切换历史会话不清空刚离开会话的本地快照，切回还能看到', async () => {
+    vi.useFakeTimers()
+    await useAiChatSession.getState().switchSession('s-1')
+    useAiChatSession.setState({ messages: [localReply] })
+    await vi.advanceTimersByTimeAsync(600)
+
+    await useAiChatSession.getState().switchSession('s-2')
+    expect(
+      (await aiChatPrefs.loadConversation('s-1'))?.messages.map(
+        (item) => item.key
+      )
+    ).toEqual(['local-a1'])
+
+    await useAiChatSession.getState().switchSession('s-1')
+    expect(useAiChatSession.getState().messages.map((item) => item.key)).toEqual([
+      'local-a1',
+    ])
   })
 })

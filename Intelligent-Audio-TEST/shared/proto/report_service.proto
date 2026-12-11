@@ -196,6 +196,8 @@ message GenerateTaskReportRequest {
   int32 task_id = 1;
   string name = 2;
   string description = 3;
+  // 是否同时生成报告级灵犀分析（HTML，异步；报告详情透出 ai_analysis）
+  bool ai_analysis = 4;
 }
 message GenerateCompareReportRequest {
   string data = 1;  // JSON: {task_ids: [int], name: str, description: str}

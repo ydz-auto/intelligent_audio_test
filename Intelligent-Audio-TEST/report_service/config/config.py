@@ -131,6 +131,25 @@ class Config(BaseConfig):
     REPORT_RESULT_FILE_NEGATIVE_CACHE_MAX_ENTRIES = int(
         os.environ.get('REPORT_RESULT_FILE_NEGATIVE_CACHE_MAX_ENTRIES', 4000))
 
+    # ===== 报告灵犀分析（HTML）=====
+    # 用户生成报告时勾选「生成灵犀分析」后，报告落库即异步调用 analysis_service
+    # 渲染 HTML（失败不回滚报告，只在详情里透出 ai_analysis.status=failed）。
+    ANALYSIS_SERVICE_URL = os.environ.get(
+        'ANALYSIS_SERVICE_URL', 'http://127.0.0.1:5012').rstrip('/')
+    # 内部调用令牌（与分析服务 INTERNAL_ANALYSIS_TOKEN / INTERNAL_AGENT_TOKEN 对齐）
+    INTERNAL_ANALYSIS_TOKEN = (
+        os.environ.get('INTERNAL_ANALYSIS_TOKEN')
+        or os.environ.get('INTERNAL_AGENT_TOKEN', ''))
+    # 报告分析线程池容量（LLM 长调用，与报告生成线程池隔离，避免互相挤占）
+    REPORT_AI_ANALYSIS_MAX_WORKERS = int(
+        os.environ.get('REPORT_AI_ANALYSIS_MAX_WORKERS', 2))
+    # 单次报告分析等待上限（秒）：分析服务内部还会等模型返回
+    REPORT_AI_ANALYSIS_TIMEOUT_SECONDS = float(
+        os.environ.get('REPORT_AI_ANALYSIS_TIMEOUT_SECONDS', 300))
+    # 送模型的异常用例抽样条数（按失败优先）
+    REPORT_AI_ANALYSIS_MAX_CASES = int(
+        os.environ.get('REPORT_AI_ANALYSIS_MAX_CASES', 40))
+
     # ===== 报告生成看门狗（INT-117）=====
     # 单次报告生成超时阈值（秒）：总时长超过即判卡死，看门狗打 CRITICAL
     # （含工作线程调用栈，精确定位卡死行）并发布 report_generated 失败事件。

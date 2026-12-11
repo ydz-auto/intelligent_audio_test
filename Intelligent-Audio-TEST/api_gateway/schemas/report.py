@@ -264,12 +264,16 @@ class GenerateTaskReportRequest(APIModel):
     task_id: int = Field(...)
     name: Optional[str] = Field(None)
     description: Optional[str] = Field(None)
+    # 是否同时生成报告级灵犀分析（HTML；异步产出，报告详情 ai_analysis 透出）
+    ai_analysis: bool = Field(False)
 
 
 class CompareReportsRequest(APIModel):
     task_ids: List[int] = Field(...)
     name: Optional[str] = Field(None)
     description: Optional[str] = Field(None)
+    # 同上：对比报告是否生成灵犀分析
+    ai_analysis: bool = Field(False)
 
 
 class SecondaryCompareRequest(APIModel):

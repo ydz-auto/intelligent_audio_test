@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 import { withResultTypeLabel } from '@/application/report-view/result-type'
+import { AiButton } from '@/components/common/ai-button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -338,10 +339,10 @@ export function QuickAiReviewDialog({
               <Button variant='ghost' onClick={() => onOpenChange(false)}>
                 取消
               </Button>
-              <Button onClick={handleLaunch}>
+              <AiButton variant='outline' className='text-foreground' onClick={handleLaunch}>
                 <Sparkles aria-hidden='true' className='size-3.5' />
                 发起快速复核
-              </Button>
+              </AiButton>
             </>
           )}
           {phase === 'running' && (

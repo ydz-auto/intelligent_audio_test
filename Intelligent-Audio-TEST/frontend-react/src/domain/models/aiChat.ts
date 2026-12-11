@@ -221,6 +221,7 @@ export const AGENT_CAPABILITY_PERMISSIONS = {
  * 2026-10-17 新口径：parameter-enabled 键废弃——无模型参数设置） */
 export const AI_CHAT_STORAGE_KEYS = {
   config: 'iatp:ai-chat:v1:config',
+  /** 旧版全局消息键（单份列表，两个窗口互相覆盖）；仅作为迁移读取来源保留 */
   messages: 'iatp:ai-chat:v1:messages',
   providers: 'iatp:ai-chat:v1:providers',
   /** 平台 Agent 服务端会话 id / 最近 run id（INT-2507：刷新后续用同一会话，不丢上下文） */
@@ -231,4 +232,15 @@ export const AI_CHAT_STORAGE_KEYS = {
    * 单独存一份小索引，刷新或服务端回填后仍能渲染产物卡。
    */
   artifacts: 'iatp:ai-chat:v1:artifacts',
+  /**
+   * 会话快照前缀（照 newAPI ai-chat 的「一条会话一条记录」）：
+   * `iatp:ai-chat:v1:conv:{sessionKey}`。多个窗口打开不同会话时各写各的键，
+   * 不再共用一份全局消息列表互相覆盖；`draft` 为尚未建服务端会话时的草稿会话。
+   */
+  conversationPrefix: 'iatp:ai-chat:v1:conv:',
+  /** 跨标签页事件键（storage 事件广播用，不存业务数据） */
+  tabEvent: 'iatp:ai-chat:v1:tab-event',
 } as const
+
+/** 尚未创建服务端会话时的草稿会话 key（会话快照键后缀） */
+export const AI_CHAT_DRAFT_SESSION_KEY = 'draft'
