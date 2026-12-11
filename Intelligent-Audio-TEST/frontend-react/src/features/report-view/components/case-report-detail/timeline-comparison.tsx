@@ -368,16 +368,47 @@ interface ReferenceAudioClip {
   url?: string
 }
 
-/** 用例输入音频 → 参考段：任一段缺有效时间轴字段时整轨不画（与音频时间轴等分兜底口径一致） */
-function referenceAudioClips(audios: ReportAudioItem[]): ReferenceAudioClip[] {
+/** 用例输入音频 → 参考段：优先用音频自带时间轴；缺失时按轮次输入窗口对齐，仍缺则不画 */
+function referenceAudioClips(
+  audios: ReportAudioItem[],
+  rounds: TimelineRoundMeta[]
+): ReferenceAudioClip[] {
   if (audios.length === 0) return []
+  // play_order 排序 = 实际播放顺序（第 N 个音频对应第 N 轮输入）
+  const ordered = [...audios].sort((a, b) => (a.play_order ?? 0) - (b.play_order ?? 0))
+  const hasOwnTimeline = ordered.every(
+    (item) =>
+      Number.isFinite(item.timelineStart) &&
+      Number.isFinite(item.timelineEnd) &&
+      (item.timelineEnd ?? 0) > (item.timelineStart ?? 0)
+  )
+  if (hasOwnTimeline) {
+    return ordered.map((item) => ({
+      start: Number(item.timelineStart),
+      end: Number(item.timelineEnd),
+      name: item.audio_name ?? `音频 ${item.audio_id}`,
+      url: item.url,
+    }))
+  }
+  // 老报告/执行详情接口不带 timeline_start：用轮次输入窗口定位（含真实轮间静默）
+  if (rounds.length < ordered.length) return []
   const clips: ReferenceAudioClip[] = []
-  for (const item of audios) {
-    const start = item.timelineStart
-    const end = item.timelineEnd
-    if (typeof start !== 'number' || typeof end !== 'number') return []
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return []
-    clips.push({ start, end, name: item.audio_name ?? `音频 ${item.audio_id}`, url: item.url })
+  for (const [index, item] of ordered.entries()) {
+    const round = rounds[index]
+    const startMs = round?.input_start_ms
+    if (startMs === null || startMs === undefined || !Number.isFinite(startMs)) return []
+    const start = startMs / 1000
+    const windowSeconds = Math.max(0, (round.input_end_ms ?? startMs) - startMs) / 1000
+    const duration =
+      Number.isFinite(item.duration) && (item.duration ?? 0) > 0
+        ? Number(item.duration)
+        : windowSeconds
+    clips.push({
+      start,
+      end: start + Math.max(0.05, duration),
+      name: item.audio_name ?? `音频 ${item.audio_id}`,
+      url: item.url,
+    })
   }
   return clips
 }
@@ -402,7 +433,7 @@ function VoiceWholeView({
     ...new Set(group.rows.flatMap((row) => row.speakerStats.map((item) => item.speaker))),
   ].filter((speaker) => selectedSpeaker === '全部' || speaker === selectedSpeaker)
   // 参考轨 = 用例输入音频（用户输入参考），轴长取结果与输入音频的较大者（末尾静音可能未识别）
-  const clips = referenceAudioClips(audios)
+  const clips = referenceAudioClips(audios, timeline?.rounds ?? [])
   const span = clips.reduce((max, clip) => Math.max(max, clip.end), duration)
   const clipSegments: TimelineSegment[] = clips.map((clip) => ({
     speaker: 'user',

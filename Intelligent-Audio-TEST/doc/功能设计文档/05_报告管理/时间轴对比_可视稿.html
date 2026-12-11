@@ -232,7 +232,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
       <li><b>标题与结构</b>：会议纪要 = 说话人优先（每个参考说话人一节：参考轨 + 每设备×结果类型一条轨）；累计时长 = 行是来源、段是说话人；差异表按「设备 · 结果类型」分组。</li>
       <li><b>时间尺</b>：所有轨共用真实秒数，底部刻度 + 竖向网格；参考轨用同色半透明，结果轨用实色。</li>
       <li><b>voice_llm 多轮</b>：整段视图 = 会话连续时间（轮间静默保留），上方底色 + 竖线标出轮次与「打断点」；不提供按轮分轨与逐轮核对（一是轮次首尾相接已由底色表达，二是跨轮回复在按轮视图里会被裁剪失真）。</li>
-      <li><b>voice_llm 参考轨</b>：参考 · user = 用例输入音频（每轮一个音频文件，按 <code>timeline_start/end</code> 落在同一时间轴，半透明绘制），点击参考段播放该输入音频；输入音频缺时间轴字段时不画参考轨，避免错位。</li>
+      <li><b>voice_llm 参考轨</b>：参考 · user = 用例输入音频（每轮一个音频文件，按 <code>timeline_start/end</code> 落在同一时间轴，半透明绘制），点击参考段播放该输入音频；老数据没有 <code>timeline_start/end</code> 时按「第 N 个输入音频 ↔ 第 N 轮输入窗口」对齐，音频多于轮次时不画，避免错位。</li>
       <li><b>轮次类型</b>：正常话轮（灰）/ 打断轮（橙，user 在 ai 回复中开口）/ 拒识轮（蓝，来自用例配置 <code>is_reject</code>）；打断轮在时间轴上打竖线标记，拒识轮若 <code>reply_deferred</code> 则在 ai 轨标「无回复」。</li>
       <li><b>跨轮回复</b>：<code>reply_latency_ms</code> 为负表示 AI 上一轮回复跨到本轮（先开口、后被本轮输入打断），表格里显示「跨轮（-11.15s）」而不是正常延迟。</li>
       <li><b>去重</b>：同一结果的 <code>stm_hyp</code> / <code>rttm_hyp</code> 是同一条轨，只画一行。</li>

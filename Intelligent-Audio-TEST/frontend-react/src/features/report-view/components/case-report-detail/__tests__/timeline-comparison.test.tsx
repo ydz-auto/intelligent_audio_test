@@ -162,10 +162,42 @@ describe('voice_llm 轮次条带与点击播放', () => {
     expect(inputClips[0].getAttribute('title')).toContain('点击播放该段音频')
   })
 
-  it('输入音频缺时间轴字段时不画参考轨（避免错位）', () => {
+  it('输入音频缺时间轴字段时按轮次输入窗口对齐（仍画参考轨）', () => {
     render(
       <TimelineComparison
-        caseItem={{ ...VOICE_CASE, audios: [{ audio_id: 9, audio_name: '无时间轴.wav' }] } as unknown as ReportCaseItem}
+        caseItem={
+          {
+            ...VOICE_CASE,
+            audios: [
+              { audio_id: 9, audio_name: 'DD041_silence_1.wav' },
+              { audio_id: 10, audio_name: 'DD041_response_2.wav' },
+            ],
+          } as unknown as ReportCaseItem
+        }
+        report={REPORT}
+      />
+    )
+    expect(screen.getByText('参考 · user')).toBeInTheDocument()
+    // 第 1 轮输入窗口 0–3.439s（timeline.rounds）→ 参考段对齐到该窗口
+    expect(screen.getByTitle(/DD041_silence_1\.wav/)).toHaveAttribute(
+      'title',
+      expect.stringContaining('0.00s - 3.44s')
+    )
+  })
+
+  it('输入音频多于轮次时不画参考轨（无法对齐，避免错位）', () => {
+    render(
+      <TimelineComparison
+        caseItem={
+          {
+            ...VOICE_CASE,
+            audios: [
+              { audio_id: 9, audio_name: 'a.wav' },
+              { audio_id: 10, audio_name: 'b.wav' },
+              { audio_id: 11, audio_name: 'c.wav' },
+            ],
+          } as unknown as ReportCaseItem
+        }
         report={REPORT}
       />
     )
