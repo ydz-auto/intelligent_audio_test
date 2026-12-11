@@ -60,6 +60,22 @@ describe('累计时长堆叠行', () => {
 const VOICE_CASE = {
   ...CASE_ITEM,
   algorithmType: 'voice_llm',
+  audios: [
+    {
+      audio_id: 1,
+      audio_name: 'DD041_silence_1.wav',
+      timelineStart: 0,
+      timelineEnd: 3.439,
+      url: '/api/v1/audios/play/1',
+    },
+    {
+      audio_id: 2,
+      audio_name: 'DD041_response_2.wav',
+      timelineStart: 18,
+      timelineEnd: 20,
+      url: '/api/v1/audios/play/2',
+    },
+  ],
   algorithmResults: [
     {
       paramCode: 'stm_hyp',
@@ -134,5 +150,25 @@ describe('voice_llm 轮次条带与点击播放', () => {
       .getAllByRole('button')
       .filter((el) => (el.getAttribute('title') ?? '').includes('点击播放该段音频'))
     expect(playable.length).toBeGreaterThan(0)
+  })
+
+  it('参考轨取用例输入音频（用户输入参考），段可点击播放对应输入音频', () => {
+    render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} />)
+    expect(screen.getByText('参考 · user')).toBeInTheDocument()
+    const inputClips = screen
+      .getAllByRole('button')
+      .filter((el) => (el.getAttribute('title') ?? '').includes('DD041_silence_1.wav'))
+    expect(inputClips.length).toBe(1)
+    expect(inputClips[0].getAttribute('title')).toContain('点击播放该段音频')
+  })
+
+  it('输入音频缺时间轴字段时不画参考轨（避免错位）', () => {
+    render(
+      <TimelineComparison
+        caseItem={{ ...VOICE_CASE, audios: [{ audio_id: 9, audio_name: '无时间轴.wav' }] } as unknown as ReportCaseItem}
+        report={REPORT}
+      />
+    )
+    expect(screen.queryByText('参考 · user')).toBeNull()
   })
 })

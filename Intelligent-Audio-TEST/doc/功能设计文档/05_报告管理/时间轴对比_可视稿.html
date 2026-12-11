@@ -231,11 +231,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
     <ul>
       <li><b>标题与结构</b>：会议纪要 = 说话人优先（每个参考说话人一节：参考轨 + 每设备×结果类型一条轨）；累计时长 = 行是来源、段是说话人；差异表按「设备 · 结果类型」分组。</li>
       <li><b>时间尺</b>：所有轨共用真实秒数，底部刻度 + 竖向网格；参考轨用同色半透明，结果轨用实色。</li>
-      <li><b>voice_llm 多轮</b>：整段视图 = 会话连续时间（轮间静默保留），上方底色 + 竖线标出轮次与「打断点」；按轮视图 = 每轮从该轮起点起算，逐轮核对「用户说多久 / 小艺回多久 / 回复延迟」。</li>
+      <li><b>voice_llm 多轮</b>：整段视图 = 会话连续时间（轮间静默保留），上方底色 + 竖线标出轮次与「打断点」；不提供按轮分轨与逐轮核对（一是轮次首尾相接已由底色表达，二是跨轮回复在按轮视图里会被裁剪失真）。</li>
+      <li><b>voice_llm 参考轨</b>：参考 · user = 用例输入音频（每轮一个音频文件，按 <code>timeline_start/end</code> 落在同一时间轴，半透明绘制），点击参考段播放该输入音频；输入音频缺时间轴字段时不画参考轨，避免错位。</li>
       <li><b>轮次类型</b>：正常话轮（灰）/ 打断轮（橙，user 在 ai 回复中开口）/ 拒识轮（蓝，来自用例配置 <code>is_reject</code>）；打断轮在时间轴上打竖线标记，拒识轮若 <code>reply_deferred</code> 则在 ai 轨标「无回复」。</li>
       <li><b>跨轮回复</b>：<code>reply_latency_ms</code> 为负表示 AI 上一轮回复跨到本轮（先开口、后被本轮输入打断），表格里显示「跨轮（-11.15s）」而不是正常延迟。</li>
       <li><b>去重</b>：同一结果的 <code>stm_hyp</code> / <code>rttm_hyp</code> 是同一条轨，只画一行。</li>
-      <li><b>无参考</b>：不画参考轨，也不出现「参考 0.00s」占位；结果说话人用自身配色。</li>
+      <li><b>无参考参数</b>：结果未带参考参数时不画参考轨，也不出现「参考 0.00s」占位；结果说话人用自身配色。</li>
     </ul>
   </div>
 </div>
@@ -414,7 +415,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
         { no: 5, type: 'normal', input: [50.579, 52.0], ai: [52.991, 60.006], latency: 0.991, note: '正常一问一答' }
       ],
       userSegments: [[0.0, 4.163], [13.576, 16.328], [25.552, 27.182], [33.225, 34.641], [50.579, 52.0]],
-      aiSegments: [[5.18, 31.98], [28.329, 31.929], [35.428, 38.998], [52.991, 60.006]]
+      aiSegments: [[5.18, 31.98], [28.329, 31.929], [35.428, 38.998], [52.991, 60.006]],
+      // 参考轨 = 用例输入音频（按播放顺序落盘，timeline_start/end 与结果同轴）
+      inputAudios: [[0.0, 4.163], [13.576, 16.328], [25.552, 27.182], [33.225, 34.641], [50.579, 52.0]]
     },
     js046: {
       name: 'JS046_静默状态一次拒识-非目标人拒识-上下文拒识_非目标人-0.5m近场讲话',
@@ -424,7 +427,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
         { no: 2, type: 'normal', input: [14.937, 16.689], ai: [17.192, 30.612], latency: 0.503, note: '目标用户正常问答' }
       ],
       userSegments: [[0.0, 1.94], [14.937, 16.689]],
-      aiSegments: [[3.018, 6.385], [17.192, 30.612]]
+      aiSegments: [[3.018, 6.385], [17.192, 30.612]],
+      inputAudios: [[0.0, 1.94], [14.937, 16.689]]
     }
   };
 
@@ -462,13 +466,19 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 
     const userSegs = d.userSegments.map(([s, e]) => ({ start: s, end: e, color: USER.color, speaker: 'user' }));
     const aiSegs = d.aiSegments.map(([s, e]) => ({ start: s, end: e, color: AI.color, speaker: 'ai' }));
+    // 参考轨 = 用例输入音频（半透明），每段对应一个输入音频文件，点击播放该文件
+    const refSegs = (d.inputAudios || []).map(([s, e], i) => ({
+      start: s, end: e, color: USER.color, speaker: 'user', label: '输入' + (i + 1), opacity: 0.35
+    }));
 
     return '<div class="laneRow"><span></span><div class="track" style="height:16px">' + bands + marks + '</div></div>' +
       '<div style="margin-left:106px"><div class="legend" style="margin:2px 0 6px">' +
       '<span class="item"><i class="swatch" style="background:var(--user)"></i>user（用户输入）</span>' +
       '<span class="item"><i class="swatch" style="background:var(--ai)"></i>ai（小艺回复）</span>' +
+      '<span class="item"><i class="swatch bar" style="background:var(--user-ref)"></i>参考 · user = 用例输入音频</span>' +
       '<span class="item">上方底色 / 竖线 = 轮次与打断点</span></div></div>' +
       axis(d.duration) +
+      (refSegs.length ? track(refSegs, d.duration, { label: '参考 · user' }) : '') +
       track(userSegs, d.duration, { label: '结果 · user' }) +
       track(aiSegs, d.duration, { label: '结果 · ai' }) +
       axis(d.duration);

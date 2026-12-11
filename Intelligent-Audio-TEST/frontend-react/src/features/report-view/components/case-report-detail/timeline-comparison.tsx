@@ -360,28 +360,76 @@ function roundKindChip(kind: RoundKind) {
   )
 }
 
-/** voice_llm 整段拼接：轮次条带 + 一条 user 轨 + 一条 ai 轨（同一会话时间轴） */
+/** 用户输入参考音频（用例输入音频段，timelineStart/End 与结果同轴） */
+interface ReferenceAudioClip {
+  start: number
+  end: number
+  name: string
+  url?: string
+}
+
+/** 用例输入音频 → 参考段：任一段缺有效时间轴字段时整轨不画（与音频时间轴等分兜底口径一致） */
+function referenceAudioClips(audios: ReportAudioItem[]): ReferenceAudioClip[] {
+  if (audios.length === 0) return []
+  const clips: ReferenceAudioClip[] = []
+  for (const item of audios) {
+    const start = item.timelineStart
+    const end = item.timelineEnd
+    if (typeof start !== 'number' || typeof end !== 'number') return []
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return []
+    clips.push({ start, end, name: item.audio_name ?? `音频 ${item.audio_id}`, url: item.url })
+  }
+  return clips
+}
+
+/** voice_llm 整段拼接：轮次条带 + 参考输入音频轨 + 一条 user 轨 + 一条 ai 轨（同一会话时间轴） */
 function VoiceWholeView({
   group,
   timeline,
   duration,
   selectedSpeaker,
   resolveAudio,
+  audios,
 }: {
   group: TimelineDeviceGroup
   timeline?: SessionTimeline
   duration: number
   selectedSpeaker: string
   resolveAudio: (row: TimelineResultRow, speaker: string) => string | undefined
+  audios: ReportAudioItem[]
 }) {
   const speakers = [
     ...new Set(group.rows.flatMap((row) => row.speakerStats.map((item) => item.speaker))),
   ].filter((speaker) => selectedSpeaker === '全部' || speaker === selectedSpeaker)
+  // 参考轨 = 用例输入音频（用户输入参考），轴长取结果与输入音频的较大者（末尾静音可能未识别）
+  const clips = referenceAudioClips(audios)
+  const span = clips.reduce((max, clip) => Math.max(max, clip.end), duration)
+  const clipSegments: TimelineSegment[] = clips.map((clip) => ({
+    speaker: 'user',
+    rawSpeaker: 'user',
+    start: clip.start,
+    end: clip.end,
+    text: clip.name,
+  }))
 
   return (
     <div className='space-y-2'>
-      <RoundBands timeline={timeline} duration={duration} />
-      <TimeRuler duration={duration} />
+      <RoundBands timeline={timeline} duration={span} />
+      <TimeRuler duration={span} />
+      {clipSegments.length > 0 && (
+        <LaneRow
+          label='参考 · user'
+          segments={clipSegments}
+          duration={span}
+          opacity={REFERENCE_OPACITY}
+          audioRange={(_, index) => {
+            const clip = clips[index]
+            if (!clip?.url) return undefined
+            // 每个参考段对应一个独立输入音频文件，整段播放（无段内偏移）
+            return { url: clip.url, start: 0, end: Math.max(0.05, clip.end - clip.start) }
+          }}
+        />
+      )}
       {speakers.map((speaker) => {
         const segments = group.rows
           .flatMap((row) => row.segments.filter((seg) => seg.speaker === speaker))
@@ -394,13 +442,13 @@ function VoiceWholeView({
             key={speaker}
             label={`结果 · ${speaker}`}
             segments={segments}
-            duration={duration}
+            duration={span}
             opacity={1}
             audio={row ? resolveAudio(row, speaker) : undefined}
           />
         )
       })}
-      <TimeRuler duration={duration} />
+      <TimeRuler duration={span} />
     </div>
   )
 }
@@ -412,6 +460,7 @@ function LaneRow({
   duration,
   opacity,
   audio,
+  audioRange,
 }: {
   label: string
   segments: TimelineSegment[]
@@ -419,13 +468,24 @@ function LaneRow({
   opacity: number
   /** 该轨对应音频地址；提供时点击色块播放该段时间 */
   audio?: string
+  /** 按段指定音频与播放区间（如参考轨 = 每段一个输入音频文件），优先于 audio */
+  audioRange?: (
+    seg: TimelineSegment,
+    index: number
+  ) => { url?: string; start: number; end: number } | undefined
 }) {
   return (
     <div className={`grid ${LABEL_COL} items-center gap-2`}>
       <span className='truncate text-right text-[11px] text-muted-foreground' title={label}>
         {label}
       </span>
-      <SegmentLane segments={segments} duration={duration} opacity={opacity} audio={audio} />
+      <SegmentLane
+        segments={segments}
+        duration={duration}
+        opacity={opacity}
+        audio={audio}
+        audioRange={audioRange}
+      />
     </div>
   )
 }
@@ -436,20 +496,29 @@ function SegmentLane({
   duration,
   opacity,
   audio,
+  audioRange,
 }: {
   segments: TimelineSegment[]
   duration: number
   opacity: number
   audio?: string
+  /** 按段指定音频与播放区间（优先于 audio） */
+  audioRange?: (
+    seg: TimelineSegment,
+    index: number
+  ) => { url?: string; start: number; end: number } | undefined
 }) {
   return (
     <div className='relative h-6 flex-1 overflow-hidden rounded-md bg-muted/40'>
       {segments.map((seg, index) => {
         const left = duration > 0 ? (seg.start / duration) * 100 : 0
         const width = duration > 0 ? Math.max(0.4, ((seg.end - seg.start) / duration) * 100) : 0
+        const clip = audioRange?.(seg, index)
+        const url = clip?.url ?? audio
+        const range = clip ? { start: clip.start, end: clip.end } : { start: seg.start, end: seg.end }
         const title = `${seg.speaker} ${formatSeconds(seg.start)} - ${formatSeconds(seg.end)}${
           seg.text ? ` ${seg.text}` : ''
-        }${audio ? ' · 点击播放该段音频' : ''}`
+        }${url ? ' · 点击播放该段音频' : ''}`
         const style = {
           left: `${left}%`,
           width: `${width}%`,
@@ -457,7 +526,7 @@ function SegmentLane({
           opacity,
           outline: seg.isMatch ? `1px solid ${speakerColor(seg.rawSpeaker ?? seg.speaker)}` : undefined,
         }
-        if (!audio) {
+        if (!url) {
           return (
             <div
               key={`${seg.speaker}-${seg.start}-${index}`}
@@ -476,7 +545,7 @@ function SegmentLane({
             className='absolute top-1 flex h-4 cursor-pointer items-center overflow-hidden rounded-full px-1.5 text-[9px] leading-none text-white transition-shadow hover:ring-2 hover:ring-foreground/30'
             style={style}
             title={title}
-            onClick={() => void playAudioRange(audio, seg.start, seg.end)}
+            onClick={() => void playAudioRange(url, range.start, range.end)}
           >
             {width >= 7 && <span className='truncate'>{seg.speaker}</span>}
           </button>
@@ -931,7 +1000,7 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
             <p className='text-sm font-medium'>时间轴 · 说话人优先</p>
             <span className='text-[11px] text-muted-foreground'>
               {isVoice
-                ? '轮次底色 = 正常/打断/拒识 · 色块可点击播放'
+                ? '轮次底色 = 正常/打断/拒识 · 参考轨 = 用例输入音频 · 色块可点击播放'
                 : '每个说话人 1 条参考轨 + 每设备×结果类型 · 色块可点击播放'}
             </span>
           </div>
@@ -982,6 +1051,7 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
                           duration={duration}
                           selectedSpeaker={selectedSpeaker}
                           resolveAudio={resolveLaneAudio}
+                          audios={caseItem.audios ?? []}
                         />
                       ) : null}
                     </div>
