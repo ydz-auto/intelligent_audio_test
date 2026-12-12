@@ -750,7 +750,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     expect(screen.queryByText(/延迟 null/)).not.toBeInTheDocument()
   })
 
-  it('INT-2088：时间轴对比（stm 结果字段）+ 音频时间轴（用例输入音频）', async () => {
+  it('INT-2088：时间轴对比（stm 结果字段），独立音频时间轴已下线', async () => {
     fetchDetailMock.mockResolvedValue({
       ...detail,
       algorithmResults: [
@@ -771,11 +771,10 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     // 时间轴对比：stm 结果字段触发 + 段文本渲染（富面板分段文案在 title 上）
     expect(await screen.findByText('时间轴对比')).toBeInTheDocument()
     expect(screen.getByTitle(/你好内容/)).toBeInTheDocument()
-    // 音频时间轴：用例输入音频（audio_list；名字在段 title 上；与报告具体用例同源，可点击播放）
-    expect(screen.getByText('音频时间轴')).toBeInTheDocument()
-    // 同名音频在两处合法 UI 各出现一次：①「参考音频（用例输入）」列表项 title=文件名；
-    // ②音频时间轴分段 title=`<文件名> · 点击播放输入音频`。分别按各自形态断言，不用全局宽匹配。
-    expect(screen.getByTitle(/JG0006_输入\.wav · 点击播放输入音频/)).toBeInTheDocument()
+    // 音频时间轴卡片已下线：输入音频并入时间轴对比的「参考 · user」轨；
+    // 「参考音频（用例输入）」列表项 title=文件名仍保留
+    expect(screen.queryByText('音频时间轴')).not.toBeInTheDocument()
+    expect(screen.queryByTitle(/· 点击播放输入音频/)).not.toBeInTheDocument()
     expect(screen.getByTitle('JG0006_输入.wav')).toBeInTheDocument()
   })
 

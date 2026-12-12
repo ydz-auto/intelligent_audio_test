@@ -8,7 +8,6 @@ import { useMemo, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import type {
-  ReportAudioItem,
   ReportCaseItem,
   ReportDetailData,
   ReportReferenceParam,
@@ -36,7 +35,6 @@ import {
 } from './case-report-utils'
 import { ResultField } from './result-field'
 import { TimelineComparison } from './timeline-comparison'
-import { AudioTimeline } from './audio-timeline'
 import { AudioPlayerModal, type AudioItemMeta } from './audio-player-modal'
 import { hasTimelineData } from '@/application/report-view/use-timeline-comparison'
 
@@ -342,8 +340,6 @@ export function ExecutionResults({
     return false
   }, [fieldMapping, caseItem.algorithmResults, caseItem.referenceParams])
 
-  const hasAudio = (caseItem.audios?.length ?? 0) > 0
-
   const openPlayer = (value: unknown, label: string) => {
     const raw = String(value)
     setPlayingAudio({
@@ -353,21 +349,6 @@ export function ExecutionResults({
       // INT-1688：audio_file 字段值是存储路径（oss://case_result/...），
       // 经 stream-by-path 走服务器网关取流，不直连桶
       path: raw,
-    })
-  }
-
-  // 点击音频时间轴分段播放对应输入音频
-  const playInputAudio = (audio: ReportAudioItem) => {
-    setPlayingAudio({
-      audio_id: audio.audio_id,
-      audio_name: audio.audio_name ?? `音频 ${audio.audio_id}`,
-      audio_type: audio.audio_type ?? 'reference',
-      spl: audio.spl,
-      play_order: audio.play_order,
-      noise_spl: audio.noise_spl,
-      device_name: audio.device_name,
-      url: audio.url,
-      duration: audio.duration,
     })
   }
 
@@ -601,10 +582,7 @@ export function ExecutionResults({
         />
       )}
 
-      {/* 音频时间轴（块七 §3.5.7）：输入音频分段，点击分段播放对应输入音频 */}
-      {show('audio') && hasAudio && (
-        <AudioTimeline audioList={caseItem.audios ?? []} onPlay={playInputAudio} />
-      )}
+      {/* 音频时间轴已下线：输入音频上移到「时间轴对比」的「参考 · user」轨（同轴、可点播/下载） */}
 
       <AudioPlayerModal
         open={playingAudio !== undefined}

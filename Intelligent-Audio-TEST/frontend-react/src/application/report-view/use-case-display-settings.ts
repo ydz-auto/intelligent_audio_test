@@ -30,7 +30,6 @@ export const EXECUTION_CHILD_KEYS = [
   'evaluation',
   'deviceResults',
   'timeline',
-  'audio',
 ] as const
 export type ExecutionChildKey = (typeof EXECUTION_CHILD_KEYS)[number]
 
@@ -48,7 +47,6 @@ export const EXECUTION_CHILD_LABELS: Record<ExecutionChildKey, string> = {
   evaluation: '评估结果',
   deviceResults: '设备·API 执行结果',
   timeline: '时间轴对比',
-  audio: '音频',
 }
 
 export interface CaseDisplaySettings {

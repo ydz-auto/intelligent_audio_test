@@ -319,7 +319,7 @@ describe('显示设置', () => {
   it('执行结果父开关与子项联动', () => {
     const settings = {
       ...DEFAULT_CASE_DISPLAY_SETTINGS,
-      hiddenExecution: ['reference', 'caseParams', 'evaluation', 'deviceResults', 'timeline', 'audio'],
+      hiddenExecution: ['reference', 'caseParams', 'evaluation', 'deviceResults', 'timeline'],
     } as typeof DEFAULT_CASE_DISPLAY_SETTINGS
     expect(isBlockVisible(settings, 'execution')).toBe(false)
     expect(
