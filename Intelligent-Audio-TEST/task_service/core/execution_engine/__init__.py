@@ -70,7 +70,12 @@ class ExecutionEngine(SchedulerMixin, ProgressMixin, TaskControlMixin, CaseExecu
                 cls._instance.execution_hang_timeout = config_manager.get_value(
                     'execution_engine', 'execution_hang_timeout', 86400)  # 单用例执行上限（默认 24h）
                 cls._instance.evaluation_hang_timeout = config_manager.get_value(
-                    'execution_engine', 'evaluation_hang_timeout', 14400)  # 单用例评估上限（默认 4h）
+                    'execution_engine', 'evaluation_hang_timeout', 14400)  # 单用例评估计算上限（默认 4h）
+                # 排队预算：评估处于 pending/queued（尚未真正开始计算）时单独计时。
+                # 评估服务资源紧张时，用例可能在队列里合法等待数小时；用计算预算
+                # 4h 判定会把「排队饥饿」误杀成「评估挂起」（任务 541 事故）。
+                cls._instance.evaluation_queue_timeout = config_manager.get_value(
+                    'execution_engine', 'evaluation_queue_timeout', 86400)  # 单用例评估排队上限（默认 24h）
                 cls._instance.wait_initial_interval = config_manager.get_value(
                     'execution_engine', 'wait_initial_interval', 2)  # 忙等退避初始间隔（秒）
                 cls._instance.wait_max_interval = config_manager.get_value(

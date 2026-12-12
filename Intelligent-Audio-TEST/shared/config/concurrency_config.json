@@ -25,6 +25,7 @@
     "test_case_wait_time": 3600,
     "execution_hang_timeout": 86400,
     "evaluation_hang_timeout": 14400,
+    "evaluation_queue_timeout": 86400,
     "wait_initial_interval": 2,
     "wait_max_interval": 30,
     "api_task_max_workers": 20,

@@ -28,18 +28,37 @@ class EndpointWorker(EvaluationLoggerMixin):
     """
     端点Worker，负责消费端点任务队列并执行评估
 
-    队列持久化改造（Phase 3.1）：
-    - 优先使用 Redis List 作为持久化队列，key 格式为 eval:queue:{endpoint_url}
-    - Redis 不可用时降级为内存 queue.Queue
+    资源隔离 / 公平调度（本次改造）：
+    - **按 task_type 隔离**：每类评估（interruption_metrics / reject_judge /
+      turn_eval / env_judge ...）有独立队列与独立消费线程配额，长耗时类型
+      无法再占满全部线程把短类型饿死；
+    - **按 task_id 公平轮转**：同一 task_type 内按任务分桶（Redis 子队列 +
+      任务索引），消费者随机/轮转取任务，单个大任务的几百条请求不会独占
+      整类配额；
+    - **队列持久化**：仍使用 Redis List。新 key：
+        eval:queue:{endpoint}|{task_type}|{task_id}
+        eval:queue:idx:{endpoint}|{task_type}
+      旧 key eval:queue:{endpoint} 保留兼容，由 legacy 消费线程消费；
+    - Redis 不可用时降级为内存 queue.Queue（此时退化为按 task_type 隔离，
+      任务间公平轮转不生效）。
     """
 
-    def __init__(self, endpoint_url, eval_service, max_timeout=30, max_concurrent=10):
+    # 任务索引随机取任务的尝试次数上限（连续取到空桶时跳过）
+    _REDIS_FAIR_PROBE = 16
+
+    def __init__(self, endpoint_url, eval_service, max_timeout=30, max_concurrent=10,
+                 task_concurrency=None, task_types=None):
         self.endpoint_url = endpoint_url
         self.eval_service = eval_service
         self.max_timeout = max_timeout
-        self.max_concurrent = max_concurrent  # 最大并发消费线程数
+        self.max_concurrent = max_concurrent  # 默认/legacy 消费线程数
 
-        # Redis 持久化队列 key
+        # 按 task_type 的消费线程配额：{task_type: quota}
+        self.task_concurrency = dict(task_concurrency or {})
+        # 启动时预创建的 task_type（数量收敛，避免无任务类型也开线程）
+        self._known_task_types = set(task_types or []) | set(self.task_concurrency)
+
+        # 旧版单队列 key（兼容历史 Redis 数据）
         self._redis_queue_key = f"{RedisKeyPrefix.EVAL_QUEUE.value}:{endpoint_url}"
         # brpop 超时时间从配置读取
         self._brpop_timeout = config_manager.get_value('evaluation_service', 'redis_queue_brpop_timeout', 1)
@@ -48,14 +67,68 @@ class EndpointWorker(EvaluationLoggerMixin):
         self._redis_client = self._get_redis_client()
         self._use_redis_queue = self._redis_client is not None
 
-        # 内存队列作为降级方案
+        # 内存队列作为降级方案：legacy 单队列 + 按 task_type 的队列
         self.task_queue = queue.Queue()
+        self._memory_queues = {}
+        self._memory_queues_lock = threading.Lock()
 
-        self.worker_threads = []  # 多个消费线程
+        self.worker_threads = []  # 全部消费线程（兼容既有引用）
+        self._consumer_threads = {}  # task_type -> [threads]
+        self._consumer_lock = threading.Lock()
         self.stop_event = threading.Event()
         self.completion_events = {}  # task_id -> threading.Event for completion signaling
         self.completion_events_lock = threading.Lock()
-        self._log(level='INFO', content=f"端点Worker已创建: {endpoint_url}, 超时时间: {max_timeout}秒, 最大并发: {max_concurrent}, 队列模式: {'Redis' if self._use_redis_queue else '内存'}")
+        self._log(level='INFO', content=(
+            f"端点Worker已创建: {endpoint_url}, 超时时间: {max_timeout}秒, "
+            f"并发配额: {self.task_concurrency or {'*': max_concurrent}}, "
+            f"队列模式: {'Redis' if self._use_redis_queue else '内存'}"
+        ))
+
+    # ─────────── 队列 key / task_type 解析 ───────────
+
+    def _index_key(self, task_type):
+        """同一端点同一 task_type 的任务索引（成员为 task_id）"""
+        return (f"{RedisKeyPrefix.EVAL_QUEUE.value}:idx:"
+                f"{self.endpoint_url}|{task_type}")
+
+    def _task_queue_key(self, task_type, task_id):
+        """同一端点同一 task_type 下按任务分桶的持久化队列"""
+        return (f"{RedisKeyPrefix.EVAL_QUEUE.value}:"
+                f"{self.endpoint_url}|{task_type}|{task_id}")
+
+    @staticmethod
+    def resolve_task_type(task_data):
+        """从任务数据解析评估类型（与 dispatch 分组口径一致：父类型优先）"""
+        dim = (task_data or {}).get('representative_dim_data') or {}
+        task_type = dim.get('parent_task_type_code') or dim.get('task_type_code')
+        if not task_type:
+            group_items = (task_data or {}).get('group_items') or []
+            if group_items:
+                first = group_items[0]
+                first_dim = first[0] if isinstance(first, (list, tuple)) else first
+                if isinstance(first_dim, dict):
+                    task_type = (first_dim.get('parent_task_type_code')
+                                 or first_dim.get('task_type_code'))
+        return str(task_type) if task_type else 'unknown'
+
+    def _quota_for(self, task_type):
+        """某 task_type 的消费线程配额（未配置回落默认并发）"""
+        if task_type is None:
+            return max(1, int(self.max_concurrent or 1))
+        value = self.task_concurrency.get(task_type, self.max_concurrent)
+        try:
+            return max(1, int(value or 1))
+        except (TypeError, ValueError):
+            return max(1, int(self.max_concurrent or 1))
+
+    def _memory_queue(self, task_type):
+        """获取（或创建）某 task_type 的内存降级队列"""
+        with self._memory_queues_lock:
+            if task_type is None:
+                return self.task_queue
+            if task_type not in self._memory_queues:
+                self._memory_queues[task_type] = queue.Queue()
+            return self._memory_queues[task_type]
 
     @staticmethod
     def _get_redis_client():
@@ -70,18 +143,58 @@ class EndpointWorker(EvaluationLoggerMixin):
             return None
 
     def put_task(self, task_data):
-        """将任务放入队列（Redis 优先，降级用内存队列）"""
+        """将任务放入队列（按 task_type 隔离 + 按 task_id 分桶）"""
+        task_type = self.resolve_task_type(task_data)
+        task_id = str(task_data.get('task_id') if task_data.get('task_id') is not None else '0')
+        self.ensure_consumer(task_type)
+
         if self._use_redis_queue:
             try:
-                self._redis_client.lpush(self._redis_queue_key, json.dumps(task_data, ensure_ascii=False, default=str))
+                payload = json.dumps(task_data, ensure_ascii=False, default=str)
+                pipe = self._redis_client.pipeline()
+                # rpush + lpop 保持任务内 FIFO（与旧版 lpush + brpop 语义一致）
+                pipe.rpush(self._task_queue_key(task_type, task_id), payload)
+                pipe.sadd(self._index_key(task_type), task_id)
+                pipe.execute()
                 return
             except Exception as e:
                 self._log(level='WARNING', content=f"Redis 队列写入失败，降级为内存队列: {e}")
                 self._use_redis_queue = False
-        self.task_queue.put(task_data)
+        self._memory_queue(task_type).put(task_data)
 
-    def get_task(self, timeout=1.0):
+    def _redis_take_fair(self, task_type):
+        """从该 task_type 的任务索引中公平取一个任务，空则抛 queue.Empty
+
+        按 task_id 随机选取（长期公平），单任务时等价于普通 FIFO。
+        并发下若任务桶已被其他线程取空，确认 llen=0 后才移除索引，
+        避免把仍有待消费任务的 task_id 误删导致任务滞留。
+        """
+        index_key = self._index_key(task_type)
+        for _ in range(self._REDIS_FAIR_PROBE):
+            member = self._redis_client.srandmember(index_key)
+            if member is None:
+                raise queue.Empty
+            if isinstance(member, bytes):
+                member = member.decode('utf-8')
+            queue_key = self._task_queue_key(task_type, member)
+            raw = self._redis_client.lpop(queue_key)
+            if raw is None:
+                try:
+                    if self._redis_client.llen(queue_key) == 0:
+                        self._redis_client.srem(index_key, member)
+                except Exception:
+                    pass
+                continue
+            if isinstance(raw, bytes):
+                raw = raw.decode('utf-8')
+            return json.loads(raw)
+        raise queue.Empty
+
+    def get_task(self, task_type=None, timeout=1.0):
         """从队列获取任务（Redis 优先，降级用内存队列）
+
+        task_type 为空时走 legacy 单队列（兼容旧 Redis key 与既有调用方）；
+        指定 task_type 时从该类型的按任务分桶队列中公平轮转取任务。
 
         Returns:
             dict: 任务数据
@@ -91,6 +204,8 @@ class EndpointWorker(EvaluationLoggerMixin):
         """
         if self._use_redis_queue:
             try:
+                if task_type is not None:
+                    return self._redis_take_fair(task_type)
                 result = self._redis_client.brpop(self._redis_queue_key, timeout=int(self._brpop_timeout))
                 if result is None:
                     raise queue.Empty
@@ -104,147 +219,177 @@ class EndpointWorker(EvaluationLoggerMixin):
             except Exception as e:
                 self._log(level='WARNING', content=f"Redis 队列读取失败，降级为内存队列: {e}")
                 self._use_redis_queue = False
-        return self.task_queue.get(timeout=timeout)
+        return self._memory_queue(task_type).get(timeout=timeout)
 
-    def task_done(self):
+    def task_done(self, task_type=None):
         """标记任务完成（内存队列需要 task_done，Redis 无操作）"""
         if not self._use_redis_queue:
-            self.task_queue.task_done()
+            try:
+                self._memory_queue(task_type).task_done()
+            except ValueError:
+                pass
 
     def _log(self, level, content, task_id=None, test_case_id=None, api_id=None, **kwargs):
         """重写以附加 endpoint 信息"""
         kwargs.setdefault('endpoint', self.endpoint_url)
         super()._log(level, content, task_id, test_case_id, api_id, **kwargs)
 
-    def start(self):
-        if not self.worker_threads or not any(t.is_alive() for t in self.worker_threads):
-            self.stop_event.clear()
-            self.worker_threads = []
-            for i in range(self.max_concurrent):
+    def ensure_consumer(self, task_type):
+        """确保某 task_type 的消费线程已启动（幂等）"""
+        with self._consumer_lock:
+            threads = self._consumer_threads.get(task_type) or []
+            if any(t.is_alive() for t in threads):
+                return
+            quota = self._quota_for(task_type)
+            suffix = task_type if task_type is not None else 'legacy'
+            threads = []
+            for i in range(quota):
                 t = threading.Thread(
                     target=self._worker_loop,
-                    name=f"EndpointWorker-{self.endpoint_url[:30]}-{i}",
-                    daemon=True
+                    kwargs={'task_type': task_type},
+                    name=f"EndpointWorker-{self.endpoint_url[:24]}-{suffix}-{i}",
+                    daemon=True,
                 )
                 t.start()
-                self.worker_threads.append(t)
-            self._log(level='INFO', content=f"端点Worker已启动: {self.endpoint_url}, 消费线程数: {self.max_concurrent}")
+                threads.append(t)
+            self._consumer_threads[task_type] = threads
+            self.worker_threads.extend(threads)
+            self._log(level='INFO', content=(
+                f"端点Worker启动消费线程: {self.endpoint_url}, "
+                f"task_type={suffix}, 线程数={quota}"))
+
+    def start(self):
+        """启动消费线程。
+
+        已配置 task_type 时按需懒启动（put_task / 队列恢复时 ensure），避免
+        空队列场景为每种类型常驻一批阻塞线程；无类型信息时启动 legacy 线程
+        消费旧版单队列。
+        """
+        self.stop_event.clear()
+        if not self._known_task_types:
+            self.ensure_consumer(None)
 
     def stop(self):
         self.stop_event.set()
-        for t in self.worker_threads:
+        for t in list(self.worker_threads):
             if t.is_alive():
                 t.join(timeout=2)
         self._log(level='INFO', content=f"端点Worker已停止: {self.endpoint_url}")
 
-    def _worker_loop(self):
+    def _worker_loop(self, task_type=None):
         while not self.stop_event.is_set():
             try:
-                task_data = self.get_task(timeout=1.0)
-                task_id = task_data.get('task_id')
-
-                # INT-308：消费前核销 case 级取消标记——用例删除/任务停止取消的
-                # 评估任务（含已入 Redis 持久化队列未消费的）丢弃不执行，结果不落库；
-                # TaskCase 评估终态由取消方（删除/停止链路）统一处置，此处只丢任务
-                _tc_id = str(task_data.get('test_case_id') or '')
-                if _tc_id and eval_task_registry.is_case_cancelled(task_id, _tc_id):
-                    self._log(
-                        level='INFO',
-                        content=f"评估任务已被取消（用例删除/任务停止），丢弃不执行: "
-                                f"TaskID={task_id}, TestCaseID={_tc_id}",
-                        task_id=task_id,
-                        test_case_id=_tc_id
-                    )
-                    self.task_done()
-                    continue
-
-                # 重启/失败残留守卫：用例评估已终结时，队列中的历史条目丢弃不执行，
-                # 避免重复评分已完成的用例、抢占在跑任务的评估容量
-                if _tc_id and self._is_case_eval_finished(task_id, _tc_id):
-                    self._log(
-                        level='INFO',
-                        content=f"用例评估已是终态，丢弃队列中的历史评估任务: "
-                                f"TaskID={task_id}, TestCaseID={_tc_id}",
-                        task_id=task_id,
-                        test_case_id=_tc_id
-                    )
-                    self.task_done()
-                    continue
-
-                # INT-81：评估判定日志按轮次目录归档（无轮次的整体评估归 shared）
-                from shared.logging import log_round
-                with log_round(task_data.get('round_number')):
-                    try:
-                        self._log(
-                            level='INFO',
-                            content=f"端点Worker开始处理任务: TaskID={task_id}, ResultID={task_data['result_id']}, TestCaseID={task_data.get('test_case_id')}",
-                            task_id=task_id,
-                            test_case_id=task_data.get('test_case_id')
-                        )
-                        # 从 queued 改为 running，反映真实执行状态（P1.4: 通过 gRPC）
-                        try:
-                            tc_rel_id = self.eval_service._resolve_tc_rel_id(
-                                task_id, task_data.get('test_case_id'), task_data.get('result_id'))
-                            tc_rels = task_acl_repository.get_task_case_by_ids(
-                                task_id=task_id, case_ids=[str(task_data.get('test_case_id'))]
-                            )
-                            target = (next((r for r in tc_rels if r.id == tc_rel_id), tc_rels[0])
-                                      if tc_rel_id else (tc_rels[0] if tc_rels else None))
-                            if target is not None and target.evaluation_status == EvaluationStatus.QUEUED:
-                                task_acl_repository.update_task_case_status(
-                                    task_id=task_id,
-                                    case_id=str(task_data.get('test_case_id')),
-                                    evaluation_status=EvaluationStatus.RUNNING,
-                                    tc_rel_id=tc_rel_id,
-                                )
-                        except Exception as e:
-                            self._log(level='WARNING', content=f"更新评估状态为running失败: {str(e)}", task_id=task_id)
-                        self._execute_evaluation(**task_data)
-
-                        self._log(
-                            level='INFO',
-                            content=f"端点Worker完成任务: TaskID={task_id}, ResultID={task_data['result_id']}, TestCaseID={task_data.get('test_case_id')}",
-                            task_id=task_id,
-                            test_case_id=task_data.get('test_case_id')
-                        )
-                    except Exception as e:
-                        self._log(
-                            level='ERROR',
-                            content=f"端点Worker处理任务异常: {str(e)}\n{traceback.format_exc()}",
-                            task_id=task_data.get('task_id'),
-                            test_case_id=task_data.get('test_case_id')
-                        )
-                        # INT-116: 任务处理异常（含评估调用前置阶段失败）兜底落
-                        # failed 终态，杜绝用例永久停留 evaluating
-                        try:
-                            self.eval_service.result_processor.mark_case_failed_if_active(
-                                task_data.get('task_id'),
-                                task_data.get('test_case_id'),
-                                f"端点Worker处理任务异常: {str(e)}",
-                                result_id=task_data.get('result_id'),
-                            )
-                            self._maybe_finalize_reeval(task_data.get('task_id'))
-                        except Exception as mark_err:
-                            self._log(
-                                level='ERROR',
-                                content=f"评估异常兜底落终态失败: {str(mark_err)}",
-                                task_id=task_data.get('task_id'),
-                                test_case_id=task_data.get('test_case_id')
-                            )
-                    finally:
-                        self.task_done()
-
-                        # 标记任务完成
-                        with self.completion_events_lock:
-                            if task_id in self.completion_events:
-                                self.completion_events[task_id].set()
-                                del self.completion_events[task_id]
-
+                task_data = self.get_task(task_type=task_type, timeout=1.0)
             except queue.Empty:
+                # Redis 公平取任务是非阻塞的（srandmember/lpop），空队列时
+                # 短暂退避，避免多消费线程空转打满 Redis/CPU
+                time.sleep(0.5)
                 continue
             except Exception as e:
                 self._log(level='ERROR', content=f"端点Worker循环异常: {str(e)}")
                 time.sleep(1)
+                continue
+            try:
+                self._process_task(task_data)
+            finally:
+                self.task_done(task_type)
+
+    def _process_task(self, task_data):
+        """执行单条评估任务（各 task_type 消费线程共用主体）"""
+        task_id = task_data.get('task_id')
+
+        # INT-308：消费前核销 case 级取消标记——用例删除/任务停止取消的
+        # 评估任务（含已入 Redis 持久化队列未消费的）丢弃不执行，结果不落库；
+        # TaskCase 评估终态由取消方（删除/停止链路）统一处置，此处只丢任务
+        _tc_id = str(task_data.get('test_case_id') or '')
+        if _tc_id and eval_task_registry.is_case_cancelled(task_id, _tc_id):
+            self._log(
+                level='INFO',
+                content=f"评估任务已被取消（用例删除/任务停止），丢弃不执行: "
+                        f"TaskID={task_id}, TestCaseID={_tc_id}",
+                task_id=task_id,
+                test_case_id=_tc_id
+            )
+            return
+
+        # 重启/失败残留守卫：用例评估已终结时，队列中的历史条目丢弃不执行，
+        # 避免重复评分已完成的用例、抢占在跑任务的评估容量
+        if _tc_id and self._is_case_eval_finished(task_id, _tc_id):
+            self._log(
+                level='INFO',
+                content=f"用例评估已是终态，丢弃队列中的历史评估任务: "
+                        f"TaskID={task_id}, TestCaseID={_tc_id}",
+                task_id=task_id,
+                test_case_id=_tc_id
+            )
+            return
+
+        # INT-81：评估判定日志按轮次目录归档（无轮次的整体评估归 shared）
+        from shared.logging import log_round
+        with log_round(task_data.get('round_number')):
+            try:
+                self._log(
+                    level='INFO',
+                    content=f"端点Worker开始处理任务: TaskID={task_id}, ResultID={task_data['result_id']}, TestCaseID={task_data.get('test_case_id')}",
+                    task_id=task_id,
+                    test_case_id=task_data.get('test_case_id')
+                )
+                # 从 queued 改为 running，反映真实执行状态（P1.4: 通过 gRPC）
+                try:
+                    tc_rel_id = self.eval_service._resolve_tc_rel_id(
+                        task_id, task_data.get('test_case_id'), task_data.get('result_id'))
+                    tc_rels = task_acl_repository.get_task_case_by_ids(
+                        task_id=task_id, case_ids=[str(task_data.get('test_case_id'))]
+                    )
+                    target = (next((r for r in tc_rels if r.id == tc_rel_id), tc_rels[0])
+                              if tc_rel_id else (tc_rels[0] if tc_rels else None))
+                    if target is not None and target.evaluation_status == EvaluationStatus.QUEUED:
+                        task_acl_repository.update_task_case_status(
+                            task_id=task_id,
+                            case_id=str(task_data.get('test_case_id')),
+                            evaluation_status=EvaluationStatus.RUNNING,
+                            tc_rel_id=tc_rel_id,
+                        )
+                except Exception as e:
+                    self._log(level='WARNING', content=f"更新评估状态为running失败: {str(e)}", task_id=task_id)
+                self._execute_evaluation(**task_data)
+
+                self._log(
+                    level='INFO',
+                    content=f"端点Worker完成任务: TaskID={task_id}, ResultID={task_data['result_id']}, TestCaseID={task_data.get('test_case_id')}",
+                    task_id=task_id,
+                    test_case_id=task_data.get('test_case_id')
+                )
+            except Exception as e:
+                self._log(
+                    level='ERROR',
+                    content=f"端点Worker处理任务异常: {str(e)}\n{traceback.format_exc()}",
+                    task_id=task_data.get('task_id'),
+                    test_case_id=task_data.get('test_case_id')
+                )
+                # INT-116: 任务处理异常（含评估调用前置阶段失败）兜底落
+                # failed 终态，杜绝用例永久停留 evaluating
+                try:
+                    self.eval_service.result_processor.mark_case_failed_if_active(
+                        task_data.get('task_id'),
+                        task_data.get('test_case_id'),
+                        f"端点Worker处理任务异常: {str(e)}",
+                        result_id=task_data.get('result_id'),
+                    )
+                    self._maybe_finalize_reeval(task_data.get('task_id'))
+                except Exception as mark_err:
+                    self._log(
+                        level='ERROR',
+                        content=f"评估异常兜底落终态失败: {str(mark_err)}",
+                        task_id=task_data.get('task_id'),
+                        test_case_id=task_data.get('test_case_id')
+                    )
+            finally:
+                # 标记任务完成
+                with self.completion_events_lock:
+                    if task_id in self.completion_events:
+                        self.completion_events[task_id].set()
+                        del self.completion_events[task_id]
 
     def _is_case_eval_finished(self, task_id, test_case_id) -> bool:
         """用例评估是否已处于终态（completed/failed/stopped）。

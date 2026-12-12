@@ -460,6 +460,11 @@ class RedisKeyPrefix(str, Enum):
     EVAL_RESULT = 'eval:result'
     # case 级评估取消标记前缀（INT-308，重启后核销仍生效）: eval:case_cancelled:{task_id}:{test_case_id}
     EVAL_CASE_CANCELLED = 'eval:case_cancelled'
+    # 评估提交登记（按 task_id，跨重启保留，停止任务时全量取消）:
+    # hash  eval:submission:{task_id}          eid -> {endpoint_url,test_case_id,created_at}
+    # set   eval:submission:terminal:{task_id} 已确认终态的 eid
+    EVAL_SUBMISSION = 'eval:submission'
+    EVAL_SUBMISSION_TERMINAL = 'eval:submission:terminal'
     # physical 设备互斥锁前缀: lock:task:physical:{device_id}
     TASK_PHYSICAL_LOCK = 'lock:task:physical'
     # 播放设备互斥锁前缀: lock:playback:device:{playback_device_id}

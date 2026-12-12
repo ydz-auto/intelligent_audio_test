@@ -67,9 +67,10 @@ class _Engine(EvaluationArbiterMixin):
     """与 ExecutionEngine 同构的最小组合（仅仲裁 Mixin，等待点打桩）。"""
 
     def __init__(self, evaluation_hang_timeout=600, execution_hang_timeout=86400,
-                 test_case_wait_time=3000):
+                 test_case_wait_time=3000, evaluation_queue_timeout=86400):
         self.utc_plus_8 = timezone(timedelta(hours=8))
         self.evaluation_hang_timeout = evaluation_hang_timeout
+        self.evaluation_queue_timeout = evaluation_queue_timeout
         self.execution_hang_timeout = execution_hang_timeout
         self.test_case_wait_time = test_case_wait_time
         self.wait_initial_interval = 2
@@ -326,6 +327,35 @@ class TestInt120ArbitrationTriggers:
         assert eng.counts_refreshed == []
         assert eng.wait_calls  # 继续正常退避等待
 
+    def test_queued_evaluation_uses_queue_budget_not_calc_budget(self, monkeypatch):
+        """排队中的评估使用独立排队预算，不按 4h 计算预算误判挂起（任务541）"""
+        eng = _Engine(evaluation_hang_timeout=600, evaluation_queue_timeout=7200)
+        case = _hung_eval_case(evaluation_status=EvaluationStatus.QUEUED,
+                               age_seconds=3600)
+        session = _FakeSession(cases=[case], task=_task_row())
+        monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
+        eng._active_cases_snapshot = lambda task_id: ((1, 'completed', 'queued'),)
+
+        eng._wait_active_cases_with_backoff('task-1')
+
+        assert session.committed == 0
+        assert case.evaluation_status == EvaluationStatus.QUEUED
+        assert eng.wait_calls  # 继续排队等待而非判失败
+
+    def test_running_evaluation_still_uses_calc_budget(self, monkeypatch):
+        """已开始计算的评估仍按计算预算判定，不被排队预算放过"""
+        eng = _Engine(evaluation_hang_timeout=600, evaluation_queue_timeout=7200)
+        case = _hung_eval_case(evaluation_status=EvaluationStatus.RUNNING,
+                               age_seconds=601)
+        session = _FakeSession(cases=[case], task=_task_row())
+        monkeypatch.setattr(arbiter_mod, 'get_db_session', lambda: session)
+        eng._active_cases_snapshot = lambda task_id: ((1, 'completed', 'running'),)
+
+        eng._wait_active_cases_with_backoff('task-1')
+
+        assert session.committed == 1
+        assert case.evaluation_status == EvaluationStatus.FAILED
+
     def test_evaluation_hang_arbitrated_while_other_cases_executing(self, monkeypatch):
         """评估挂起按用例自身预算仲裁：其他用例仍在执行不影响该用例判定。"""
         eng = _Engine(evaluation_hang_timeout=600, test_case_wait_time=3000)
@@ -522,7 +552,9 @@ class TestInt120ReevaluationAttemptAnchor:
 
     @staticmethod
     def _setup(monkeypatch, tc, task_status=TaskStatus.RUNNING):
-        eng = _Engine(evaluation_hang_timeout=600)
+        # 本类验证锚点/重评估语义，排队预算与计算预算取同值，
+        # 避免把「排队预算更长」的新口径混入锚点断言
+        eng = _Engine(evaluation_hang_timeout=600, evaluation_queue_timeout=600)
         task = _task_row()
         task.status = task_status
         session = _FakeSession(cases=[tc], task=task)

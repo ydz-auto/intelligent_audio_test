@@ -6,6 +6,7 @@ import tempfile
 import requests
 import traceback
 import threading
+from collections import OrderedDict
 from urllib.parse import urlparse
 from shared.infrastructure.storage import storage
 from shared.models.common_enums import RedisKeyPrefix, EvalTaskStatus, EvalErrorKind
@@ -80,6 +81,19 @@ class EvalTaskRegistry:
     # 重放场景后自然过期，不留永久垃圾）
     _CASE_CANCELLED_TTL = 86400
 
+    # 按 task_id 保留的「已提交评估」登记（不随单次等待超时注销）：
+    # _entries 只记录当前在途任务，wait_for_task_completion 超时退出后会被
+    # unregister 清掉，导致停止任务时云端仍在跑的任务无法取消（任务 541）。
+    # _submissions 记录本任务提交过的全部 eval_task_id，直到：
+    #   - 明确收到终态（mark_submission_terminal，停止时不再重复取消）；
+    #   - 任务停止（cancel_by_task 全量取出并清空）；
+    #   - 超过 _SUBMISSION_TTL / 容量上限被淘汰。
+    _submissions = {}      # task_id -> OrderedDict(eval_task_id -> ctx)
+    _submission_task = {}  # eval_task_id -> task_id（反查，避免遍历所有任务）
+    _SUBMISSIONS_MAX_TASKS = 500        # 最多保留多少个任务的提交登记
+    _SUBMISSIONS_MAX_PER_TASK = 5000    # 单任务最多保留多少条提交登记
+    _SUBMISSION_TTL = 86400             # 未确认终态提交的取消有效期（秒）
+
     @staticmethod
     def _norm_task_id(task_id):
         try:
@@ -94,13 +108,155 @@ class EvalTaskRegistry:
         dim_key：本次提交覆盖的维度组标识（INT-2250 重投判重用）——同一用例的不同
         维度组会并发提交，判重必须带上维度组，不能只按 (task_id, test_case_id)。
         """
+        task_id = cls._norm_task_id(task_id)
         with cls._lock:
             cls._entries[eval_task_id] = {
-                'task_id': cls._norm_task_id(task_id),
+                'task_id': task_id,
                 'endpoint_url': endpoint_url,
                 'test_case_id': str(test_case_id) if test_case_id else None,
                 'dim_key': dim_key,
             }
+            # 提交登记：不随 unregister 删除，供任务停止时全量取消
+            bucket = cls._submissions.get(task_id)
+            if bucket is None:
+                bucket = OrderedDict()
+                cls._submissions[task_id] = bucket
+                while len(cls._submissions) > cls._SUBMISSIONS_MAX_TASKS:
+                    _old_task, old_bucket = cls._submissions.popitem(last=False)
+                    for old_eid in old_bucket:
+                        cls._submission_task.pop(old_eid, None)
+            bucket[eval_task_id] = {
+                'endpoint_url': endpoint_url,
+                'test_case_id': str(test_case_id) if test_case_id else None,
+                'dim_key': dim_key,
+                'created_at': time.time(),
+                'terminal': False,
+            }
+            cls._submission_task[eval_task_id] = task_id
+            while len(bucket) > cls._SUBMISSIONS_MAX_PER_TASK:
+                old_eid, _ = bucket.popitem(last=False)
+                cls._submission_task.pop(old_eid, None)
+        # Redis 持久化（锁外，避免网络 I/O 阻塞注册热路径；失败降级内存）
+        cls._persist_submission(
+            eval_task_id, task_id, endpoint_url, test_case_id, dim_key)
+
+    @classmethod
+    def mark_submission_terminal(cls, eval_task_id):
+        """标记某次评估已收到明确终态（completed/failed/已取消）
+
+        停止任务时只取消未确认终态的提交，避免把已完成任务在云端改成
+        canceled（eval_server 的 cancel_task 会无条件覆盖状态）。
+        """
+        with cls._lock:
+            task_id = cls._submission_task.get(eval_task_id)
+            if task_id is None:
+                return
+            ctx = cls._submissions.get(task_id, {}).get(eval_task_id)
+            if ctx is not None:
+                ctx['terminal'] = True
+        # Redis 终态标记（跨重启后停止任务不重复取消）
+        cls._persist_submission_terminal(eval_task_id, task_id)
+
+    # ─────────── 提交登记 Redis 持久化（跨重启保留） ───────────
+
+    @classmethod
+    def _submission_keys(cls, task_id):
+        """返回 (提交登记 Hash key, 终态 Set key)"""
+        return (
+            f'{RedisKeyPrefix.EVAL_SUBMISSION.value}:{task_id}',
+            f'{RedisKeyPrefix.EVAL_SUBMISSION_TERMINAL.value}:{task_id}',
+        )
+
+    @classmethod
+    def _submission_redis(cls):
+        """提交登记用 Redis 客户端；不可用返回 None（降级内存登记）"""
+        try:
+            from shared.utils.redis_pubsub import RedisPubSub
+            client = RedisPubSub().redis_client
+            client.ping()
+            return client
+        except Exception:
+            return None
+
+    @classmethod
+    def _persist_submission(cls, eval_task_id, task_id, endpoint_url,
+                            test_case_id, dim_key):
+        """登记一条提交到 Redis（TTL 滑动续期；失败仅告警，内存登记兜底）"""
+        client = cls._submission_redis()
+        if client is None:
+            return
+        try:
+            key, _ = cls._submission_keys(task_id)
+            client.hset(key, eval_task_id, json.dumps({
+                'endpoint_url': endpoint_url,
+                'test_case_id': str(test_case_id) if test_case_id else None,
+                'dim_key': list(dim_key) if isinstance(dim_key, tuple) else dim_key,
+                'created_at': time.time(),
+            }, ensure_ascii=False))
+            client.expire(key, cls._SUBMISSION_TTL)
+        except Exception as e:
+            logger.warning("评估提交登记写 Redis 失败（降级内存登记）: "
+                           "task_id=%s, eval_task_id=%s: %s", task_id, eval_task_id, e)
+
+    @classmethod
+    def _persist_submission_terminal(cls, eval_task_id, task_id):
+        """把已确认终态的提交写入 Redis Set（停止时跳过，避免改坏已完成任务）"""
+        client = cls._submission_redis()
+        if client is None:
+            return
+        try:
+            _, terminal_key = cls._submission_keys(task_id)
+            client.sadd(terminal_key, eval_task_id)
+            client.expire(terminal_key, cls._SUBMISSION_TTL)
+        except Exception as e:
+            logger.warning("评估提交终态写 Redis 失败: task_id=%s, eval_task_id=%s: %s",
+                           task_id, eval_task_id, e)
+
+    @classmethod
+    def _load_redis_submissions(cls, task_id):
+        """读取某任务的提交登记 {eval_task_id: ctx}，ctx 含 terminal 标记。
+
+        Redis 不可用/读失败返回空 dict，由进程内存登记兜底。
+        """
+        client = cls._submission_redis()
+        if client is None:
+            return {}
+        try:
+            key, terminal_key = cls._submission_keys(task_id)
+            raw = client.hgetall(key) or {}
+            terminals = {
+                m.decode('utf-8') if isinstance(m, bytes) else str(m)
+                for m in (client.smembers(terminal_key) or set())
+            }
+            result = {}
+            for eid, value in raw.items():
+                eid = eid.decode('utf-8') if isinstance(eid, bytes) else str(eid)
+                value = value.decode('utf-8') if isinstance(value, bytes) else value
+                try:
+                    ctx = json.loads(value)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                if not isinstance(ctx, dict):
+                    continue
+                ctx['terminal'] = eid in terminals
+                result[eid] = ctx
+            return result
+        except Exception as e:
+            logger.warning("评估提交登记读 Redis 失败（降级内存登记）: task_id=%s: %s",
+                           task_id, e)
+            return {}
+
+    @classmethod
+    def _delete_redis_submissions(cls, task_id):
+        """任务停止后清理 Redis 提交登记（Hash + 终态 Set）"""
+        client = cls._submission_redis()
+        if client is None:
+            return
+        try:
+            key, terminal_key = cls._submission_keys(task_id)
+            client.delete(key, terminal_key)
+        except Exception as e:
+            logger.warning("清理 Redis 提交登记失败: task_id=%s: %s", task_id, e)
 
     @classmethod
     def has_inflight(cls, task_id, test_case_id, endpoint_url=None, dim_key=None):
@@ -169,15 +325,94 @@ class EvalTaskRegistry:
         """
         task_id = cls._norm_task_id(task_id)
         case_key = f'{task_id}:{test_case_id}'
+        # Redis 登记在锁外读取（网络 I/O 不占全局锁）；重启后内存为空时靠它兜底
+        redis_submissions = cls._load_redis_submissions(task_id)
         with cls._lock:
             removed = cls._pop_entries_locked(
                 lambda ctx: ctx.get('task_id') == task_id
                 and str(ctx.get('test_case_id') or '') == str(test_case_id))
+            # 等待已超时（_entries 已注销）但云端仍在跑的任务也要取消：
+            # 从提交登记中补取未确认终态的条目（不清理登记，任务停止时仍可全量取）
+            extra = cls._pending_submissions_locked(
+                task_id, test_case_id, redis_submissions)
+            # 标记已取消，保证 cancel_by_case 幂等（重复调用不再返回、不再重复通知）
+            for eval_task_id, _ in extra:
+                cls._cancelled[eval_task_id] = True
+            while len(cls._cancelled) > cls._CANCELLED_CAP:
+                cls._cancelled.pop(next(iter(cls._cancelled)))
             cls._cancelled_cases.setdefault(case_key, reason or 'case_cancelled')
             while len(cls._cancelled_cases) > cls._CANCELLED_CASES_CAP:
                 cls._cancelled_cases.pop(next(iter(cls._cancelled_cases)))
         cls._persist_case_cancelled(task_id, test_case_id)
-        return removed
+        seen = set()
+        result = []
+        for eid, url in list(removed) + list(extra):
+            if eid in seen:
+                continue
+            seen.add(eid)
+            result.append((eid, url))
+        return result
+
+    @classmethod
+    def _pending_submissions_locked(cls, task_id, test_case_id=None,
+                                    redis_submissions=None):
+        """某任务（可按 case 过滤）未确认终态、未过期的提交 [(eval_task_id, url)]。
+
+        须持锁调用。terminal=True 的提交不再取消（避免把云端已完成任务改成
+        canceled）；超过 _SUBMISSION_TTL 的视为陈旧登记，避免误取消新任务。
+        内存登记与 Redis 登记合并（内存覆盖同名字段），确保重启后仍可全量取消。
+        """
+        merged = dict(redis_submissions or {})
+        merged.update(cls._submissions.get(task_id) or {})
+        now = time.time()
+        result = []
+        for eval_task_id, ctx in merged.items():
+            if ctx.get('terminal') or not ctx.get('endpoint_url'):
+                continue
+            # 已被本次取消摘除的条目不重复返回（cancel_by_case 幂等）
+            if eval_task_id in cls._cancelled:
+                continue
+            if (test_case_id is not None
+                    and str(ctx.get('test_case_id') or '') != str(test_case_id)):
+                continue
+            if now - float(ctx.get('created_at') or now) > cls._SUBMISSION_TTL:
+                continue
+            result.append((eval_task_id, ctx['endpoint_url']))
+        return result
+
+    @classmethod
+    def cancel_by_task(cls, task_id, reason=''):
+        """任务停止：摘除该任务全部在途条目，并返回全部未确认终态的提交。
+
+        与 wait_for_task_completion 超时后 unregister 的差异：unregister 只清
+        _entries（本次等待结束），_submissions 保留到任务停止/淘汰，因此
+        超时退出轮询、但云端仍在计算的评估仍能在停止时被取消（任务 541：
+        196 个用例被 4h 仲裁判失败时，云端任务已无人跟踪、继续跑完）。
+
+        返回 [(eval_task_id, endpoint_url), ...]（去重）；调用后该任务的提交
+        登记整体清空——任务已停止，后续结果不再需要。
+        """
+        task_id = cls._norm_task_id(task_id)
+        # Redis 登记在锁外读取；重启后内存为空时靠它取出仍在云端跑的任务
+        redis_submissions = cls._load_redis_submissions(task_id)
+        with cls._lock:
+            removed = cls._pop_entries_locked(
+                lambda ctx: ctx.get('task_id') == task_id)
+            extra = cls._pending_submissions_locked(
+                task_id, None, redis_submissions)
+            bucket = cls._submissions.pop(task_id, None) or {}
+            for eval_task_id in bucket:
+                cls._submission_task.pop(eval_task_id, None)
+            seen = set()
+            result = []
+            for eid, url in list(removed) + list(extra):
+                if eid in seen:
+                    continue
+                seen.add(eid)
+                result.append((eid, url))
+        # 任务已停止：清理 Redis 登记（锁外）
+        cls._delete_redis_submissions(task_id)
+        return result
 
     @classmethod
     def _persist_case_cancelled(cls, task_id, test_case_id):

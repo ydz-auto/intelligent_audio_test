@@ -243,7 +243,16 @@ class EvaluationArbiterMixin:
             # 使评估预算从本轮开跑起算。
             anchor = (eval_active_since or tc.completed_at or tc.started_at
                       or attempt_boundary or tc.created_at)
-            budget = self.evaluation_hang_timeout
+            # 排队态（pending/queued）尚未真正开始计算：评估服务资源紧张时
+            # 合法排队可能长达数小时，用计算预算 4h 会把饥饿误杀成挂起
+            # （任务 541：170 个用例排队中被判「评估挂起超时」）。此类状态
+            # 使用独立的排队预算；running/calculating 仍用计算预算。
+            if tc.evaluation_status in (EvaluationStatus.PENDING,
+                                        EvaluationStatus.QUEUED):
+                budget = getattr(self, 'evaluation_queue_timeout',
+                                 self.evaluation_hang_timeout)
+            else:
+                budget = self.evaluation_hang_timeout
         else:
             return None
         if anchor is None:

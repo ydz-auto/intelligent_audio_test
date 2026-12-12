@@ -86,6 +86,14 @@ class WorkerManagementMixin:
 
         return default_timeout
 
+    def _task_isolation_config(self, endpoint_url):
+        """取端点下各 task_type 的并发配额与类型列表（api_client 不支持时回退空）"""
+        get_conc = getattr(self.api_client, 'get_task_concurrency', None)
+        get_types = getattr(self.api_client, 'get_endpoint_task_types', None)
+        task_concurrency = get_conc(endpoint_url) if callable(get_conc) else {}
+        task_types = get_types(endpoint_url) if callable(get_types) else []
+        return task_concurrency, task_types
+
     def _get_or_create_worker(self, endpoint_url, dim_data):
         with self.endpoint_workers_lock:
             if endpoint_url not in self.endpoint_workers:
@@ -99,7 +107,14 @@ class WorkerManagementMixin:
                 if endpoint_url in self.api_client.endpoint_configs:
                     max_concurrent = self.api_client.endpoint_configs[endpoint_url]
                 from evaluation_service.infrastructure.evaluation_api.endpoint_worker import EndpointWorker
-                worker = EndpointWorker(endpoint_url, self, max_timeout=max_timeout, max_concurrent=max_concurrent)
+                # 资源隔离：按 task_type 分配独立消费线程配额
+                task_concurrency, task_types = self._task_isolation_config(endpoint_url)
+                worker = EndpointWorker(
+                    endpoint_url, self, max_timeout=max_timeout,
+                    max_concurrent=max_concurrent,
+                    task_concurrency=task_concurrency,
+                    task_types=task_types,
+                )
                 self.endpoint_workers[endpoint_url] = worker
                 worker.start()
                 self._log(
@@ -142,7 +157,13 @@ class WorkerManagementMixin:
                                     'max_concurrent': max_concurrent,
                                 }
                             if endpoint_url not in self.endpoint_workers:
-                                worker = EndpointWorker(endpoint_url, self, max_timeout=timeout, max_concurrent=max_concurrent)
+                                task_concurrency, task_types = self._task_isolation_config(endpoint_url)
+                                worker = EndpointWorker(
+                                    endpoint_url, self, max_timeout=timeout,
+                                    max_concurrent=max_concurrent,
+                                    task_concurrency=task_concurrency,
+                                    task_types=task_types,
+                                )
                                 self.endpoint_workers[endpoint_url] = worker
                                 worker.start()
                                 self._log(
@@ -155,12 +176,12 @@ class WorkerManagementMixin:
             end_read_transaction()
 
     def _recover_pending_endpoint_queues(self):
-        """启动时恢复 Redis 中仍有待消费条目的端点队列。
+        """启动时恢复 Redis 中仍有待消费条目的端点/类型/任务队列。
 
-        端点 Worker 只在评估 dispatch 时懒创建，服务重启后不会自动恢复，
-        重启前已入队但未消费的评估会滞留在 eval:queue:*，直到该端点再次
-        有 dispatch。启动时扫描非空队列并补建 Worker，让残留条目按正常
-        流程消费（终态用例条目由端点 Worker 的终态守卫丢弃）。
+        新队列按 (endpoint, task_type, task_id) 分桶，key 形如
+        ``eval:queue:{endpoint}|{task_type}|{task_id}``；同时重建任务索引
+        ``eval:queue:idx:{endpoint}|{task_type}``，避免索引丢失导致任务滞留。
+        旧 key ``eval:queue:{endpoint}`` 仍兼容，由 legacy 消费线程处理。
         """
         try:
             from shared.utils.redis_pubsub import RedisPubSub
@@ -172,31 +193,67 @@ class WorkerManagementMixin:
 
         prefix = f"{RedisKeyPrefix.EVAL_QUEUE.value}:"
         recovered = 0
+        legacy_recovered = 0
         try:
-            for key in client.scan_iter(match=f"{prefix}*", count=100):
+            for key in client.scan_iter(match=f"{prefix}*", count=200):
                 key_str = key.decode('utf-8') if isinstance(key, bytes) else str(key)
-                endpoint_url = key_str[len(prefix):]
-                if not endpoint_url:
+                if not key_str.startswith(prefix):
+                    continue
+                rest = key_str[len(prefix):]
+                if not rest or rest.startswith('idx:'):
                     continue
                 pending = client.llen(key_str)
                 if not pending:
                     continue
-                with self.endpoint_workers_lock:
-                    if endpoint_url in self.endpoint_workers:
-                        continue
-                self._get_or_create_worker(endpoint_url, self._build_recovery_dim_data(endpoint_url))
-                recovered += 1
-                self._log(
-                    level='INFO',
-                    content=f"恢复端点待消费评估队列: {endpoint_url}, 待消费: {pending} 条",
-                    category='system'
-                )
+
+                parts = rest.rsplit('|', 2)
+                if len(parts) == 3 and parts[1]:
+                    endpoint_url, task_type, task_id = parts
+                    # 重建索引：任务分桶存在但索引缺失时补回，否则永不被消费
+                    client.sadd(f"{prefix}idx:{endpoint_url}|{task_type}", task_id)
+                    self._ensure_worker_consumer(endpoint_url, task_type)
+                    recovered += 1
+                    self._log(
+                        level='INFO',
+                        content=f"恢复评估队列: {endpoint_url}, task_type={task_type}, "
+                                f"task_id={task_id}, 待消费: {pending} 条",
+                        category='system'
+                    )
+                else:
+                    endpoint_url = rest
+                    self._ensure_worker_consumer(endpoint_url, None)
+                    legacy_recovered += 1
+                    self._log(
+                        level='INFO',
+                        content=f"恢复端点待消费评估队列: {endpoint_url}, 待消费: {pending} 条",
+                        category='system'
+                    )
         except Exception as e:
             self._log(level='error', content=f"启动恢复评估队列失败: {str(e)}", category='system')
             return
 
-        if recovered:
-            self._log(level='info', content=f"启动恢复完成，共恢复 {recovered} 个端点Worker", category='system')
+        total_recovered = recovered + legacy_recovered
+        if total_recovered:
+            self._log(
+                level='info',
+                content=f"启动恢复完成，共恢复 {total_recovered} 个端点Worker",
+                category='system')
+
+    def _ensure_worker_consumer(self, endpoint_url, task_type):
+        """获取（或补建）Worker，并确保对应 task_type 的消费线程已启动"""
+        worker = self._ensure_recovery_worker(endpoint_url)
+        ensure = getattr(worker, 'ensure_consumer', None)
+        if callable(ensure):
+            ensure(task_type)
+
+    def _ensure_recovery_worker(self, endpoint_url):
+        """获取（或补建）恢复队列所需的端点 Worker"""
+        with self.endpoint_workers_lock:
+            worker = self.endpoint_workers.get(endpoint_url)
+        if worker is not None:
+            return worker
+        return self._get_or_create_worker(
+            endpoint_url, self._build_recovery_dim_data(endpoint_url))
 
     def _build_recovery_dim_data(self, endpoint_url):
         """用预加载到的端点参数构造 dim_data，供 _get_or_create_worker 复用。"""

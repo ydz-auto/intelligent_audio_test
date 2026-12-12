@@ -56,8 +56,10 @@ class EvaluationCancelReason:
         return reason if cls.is_command_semantic(reason) else cls.ADHOC
 
 
-# 方案B 子服务通知并行度与总耗时上限（审计#3：串行 5s×N 拖慢 stop 主链）
-_NOTIFY_MAX_WORKERS = 4
+# 方案B 子服务通知并行度与总耗时上限（审计#3：串行 5s×N 拖慢 stop 主链）。
+# 任务停止时可能需取消数百条已提交评估（超时注销 + 仲裁失败用例），
+# 提高并行度以在固定的 5s 总预算内尽量多发；未发完的由结果侧核销兜底。
+_NOTIFY_MAX_WORKERS = 16
 _NOTIFY_JOIN_TIMEOUT = 5
 
 
@@ -88,7 +90,8 @@ def cancel_case_evaluations(task_id, test_case_ids, reason='case_deleted'):
     if reason == EvaluationCancelReason.TASK_STOPPED:
         _release_reevaluation(task_id)
 
-    if not test_case_ids:
+    # 停止任务时即使没有活跃用例 ID，也要按 task_id 全量取消已提交的云端评估
+    if not test_case_ids and reason != EvaluationCancelReason.TASK_STOPPED:
         return {'results': [], 'cancelled_inflight': 0, 'subservice_notified': 0}
 
     trust_requester = EvaluationCancelReason.is_command_semantic(reason)
@@ -124,26 +127,47 @@ def cancel_case_evaluations(task_id, test_case_ids, reason='case_deleted'):
 
     # 2. 逐用例摘除在途评估任务并标记 case 取消（方案A），通知子服务（方案B）
     results = []
-    cancelled_inflight = 0
-    subservice_notified = 0
+    all_old_tasks = []
+    seen_eval_task_ids = set()
+
+    def _collect(tasks):
+        for eval_task_id, endpoint_url in tasks or []:
+            if eval_task_id in seen_eval_task_ids:
+                continue
+            seen_eval_task_ids.add(eval_task_id)
+            all_old_tasks.append((eval_task_id, endpoint_url))
+
     for tc_id in test_case_ids:
         completed = tc_id in completed_ids
         inflight_removed = 0
-        notified = 0
         if not completed:
             old_tasks = eval_task_registry.cancel_by_case(
                 task_id, tc_id, reason=reason)
             inflight_removed = len(old_tasks)
-            notified = _notify_subservices_cancel(old_tasks, task_id)
-            cancelled_inflight += inflight_removed
-            subservice_notified += notified
+            _collect(old_tasks)
         results.append({
             'test_case_id': tc_id,
             'cancelled': not completed,
             'completed': completed,
             'inflight_removed': inflight_removed,
-            'subservice_notified': notified,
+            'subservice_notified': 0,
         })
+
+    # 任务停止：按 task_id 全量兜底取消。
+    # 仅按 case 的 evaluation_status 采集会漏掉两类任务（任务 541 根因）：
+    # - 用例已被 4h 仲裁置 failed，停止时不在 active 名单里；
+    # - 评估等待已超时退出轮询（_entries 已注销），但云端仍在计算。
+    # _submissions 登记不随超时删除，这里把它们一并取出并清理。
+    task_wide_added = 0
+    if reason == EvaluationCancelReason.TASK_STOPPED:
+        before = len(seen_eval_task_ids)
+        _collect(eval_task_registry.cancel_by_task(task_id, reason=reason))
+        task_wide_added = len(seen_eval_task_ids) - before
+
+    subservice_notified = _notify_subservices_cancel(all_old_tasks, task_id)
+    # 逐 case 摘除数保持原语义（含重复 eval_task_id 的 mock/边界场景），
+    # 全量兜底只补充去重后新增的条目
+    cancelled_inflight = sum(r['inflight_removed'] for r in results) + task_wide_added
 
     # 3. 审计事件（INT-308：中断评估 + 结果丢弃 + 审计事件；
     #    审计#4：已完成不可取消的用例不发布取消事件，防语义误读）

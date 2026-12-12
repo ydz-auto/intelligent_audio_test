@@ -357,10 +357,6 @@ class TaskControlMixin:
 
             # 对于停止操作，即使任务不在workers中，也应该执行
             if action == 'stop':
-                # 评估过渡态（评估中/重评排队/重评中）：此类任务用例多为执行完成态，
-                # 采集不到在途评估 id，仍需通知评估侧释放重新评估队列
-                eval_transition = task.status in (
-                    TaskStatus.EVALUATING, TaskStatus.REEVALUATE_QUEUED, TaskStatus.REEVALUATING)
                 # 更新任务状态为stopped
                 task.status = TaskStatus.STOPPED
                 task.completed_at = utcnow()
@@ -389,20 +385,23 @@ class TaskControlMixin:
                 # evaluation_service 的 CancelEvaluation 在命令语义（task_stopped）
                 # 下信任请求方直接摘除（不回读状态判定），但 adhoc 语义与未来
                 # 调用方可能依赖回读状态；commit 前发起保证任何回读路径看到的
-                # 都是翻转前的活跃状态，两层修复互为纵深
-                if eval_inflight_ids or eval_transition:
-                    try:
-                        from shared.clients.grpc_clients import cancel_case_evaluations
-                        cancel_result = cancel_case_evaluations(
-                            task_id, eval_inflight_ids, reason='task_stopped')
-                        self._log(level='INFO',
-                                  content=(f"任务停止联动取消评估: 用例数={len(eval_inflight_ids)}, "
-                                           f"在途摘除={cancel_result.get('data', {}).get('cancelled_inflight', 0)}"),
-                                  task_id=task_id)
-                    except Exception as e:
-                        self._log(level='WARNING',
-                                  content=f"联动取消评估 gRPC 调用失败(不阻塞停止流程): {e}",
-                                  task_id=task_id)
+                # 都是翻转前的活跃状态，两层修复互为纵深。
+                #
+                # 停止一律通知评估侧（任务 541）：即使当前采集不到 active 用例
+                # （已被 4h 仲裁置 failed），评估服务也会按 task_id 从提交登记
+                # 中全量取出未确认终态的云端任务并取消，不再依赖 case 状态过滤。
+                try:
+                    from shared.clients.grpc_clients import cancel_case_evaluations
+                    cancel_result = cancel_case_evaluations(
+                        task_id, eval_inflight_ids, reason='task_stopped')
+                    self._log(level='INFO',
+                              content=(f"任务停止联动取消评估: 用例数={len(eval_inflight_ids)}, "
+                                       f"在途摘除={cancel_result.get('data', {}).get('cancelled_inflight', 0)}"),
+                              task_id=task_id)
+                except Exception as e:
+                    self._log(level='WARNING',
+                              content=f"联动取消评估 gRPC 调用失败(不阻塞停止流程): {e}",
+                              task_id=task_id)
                 for tc in cases:
                     tc.execution_status = ExecutionStatus.STOPPED
                     tc.evaluation_status = EvaluationStatus.STOPPED

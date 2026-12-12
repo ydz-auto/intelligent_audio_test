@@ -57,21 +57,30 @@ _remove_db_session()
 
 
 @pytest.fixture(autouse=True)
-def _reset_registry():
+def _reset_registry(monkeypatch):
     """隔离 EvalTaskRegistry 类级状态（注册表为进程级单例）+ Redis case 取消标记
 
     INT-308 审计#2 修复后取消标记双通道（内存 + Redis eval:case_cancelled:*），
     测试间需同时清理，否则跨用例的 Redis 残留键会被 is_case_cancelled 的
     Redis 通道命中。
+
+    提交登记同理：默认禁用 Redis 通道（避免单测写真实 Redis）；
+    跨重启专项用例在用例内用 fake client 覆盖。
     """
     EvalTaskRegistry._entries = {}
     EvalTaskRegistry._cancelled = {}
     EvalTaskRegistry._cancelled_cases = {}
+    EvalTaskRegistry._submissions = {}
+    EvalTaskRegistry._submission_task = {}
+    monkeypatch.setattr(
+        EvalTaskRegistry, '_submission_redis', classmethod(lambda cls: None))
     _flush_redis_case_cancelled()
     yield
     EvalTaskRegistry._entries = {}
     EvalTaskRegistry._cancelled = {}
     EvalTaskRegistry._cancelled_cases = {}
+    EvalTaskRegistry._submissions = {}
+    EvalTaskRegistry._submission_task = {}
     _flush_redis_case_cancelled()
 
 
@@ -360,6 +369,17 @@ class TestCaseCancelRegistry:
 class TestCancelCaseEvaluationsHandler:
     """cancel_case_evaluations：状态分流 + 方案A/B + 审计事件"""
 
+    @pytest.fixture(autouse=True)
+    def _isolate_task_wide_cancel(self):
+        """隔离全局 registry：本类只验证 case 级取消。
+
+        任务停止时的 task_id 全量兜底取消由
+        TestEvalTaskSubmissionRegistry 专项覆盖，避免测试间全局状态串扰。
+        """
+        with patch.object(evaluation_cancel_handler.eval_task_registry,
+                          'cancel_by_task', return_value=[]):
+            yield
+
     def _tc(self, case_id, evaluation_status):
         return SimpleNamespace(test_case_id=case_id, evaluation_status=evaluation_status)
 
@@ -588,6 +608,153 @@ class TestCancelCaseEvaluationsHandler:
         # 取消未被跳过：在途摘除 > 0（修复前此处为 0，幽灵数据）
         assert cancel_calls == [('5', ['case-1'], 'task_stopped')]
         assert resp['data']['cancelled_inflight'] == 1
+
+
+class _FakeSubmissionRedis:
+    """提交登记 Redis 打桩：Hash + 终态 Set + TTL"""
+
+    def __init__(self):
+        self.hashes = {}
+        self.sets = {}
+        self.expires = {}
+
+    def ping(self):
+        return True
+
+    def hset(self, key, field, value):
+        self.hashes.setdefault(key, {})[field] = value
+        return 1
+
+    def expire(self, key, ttl):
+        self.expires[key] = ttl
+        return True
+
+    def sadd(self, key, member):
+        self.sets.setdefault(key, set()).add(member)
+        return 1
+
+    def smembers(self, key):
+        return set(self.sets.get(key) or set())
+
+    def hgetall(self, key):
+        return dict(self.hashes.get(key) or {})
+
+    def delete(self, *keys):
+        for key in keys:
+            self.hashes.pop(key, None)
+            self.sets.pop(key, None)
+        return len(keys)
+
+
+class TestEvalTaskSubmissionRegistry:
+    """按 task_id 的提交登记：等待超时注销后仍能全量取消云端任务（任务 541）"""
+
+    @pytest.fixture(autouse=True)
+    def _clean_registry(self):
+        import evaluation_service.infrastructure.evaluation_api.api_request_handler as _h
+        reg = _h.EvalTaskRegistry
+
+        def _clear():
+            with reg._lock:
+                reg._entries.clear()
+                reg._submissions.clear()
+                reg._submission_task.clear()
+                reg._cancelled.clear()
+                reg._cancelled_cases.clear()
+
+        _clear()
+        yield
+        _clear()
+
+    def test_submission_survives_unregister(self):
+        """wait_for_task_completion 超时 unregister 后，停止任务仍能取消"""
+        reg = evaluation_cancel_handler.eval_task_registry
+        reg.register('e1', 541, 'http://ep', test_case_id='case-1')
+        reg.unregister('e1')  # 模拟等待超时退出轮询
+
+        assert reg.cancel_by_task(541) == [('e1', 'http://ep')]
+        assert reg.cancel_by_task(541) == []  # 停止后登记已清理
+
+    def test_terminal_submission_not_cancelled(self):
+        """已明确终态的提交不再取消（避免把云端 completed 改成 canceled）"""
+        reg = evaluation_cancel_handler.eval_task_registry
+        reg.register('e1', 541, 'http://ep', test_case_id='case-1')
+        reg.mark_submission_terminal('e1')
+        reg.unregister('e1')
+
+        assert reg.cancel_by_task(541) == []
+
+    def test_task_isolation(self):
+        """按 task_id 全量取消不影响其他任务"""
+        reg = evaluation_cancel_handler.eval_task_registry
+        reg.register('e1', 541, 'http://ep', test_case_id='c1')
+        reg.register('e2', 542, 'http://ep', test_case_id='c2')
+
+        assert reg.cancel_by_task(541) == [('e1', 'http://ep')]
+        assert reg.cancel_by_task(542) == [('e2', 'http://ep')]
+
+    def test_case_cancel_covers_timed_out_submission_and_is_idempotent(self):
+        """case 级取消也覆盖已超时注销的提交，且重复调用幂等"""
+        reg = evaluation_cancel_handler.eval_task_registry
+        reg.register('e1', 541, 'http://ep', test_case_id='c1')
+        reg.unregister('e1')
+
+        assert reg.cancel_by_case(541, 'c1') == [('e1', 'http://ep')]
+        assert reg.cancel_by_case(541, 'c1') == []
+
+    def test_submission_recovered_from_redis_after_restart(self):
+        """Redis 登记：进程重启（内存清空）后停止任务仍能全量取消"""
+        reg = evaluation_cancel_handler.eval_task_registry
+        fake = _FakeSubmissionRedis()
+
+        with patch.object(EvalTaskRegistry, '_submission_redis', return_value=fake):
+            reg.register('e1', 541, 'http://ep', test_case_id='c1')
+            assert fake.hashes, '提交登记未写入 Redis'
+            reg.unregister('e1')
+            # 模拟进程重启：内存登记全部丢失
+            with reg._lock:
+                reg._entries.clear()
+                reg._submissions.clear()
+                reg._submission_task.clear()
+                reg._cancelled.clear()
+
+            assert reg.cancel_by_task(541) == [('e1', 'http://ep')]
+            # 停止后 Redis 登记清理
+            assert fake.hashes == {} and fake.sets == {}
+
+    def test_terminal_mark_persisted_in_redis(self):
+        """终态标记落 Redis：重启后停止任务不会重复取消已完成任务"""
+        reg = evaluation_cancel_handler.eval_task_registry
+        fake = _FakeSubmissionRedis()
+
+        with patch.object(EvalTaskRegistry, '_submission_redis', return_value=fake):
+            reg.register('e1', 541, 'http://ep', test_case_id='c1')
+            reg.mark_submission_terminal('e1')
+            reg.unregister('e1')
+            with reg._lock:
+                reg._entries.clear()
+                reg._submissions.clear()
+                reg._submission_task.clear()
+                reg._cancelled.clear()
+
+            assert reg.cancel_by_task(541) == []
+
+    def test_handler_cancels_task_wide_even_if_case_already_failed(self):
+        """停止时不再依赖 case 状态：已仲裁 failed 的用例提交也会被取消"""
+        reg = evaluation_cancel_handler.eval_task_registry
+        reg.register('e1', 541, 'http://ep', test_case_id='c1')
+        reg.unregister('e1')
+        tc_rels = [SimpleNamespace(test_case_id='c1',
+                                   evaluation_status=EvaluationStatus.FAILED)]
+
+        with patch.object(evaluation_cancel_handler.task_acl_repository,
+                          'get_task_case_by_ids', return_value=tc_rels), \
+             patch.object(evaluation_cancel_handler, '_notify_subservices_cancel',
+                          return_value=0), \
+             patch.object(evaluation_cancel_handler, '_publish_cancel_audit'):
+            result = cancel_case_evaluations(541, ['c1'], reason='task_stopped')
+
+        assert result['cancelled_inflight'] == 1
 
 
 class TestWorkerConsumesCancelMark:

@@ -30,8 +30,10 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
     """
 
     def __init__(self):
-        self.endpoint_semaphores = {}  # 端点信号量 {endpoint: Semaphore}
+        self.endpoint_semaphores = {}  # 并发信号量 {(endpoint, task_type): Semaphore}
         self.endpoint_configs = {}  # 端点配置缓存 {endpoint: max_process}
+        # 资源隔离：按 (endpoint, task_type) 记录独立并发配额
+        self.endpoint_task_configs = {}  # {(endpoint, task_type): max_process}
         self.thread_pool = None  # 全局线程池，动态创建
         self.global_lock = Lock()  # 全局锁，用于保护端点资源创建
 
@@ -48,17 +50,21 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
         try:
             all_endpoints = []
             for dim in dimensions:
-                endpoints = dim.snapshot.api_endpoints if hasattr(dim, 'snapshot') else getattr(dim, 'api_endpoints', [])
+                snap = dim.snapshot if hasattr(dim, 'snapshot') else dim
+                endpoints = getattr(snap, 'api_endpoints', None)
+                if endpoints is None:
+                    endpoints = getattr(dim, 'api_endpoints', [])
+                task_type = getattr(snap, 'task_type_code', None)
                 if endpoints and isinstance(endpoints, list):
-                    all_endpoints.extend(endpoints)
+                    all_endpoints.extend((endpoint_item, task_type) for endpoint_item in endpoints)
 
             with self.global_lock:
-                for endpoint_item in all_endpoints:
+                for endpoint_item, task_type in all_endpoints:
                     endpoint_url = get_endpoint_url(endpoint_item)
                     if endpoint_url:
                         # 同一端点可能被多个维度引用且各维度 max_process 不同
                         # （音频维度=5 限流、非音频维度=30 放开），取最大值作为
-                        # 端点消费能力，维度级并发由 eval_server 按 task_type 控制。
+                        # 端点总消费能力。
                         max_process = get_endpoint_field(endpoint_item, 'max_process', 'maxProcess', self.default_max_concurrent)
                         existing = self.endpoint_configs.get(endpoint_url)
                         if existing is None:
@@ -75,6 +81,18 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                                 category='system',
                                 content=f'更新端点配置(取最大并发): {endpoint_url} | 最大并发数: {max_process}'
                             )
+                        # 资源隔离：记录每个 task_type 的独立并发配额
+                        if task_type:
+                            task_key = (endpoint_url, str(task_type))
+                            prev = self.endpoint_task_configs.get(task_key)
+                            if prev is None or max_process > prev:
+                                self.endpoint_task_configs[task_key] = max_process
+                                self._log(
+                                    level='debug',
+                                    category='system',
+                                    content=(f'加载 task_type 并发配置: {endpoint_url} | '
+                                             f'task_type={task_type} | 最大并发数: {max_process}')
+                                )
         except Exception as e:
             stack_trace = traceback.format_exc()
             self._log(
@@ -82,6 +100,25 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                 category='system',
                 content=f'加载端点配置失败: {str(e)} 堆栈信息: {stack_trace}'
             )
+
+    def get_task_concurrency(self, endpoint_url):
+        """某端点下各 task_type 的独立并发配额 {task_type: max_process}"""
+        return {task_type: max_process
+                for (endpoint, task_type), max_process in self.endpoint_task_configs.items()
+                if endpoint == endpoint_url}
+
+    def get_endpoint_task_types(self, endpoint_url):
+        """某端点已配置的 task_type 列表（用于预创建隔离消费线程）"""
+        return sorted({task_type for (endpoint, task_type) in self.endpoint_task_configs
+                       if endpoint == endpoint_url})
+
+    def _max_process_for(self, endpoint, task_type=None):
+        """取并发配额：优先 task_type 独立配额，回落端点总配额"""
+        if task_type:
+            value = self.endpoint_task_configs.get((endpoint, str(task_type)))
+            if value:
+                return value
+        return self.endpoint_configs.get(endpoint, self.default_max_concurrent)
 
     def init_thread_pool(self):
         """
@@ -116,40 +153,49 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                 content=f'初始化线程池失败: {str(e)} 堆栈信息: {stack_trace}'
             )
 
-    def _get_or_create_semaphore(self, endpoint, max_process):
-        """获取或创建端点的分布式信号量
+    def _get_or_create_semaphore(self, endpoint, max_process, task_type=None):
+        """获取或创建端点（可按 task_type 隔离）的分布式信号量
 
         Phase 3.3 改造：使用 DistributedSemaphore 替代 threading.Semaphore。
         DistributedSemaphore 内部基于 Redis Lua 原子 INCR/DECR 实现，
         Redis 不可用/异常时自动降级为进程内信号量兜底，并发限制不失效。
 
+        资源隔离：task_type 非空时使用独立 key 与独立配额，避免长耗时类型
+        （interruption_metrics）占满端点总并发把短类型（reject_judge）饿死。
+
         Args:
             endpoint: 端点URL
             max_process: 最大并发数
+            task_type: 评估类型（可选，None 时为端点级共享配额）
 
         Returns:
             DistributedSemaphore: 分布式信号量实例
         """
+        cache_key = (endpoint, task_type)
         with self.global_lock:
-            if endpoint not in self.endpoint_semaphores:
+            if cache_key not in self.endpoint_semaphores:
                 sem_key = f"{RedisKeyPrefix.EVAL_SEMAPHORE.value}:{endpoint}"
-                self.endpoint_semaphores[endpoint] = DistributedSemaphore(
+                if task_type:
+                    sem_key = f"{sem_key}:{task_type}"
+                self.endpoint_semaphores[cache_key] = DistributedSemaphore(
                     key=sem_key,
                     max_count=max_process
                 )
                 self._log(
                     level='DEBUG',
                     category='system',
-                    content=f'为端点 {endpoint} 创建分布式信号量(key={sem_key})，最大并发数: {max_process}'
+                    content=(f'为端点 {endpoint} 创建分布式信号量(key={sem_key})，'
+                             f'最大并发数: {max_process}, task_type={task_type or "*"}')
                 )
-            return self.endpoint_semaphores[endpoint]
+            return self.endpoint_semaphores[cache_key]
 
-    def acquire_endpoint_slot(self, endpoint, timeout=None):
-        """获取端点的并发槽位，使用分布式信号量实现
+    def acquire_endpoint_slot(self, endpoint, timeout=None, task_type=None):
+        """获取端点（task_type 可隔离）的并发槽位，使用分布式信号量实现
 
         Args:
             endpoint: 端点URL
             timeout: 最大等待时间（秒），None表示使用默认值
+            task_type: 评估类型（可选）；传入时使用该类型的独立配额
 
         Returns:
             bool: 是否成功获取槽位
@@ -161,8 +207,8 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                 # 并发参数配置化：未配置的端点用默认并发数
                 self.endpoint_configs[endpoint] = self.default_max_concurrent
 
-        max_process = self.endpoint_configs[endpoint]
-        semaphore = self._get_or_create_semaphore(endpoint, max_process)
+        max_process = self._max_process_for(endpoint, task_type)
+        semaphore = self._get_or_create_semaphore(endpoint, max_process, task_type)
 
         try:
             # DistributedSemaphore.acquire 内部自带降级逻辑：
@@ -179,11 +225,12 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
 
         return False
 
-    def release_endpoint_slot(self, endpoint):
-        """释放端点的并发槽位"""
-        if endpoint in self.endpoint_semaphores:
+    def release_endpoint_slot(self, endpoint, task_type=None):
+        """释放端点（task_type 可隔离）的并发槽位"""
+        semaphore = self.endpoint_semaphores.get((endpoint, task_type))
+        if semaphore is not None:
             try:
-                self.endpoint_semaphores[endpoint].release()
+                semaphore.release()
             except Exception as e:
                 self._log(
                     level='WARNING',
@@ -277,6 +324,9 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
         """处理创建任务后的轮询和结果提取"""
         resp_data = None
         eval_task_id = None
+        # 是否已收到明确终态：只有终态才把提交登记标记 terminal（停止时不再取消）；
+        # connection/timeout 属于「结果未知」，保留在登记录里供停止时全量取消。
+        terminal = False
 
         try:
             if isinstance(create_response, dict) and create_response.get('code') == 0:
@@ -322,11 +372,14 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                             test_case_id=test_case_id,
                             api_id=api_id
                         )
+                        # 已主动取消，无需在任务停止时重复取消
+                        terminal = True
                         return {'__cancelled__': True, '__error__': '评估任务已被重新评估取消'}
 
                     if isinstance(result_response, dict):
                         if result_response.get('code') == 0:
                             # 任务成功完成，提取结果数据（INT-2250：data 为 null 时判空）
+                            terminal = True
                             result_data = result_response.get('data')
                             resp_data = result_data.get('result', {}) if isinstance(result_data, dict) else {}
                             self._log(
@@ -358,9 +411,17 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                                 api_id=api_id
                             )
                             resp_data = {'__error__': error_msg}
-                            if result_response.get('__error_kind__'):
-                                resp_data['__error_kind__'] = result_response['__error_kind__']
+                            error_kind = result_response.get('__error_kind__')
+                            if error_kind:
+                                resp_data['__error_kind__'] = error_kind
+                            # 业务失败/任务失败算终态；端点不可达/轮询超时属结果未知，
+                            # 云端可能仍在计算，保留登记供停止时取消
+                            terminal = error_kind not in (
+                                EvalErrorKind.CONNECTION.value,
+                                EvalErrorKind.TIMEOUT.value,
+                            )
                     else:
+                        terminal = True
                         resp_data = {'__error__': f"Invalid response format: {str(result_response)}"}
                 else:
                     # 创建成功但无 eval_task_id（INT-2250：含 data=null 的协议异常）——
@@ -397,10 +458,14 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
 
             return resp_data
         finally:
-            # INT-174：结果消费完毕注销在途登记（已被摘除的为 no-op）
+            # INT-174：结果消费完毕注销「在途」登记（已被摘除的为 no-op）。
+            # 注意 _submissions（按 task_id 的提交登记）不在此删除：
+            # 等待超时退出时云端可能仍在跑，停止任务需要它做全量取消（任务 541）。
             if eval_task_id:
                 try:
                     from evaluation_service.infrastructure.evaluation_api.api_request_handler import eval_task_registry
+                    if terminal:
+                        eval_task_registry.mark_submission_terminal(eval_task_id)
                     eval_task_registry.unregister(eval_task_id)
                 except Exception:
                     pass
@@ -414,6 +479,9 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
         Returns:
             (resp_data, slot_released) 元组
         """
+        # 资源隔离：与 acquire 使用同一 task_type 信号量，避免释放错桶
+        task_type = (dim_info or {}).get('task_type_code')
+
         # 1. 构建创建任务的payload
         create_task_payload = self._build_create_task_payload(
             payload, dim_info, endpoints, api_url, audio_field_names, task_id, test_case_id, api_id
@@ -432,7 +500,7 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
             # 泄漏该端点 1 个 max_process 槽位，反复下载失败将耗尽端点并发。
             # 不得改为上抛——make_api_request_with_fallback 的 except 会捕获并
             # 换端点重投同一 payload，违背「下载失败不换端点、不重复下载」口径
-            self.release_endpoint_slot(selected_url)
+            self.release_endpoint_slot(selected_url, task_type=task_type)
             self._log(
                 level='ERROR',
                 category='execution',
@@ -451,7 +519,7 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
         )
 
         # 4. 创建任务后立即释放端点槽位，轮询等待不需要占用并发槽位
-        self.release_endpoint_slot(selected_url)
+        self.release_endpoint_slot(selected_url, task_type=task_type)
         self._log(
             level='DEBUG',
             category='execution',
@@ -470,18 +538,20 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
 
     def _acquire_and_execute(self, selected_url, method, headers, payload, task_id, dim_names, endpoints, api_url, test_case_id, api_id, dim_info, audio_field_names, request_timeout=None):
         """获取端点槽位并执行请求"""
+        # 资源隔离：按 task_type 使用独立并发配额
+        task_type = (dim_info or {}).get('task_type_code')
         # 尝试获取端点并发槽位，支持排队等待
         self._log(
             level='DEBUG',
             category='execution',
-            content=f"尝试获取端点 {selected_url} 的并发槽位",
+            content=f"尝试获取端点 {selected_url} 的并发槽位 (task_type={task_type or '*'})",
             task_id=task_id,
             test_case_id=test_case_id,
             api_id=api_id
         )
 
         # 使用带超时的acquire_endpoint_slot方法，支持排队等待
-        if not self.acquire_endpoint_slot(selected_url):
+        if not self.acquire_endpoint_slot(selected_url, task_type=task_type):
             stack_trace = traceback.format_exc()
             self._log(
                 level='ERROR',
@@ -550,11 +620,11 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
         finally:
             # 释放端点并发槽位（如果尚未释放）
             if not slot_released:
-                self.release_endpoint_slot(selected_url)
+                self.release_endpoint_slot(selected_url, task_type=task_type)
                 self._log(
                     level='DEBUG',
                     category='execution',
-                    content=f"释放端点 {selected_url} 并发槽位",
+                    content=f"释放端点 {selected_url} 并发槽位 (task_type={task_type or '*'})",
                     task_id=task_id,
                     test_case_id=test_case_id,
                     api_id=api_id
@@ -752,6 +822,9 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
             )
             return False, None, None
 
+        # 资源隔离：兜底端点同样按 task_type 使用独立配额
+        task_type = (dim_info or {}).get('task_type_code')
+
         try:
             # 尝试获取备用端点的并发槽位，支持排队等待
             self._log(
@@ -763,7 +836,7 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                 api_id=api_id
             )
 
-            if not self.acquire_endpoint_slot(fallback_url):
+            if not self.acquire_endpoint_slot(fallback_url, task_type=task_type):
                 self._log(
                     level='WARNING',
                     category='execution',
@@ -830,7 +903,7 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                     return True, fallback_url, resp_data
             finally:
                 if not fallback_slot_released:
-                    self.release_endpoint_slot(fallback_url)
+                    self.release_endpoint_slot(fallback_url, task_type=task_type)
         except Exception as fallback_e:
             self._log(
                 level='WARNING',
