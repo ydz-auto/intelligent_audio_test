@@ -126,6 +126,40 @@ describe('AudioPlayerModal 总时长（INT-1860）', () => {
   })
 })
 
+describe('AudioPlayerModal 下载当前音频', () => {
+  it('下载按钮取播放地址字节并以下载名落盘（文件名取音频路径末段）', async () => {
+    const blob = new Blob(['audio-bytes'], { type: 'audio/wav' })
+    const fetchMock = vi.fn(async () => ({ ok: true, blob: async () => blob }) as unknown as Response)
+    vi.stubGlobal('fetch', fetchMock)
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const createObjectURL = vi.fn(() => 'blob:mock-audio')
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
+
+    renderOpened({
+      audio_id: 'A 0.00s - 3.44s',
+      audio_name: 'A 0.00s - 3.44s',
+      audio_type: 'result',
+      path: 'oss://case_result/539/abc/api/timeline_ai.wav',
+    })
+
+    await waitFor(() =>
+      expect(audioElement().getAttribute('src')).toBe(
+        'blob:oss://case_result/539/abc/api/timeline_ai.wav'
+      )
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: '下载' }))
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith('blob:oss://case_result/539/abc/api/timeline_ai.wav')
+    )
+    await waitFor(() => expect(clickSpy).toHaveBeenCalled())
+    const anchor = clickSpy.mock.instances[0] as unknown as HTMLAnchorElement
+    expect(anchor.download).toBe('timeline_ai.wav')
+  })
+})
+
 describe('AudioPlayerModal 类型展示口径（INT-2685）', () => {
   const cases: Array<[string, string]> = [
     ['reference', '参考音频'],

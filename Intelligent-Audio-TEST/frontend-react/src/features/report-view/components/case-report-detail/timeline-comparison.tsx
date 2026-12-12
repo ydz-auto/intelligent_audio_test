@@ -40,6 +40,7 @@ import { request } from '@/infrastructure/api/client'
 import { resolvePlayableUrl } from '@/infrastructure/api/audio-playable-url'
 
 import { resourceColumnLabel } from './case-report-utils'
+import type { AudioItemMeta } from './audio-player-modal'
 
 const ALL_RESOURCES = '__all__'
 /** 参考轨道透明度（结果恒为 1，靠透明度区分参考/结果） */
@@ -145,7 +146,20 @@ async function playAudioRange(url: string, start: number, end: number): Promise<
 interface TimelineComparisonProps {
   caseItem: ReportCaseItem
   report: ReportDetailData
+  /** 点击色条时的播放承载（交给统一播放器弹窗；缺省时内部静默播放该段） */
+  onPlayAudio?: (audio: AudioItemMeta) => void
 }
+
+/** 色条点击 → 待播放的音频片段（start/end 为媒体内偏移，秒） */
+interface SegmentPlayPayload {
+  url: string
+  start: number
+  end: number
+  name: string
+  kind: 'result' | 'reference'
+}
+
+type SegmentPlayHandler = (payload: SegmentPlayPayload) => void
 
 function formatSeconds(value: number): string {
   return `${Number(value || 0).toFixed(2)}s`
@@ -422,6 +436,7 @@ function VoiceWholeView({
   selectedSpeaker,
   resolveAudio,
   audios,
+  onPlaySegment,
 }: {
   group: TimelineDeviceGroup
   timeline?: SessionTimeline
@@ -429,6 +444,7 @@ function VoiceWholeView({
   selectedSpeaker: string
   resolveAudio: (row: TimelineResultRow, speaker: string) => string | undefined
   audios: ReportAudioItem[]
+  onPlaySegment?: SegmentPlayHandler
 }) {
   const speakers = [
     ...new Set(group.rows.flatMap((row) => row.speakerStats.map((item) => item.speaker))),
@@ -454,6 +470,8 @@ function VoiceWholeView({
           segments={clipSegments}
           duration={span}
           opacity={REFERENCE_OPACITY}
+          audioKind='reference'
+          onPlaySegment={onPlaySegment}
           audioRange={(_, index) => {
             const clip = clips[index]
             if (!clip?.url) return undefined
@@ -477,6 +495,7 @@ function VoiceWholeView({
             duration={span}
             opacity={1}
             audio={row ? resolveAudio(row, speaker) : undefined}
+            onPlaySegment={onPlaySegment}
           />
         )
       })}
@@ -493,6 +512,8 @@ function LaneRow({
   opacity,
   audio,
   audioRange,
+  audioKind = 'result',
+  onPlaySegment,
 }: {
   label: string
   segments: TimelineSegment[]
@@ -505,6 +526,10 @@ function LaneRow({
     seg: TimelineSegment,
     index: number
   ) => { url?: string; start: number; end: number } | undefined
+  /** 该轨音频类型（播放器弹窗标题：结果音频 / 参考音频） */
+  audioKind?: 'result' | 'reference'
+  /** 点击色块播放（交给统一播放器弹窗）；缺省内部静默播放 */
+  onPlaySegment?: SegmentPlayHandler
 }) {
   return (
     <div className={`grid ${LABEL_COL} items-center gap-2`}>
@@ -517,6 +542,16 @@ function LaneRow({
         opacity={opacity}
         audio={audio}
         audioRange={audioRange}
+        onPlay={(seg, url, range) =>
+          onPlaySegment?.({
+            url,
+            start: range.start,
+            end: range.end,
+            name: seg.text || `${label} ${formatSeconds(seg.start)} - ${formatSeconds(seg.end)}`,
+            kind: audioKind,
+          })
+        }
+        hasPlayHandler={Boolean(onPlaySegment)}
       />
     </div>
   )
@@ -529,6 +564,8 @@ function SegmentLane({
   opacity,
   audio,
   audioRange,
+  onPlay,
+  hasPlayHandler = false,
 }: {
   segments: TimelineSegment[]
   duration: number
@@ -539,6 +576,14 @@ function SegmentLane({
     seg: TimelineSegment,
     index: number
   ) => { url?: string; start: number; end: number } | undefined
+  /** 点击色块的播放回调（带上解析出的音频地址与媒体内区间） */
+  onPlay?: (
+    seg: TimelineSegment,
+    url: string,
+    range: { start: number; end: number }
+  ) => void
+  /** 外部是否接管播放（true → 走 onPlay，false → 内部静默播放） */
+  hasPlayHandler?: boolean
 }) {
   return (
     <div className='relative h-6 flex-1 overflow-hidden rounded-md bg-muted/40'>
@@ -577,7 +622,13 @@ function SegmentLane({
             className='absolute top-1 flex h-4 cursor-pointer items-center overflow-hidden rounded-full px-1.5 text-[9px] leading-none text-white transition-shadow hover:ring-2 hover:ring-foreground/30'
             style={style}
             title={title}
-            onClick={() => void playAudioRange(url, range.start, range.end)}
+            onClick={() => {
+              if (hasPlayHandler && onPlay) {
+                onPlay(seg, url, range)
+                return
+              }
+              void playAudioRange(url, range.start, range.end)
+            }}
           >
             {width >= 7 && <span className='truncate'>{seg.speaker}</span>}
           </button>
@@ -805,7 +856,7 @@ function laneLabel(group: TimelineDeviceGroup, row: TimelineResultRow, multiple:
   return `${group.label}-${type}`
 }
 
-export function TimelineComparison({ caseItem, report }: TimelineComparisonProps) {
+export function TimelineComparison({ caseItem, report, onPlayAudio }: TimelineComparisonProps) {
   const { scale, zoom, resetZoom, selectedSpeaker, setSelectedSpeaker, build } =
     useTimelineComparison()
   const [resource, setResource] = useState(ALL_RESOURCES)
@@ -967,6 +1018,25 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
     audioSources.timelineByDevice.get(group.rows[0]?.resource ?? '') ??
     audioSources.timelineByDevice.get(String(group.deviceId))
 
+  /** 色条点击：交给统一播放器弹窗（带片段起止）；未提供承载时退回内部静默播放 */
+  const playSegment = (payload: SegmentPlayPayload) => {
+    if (!onPlayAudio) {
+      void playAudioRange(payload.url, payload.start, payload.end)
+      return
+    }
+    const isOss = /^oss:\/\//i.test(payload.url)
+    onPlayAudio({
+      audio_id: payload.url,
+      audio_name: payload.name,
+      audio_type: payload.kind,
+      // oss:// 走 path（弹窗内部 stream-by-path 取流），其余走 url（token 相对地址/绝对地址）
+      url: isOss ? undefined : payload.url,
+      path: isOss ? payload.url : undefined,
+      segmentStart: payload.start,
+      segmentEnd: payload.end,
+    })
+  }
+
   // voice_llm：整段拼接（会话连续时间轴）；无 timeline 时退回按行分轨
   const isVoice = String(caseItem.algorithmType ?? '') === 'voice_llm'
 
@@ -1084,6 +1154,7 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
                           selectedSpeaker={selectedSpeaker}
                           resolveAudio={resolveLaneAudio}
                           audios={caseItem.audios ?? []}
+                          onPlaySegment={playSegment}
                         />
                       ) : null}
                     </div>
@@ -1172,6 +1243,8 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
                               segments={referenceSegments}
                               duration={duration}
                               opacity={REFERENCE_OPACITY}
+                              audioKind='reference'
+                              onPlaySegment={playSegment}
                             />
                           )}
                           {resultLanes.map((lane) => (
@@ -1182,6 +1255,7 @@ export function TimelineComparison({ caseItem, report }: TimelineComparisonProps
                               duration={duration}
                               opacity={1}
                               audio={resolveLaneAudio(lane.row, speaker)}
+                              onPlaySegment={playSegment}
                             />
                           ))}
                         </div>

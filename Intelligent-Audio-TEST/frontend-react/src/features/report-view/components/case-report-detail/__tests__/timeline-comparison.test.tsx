@@ -3,7 +3,7 @@
  * - 资源下拉回显（INT-2676）：value 用「全部」哨兵，触发器应回显「全部资源」而非原始「全部」。
  * - 累计时长堆叠行：行 = 来源（参考 / 结果），段内标注重叠纯度，右侧显示行总时长。
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ReportCaseItem, ReportDetailData } from '@/domain/models/report'
@@ -223,5 +223,44 @@ describe('oss 音频播放地址（点击色条播放）', () => {
       params: { path: 'oss://case_result/539/abc/api/timeline_ai_1796977966481.wav' },
     })
     expect(src).toBe('/api/v1/audios/download?path=x&token=t')
+  })
+})
+
+describe('色条点击交给播放器弹窗', () => {
+  it('结果色条：带 oss 路径与片段起止、类型=结果音频', () => {
+    const onPlayAudio = vi.fn()
+    render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} onPlayAudio={onPlayAudio} />)
+
+    const segment = screen
+      .getAllByRole('button')
+      .find((el) => el.getAttribute('title') === 'user 0.00s - 3.44s · 点击播放该段音频')
+    expect(segment).toBeTruthy()
+    fireEvent.click(segment as HTMLElement)
+
+    expect(onPlayAudio).toHaveBeenCalledTimes(1)
+    expect(onPlayAudio.mock.calls[0][0]).toMatchObject({
+      audio_type: 'result',
+      path: 'oss://case_result/1/1/api/timeline_user.wav',
+      segmentStart: 0,
+      segmentEnd: 3.439,
+    })
+  })
+
+  it('参考色条：以参考音频类型、原 url 交给播放器', () => {
+    const onPlayAudio = vi.fn()
+    render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} onPlayAudio={onPlayAudio} />)
+
+    const clip = screen
+      .getAllByRole('button')
+      .find((el) => (el.getAttribute('title') ?? '').includes('DD041_silence_1.wav'))
+    expect(clip).toBeTruthy()
+    fireEvent.click(clip as HTMLElement)
+
+    expect(onPlayAudio).toHaveBeenCalledTimes(1)
+    expect(onPlayAudio.mock.calls[0][0]).toMatchObject({
+      audio_type: 'reference',
+      url: '/api/v1/audios/play/1',
+      segmentStart: 0,
+    })
   })
 })

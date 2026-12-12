@@ -6,7 +6,7 @@
  * INT-1905 P3-3：无可用播放地址时不再按 audio_id 派生假时长模拟推进（FEAT INT-1556 收口前），
  * 改为「音频暂不可播放」失败态，不展示假进度与 mock 字样。
  */
-import { Pause, Play, Square, X } from 'lucide-react'
+import { Download, Pause, Play, Square, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
@@ -48,6 +48,10 @@ export interface AudioItemMeta {
   playback_devices?: PlaybackDeviceInfo[]
   /** 音频时长（秒；后端下发时用，真实流元数据加载后以媒体时长为准） */
   duration?: number
+  /** 只播片段时的时间轴起点（秒，媒体内偏移；缺省从头播） */
+  segmentStart?: number
+  /** 只播片段时的时间轴终点（秒，媒体内偏移；到时自动暂停） */
+  segmentEnd?: number
 }
 
 interface AudioPlayerModalProps {
@@ -78,6 +82,24 @@ function formatTime(seconds: number): string {
   const mins = Math.floor(seconds / 60)
   const secs = Math.floor(seconds % 60)
   return `${mins}:${secs.toString().padStart(2, '0')}`
+}
+
+const AUDIO_EXT_RE = /\.(wav|mp3|flac|aac|ogg|m4a|wma|opus)$/i
+
+/** 下载文件名：优先带音频扩展名的展示名，否则取 path/url 末段，最后按类型兜底 */
+function resolveDownloadName(audio?: AudioItemMeta): string {
+  const name = audio?.audio_name ?? ''
+  if (AUDIO_EXT_RE.test(name)) return name
+  const raw = (audio?.path ?? audio?.url ?? '').split('?')[0]
+  const base = raw.split('/').filter(Boolean).pop() ?? ''
+  if (AUDIO_EXT_RE.test(base)) {
+    try {
+      return decodeURIComponent(base)
+    } catch {
+      return base
+    }
+  }
+  return `音频-${audio?.audio_id ?? 'unknown'}.wav`
 }
 
 export function AudioPlayerModal({ open, onOpenChange, audio }: AudioPlayerModalProps) {
@@ -216,6 +238,36 @@ export function AudioPlayerModal({ open, onOpenChange, audio }: AudioPlayerModal
     if (el) el.currentTime = next
   }
 
+  /** 片段播放边界（秒，媒体内偏移；缺省整段） */
+  const segmentStart = audio?.segmentStart && audio.segmentStart > 0 ? audio.segmentStart : 0
+  const segmentEnd = audio?.segmentEnd && audio.segmentEnd > 0 ? audio.segmentEnd : 0
+
+  const [downloading, setDownloading] = useState(false)
+
+  /** 下载当前音频：用已解析的播放地址取字节后落盘（相对 token 地址可直接 fetch） */
+  const download = async () => {
+    if (!playUrl || downloading) return
+    setPlayError('')
+    setDownloading(true)
+    try {
+      const res = await fetch(playUrl)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const blob = await res.blob()
+      const href = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = href
+      link.download = resolveDownloadName(audio)
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(href), 0)
+    } catch {
+      setPlayError('音频下载失败，请稍后重试')
+    } finally {
+      setDownloading(false)
+    }
+  }
+
   const progress = duration > 0 ? Math.min(100, (current / duration) * 100) : 0
 
   // 播放设备列表（照 V9.7.10 selectedDevices；缺省按 device_name 兜底）
@@ -251,13 +303,41 @@ export function AudioPlayerModal({ open, onOpenChange, audio }: AudioPlayerModal
               preload='metadata'
               className='hidden'
               onTimeUpdate={(e) => {
-                if (!dragging) setCurrent(e.currentTarget.currentTime)
+                const el = e.currentTarget
+                // 片段播放：到片段终点自动暂停（不越过该段）
+                if (segmentEnd > 0 && el.currentTime >= segmentEnd) {
+                  el.pause()
+                  setPlaying(false)
+                  setCurrent(segmentEnd)
+                  return
+                }
+                if (!dragging) setCurrent(el.currentTime)
               }}
               onLoadedMetadata={(e) => {
                 const el = e.currentTarget
                 if (Number.isFinite(el.duration) && el.duration > 0) {
                   setMediaDuration(el.duration)
+                }
+                if (segmentStart > 0) {
+                  const target =
+                    Number.isFinite(el.duration) && el.duration > 0
+                      ? Math.min(segmentStart, el.duration)
+                      : segmentStart
+                  el.currentTime = target
+                  setCurrent(target)
+                } else {
                   setCurrent(0)
+                }
+                // 色条直接点开时自动播该片段；被浏览器自动播放策略拦截则静默停在原位
+                if (audio?.segmentStart !== undefined) {
+                  try {
+                    const started = el.play()
+                    if (started && typeof started.then === 'function') {
+                      void started.then(() => setPlaying(true)).catch(() => setPlaying(false))
+                    }
+                  } catch {
+                    setPlaying(false)
+                  }
                 }
               }}
               onEnded={() => {
@@ -381,6 +461,17 @@ export function AudioPlayerModal({ open, onOpenChange, audio }: AudioPlayerModal
                 >
                   <Square aria-hidden='true' className='size-3' />
                   停止
+                </Button>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  className='h-8 gap-1 px-4'
+                  aria-label='下载'
+                  disabled={downloading || !playUrl}
+                  onClick={() => void download()}
+                >
+                  <Download aria-hidden='true' className='size-3.5' />
+                  {downloading ? '下载中' : '下载'}
                 </Button>
               </div>
               </div>

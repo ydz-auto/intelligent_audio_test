@@ -593,7 +593,13 @@ export function ExecutionResults({
       )}
 
       {/* 时间轴对比（§3.3.9） */}
-      {show('timeline') && hasTimeline && <TimelineComparison caseItem={caseItem} report={report} />}
+      {show('timeline') && hasTimeline && (
+        <TimelineComparison
+          caseItem={caseItem}
+          report={report}
+          onPlayAudio={(item) => setPlayingAudio(item)}
+        />
+      )}
 
       {/* 音频时间轴（块七 §3.5.7）：输入音频分段，点击分段播放对应输入音频 */}
       {show('audio') && hasAudio && (
