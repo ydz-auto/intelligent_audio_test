@@ -55,8 +55,33 @@ class evaluationApiClient(ApiRequestHandler, PayloadBuilder, EvaluationLoggerMix
                 if endpoints is None:
                     endpoints = getattr(dim, 'api_endpoints', [])
                 task_type = getattr(snap, 'task_type_code', None)
-                if endpoints and isinstance(endpoints, list):
-                    all_endpoints.extend((endpoint_item, task_type) for endpoint_item in endpoints)
+                if not isinstance(endpoints, list):
+                    endpoints = []
+
+                valid_endpoints = [ep for ep in endpoints if get_endpoint_url(ep)]
+                if valid_endpoints:
+                    all_endpoints.extend((ep, task_type) for ep in valid_endpoints)
+                    continue
+
+                # 维度常把 api_endpoints 里的 url 留空、用维度 api_url 作为实际
+                # 评估端点（如 host.docker.internal:18888）。此时仍要用
+                # api_endpoints 上的 max_process 注册 task_type 并发配额，
+                # 否则资源隔离配置全部回退默认值（端点/任务类型饿死仍会发生）。
+                api_url = (getattr(snap, 'api_url', None)
+                           or getattr(dim, 'api_url', None))
+                if not api_url:
+                    continue
+                process_values = [
+                    get_endpoint_field(ep, 'max_process', 'maxProcess', None)
+                    for ep in endpoints
+                ]
+                process_values = [v for v in process_values if v]
+                fallback_item = {
+                    'url': api_url,
+                    'max_process': (max(process_values) if process_values
+                                    else self.default_max_concurrent),
+                }
+                all_endpoints.append((fallback_item, task_type))
 
             with self.global_lock:
                 for endpoint_item, task_type in all_endpoints:
