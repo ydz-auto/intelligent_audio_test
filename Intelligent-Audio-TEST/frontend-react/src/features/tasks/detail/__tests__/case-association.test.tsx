@@ -285,7 +285,7 @@ describe('CaseAssociation 用例行 AI 分析状态', () => {
     })
   })
 
-  it('按用例聚合：分析中/失败/已分析都显示状态徽标', () => {
+  it('按用例聚合状态并直接体现在按钮文案：分析中 / 重新分析 / 已分析', () => {
     taskAnalysisMock.mockReturnValue({
       data: [
         { id: 1, testCaseId: 'c1', status: 'running', scope: 'case_execution' },
@@ -303,19 +303,25 @@ describe('CaseAssociation 用例行 AI 分析状态', () => {
         ],
       })
     )
-    expect(screen.getByText('灵犀分析中')).toBeInTheDocument()
-    expect(screen.getByText('灵犀分析失败')).toBeInTheDocument()
-    expect(screen.getByText('灵犀已分析')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '灵犀分析：用例一' })).toHaveTextContent(
+      /^分析中$/
+    )
+    expect(screen.getByRole('button', { name: '灵犀分析：用例二' })).toHaveTextContent(
+      /^重新分析$/
+    )
+    expect(screen.getByRole('button', { name: '灵犀分析：用例三' })).toHaveTextContent(
+      /^已分析$/
+    )
+    // 状态不再另起徽标（同一行只留一个控件）
+    expect(screen.queryByText('灵犀已分析')).not.toBeInTheDocument()
   })
 
-  it('无分析记录的用例也显示灵犀分析按钮（仅无状态徽标）', () => {
+  it('无分析记录的用例按钮保持入口文案「灵犀分析」', () => {
     taskAnalysisMock.mockReturnValue({ data: [], isLoading: false })
     renderDetail(makeDetail({ cases: [caseBrief('c1', '用例一')] }))
-    expect(screen.queryByText('灵犀分析中')).not.toBeInTheDocument()
-    expect(screen.queryByText('灵犀已分析')).not.toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: '灵犀分析：用例一' })
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '灵犀分析：用例一' })).toHaveTextContent(
+      /^灵犀分析$/
+    )
   })
 
   it('点击行内灵犀分析按钮打开该用例分析弹窗（执行/评估默认全勾）', () => {

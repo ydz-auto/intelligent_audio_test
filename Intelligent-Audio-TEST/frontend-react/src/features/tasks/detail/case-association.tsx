@@ -224,35 +224,17 @@ function aggregateCaseAnalysis(
 }
 
 /**
- * 徽标配色：进行中沿用平台 AI 品牌渐变（index.css `.ai-discount-core`，与顶栏灵犀Agent 同语言）；
- * 已分析取主色淡底（AI 蓝紫色系）；失败保留 destructive 语义红，状态仍需一眼可分。
+ * 分析状态即按钮状态（不再单独渲染徽标：同一行两个相似小胶囊会互相抢注意力）。
+ * 未分析 → 「灵犀分析」；进行中 → 「分析中」；已分析 → 「已分析」；失败 → 「重新分析」。
  */
-const ANALYSIS_TONE_STYLE: Record<CaseAnalysisTone, { label: string; className: string }> = {
-  running: {
-    label: '灵犀分析中',
-    className: 'ai-discount-core ai-discount-word font-semibold text-white',
-  },
-  failed: { label: '灵犀分析失败', className: 'bg-destructive/10 text-destructive' },
-  completed: { label: '灵犀已分析', className: 'bg-primary/10 text-primary' },
+const ANALYSIS_ACTION: Record<CaseAnalysisTone, { label: string; title: string }> = {
+  running: { label: '分析中', title: '灵犀分析进行中，点击查看进度' },
+  failed: { label: '重新分析', title: '灵犀分析失败，点击查看原因并重新分析' },
+  completed: { label: '已分析', title: '灵犀已分析，点击查看结论' },
 }
 
-function CaseAnalysisBadge({ tone }: { tone: CaseAnalysisTone }) {
-  const style = ANALYSIS_TONE_STYLE[tone]
-  return (
-    <span
-      className={cn(
-        'inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[10px] font-medium',
-        style.className
-      )}
-    >
-      <span
-        aria-hidden='true'
-        className={cn('size-1.5 rounded-full bg-current', tone === 'running' && 'animate-pulse')}
-      />
-      {style.label}
-    </span>
-  )
-}
+/** 未分析时的按钮提示 */
+const ANALYSIS_IDLE_TITLE = '灵犀分析：查看该用例的分析结论'
 
 /**
  * 关联用例行（INT-1492 对照 V9.7.10 `progress-item-small`：一行放下
@@ -298,6 +280,8 @@ function TaskCaseRow({
 }) {
   /** 耗时：任务侧 ms → 秒（features/testcases 口径格式化，null 落「—」） */
   const durationSeconds = c.duration != null ? Math.round(c.duration / 1000) : null
+  /** 灵犀分析按钮状态（无记录即入口态，有记录按聚合状态改文案） */
+  const analysisAction = analysisTone ? ANALYSIS_ACTION[analysisTone] : null
   /** 轮次：分母 = 用例真实轮次数（rounds_count）；未执行（无耗时）不显示轮次 */
   const roundTotal = c.roundsCount != null && c.roundsCount > 0 ? c.roundsCount : 1
   const roundsExecuted = c.duration != null
@@ -339,17 +323,19 @@ function TaskCaseRow({
               </span>
             )}
             {reviewed && <ReviewBadge />}
-            {analysisTone && <CaseAnalysisBadge tone={analysisTone} />}
-            {/* 灵犀分析按钮（执行/评估、成功/失败用例都放；点开看该用例的分析结论） */}
+            {/* 灵犀分析入口（执行/评估、成功/失败用例都放；按钮文案即分析状态） */}
             <AiButton
               size='xs'
               className='text-foreground h-5 shrink-0 px-1 text-[10px]'
               aria-label={`灵犀分析：${c.name}`}
-              title='灵犀分析：查看该用例的分析结论'
+              title={analysisAction?.title ?? ANALYSIS_IDLE_TITLE}
               onClick={() => onAnalysis()}
             >
-              <Sparkles aria-hidden='true' className='size-2.5' />
-              灵犀分析
+              <Sparkles
+                aria-hidden='true'
+                className={cn('size-2.5', analysisTone === 'running' && 'animate-pulse')}
+              />
+              {analysisAction?.label ?? '灵犀分析'}
             </AiButton>
           </div>
           <div className='text-muted-foreground flex min-w-0 items-center gap-2 text-[11px]'>
