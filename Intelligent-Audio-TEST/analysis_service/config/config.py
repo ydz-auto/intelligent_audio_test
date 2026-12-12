@@ -36,6 +36,24 @@ class Config(BaseConfig):
     # 租户口径与 agent_service 对齐（供应商按 owner + tenant 隔离）
     DEFAULT_TENANT_ID = os.environ.get('AGENT_DEFAULT_TENANT_ID', 'default')
 
+    # ===== 分析执行模式（多轮 Agent + 只读工具 / 一次性补全）=====
+    # agent：经 agent_service 内部有界 run（Skill allowed-tools 白名单：
+    #        task_diagnose / log_diagnose / tool_search），模型可按需查任务、
+    #        用例执行结果与日志，再产出 JSON 结论；
+    # completion：仅用预取上下文单轮补全（旧口径，成本低但看不到预取之外的数据）。
+    MODE = (os.environ.get('ANALYSIS_MODE') or 'agent').strip().lower()
+    AGENT_RUN_TIMEOUT_SECONDS = _get_int(
+        'ANALYSIS_AGENT_RUN_TIMEOUT_SECONDS', 300)
+    AGENT_MAX_ROUNDS = _get_int('ANALYSIS_AGENT_MAX_ROUNDS', 20)
+    AGENT_MAX_TOOL_CALLS = _get_int('ANALYSIS_AGENT_MAX_TOOL_CALLS', 40)
+    # 报告级分析预算单独收敛：报告上下文已预取，多轮只用于补查，轮次不必很多
+    REPORT_AGENT_MAX_ROUNDS = _get_int('ANALYSIS_REPORT_AGENT_MAX_ROUNDS', 10)
+    REPORT_AGENT_MAX_TOOL_CALLS = _get_int(
+        'ANALYSIS_REPORT_AGENT_MAX_TOOL_CALLS', 16)
+    # Agent 模式失败（工具无凭证 / 超时 / 非 JSON）时回退一次性补全
+    FALLBACK_TO_COMPLETION = _get_bool(
+        'ANALYSIS_FALLBACK_TO_COMPLETION', True)
+
     # ===== 编排 =====
     ENABLED = _get_bool('ANALYSIS_ENABLED', True)
     # 用例级事件到实际分析之间的静默期（API 路径按 result 发事件，需等用例收敛）

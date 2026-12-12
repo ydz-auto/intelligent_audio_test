@@ -71,6 +71,7 @@ import {
 } from '@/domain/models/review'
 import type { TaskCaseBrief, TaskCaseTarget, TaskDetailData } from '@/domain/models/task'
 import { fetchCaseResults } from '@/infrastructure/api/reviewApi'
+import { CaseAnalysisDialog } from '@/features/ai-analysis/components/case-analysis-dialog'
 import { StatusBadge } from '@/features/dashboard/components/ui/status-badge'
 import { Progress } from '@/features/tasks/components/ui/progress'
 import { formatCaseDuration } from '@/features/testcases/constants'
@@ -273,6 +274,7 @@ function TaskCaseRow({
   onReview,
   onAiReview,
   onQuickReview,
+  onAnalysis,
   analysisTone,
 }: {
   c: TaskCaseBrief
@@ -289,6 +291,8 @@ function TaskCaseRow({
   onReview: () => void
   onAiReview: () => void
   onQuickReview: () => void
+  /** 灵犀分析开关：打开该用例的分析结论弹窗 */
+  onAnalysis: () => void
   /** 该用例的 AI 分析聚合状态（无分析记录时不传） */
   analysisTone?: CaseAnalysisTone
 }) {
@@ -336,6 +340,17 @@ function TaskCaseRow({
             )}
             {reviewed && <ReviewBadge />}
             {analysisTone && <CaseAnalysisBadge tone={analysisTone} />}
+            {/* 灵犀分析按钮（执行/评估、成功/失败用例都放；点开看该用例的分析结论） */}
+            <AiButton
+              size='xs'
+              className='text-foreground h-5 shrink-0 px-1 text-[10px]'
+              aria-label={`灵犀分析：${c.name}`}
+              title='灵犀分析：查看该用例的分析结论'
+              onClick={() => onAnalysis()}
+            >
+              <Sparkles aria-hidden='true' className='size-2.5' />
+              灵犀分析
+            </AiButton>
           </div>
           <div className='text-muted-foreground flex min-w-0 items-center gap-2 text-[11px]'>
             <button
@@ -494,6 +509,8 @@ export function CaseAssociation({
   } | null>(null)
   const [lastCaseOpen, setLastCaseOpen] = useState(false)
   const [caseRemovePending, setCaseRemovePending] = useState(false)
+  /** 灵犀分析弹窗目标用例（行内开关入口，null=关闭） */
+  const [analysisCase, setAnalysisCase] = useState<TaskCaseBrief | null>(null)
 
   const cases = detail.cases ?? []
   // AI 分析状态跟用例走：行内展示「分析中/已分析/失败」，不再用任务级状态条
@@ -793,6 +810,7 @@ export function CaseAssociation({
       onReview={() => openCaseReview(c)}
       onAiReview={() => openAiReview(c)}
       onQuickReview={() => openQuickReview(c)}
+      onAnalysis={() => setAnalysisCase(c)}
       analysisTone={analysisByCase.get(c.caseId)}
     />
   )
@@ -1095,6 +1113,17 @@ export function CaseAssociation({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* 灵犀分析（用例行开关入口：执行/评估分组，默认全勾，可追问/重新分析） */}
+      {analysisCase && (
+        <CaseAnalysisDialog
+          open
+          onOpenChange={(open) => !open && setAnalysisCase(null)}
+          taskId={detail.id}
+          caseId={analysisCase.caseId}
+          caseName={analysisCase.name}
+        />
+      )}
     </Card>
   )
 }

@@ -12,6 +12,7 @@ import {
 } from '@/domain/models/aiAnalysis'
 import { AiButton } from '@/components/common/ai-button'
 import { Button } from '@/components/ui/button'
+import { formatDateTime } from '@/lib/date-time'
 import { cn } from '@/lib/utils'
 
 const STATUS_CLASS: Record<AnalysisStatus, string> = {
@@ -146,7 +147,9 @@ function RecordBlock(props: {
   /** 追问入口：仅已完成且确有结论的记录可带入主对话追问 */
   const canFollowUp =
     record.status === 'completed' && conclusion.trim().length > 0 && !!props.onFollowUp
-  const canRetry = record.status === 'failed' && !!props.onRetry
+  /** 重跑入口：失败或跳过（数据不完整）都可再分析一次 */
+  const canRetry =
+    (record.status === 'failed' || record.status === 'skipped') && !!props.onRetry
 
   return (
     <div className='space-y-2 rounded-lg border p-3'>
@@ -189,7 +192,7 @@ function RecordBlock(props: {
       )}
       {record.status === 'skipped' && (
         <p className='text-muted-foreground text-xs'>
-          已跳过：{record.errorMessage || '没有可分析的数据'}
+          跳过原因：{record.errorMessage || '没有可分析的数据'}
         </p>
       )}
 
@@ -223,7 +226,7 @@ function RecordBlock(props: {
             {record.skillVersion ? ` v${record.skillVersion}` : ''}
           </span>
         )}
-        {record.updatedAt && <span>{record.updatedAt}</span>}
+        {record.updatedAt && <span>{formatDateTime(record.updatedAt)}</span>}
         {canFollowUp || canRetry ? (
           <span className='ml-auto flex items-center gap-1'>
             {canFollowUp && (

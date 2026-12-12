@@ -77,6 +77,26 @@ class Config(BaseConfig):
     # 单次补全请求的输入字符上限（prompt 上下文直接来自测试数据，防误传超大报文）
     INTERNAL_LLM_MAX_INPUT_CHARS = _get_int(
         'INTERNAL_LLM_MAX_INPUT_CHARS', 400000)
+
+    # ===== 内部有界 Agent run（analysis_service 多轮 + 工具分析）=====
+    # 与一次性补全同一把内部密钥（X-Internal-Token）；为空时端点关闭（503）。
+    INTERNAL_AGENT_RUN_TIMEOUT_SECONDS = _get_float(
+        'INTERNAL_AGENT_RUN_TIMEOUT_SECONDS', 300.0)
+    # 内部 run 调工具时需要用户态 Bearer：由部署方配置只读服务账号的访问令牌。
+    # 为空时工具调用会 401，调用方可按失败回退一次性补全。
+    INTERNAL_AGENT_TOOL_TOKEN = (
+        os.environ.get('INTERNAL_AGENT_TOOL_TOKEN') or '').strip()
+    # 内部 run 的权限白名单（只读）；请求未显式传 permissions 时用这份
+    INTERNAL_AGENT_PERMISSIONS = tuple(
+        item.strip() for item in (
+            os.environ.get('INTERNAL_AGENT_PERMISSIONS')
+            or 'task:read,log:read,report:read').split(',') if item.strip())
+    INTERNAL_AGENT_MAX_ROUNDS = _get_int('INTERNAL_AGENT_MAX_ROUNDS', 20)
+    INTERNAL_AGENT_MAX_TOOL_CALLS = _get_int(
+        'INTERNAL_AGENT_MAX_TOOL_CALLS', 40)
+    # 轮询 run 终态的间隔（秒）
+    INTERNAL_AGENT_POLL_INTERVAL_SECONDS = _get_float(
+        'INTERNAL_AGENT_POLL_INTERVAL_SECONDS', 0.5)
     # 预算与压缩阈值按有效窗口 W 派生（§8.3），不写死 128k。
     # AUTO 乘数只保留配置位：run 的 Auto 模式属 M1（INT-2477），M0 尚未接线。
     TOKEN_BUDGET_MULTIPLIER_DEFAULT = _get_int(

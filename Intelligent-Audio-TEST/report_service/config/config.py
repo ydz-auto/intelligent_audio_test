@@ -144,8 +144,11 @@ class Config(BaseConfig):
     REPORT_AI_ANALYSIS_MAX_WORKERS = int(
         os.environ.get('REPORT_AI_ANALYSIS_MAX_WORKERS', 2))
     # 单次报告分析等待上限（秒）：分析服务内部还会等模型返回
+    # 报告灵犀分析是「agent_service 内部多轮 run + 工具补查」时才达标：
+    # agent 侧等待上限默认 300s、客户端 HTTP 再留 30s，这里必须大于两者之和，
+    # 否则报告服务先超时，拿不到已完成的分析结果。
     REPORT_AI_ANALYSIS_TIMEOUT_SECONDS = float(
-        os.environ.get('REPORT_AI_ANALYSIS_TIMEOUT_SECONDS', 300))
+        os.environ.get('REPORT_AI_ANALYSIS_TIMEOUT_SECONDS', 480))
     # 送模型的异常用例抽样条数（按失败优先）
     REPORT_AI_ANALYSIS_MAX_CASES = int(
         os.environ.get('REPORT_AI_ANALYSIS_MAX_CASES', 40))

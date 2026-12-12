@@ -5,7 +5,7 @@
  * INT-932：排序头为客户端排序（后端 /tasks TaskListQuery 无 sort 参数，FEAT 见后端）；
  * 服务端 sortBy/sortOrder 落地后切换为 URL 化参数。
  */
-import { ArrowDown, ArrowUp, ChevronsUpDown, ClipboardList, RefreshCw, Star, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronsUpDown, ClipboardList, RefreshCw, Sparkles, Star, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 
@@ -30,7 +30,9 @@ import {
 } from '@/components/ui/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
+import { AiButton } from '@/components/common/ai-button'
 import { StatusBadge } from '@/features/dashboard/components/ui/status-badge'
+import { TaskAnalysisDialog } from '@/features/ai-analysis/components/task-analysis-dialog'
 import type { TaskListItem } from '@/domain/models/task'
 import {
   formatDateTime,
@@ -259,6 +261,8 @@ export function DailyTaskTable({
     () => new Set(DEFAULT_VISIBLE)
   )
   const [sort, setSort] = useState<SortState>(null)
+  /** 灵犀分析弹窗目标任务（任务名旁开关入口，null=关闭） */
+  const [analysisTask, setAnalysisTask] = useState<TaskListItem | null>(null)
 
   /** 客户端排序（INT-932；当前页已加载行内排序，服务端 sort 落地后切换） */
   const sortedTasks = sort
@@ -464,13 +468,14 @@ export function DailyTaskTable({
                     />
                   </td>
                   {col('name') && (
-                    <td className='max-w-64 px-3 py-2'>
-                      <button
-                        type='button'
-                        className='block max-w-full text-left'
-                        onClick={() => void navigate({ to: '/tasks/$tab', params: { tab: String(task.id) } })}
-                        title='查看详情'
-                      >
+                    <td className='max-w-72 px-3 py-2'>
+                      <div className='flex items-center gap-2'>
+                        <button
+                          type='button'
+                          className='block min-w-0 flex-1 text-left'
+                          onClick={() => void navigate({ to: '/tasks/$tab', params: { tab: String(task.id) } })}
+                          title='查看详情'
+                        >
                         <span className='flex items-center gap-1.5 font-medium truncate'>
                           {task.isFavorite && (
                             <Star
@@ -497,6 +502,18 @@ export function DailyTaskTable({
                               : (task.description ?? '')}
                         </span>
                       </button>
+                        {/* 灵犀分析按钮（点开该任务的灵犀分析：任务总结 + 用例分析，可追问） */}
+                        <AiButton
+                          size='xs'
+                          className='text-foreground h-6 shrink-0 px-1.5 text-[11px]'
+                          aria-label={`灵犀分析：${task.name}`}
+                          title='灵犀分析：查看该任务的分析结论'
+                          onClick={() => setAnalysisTask(task)}
+                        >
+                          <Sparkles aria-hidden='true' className='size-3' />
+                          灵犀分析
+                        </AiButton>
+                      </div>
                     </td>
                   )}
                   {col('id') && (
@@ -610,6 +627,16 @@ export function DailyTaskTable({
         onExport={onExport}
         onCompare={onCompare}
       />
+
+      {/* 灵犀分析（任务名旁按钮入口：任务总结 + 用例分析预览，默认全勾） */}
+      {analysisTask && (
+        <TaskAnalysisDialog
+          open
+          onOpenChange={(open) => !open && setAnalysisTask(null)}
+          taskId={analysisTask.id}
+          taskName={analysisTask.name}
+        />
+      )}
     </div>
   )
 }

@@ -125,10 +125,40 @@ def _is_failed(item: Dict[str, Any]) -> bool:
     return any(str(item.get(key) or '') == 'failed' for key in _STATUS_KEYS)
 
 
-def _pick_metric_values(metrics: Any, limit: int) -> Dict[str, Any]:
+def _metric_units(summary: Any) -> Dict[str, str]:
+    """维度名 → 展示单位（score_unit 优先，回退 unit）。"""
+    units: Dict[str, str] = {}
+    if not isinstance(summary, dict):
+        return units
+    for metric in summary.get('all_metrics') or []:
+        if not isinstance(metric, dict):
+            continue
+        name = metric.get('name')
+        unit = metric.get('score_unit') or metric.get('unit')
+        if name not in (None, '') and unit:
+            units[str(name)] = str(unit)
+    return units
+
+
+def _display_metric_value(value: Any, unit: Optional[str]) -> Any:
+    """比率类维度（unit='%'）展示值归一：0~1 小数 ×100 成百分数。
+
+    聚合链路里 ``weighted_sum_ratio``（含降级为逐用例比率平均）存的是 0~1 比率
+    （如 0.7195）；报告页与导出已统一按百分数展示，送模型也走同一口径，
+    避免同一指标出现「0.72%」和「71.95%」两个量级。规则只看维度单位，
+    对所有评估维度通用（话轮接管 / 打断 / 拒识 / ASR / 翻译…），不按维度名特判。
+    """
+    if unit != '%' or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    return round(value * 100, 4) if 0 <= value <= 1 else value
+
+
+def _pick_metric_values(metrics: Any, limit: int,
+                        units: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """``[{metric, value}]`` → ``{维度名: 数值}``（整体口径优先，逐轮值在名额内补足）。"""
     if not isinstance(metrics, list):
         return {}
+    units = units or {}
     overall: Dict[str, Any] = {}
     per_round: Dict[str, Any] = {}
     for item in metrics:
@@ -138,7 +168,8 @@ def _pick_metric_values(metrics: Any, limit: int) -> Dict[str, Any]:
         if name in (None, ''):
             continue
         key = str(name)
-        (per_round if '@round:' in key else overall)[key] = item.get('value')
+        value = _display_metric_value(item.get('value'), units.get(key))
+        (per_round if '@round:' in key else overall)[key] = value
     values = dict(list(overall.items())[:limit])
     remaining = limit - len(values)
     if remaining > 0:
@@ -146,17 +177,22 @@ def _pick_metric_values(metrics: Any, limit: int) -> Dict[str, Any]:
     return values
 
 
-def _compact_metric_data(value: Any) -> Dict[str, Any]:
+def _compact_metric_data(value: Any,
+                         units: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """聚合指标投影：``{资源: {维度: 数值}}``。
 
     原始形态为 ``[{resource, metrics: [{metric, value}], categories}]``，metric dict
     位于第 4 层，通用 ``_trim`` 会直接压成 ``'…'``，导致模型拿不到总体聚合值、
     退化成按用例抽样值写结论。这里先拍平成两层结构再入上下文。
     """
+    units = units or {}
     if isinstance(value, dict):
         # 历史 dict 形态 {resource: {metric: value}}
         return {
-            str(resource): dict(list(metrics.items())[:_MAX_METRICS_PER_GROUP])
+            str(resource): {
+                str(metric): _display_metric_value(metric_value, units.get(str(metric)))
+                for metric, metric_value in list(metrics.items())[:_MAX_METRICS_PER_GROUP]
+            }
             for resource, metrics in list(value.items())[:_MAX_GROUPS]
             if isinstance(metrics, dict)
         }
@@ -169,16 +205,17 @@ def _compact_metric_data(value: Any) -> Dict[str, Any]:
         resource = entry.get('resource')
         if resource in (None, ''):
             continue
-        values = _pick_metric_values(entry.get('metrics'), _MAX_METRICS_PER_GROUP)
+        values = _pick_metric_values(entry.get('metrics'), _MAX_METRICS_PER_GROUP, units)
         if values:
             result[str(resource)] = values
     return result
 
 
-def _compact_group_metric_data(value: Any) -> Dict[str, Any]:
+def _compact_group_metric_data(value: Any,
+                               units: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """按用例类型聚合：``{分类: {维度: 数值}}``（case_type_stats 的列表形态）。"""
     if isinstance(value, dict):
-        return _compact_metric_data(value)
+        return _compact_metric_data(value, units)
     if not isinstance(value, list):
         return {}
     result: Dict[str, Any] = {}
@@ -188,16 +225,18 @@ def _compact_group_metric_data(value: Any) -> Dict[str, Any]:
         group = entry.get('group_name') or entry.get('group_id')
         if group in (None, ''):
             continue
-        values = _pick_metric_values(entry.get('metrics'), _MAX_METRICS_PER_GROUP)
+        values = _pick_metric_values(entry.get('metrics'), _MAX_METRICS_PER_GROUP, units)
         if values:
             result[str(group)] = values
     return result
 
 
-def _compact_tag_metric_data(value: Any) -> Dict[str, Any]:
+def _compact_tag_metric_data(value: Any,
+                             units: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """按标签聚合：``{标签: {资源: {维度: 数值}}}``（标签/资源/维度均限量）。"""
     if not isinstance(value, dict):
         return {}
+    units = units or {}
     result: Dict[str, Any] = {}
     for tag, by_resource in list(value.items())[:_MAX_GROUPS]:
         if not isinstance(by_resource, dict):
@@ -206,7 +245,10 @@ def _compact_tag_metric_data(value: Any) -> Dict[str, Any]:
         for resource, metrics in list(by_resource.items())[:_MAX_TAG_RESOURCES]:
             if not isinstance(metrics, dict):
                 continue
-            rows[str(resource)] = dict(list(metrics.items())[:_MAX_TAG_METRICS])
+            rows[str(resource)] = {
+                str(metric): _display_metric_value(metric_value, units.get(str(metric)))
+                for metric, metric_value in list(metrics.items())[:_MAX_TAG_METRICS]
+            }
         if rows:
             result[str(tag)] = rows
     return result
@@ -242,13 +284,14 @@ def _compact_summary(summary: Any) -> Dict[str, Any]:
     metric_defs = _compact_metric_defs(summary.get('all_metrics'))
     if metric_defs:
         kept['all_metrics'] = metric_defs
-    metric_data = _compact_metric_data(summary.get('metric_data'))
+    units = _metric_units(summary)
+    metric_data = _compact_metric_data(summary.get('metric_data'), units)
     if metric_data:
         kept['metric_data'] = metric_data
-    case_type_stats = _compact_group_metric_data(summary.get('case_type_stats'))
+    case_type_stats = _compact_group_metric_data(summary.get('case_type_stats'), units)
     if case_type_stats:
         kept['case_type_stats'] = case_type_stats
-    tag_metric_data = _compact_tag_metric_data(summary.get('tag_metric_data'))
+    tag_metric_data = _compact_tag_metric_data(summary.get('tag_metric_data'), units)
     if tag_metric_data:
         kept['tag_metric_data'] = tag_metric_data
     return kept
@@ -277,12 +320,14 @@ def _case_item_abnormal(item: Dict[str, Any]) -> bool:
     return False
 
 
-def _compact_case_metrics(value: Any) -> Any:
+def _compact_case_metrics(value: Any, units: Optional[Dict[str, str]] = None) -> Any:
     """用例指标压缩：只留数值，资源条数/维度数受限（避免多用例把上下文顶爆）。
 
     多轮用例的 metric key 会带 `@round:N` / `@overall` 后缀：优先保留整体口径，
     逐轮值只在名额内补足，避免 346 轮把单条用例顶到几千字符。
+    比率类维度（unit='%'）与其他视图同口径，按百分数输出。
     """
+    units = units or {}
     if isinstance(value, list):
         rows = []
         for entry in value[:_CASE_ITEM_MAX_RESULTS]:
@@ -296,24 +341,32 @@ def _compact_case_metrics(value: Any) -> Any:
                     if not isinstance(item, dict) or not item.get('metric'):
                         continue
                     key = str(item.get('metric'))
+                    metric_value = _display_metric_value(item.get('value'), units.get(key))
                     if '@round:' in key:
-                        per_round[key] = item.get('value')
+                        per_round[key] = metric_value
                     else:
-                        overall[key] = item.get('value')
+                        overall[key] = metric_value
                 values = dict(list(overall.items())[:_CASE_ITEM_MAX_METRICS])
                 remaining = _CASE_ITEM_MAX_METRICS - len(values)
                 if remaining > 0:
                     values.update(dict(list(per_round.items())[:remaining]))
             else:
-                values = metrics if isinstance(metrics, dict) else {}
+                values = {
+                    str(metric): _display_metric_value(metric_value, units.get(str(metric)))
+                    for metric, metric_value in metrics.items()
+                } if isinstance(metrics, dict) else {}
             rows.append({'resource': entry.get('resource'), 'values': _trim(values)})
         return rows
     if isinstance(value, dict):
-        return _trim(value)
+        return _trim({
+            str(metric): _display_metric_value(metric_value, units.get(str(metric)))
+            for metric, metric_value in value.items()
+        })
     return None
 
 
-def _compact_case_item(item: Dict[str, Any]) -> Dict[str, Any]:
+def _compact_case_item(item: Dict[str, Any],
+                       units: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """报告用例条目 → 送模型摘要（基本身份 + 资源状态 + 维度取值 + 错误摘要）。"""
     tags: List[str] = []
     for tag in item.get('tags') or []:
@@ -337,7 +390,7 @@ def _compact_case_item(item: Dict[str, Any]) -> Dict[str, Any]:
         'tags': tags[:_CASE_ITEM_MAX_TAGS],
         'algorithm_type': item.get('algorithm_type') or item.get('algorithmType'),
         'results': results,
-        'metrics': _compact_case_metrics(item.get('metrics')),
+        'metrics': _compact_case_metrics(item.get('metrics'), units),
     }
     error = str(item.get('logs') or '').strip()
     if error:
@@ -346,7 +399,8 @@ def _compact_case_item(item: Dict[str, Any]) -> Dict[str, Any]:
             if value not in (None, '', [], {})}
 
 
-def _compact_cases(items: Optional[List[Any]]) -> List[Dict[str, Any]]:
+def _compact_cases(items: Optional[List[Any]],
+                   units: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
     """异常用例抽样：失败优先，其次按原顺序，最多 REPORT_AI_ANALYSIS_MAX_CASES 条。
 
     兼容两种来源：报告用例条目（data_dict['cases']，带维度取值）与测试结果行。
@@ -357,7 +411,7 @@ def _compact_cases(items: Optional[List[Any]]) -> List[Dict[str, Any]]:
     normal: List[Dict[str, Any]] = []
     for item in items:
         if _is_case_item(item):
-            row = _compact_case_item(item)
+            row = _compact_case_item(item, units)
             if not row:
                 continue
             (abnormal if _case_item_abnormal(item) else normal).append(row)
@@ -414,7 +468,8 @@ def build_task_context(task: Any, summary: Any,
                             or _infer_algorithm_types(summary)),
         'task': _compact_task(task),
         'summary': _compact_summary(summary or {}),
-        'cases': _compact_cases(cases),
+        # 占比类维度与 summary 同口径（%），避免模型把 0~1 比率再当百分数
+        'cases': _compact_cases(cases, _metric_units(summary)),
     }
 
 
@@ -466,8 +521,13 @@ class ReportAiAnalysisService:
 
     @staticmethod
     def trigger(report_id: int, *, report_type: str, name: str,
-                context: Dict[str, Any], analysis: str = '') -> bool:
+                context: Dict[str, Any], analysis: str = '',
+                task_ids: Optional[List[int]] = None) -> bool:
         """登记并异步触发一次报告分析（不阻塞报告生成返回）。
+
+        Args:
+            task_ids: 报告关联的任务 id。分析走 Agent 多轮时，工具只能访问
+                这些任务与当前报告（只读范围由 agent_service 校验）。
 
         Returns:
             True 表示已提交；False 表示缺少创建人（已写 failed 状态）。
@@ -491,6 +551,8 @@ class ReportAiAnalysisService:
         })
         payload = {
             'owner_id': owner_id,
+            'report_id': int(report_id),
+            'task_ids': [int(item) for item in (task_ids or []) if item],
             'report_type': report_type,
             'name': name or '',
             'algorithm_types': context.get('algorithm_types') or [],
@@ -517,6 +579,9 @@ class ReportAiAnalysisService:
                 'skill_version': result.get('skill_version') or '',
                 # 命中的算法 profile（报告详情可追溯本次分析口径）
                 'profiles': result.get('profiles') or [],
+                # 生成方式与内部 run（agent 多轮 / 单轮补全，排障与成本核算）
+                'mode': result.get('mode') or '',
+                'run_id': result.get('run_id') or '',
                 'updated_at': _now_text(),
             })
             logger.info('报告灵犀分析完成 report_id=%s chars=%s',

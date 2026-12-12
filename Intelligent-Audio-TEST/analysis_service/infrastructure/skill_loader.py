@@ -35,6 +35,8 @@ class SkillBundle:
     content_hash: str
     body: str
     profiles: Mapping[str, str]
+    # Skill frontmatter 声明的只读工具白名单（agent 模式的工具提示按此生成）
+    allowed_tools: Tuple[str, ...] = ()
 
 
 class SkillLoader:
@@ -102,7 +104,24 @@ class SkillLoader:
                 package.skill_md.encode('utf-8')).hexdigest(),
             body=body,
             profiles=profiles,
+            allowed_tools=_text_list(meta.get('allowed-tools')),
         )
+
+
+def _text_list(value: object) -> Tuple[str, ...]:
+    """frontmatter 的 allowed-tools：兼容列表与逗号分隔字符串。"""
+    if isinstance(value, str):
+        items = value.split(',')
+    elif isinstance(value, (list, tuple)):
+        items = value
+    else:
+        return ()
+    result: List[str] = []
+    for item in items:
+        name = str(item or '').strip()
+        if name and name not in result:
+            result.append(name)
+    return tuple(result)
 
 
 def build_prompt(bundle: SkillBundle,

@@ -28,6 +28,9 @@ class ReportAnalysisRequest(BaseModel):
 
     # 报告创建人（决定用哪个用户的模型供应商；缺失直接 422）
     owner_id: int = Field(..., ge=1)
+    # 报告与关联任务：agent 多轮时作为只读工具的资源范围（防越权读取）
+    report_id: int = Field(0, ge=0)
+    task_ids: List[int] = Field(default_factory=list)
     report_type: str = Field('standard')
     name: str = Field('')
     # 报告涉及的算法类型（命中的 profile 决定报告关注点与指标口径）

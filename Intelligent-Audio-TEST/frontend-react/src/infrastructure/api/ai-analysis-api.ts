@@ -16,6 +16,19 @@ export async function fetchAnalysis(query: AnalysisQuery): Promise<AnalysisRecor
   return dto?.items ?? []
 }
 
+/** 手动触发一次分析（POST /analysis/run；忽略任务勾选与仅异常过滤 = force） */
+export async function runAnalysis(payload: {
+  taskId: number
+  scope: string
+  testCaseId?: string
+}): Promise<void> {
+  await request<unknown>('POST', '/analysis/run', {
+    scope: payload.scope,
+    task_id: payload.taskId,
+    test_case_id: payload.testCaseId,
+  })
+}
+
 export async function retryAnalysis(id: number): Promise<void> {
   await request<unknown>('POST', `/analysis/${id}/retry`)
 }

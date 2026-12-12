@@ -188,6 +188,26 @@ class TestCompactSummary:
         assert values['接管率占比@overall'] == 20.0
         assert values['接管率占比@round:1'] == 10.0
 
+    def test_percent_unit_values_are_normalized_to_percentage(self):
+        """unit='%' 的比率类维度按百分数输出（0.7195 → 71.95），所有维度通用。"""
+        summary = _compact_summary({
+            'all_metrics': [
+                {'name': '接管率占比', 'unit': '%',
+                 'statistic_method': 'weighted_sum_ratio'},
+                {'name': '接管时延平均值', 'unit': 'ms'},
+            ],
+            'metric_data': [{'resource': 'r1', 'metrics': [
+                {'metric': '接管率占比', 'value': 0.7195},
+                {'metric': '接管时延平均值', 'value': 1864.4},
+            ]}],
+            'case_type_stats': [{'group_name': '话轮接管', 'metrics': [
+                {'metric': '接管率占比', 'value': 0.7},
+            ]}],
+        })
+        assert summary['metric_data']['r1']['接管率占比'] == 71.95
+        assert summary['metric_data']['r1']['接管时延平均值'] == 1864.4
+        assert summary['case_type_stats']['话轮接管']['接管率占比'] == 70.0
+
 
 class TestCompactTask:
     def test_only_whitelisted_fields(self):

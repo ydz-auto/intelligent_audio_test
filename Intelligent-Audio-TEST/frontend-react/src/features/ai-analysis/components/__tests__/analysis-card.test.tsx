@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { AnalysisRecord } from '@/domain/models/aiAnalysis'
+import { formatDateTime } from '@/lib/date-time'
 
 import { AnalysisCard } from '../analysis-card'
 
@@ -67,5 +68,40 @@ describe('AnalysisCard', () => {
       />
     )
     expect(screen.queryByRole('button', { name: '追问灵犀' })).not.toBeInTheDocument()
+  })
+
+  it('已跳过记录展示可读跳过原因，并可「重新分析」', () => {
+    const onRetry = vi.fn()
+    render(
+      <AnalysisCard
+        title='灵犀评估分析'
+        records={[
+          {
+            ...longRecord(),
+            status: 'skipped',
+            conclusion: null,
+            errorMessage: '维度评估结果读取失败',
+          },
+        ]}
+        onRetry={onRetry}
+      />
+    )
+
+    expect(screen.getByText('跳过原因：维度评估结果读取失败')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重新分析' }))
+    expect(onRetry).toHaveBeenCalledWith(1)
+  })
+
+  it('更新时间按本地时间展示，不直接渲染后端 ISO 串', () => {
+    const updatedAt = '2026-12-12T06:57:12.616663'
+    render(
+      <AnalysisCard
+        title='灵犀执行分析'
+        records={[{ ...longRecord(), updatedAt }]}
+      />
+    )
+
+    expect(screen.queryByText(updatedAt)).toBeNull()
+    expect(screen.getByText(formatDateTime(updatedAt))).toBeInTheDocument()
   })
 })

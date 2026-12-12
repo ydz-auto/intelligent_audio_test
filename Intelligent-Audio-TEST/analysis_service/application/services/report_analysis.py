@@ -14,6 +14,7 @@ import re
 from typing import Any, Dict, List
 
 from analysis_service.config.config import Config
+from analysis_service.infrastructure import agent_run_client
 from analysis_service.infrastructure.llm_client import LlmCallError, complete
 from analysis_service.infrastructure.skill_loader import (
     SkillLoader,
@@ -35,6 +36,38 @@ _COMPACT_RETRY_INSTRUCTION = (
     '风险与异常 / 行动建议 五段，指标卡不超过 6 张、统计图 4 张以内（每张 ≤6 行），正文控制在 4200 字以内；'
     '只输出 <div class="ra-report">…</div> 片段，不要代码围栏、不要 <style>。'
 )
+
+
+def _agent_message(user_content: str, allowed_tools) -> str:
+    """Agent 模式的用户消息：预取上下文 + 只读工具提示（按 Skill 白名单生成）。"""
+    tools = [str(name).strip() for name in (allowed_tools or ()) if str(name).strip()]
+    tip = (f'缺证据时可调用 Skill 允许的只读工具补查：{"、".join(tools)}。'
+           if tools else '本次不提供额外只读工具，按预取上下文分析。')
+    return (
+        f'{tip}\n最终只输出一个 <div class="ra-report">…</div> 片段，'
+        '不要解释、不要 Markdown 代码块、不要 <style>。\n\n'
+        f'【预取上下文】\n{user_content}'
+    )
+
+
+def _agent_scope(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """本次报告分析允许工具访问的资源范围（报告 + 关联任务）。"""
+    scope: Dict[str, Any] = {}
+    report_id = payload.get('report_id')
+    try:
+        if report_id:
+            scope['report_ids'] = [int(report_id)]
+    except (TypeError, ValueError):
+        pass
+    task_ids = []
+    for value in payload.get('task_ids') or []:
+        try:
+            task_ids.append(int(value))
+        except (TypeError, ValueError):
+            continue
+    if task_ids:
+        scope['task_ids'] = task_ids
+    return scope
 
 
 class ReportAnalysisError(RuntimeError):
@@ -125,13 +158,10 @@ class ReportAnalysisRenderer:
             {'role': 'user', 'content': user_content},
         ]
         try:
-            response = self._complete(owner_id, messages)
+            text, model, usage, mode, run_id = self._generate(
+                owner_id, messages, user_content, payload, bundle)
         except LlmCallError as exc:
             raise ReportAnalysisError(exc.code, str(exc)) from exc
-
-        text = str(response.get('text') or '')
-        model = response.get('model') or ''
-        usage = response.get('usage') or {}
         try:
             html = _extract_html(text)
         except ReportAnalysisError as exc:
@@ -151,6 +181,9 @@ class ReportAnalysisRenderer:
             retry_text = str(retry_response.get('text') or '')
             model = retry_response.get('model') or model
             usage = retry_response.get('usage') or usage
+            # 精简版由一次性补全产出，模式口径随之回退
+            mode = 'completion'
+            run_id = ''
             try:
                 html = _extract_html(retry_text)
             except ReportAnalysisError:
@@ -158,8 +191,8 @@ class ReportAnalysisRenderer:
                 logger.warning('报告分析精简版仍不完整，已补结束标签 report_type=%s chars=%s',
                                payload.get('report_type'), len(html))
 
-        logger.info('报告分析渲染完成 report_type=%s model=%s chars=%s profiles=%s',
-                    payload.get('report_type'), model, len(html),
+        logger.info('报告分析渲染完成 report_type=%s mode=%s model=%s chars=%s profiles=%s',
+                    payload.get('report_type'), mode, model, len(html),
                     ','.join(profile_refs) or '-')
         return {
             'html': html,
@@ -170,9 +203,48 @@ class ReportAnalysisRenderer:
             'skill_version': bundle.version,
             # 实际命中的算法 profile（报告详情可追溯口径）
             'profiles': profile_refs,
+            # 生成方式与内部 run（排障 / 成本核算可追溯）
+            'mode': mode,
+            'run_id': run_id,
         }
 
     # ------------------------------------------------------------ internal
+
+    def _generate(self, owner_id: int, messages: List[Dict[str, str]],
+                  user_content: str, payload: Dict[str, Any],
+                  bundle) -> tuple:
+        """执行一次生成：agent 模式走内部多轮 run，失败回退一次性补全。
+
+        Returns:
+            (text, model, usage, mode, run_id)
+        """
+        if str(Config.MODE).lower() == 'agent':
+            try:
+                result = agent_run_client.run(
+                    owner_id=owner_id,
+                    tenant_id=Config.DEFAULT_TENANT_ID,
+                    skill=Config.REPORT_SKILL_NAME,
+                    message=_agent_message(user_content, bundle.allowed_tools),
+                    max_rounds=Config.REPORT_AGENT_MAX_ROUNDS,
+                    max_tool_calls=Config.REPORT_AGENT_MAX_TOOL_CALLS,
+                    scope=_agent_scope(payload),
+                )
+                logger.info('报告分析走 Agent 多轮 run_id=%s report_type=%s',
+                            result.get('run_id'), payload.get('report_type'))
+                usage = {
+                    'prompt_tokens': int(result.get('token_in') or 0),
+                    'completion_tokens': int(result.get('token_out') or 0),
+                }
+                return (str(result.get('text') or ''),
+                        str(result.get('model') or ''), usage, 'agent',
+                        str(result.get('run_id') or ''))
+            except agent_run_client.AgentRunError as exc:
+                logger.warning('报告分析 Agent 模式失败，回退一次性补全 report_type=%s: %s',
+                               payload.get('report_type'), exc)
+
+        response = self._complete(owner_id, messages)
+        return (str(response.get('text') or ''), response.get('model') or '',
+                response.get('usage') or {}, 'completion', '')
 
     @staticmethod
     def _complete(owner_id: int, messages: List[Dict[str, str]]) -> Dict[str, Any]:

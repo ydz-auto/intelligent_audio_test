@@ -6,9 +6,9 @@
  * 使 worker 启动不受重依赖图拖累（本机多 agent 并行负载高）。
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
 import type { TaskCaseBrief, TaskDetailData } from '@/domain/models/task'
 import { CaseAssociation } from '../case-association'
@@ -31,6 +31,12 @@ vi.mock('@/application/tasks/useReview', () => ({
 const taskAnalysisMock = vi.hoisted(() => vi.fn())
 vi.mock('@/application/analysis/use-analysis', () => ({
   useTaskAnalysis: taskAnalysisMock,
+  useRetryAnalysis: () => ({ mutate: vi.fn() }),
+  useRunAnalysis: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}))
+// 灵犀分析「追问」编排桩（弹窗内按钮点击不校验导航）
+vi.mock('@/application/analysis/use-analysis-follow-up', () => ({
+  useAnalysisFollowUp: () => vi.fn(),
 }))
 
 // 复核弹窗/浮条桩：本测试聚焦资源区标签文案，不涉及复核交互
@@ -97,8 +103,19 @@ vi.mock('@/components/ui/collapsible', () => ({
 vi.mock('@/components/ui/badge', () => ({
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }))
+// 轻量 Button 桩（避开 base-ui 重依赖）；必须透传 aria-label/onClick 等真实属性，
+// 否则「灵犀分析」按钮的可访问名与点击回调会丢失。
 vi.mock('@/components/ui/button', () => ({
-  Button: ({ children }: { children?: ReactNode }) => <button>{children}</button>,
+  Button: ({
+    children,
+    variant: _variant,
+    size: _size,
+    ...rest
+  }: ButtonHTMLAttributes<HTMLButtonElement> & {
+    children?: ReactNode
+    variant?: string
+    size?: string
+  }) => <button {...rest}>{children}</button>,
 }))
 
 /** 最小任务详情（资源区断言只关心 deviceTypes/deviceCount/apiCount，其余补全类型） */
@@ -268,7 +285,7 @@ describe('CaseAssociation 用例行 AI 分析状态', () => {
     })
   })
 
-  it('按用例聚合，行内显示分析中/失败/已分析', () => {
+  it('按用例聚合：分析中/失败/已分析都显示状态徽标', () => {
     taskAnalysisMock.mockReturnValue({
       data: [
         { id: 1, testCaseId: 'c1', status: 'running', scope: 'case_execution' },
@@ -291,10 +308,30 @@ describe('CaseAssociation 用例行 AI 分析状态', () => {
     expect(screen.getByText('灵犀已分析')).toBeInTheDocument()
   })
 
-  it('无分析记录的行不显示徽章', () => {
+  it('无分析记录的用例也显示灵犀分析按钮（仅无状态徽标）', () => {
     taskAnalysisMock.mockReturnValue({ data: [], isLoading: false })
     renderDetail(makeDetail({ cases: [caseBrief('c1', '用例一')] }))
     expect(screen.queryByText('灵犀分析中')).not.toBeInTheDocument()
     expect(screen.queryByText('灵犀已分析')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '灵犀分析：用例一' })
+    ).toBeInTheDocument()
+  })
+
+  it('点击行内灵犀分析按钮打开该用例分析弹窗（执行/评估默认全勾）', () => {
+    taskAnalysisMock.mockReturnValue({
+      data: [
+        { id: 1, testCaseId: 'c1', status: 'completed', scope: 'case_execution' },
+      ],
+      isLoading: false,
+    })
+    renderDetail(makeDetail({ cases: [caseBrief('c1', '用例一')] }))
+
+    fireEvent.click(screen.getByRole('button', { name: '灵犀分析：用例一' }))
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('灵犀执行分析')).toBeInTheDocument()
+    expect(within(dialog).getByRole('checkbox', { name: '执行分析' })).toBeChecked()
+    expect(within(dialog).getByRole('checkbox', { name: '评估分析' })).toBeChecked()
   })
 })

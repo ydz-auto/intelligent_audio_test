@@ -3,11 +3,13 @@
 
 - GET  /api/v1/analysis            按任务查询分析记录（可筛 scope / 用例）
 - GET  /api/v1/analysis/{id}       单条记录
+- POST /api/v1/analysis/run        手动触发一次分析（忽略任务勾选，force）
 - POST /api/v1/analysis/{id}/retry 重跑
 
 鉴权在网关（task:read）；查询只读，不暴露 owner_id / 快照指针等内部字段。
 """
 import logging
+from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Request
@@ -26,11 +28,16 @@ def _upstream(path: str, query: str = '') -> str:
             + (f'?{query}' if query else ''))
 
 
-def _forward(request: Request, method: str, path: str) -> Response:
+def _forward(request: Request, method: str, path: str,
+             content: Optional[bytes] = None) -> Response:
     try:
         with httpx.Client(
                 timeout=Config.ANALYSIS_SERVICE_TIMEOUT_SECONDS) as client:
-            upstream = client.request(method, _upstream(path, request.url.query))
+            upstream = client.request(
+                method, _upstream(path, request.url.query),
+                content=content,
+                headers={'Content-Type': 'application/json'}
+                if content is not None else None)
     except httpx.HTTPError:
         logger.warning('analysis_service 不可用 %s %s', method, path,
                        exc_info=True)
@@ -39,6 +46,14 @@ def _forward(request: Request, method: str, path: str) -> Response:
     return Response(content=upstream.content,
                     status_code=upstream.status_code,
                     media_type=upstream.headers.get('content-type'))
+
+
+@router.post('/run')
+async def run_analysis(request: Request,
+                       _: None = require_permission('task:read')):
+    """手动触发一次分析（前端「立即灵犀分析」；请求体透传给 analysis_service）。"""
+    body = await request.body()
+    return _forward(request, 'POST', '/api/v1/analysis/run', content=body)
 
 
 @router.get('')

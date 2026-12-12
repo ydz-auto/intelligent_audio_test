@@ -7,7 +7,7 @@
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from agent_service.application.approval_service import (
     ApprovalService, ApprovalSettings,
@@ -107,7 +107,8 @@ from agent_service.infrastructure.tools.device_lease import (
     PhysicalDeviceLeaseAdapter,
 )
 from agent_service.infrastructure.tools.registry_bridge import (
-    RestToolClient, RunCredentialRegistry, SharedToolRegistryBridge,
+    RestToolClient, RunCredentialRegistry, RunScopeRegistry,
+    SharedToolRegistryBridge,
 )
 from agent_service.infrastructure.wakeup import LocalRunWakeup, RedisRunWakeup
 from shared.agent_tools.ui_exploration import ExplorationBudget
@@ -129,6 +130,7 @@ class AgentContainer:
     provider_registry: LlmProviderResolver = None
     tool_gateway: ToolGateway = None
     credentials: RunCredentialRegistry = None
+    scopes: Any = None
     sandbox: SandboxToolExecutor = None
     budget_policy: Optional[ContextBudgetPolicy] = None
     compaction_settings: Optional[CompactionSettings] = None
@@ -434,6 +436,9 @@ def build_container(session_factory,
     cancel_registry = CancelRegistry()
     side_effects = ReadOnlySideEffectChecker()
     tool_credentials = RunCredentialRegistry(Config.TOOL_CREDENTIAL_TTL_SECONDS)
+    # 内部有界 run 的只读资源范围（analysis_service 触发）：诊断/报告工具
+    # 只能访问本次分析关联的 task/report，防共享只读账号越权读取
+    tool_scopes = RunScopeRegistry(Config.TOOL_CREDENTIAL_TTL_SECONDS)
     memory = memory_service or build_memory_service()
     driver_proposals = DriverProposalService(
         sandbox_runner=build_driver_proposal_runner(),
@@ -467,6 +472,7 @@ def build_container(session_factory,
         memory=memory,
         driver_proposals=driver_proposals,
         exploration=exploration,
+        scopes=tool_scopes,
     )
     skills = skill_registry or build_skill_registry(
         gateway, skills_root, custom=skill_repository)
@@ -604,6 +610,7 @@ def build_container(session_factory,
         skill_registry=skills,
         provider_service=provider_service, provider_registry=registry,
         tool_gateway=gateway, credentials=tool_credentials,
+        scopes=tool_scopes,
         sandbox=sandbox_executor,
         budget_policy=budget_policy, compaction_settings=compaction,
         memory_service=memory,

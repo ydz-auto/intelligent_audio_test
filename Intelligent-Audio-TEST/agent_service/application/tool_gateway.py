@@ -92,6 +92,57 @@ MEMORY_TOOLS = frozenset({'memory_search', 'memory_write'})
 # 不返回伪造的 UI 树（卡面「不写 mock 糊过去」）。
 EXPLORATION_TOOLS = frozenset({'ui_tree', 'ui_action', 'api_spec'})
 
+# 内部有界 run 的资源范围：诊断/报告类工具只能访问本次分析关联的任务/报告。
+# 共享只读服务账号凭证无法按 run owner 收敛可见性，靠这里兜住越权读取。
+_TASK_SCOPED_TOOLS = frozenset({
+    'task_diagnose', 'log_diagnose', 'task_query', 'task_get_case_detail',
+})
+_REPORT_SCOPED_TOOLS = frozenset({
+    'report_query', 'report_compare', 'report_statistics_trend',
+})
+
+
+def _int_set(values: Any) -> set:
+    result = set()
+    for value in values or []:
+        try:
+            result.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
+def check_tool_scope(name: str, arguments: Optional[Dict[str, Any]],
+                     scope: Optional[Dict[str, Any]]) -> Optional[str]:
+    """校验工具参数是否落在本次内部 run 的只读资源范围内。
+
+    scope 为空（普通用户对话）不做限制；内部 run 建 run 时登记
+    ``task_ids`` / ``report_ids``，诊断与报告类工具只能访问这些资源，
+    避免共享只读服务账号按任意 id 读到其他用户的数据。
+    """
+    if not scope:
+        return None
+    args = arguments or {}
+    task_ids = _int_set(scope.get('task_ids'))
+    report_ids = _int_set(scope.get('report_ids'))
+    if name in _TASK_SCOPED_TOOLS and task_ids:
+        try:
+            task_id = int(args.get('task_id'))
+        except (TypeError, ValueError):
+            return '越权：本次分析只允许访问关联任务的只读数据（task_id 缺失或非法）'
+        if task_id not in task_ids:
+            return '越权：本次分析只允许访问关联任务的只读数据'
+    if name in _REPORT_SCOPED_TOOLS and report_ids:
+        raw_reports = args.get('report_ids')
+        if raw_reports is None:
+            raw_reports = [args.get('report_id')]
+        elif not isinstance(raw_reports, (list, tuple)):
+            raw_reports = [raw_reports]
+        reports = _int_set(raw_reports)
+        if reports and not reports <= report_ids:
+            return '越权：本次分析只允许访问关联报告的只读数据'
+    return None
+
 
 def _is_staging_smoke(name: str, arguments: Optional[Dict[str, Any]]) -> bool:
     """``task_run(mode=SMOKE)``：本地 staging 冒烟（INT-2491）。"""
@@ -259,13 +310,16 @@ class SharedToolGateway(ToolGateway):
                  credentials: RunCredentialPort,
                  memory: Optional[MemoryService] = None,
                  driver_proposals: Optional[DriverProposalService] = None,
-                 exploration: Optional[ExplorationService] = None):
+                 exploration: Optional[ExplorationService] = None,
+                 scopes: Any = None):
         self._bridge = bridge
         self._rest = rest
         self._credentials = credentials
         self._memory = memory
         self._driver_proposals = driver_proposals
         self._exploration = exploration
+        # 内部 run 的只读资源范围（run_id → {task_ids, report_ids}）
+        self._scopes = scopes
 
     # ------------------------------------------------------------ catalog
 
@@ -470,6 +524,12 @@ class SharedToolGateway(ToolGateway):
         validation_error = self._bridge.validate(name, arguments)
         if validation_error:
             return self._fail(call, INVALID_ARGUMENTS, validation_error)
+
+        # 内部有界 run：只允许访问本次分析关联的任务/报告（防共享只读账号越权）
+        scope = self._scopes.get(context.run_id) if self._scopes else None
+        scope_error = check_tool_scope(name, arguments, scope)
+        if scope_error:
+            return self._fail(call, PERMISSION_DENIED, scope_error)
 
         # 预留工具：返回明确的「未启用」错误码（风险高低都一样）。
         if descriptor is not None and not descriptor.enabled:

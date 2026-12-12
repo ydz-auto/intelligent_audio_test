@@ -66,6 +66,42 @@ class RunCredentialRegistry(RunCredentialPort):
             self._store.pop(run_id, None)
 
 
+class RunScopeRegistry:
+    """run_id → 只读资源范围（task_ids / report_ids）的进程内暂存（线程安全）。
+
+    内部有界 run（analysis_service 触发）用的是共享只读服务账号凭证，
+    回源接口按该账号判定可见性，无法自动收敛到「本次分析关联的任务/报告」。
+    因此建 run 时登记本次允许访问的资源 id，ToolGateway 执行诊断/报告类工具前
+    校验参数是否落在范围内，避免模型按任意 id 读到其他用户的数据。
+    """
+
+    def __init__(self, ttl_seconds: int = _CREDENTIAL_TTL_SECONDS):
+        self._ttl = int(ttl_seconds)
+        self._lock = threading.Lock()
+        self._store: Dict[str, Tuple[Dict[str, Any], float]] = {}
+
+    def put(self, run_id: str, scope: Optional[Dict[str, Any]]) -> None:
+        if not run_id or not scope:
+            return
+        with self._lock:
+            self._store[run_id] = (dict(scope), time.time() + self._ttl)
+
+    def get(self, run_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            item = self._store.get(run_id)
+            if item is None:
+                return None
+            scope, expires_at = item
+            if expires_at < time.time():
+                self._store.pop(run_id, None)
+                return None
+            return scope
+
+    def clear(self, run_id: str) -> None:
+        with self._lock:
+            self._store.pop(run_id, None)
+
+
 class RestToolClient(ToolTransportPort):
     """把注册表工具定义发成网关 REST 请求。"""
 

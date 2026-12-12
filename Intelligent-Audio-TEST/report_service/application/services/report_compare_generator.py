@@ -344,6 +344,8 @@ class ReportCompareGenerator(
                         report_type='comparison',
                         name=name,
                         context=build_compare_context(tasks, summary),
+                        # Agent 多轮时工具只允许访问参与对比的任务与当前报告
+                        task_ids=list(task_ids),
                     )
                 except Exception as _ai_err:  # noqa: BLE001
                     log_and_emit('WARNING', 'report',

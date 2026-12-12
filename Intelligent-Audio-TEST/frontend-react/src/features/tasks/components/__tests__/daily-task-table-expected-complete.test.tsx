@@ -3,7 +3,7 @@
  * 预计完成时刻 + 预计总时长；删除行不展示预估（与回收站轻量口径一致）。
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { TaskListItem } from '@/domain/models/task'
@@ -23,6 +23,16 @@ vi.mock('../task-row-actions', () => ({
 
 vi.mock('../task-bulk-actions', () => ({
   TaskBulkActions: () => <div data-testid='bulk-actions' />,
+}))
+
+// 灵犀分析弹窗依赖桩（本文件只校验「任务名旁按钮能打开弹窗」）
+vi.mock('@/application/analysis/use-analysis', () => ({
+  useTaskAnalysis: () => ({ data: [], isLoading: false }),
+  useRetryAnalysis: () => ({ mutate: vi.fn() }),
+  useRunAnalysis: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}))
+vi.mock('@/application/analysis/use-analysis-follow-up', () => ({
+  useAnalysisFollowUp: () => vi.fn(),
 }))
 
 function makeTask(overrides: Partial<TaskListItem> = {}): TaskListItem {
@@ -121,5 +131,14 @@ describe('DailyTaskTable 预计完成列', () => {
     renderTable([makeTask({ deleted: true })])
 
     expect(screen.queryByText('预计总时长 5分钟')).toBeNull()
+  })
+
+  it('任务名旁「灵犀分析」按钮点击打开灵犀分析弹窗', () => {
+    renderTable([makeTask()])
+
+    fireEvent.click(screen.getByRole('button', { name: '灵犀分析：冒烟任务' }))
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByText('该任务暂无灵犀分析记录')).toBeInTheDocument()
   })
 })

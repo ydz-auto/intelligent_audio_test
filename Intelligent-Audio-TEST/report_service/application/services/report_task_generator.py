@@ -992,6 +992,8 @@ class ReportTaskGenerator:
                         # 用例条目带逐用例维度取值（接管率/时延等），比原始结果行更适合分析
                         context=build_task_context(
                             task, summary, data_dict.get('cases')),
+                        # Agent 多轮时工具只允许访问本任务与当前报告
+                        task_ids=[task_id],
                     )
                 except Exception as _ai_err:  # noqa: BLE001 - 分析提交失败不阻塞报告
                     log_and_emit('WARNING', 'report',
