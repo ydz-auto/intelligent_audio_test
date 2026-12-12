@@ -3,7 +3,7 @@
  * 照现前端 TaskReportPanel/OverviewCard 逻辑：
  *   - getValidResources 六重取值链（resources→devices→apis→summary.resources→summary.apis→summary.devices）
  *   - getNormalizedMetricData 把数组行/旧 dict 统一为 {resource:{metric:value}}
- *   - formatMetricForDisplay 固定 2 位小数（任务级不读 decimal_places，实测注释）
+ *   - formatMetricForDisplay 固定 2 位小数（百分数换算在 report_service 读取边界完成）
  */
 import type {
   ReportMetricConfig,
@@ -87,7 +87,10 @@ export function getAverageValue(
   return undefined
 }
 
-/** 任务级固定 2 位小数（不读 decimal_places；decimal_places 仅用例卡片用） */
+/**
+ * 任务级固定 2 位小数（不读 decimal_places；decimal_places 仅用例卡片用）。
+ * 比率类维度的百分数换算已由 report_service 在读取边界统一完成，前端不再二次换算。
+ */
 export function formatMetricForDisplay(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) return '—'
   return value.toFixed(2)

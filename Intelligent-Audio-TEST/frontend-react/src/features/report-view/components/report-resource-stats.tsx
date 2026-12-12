@@ -29,7 +29,7 @@ function successVariant(rate: number | null | undefined) {
   return 'danger' as const
 }
 
-/** 指标值格式化（对齐旧 Vue TaskReportPanel.formatMetricWithUnit 口径：null→'—'，数值 2 位小数 + 单位） */
+/** 指标值格式化（null→'—'，数值 2 位小数 + 单位；百分数换算由 report_service 读取边界统一完成） */
 function formatMetricWithUnit(value: unknown, unit: string | undefined): string {
   if (value === null || value === undefined) return '—'
   const num = typeof value === 'number' ? value : Number(value)

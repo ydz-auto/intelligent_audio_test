@@ -376,6 +376,11 @@ class ReportCasesQueryMixin:
         summary_data = self.repository.load_full_report_data(report_id)
         if summary_data is None:
             return {'success': False, 'message': '报告数据未迁移，请先运行迁移脚本'}
+        # 与详情接口同口径：比率类维度统一换算为百分数后再渲染
+        from report_service.application.services.normalize import (
+            normalize_percent_metric_values,
+        )
+        summary_data = normalize_percent_metric_values(summary_data)
 
         report_data = self._assemble_html_report_data(aggregate, summary_data)
         html_content = HtmlReportRenderer.render(report_data)

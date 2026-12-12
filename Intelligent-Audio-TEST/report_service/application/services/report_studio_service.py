@@ -845,6 +845,11 @@ class ReportStudioService:
         降级为聚合根上的字段，不阻断导出。
         """
         detail = dict(self._load_summary_data(report_id) or {})
+        # 与详情接口同口径：比率类维度统一换算为百分数后再渲染
+        from report_service.application.services.normalize import (
+            normalize_percent_metric_values,
+        )
+        detail = normalize_percent_metric_values(detail)
         detail.setdefault('id', report_id)
         detail.setdefault('name', getattr(aggregate, 'name', None) or f'报告 {report_id}')
         detail.setdefault('status', getattr(aggregate, 'status', None))

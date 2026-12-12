@@ -10,9 +10,100 @@
 
 仅 dimension_lookup 回调不同（各服务 gRPC 客户端不同）。
 """
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from shared.models.common_enums import DeviceType
+
+# 百分数展示精度：统一精确到 0.01%
+_PERCENT_DECIMALS = 2
+# 需要按维度单位换算取值的统计字段（覆盖维度聚合 / 分组 / 标签 / 设备 / 原始逐用例值）
+_PERCENT_FIELDS = (
+    'metric_data', 'tag_metric_data', 'tag_category_metric_data',
+    'case_type_stats', 'device_stats', 'api_stats', 'raw_data',
+)
+
+
+def _percent_units(summary: dict) -> Dict[str, str]:
+    """维度名 → 单位（score_unit 优先，回退 unit）。"""
+    units: Dict[str, str] = {}
+    for metric in summary.get('all_metrics') or []:
+        if not isinstance(metric, dict) or not metric.get('name'):
+            continue
+        unit = metric.get('score_unit') or metric.get('unit')
+        if unit:
+            units[str(metric['name'])] = str(unit)
+    return units
+
+
+def _to_percent_value(value: Any, unit: Optional[str]) -> Any:
+    """比率 → 百分数（0~1 视为比率，已按百分数存的值原样返回）。"""
+    if unit != '%' or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    if not 0 <= value <= 1:
+        return value
+    return round(value * 100, _PERCENT_DECIMALS)
+
+
+def _normalize_metric_nodes(node: Any, units: Dict[str, str]) -> Any:
+    """递归换算指标取值（兼容数组/字典/逐用例 values 三种历史形态）。"""
+    if isinstance(node, list):
+        return [_normalize_metric_nodes(item, units) for item in node]
+    if not isinstance(node, dict):
+        return node
+    metric_name = node.get('metric')
+    # 聚合行：{metric, value}
+    if isinstance(metric_name, str) and 'value' in node:
+        normalized = dict(node)
+        normalized['value'] = _to_percent_value(node.get('value'), units.get(metric_name))
+        return normalized
+    # 逐用例原始值：{metric, values: [...]}
+    if isinstance(metric_name, str) and isinstance(node.get('values'), list):
+        normalized = dict(node)
+        normalized['values'] = [
+            _to_percent_value(item, units.get(metric_name)) for item in node['values']
+        ]
+        return normalized
+    # 旧 dict 形态：{维度名: 数值} / {资源: {维度名: 数值}}
+    if node and all(
+        isinstance(item, (int, float)) and not isinstance(item, bool)
+        for item in node.values()
+    ):
+        return {str(key): _to_percent_value(item, units.get(str(key)))
+                for key, item in node.items()}
+    return {key: _normalize_metric_nodes(item, units) for key, item in node.items()}
+
+
+def normalize_percent_metric_values(summary: dict) -> dict:
+    """按维度单位把比率类取值统一换算为百分数（报告读取边界的唯一归一）。
+
+    背景：聚合链路里 ``weighted_sum_ratio``（含降级为逐用例比率平均）产出的是
+    0~1 比率（如接管率占比 0.7195），直接拼 % 会显示成「0.72%」；而部分维度
+    又已按百分数存储（如环境理解准确率 50.0）。展示层若各自用范围启发式补算，
+    就会出现同一指标「0.72% / 71.95%」两个量级。
+
+    这里在报告读取出口统一归一：只按 ``all_metrics`` 的单位判断（``unit='%'``），
+    对所有评估维度通用（话轮接管 / 打断 / 拒识 / ASR / 翻译…），不按维度名特判；
+    0~1 值 ×100 并保留两位小数（精确到 0.01%），已是百分数的值原样保留。
+
+    Args:
+        summary: 报告读取模型（含 all_metrics 与各统计字段）
+
+    Returns:
+        归一后的新 dict（不修改入参）
+    """
+    if not isinstance(summary, dict):
+        return summary
+    units = _percent_units(summary)
+    if not units:
+        return summary
+    normalized = dict(summary)
+    for field in _PERCENT_FIELDS:
+        value = normalized.get(field)
+        if value in (None, [], {}):
+            continue
+        normalized[field] = _normalize_metric_nodes(value, units)
+    return normalized
+
 
 
 def normalize_summary_metric_dicts(summary: dict) -> dict:

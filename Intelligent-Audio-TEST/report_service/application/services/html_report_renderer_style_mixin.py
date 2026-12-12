@@ -13,7 +13,11 @@ class HtmlReportStyleMixin:
 
     @staticmethod
     def _format_value(val, decimal_places=2, unit=''):
-        """格式化数值"""
+        """格式化数值。
+
+        比率类维度的百分数换算已在报告读取边界（normalize_percent_metric_values）
+        统一完成，渲染器只按传入值格式化，避免二次 ×100。
+        """
         if val is None:
             return '-'
         try:
