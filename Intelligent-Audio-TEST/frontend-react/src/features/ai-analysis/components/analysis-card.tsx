@@ -180,7 +180,7 @@ function RecordBlock(props: {
           <span>
             {record.errorCode === 'PROVIDER_NOT_CONFIGURED' ? (
               <>
-                任务创建人未配置模型，无法分析。请先到
+                本次执行人未配置模型，无法分析。请先到
                 <a className='underline' href='/agent-providers'>模型供应商</a>
                 配置默认模型后重试。
               </>

@@ -134,7 +134,7 @@ export function TaskNameDialog({
           </div>
           <p className='text-muted-foreground text-xs'>{summary}</p>
 
-          {/* LLM 分析选择（落 Task.config.analysis；使用任务创建人的模型供应商） */}
+          {/* LLM 分析选择（落 Task.config.analysis；额度按「谁跑用谁」记在任务执行人名下） */}
           <div className='space-y-2 rounded-lg border p-3'>
             <label className='flex items-center gap-2 text-sm'>
               <Checkbox
@@ -143,7 +143,7 @@ export function TaskNameDialog({
                   setAnalysis((prev) => ({ ...prev, enabled: checked === true }))
                 }
               />
-              <span>启用灵犀分析（消耗任务创建人的模型额度）</span>
+              <span>启用灵犀分析（消耗执行人的模型额度）</span>
             </label>
             {analysis.enabled && (
               <div className='space-y-1.5 pl-6'>

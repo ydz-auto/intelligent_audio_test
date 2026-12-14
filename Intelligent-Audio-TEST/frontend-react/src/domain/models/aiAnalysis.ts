@@ -29,10 +29,11 @@ export const ANALYSIS_ITEM_LABELS: Record<AnalysisItemKey, string> = {
   taskSummary: '任务总结分析（评估收敛后触发）',
 }
 
+/** 任务启动时的分析默认值（负责人设定：默认开启、三项全选、不限制异常用例） */
 export const DEFAULT_ANALYSIS_SELECTION: AnalysisSelection = {
-  enabled: false,
-  items: { caseExecution: true, caseEvaluation: false, taskSummary: true },
-  onlyAbnormalCases: true,
+  enabled: true,
+  items: { caseExecution: true, caseEvaluation: true, taskSummary: true },
+  onlyAbnormalCases: false,
 }
 
 export const ANALYSIS_SCOPE_LABELS: Record<AnalysisScope, string> = {
