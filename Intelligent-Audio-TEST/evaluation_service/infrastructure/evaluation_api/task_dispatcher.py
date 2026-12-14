@@ -140,19 +140,36 @@ class TaskDispatcherMixin:
         - 组内含不同 task_type（主子异构族，靠 sub_tasks 工作）或 body_template
           不一致 → 签名集不同，保持原分组不合并；
         - endpoint 或 category_id 不同 → 合并键不同，不合并。
+
+        interruption_metrics 特判（任务 541 吞吐根因）：
+        同一用例的打断维度共享一次 ASR + 一次全时间线 LLM，body_template
+        的差异只是输出字段子集（行为数量组/评分组/时延组）。若按签名不合并，
+        同一条音频会被拆成最多 3 个任务各跑一遍完整裁判，吞吐直接降到 1/3。
+        因此同 endpoint + category + algorithm 时强制合并为一组，一次请求
+        返回全部打断指标，平台再按 group_items 逐维提取。
         """
         merged_groups = {}
         for group_key, group_items in endpoint_groups.items():
             endpoint_key = group_key[0]
             sigs = set()
             cats = set()
+            task_types = set()
+            algorithms = set()
             for dim_data, _ in group_items:
                 tc = dim_data.get('parent_task_type_code') or dim_data.get('task_type_code')
                 body = (dim_data.get('api_settings') or {}).get('body_template')
                 body_key = json.dumps(body, sort_keys=True, ensure_ascii=False) if isinstance(body, dict) else str(body)
                 sigs.add((tc, body_key))
                 cats.add(dim_data.get('category_id'))
-            merge_key = (endpoint_key, frozenset(sigs), frozenset(cats))
+                task_types.add(tc)
+                algorithms.add(dim_data.get('algorithm_type'))
+            if (task_types == {'interruption_metrics'} and len(cats) == 1
+                    and len(algorithms) == 1):
+                # 一次 ASR/LLM 产出全部打断字段：忽略 body_template 差异强制合并
+                merge_key = (endpoint_key, 'interruption_metrics',
+                             next(iter(cats)), next(iter(algorithms)))
+            else:
+                merge_key = (endpoint_key, frozenset(sigs), frozenset(cats))
             merged_groups.setdefault(merge_key, []).extend(group_items)
         return merged_groups
 
@@ -180,14 +197,21 @@ class TaskDispatcherMixin:
             # representative 稳定化（VEGA-78 F2）：分组顺序源自 list(set(dimension_ids))
             # 无序，组内首元素可能是子维度（input_params 为空 → defaults 不注入、
             # audio_field_names 缺失）。组内优先取 main 维度，无 main 回落首元素。
-            representative_dim_data = next(
-                (dim_data for dim_data, _ in group_items
-                 if dim_data.get('dimension_type') == 'main'),
-                group_items[0][0],
-            )
+            main_dims = [dim_data for dim_data, _ in group_items
+                         if dim_data.get('dimension_type') == 'main']
+            representative_dim_data = main_dims[0] if main_dims else group_items[0][0]
             # task_type 用主维度的 task_type_code（parent_task_type_code），
             # 子维度各自的 task_type_code 提取为 sub_tasks 注入 payload
             task_type_code = representative_dim_data.get('parent_task_type_code') or representative_dim_data.get('task_type_code')
+            # interruption_metrics 强制合并组：选 body_template 字段最全的 main
+            # 维度作代表（评分组模板含 rounds 全集），保证一次请求覆盖全部输入
+            if task_type_code == 'interruption_metrics' and len(group_items) > 1:
+                representative_dim_data = max(
+                    main_dims or [group_items[0][0]],
+                    key=lambda d: len(json.dumps(
+                        (d.get('api_settings') or {}).get('body_template') or {},
+                        sort_keys=True, ensure_ascii=False)),
+                )
 
             worker = self._get_or_create_worker(endpoint_url, representative_dim_data)
 
