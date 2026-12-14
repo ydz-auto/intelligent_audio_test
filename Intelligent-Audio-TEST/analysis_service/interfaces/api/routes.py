@@ -53,6 +53,16 @@ def _public(record: dict) -> dict:
     }
 
 
+def _operator_id(request: Request) -> Optional[int]:
+    """本次操作人（网关转发的 X-User-Id）：模型额度按「谁跑用谁」归属。"""
+    raw = (request.headers.get('X-User-Id') or '').strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 @router.post('/run')
 def run_analysis(body: RunAnalysisBody, request: Request):
     """手动触发一次分析（前端「立即灵犀分析」）。
@@ -72,7 +82,9 @@ def run_analysis(body: RunAnalysisBody, request: Request):
     runner = getattr(request.app.state, 'runner', None)
     if runner is None:
         return JSONResponse(status_code=503, content={'detail': 'analysis 未就绪'})
-    record = runner.prepare_manual_run(scope.value, body.task_id, case_id)
+    operator_id = _operator_id(request)
+    record = runner.prepare_manual_run(scope.value, body.task_id, case_id,
+                                       operator_id=operator_id)
     if record is None:
         return JSONResponse(status_code=503,
                             content={'detail': '分析记录创建失败，请稍后重试'})
@@ -85,6 +97,7 @@ def run_analysis(body: RunAnalysisBody, request: Request):
         threading.Thread(
             target=runner.execute_manual,
             args=(scope.value, body.task_id, case_id),
+            kwargs={'operator_id': operator_id},
             daemon=True,
             name=f'analysis-run-{scope.value}').start()
     # 202：已受理（往返状态的记录体；前端据此立刻展示「分析中」并轮询）
@@ -128,7 +141,9 @@ def retry_analysis(analysis_id: int, request: Request):
     scope = str(record.get('scope') or '')
     task_id = int(record.get('task_id') or 0)
     case_id = record.get('test_case_id') or ''
-    pending = runner.prepare_retry(scope, task_id, case_id)
+    operator_id = _operator_id(request)
+    pending = runner.prepare_retry(scope, task_id, case_id,
+                                   operator_id=operator_id)
     if pending is None:
         return JSONResponse(status_code=409,
                             content={'detail': '重跑准备失败，请稍后重试'})
@@ -136,6 +151,7 @@ def retry_analysis(analysis_id: int, request: Request):
         threading.Thread(
             target=runner.execute_manual,
             args=(scope, task_id, case_id),
+            kwargs={'operator_id': operator_id},
             daemon=True,
             name=f'analysis-retry-{scope}').start()
     return JSONResponse(status_code=202, content=_public(pending))

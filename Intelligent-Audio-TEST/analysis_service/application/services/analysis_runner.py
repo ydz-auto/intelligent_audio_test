@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """单次分析执行：取数 → 拼提示词 → 调用户模型 → 解析 → 落库 → 发事件。"""
+import hashlib
+import json
 import logging
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -32,6 +34,25 @@ _ITEM_BY_SCOPE = {
     AnalysisScope.CASE_EVALUATION.value: AnalysisItem.CASE_EVALUATION,
     AnalysisScope.TASK.value: AnalysisItem.TASK_SUMMARY,
 }
+
+# 数据版本指纹用到的字段：结果/维度行的 id + 创建时间
+# （重新执行会删旧结果重建、重新评估会重写维度行，两者都会让指纹变化）
+
+
+def _result_fingerprint_rows(results: List[Dict[str, Any]]) -> List[Any]:
+    """执行结果的数据版本行（id + 创建时间）。"""
+    return [(row.get('id'), row.get('created_at')) for row in results]
+
+
+def _dimension_fingerprint_rows(
+        dimension_map: Dict[int, List[Dict[str, Any]]]) -> List[Any]:
+    """维度评估结果的数据版本行（id + 创建时间，重评会重写该行）。"""
+    rows: List[Any] = []
+    for items in dimension_map.values():
+        for item in items:
+            rows.append((item.get('id'), item.get('created_at')))
+    return rows
+
 
 # Agent 模式的用户消息前缀：预取上下文照旧随消息下发，缺证据时模型自行调只读工具补查。
 # 工具名按 Skill frontmatter 的 allowed-tools 生成，避免提示模型调用白名单外的工具。
@@ -76,6 +97,25 @@ class AnalysisRunner:
 
     # ------------------------------------------------------------ public
 
+    @staticmethod
+    def _owner_id(task: Dict[str, Any],
+                  operator_id: Optional[int] = None) -> Optional[int]:
+        """本次分析消耗谁的模型额度：谁跑用谁的 token。
+
+        优先本次操作人（手动触发带过来的登录用户）；事件驱动没有请求身份，
+        用任务最后更新人（重新执行/重新评估会把更新人切到提交人），
+        都没有才回退创建人（兼容历史任务）。
+        """
+        for candidate in (operator_id, task.get('updated_by_user_id'),
+                          task.get('created_by_user_id')):
+            try:
+                value = int(candidate or 0)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+        return None
+
     def ensure_pending(self, item: AnalysisItem, task_id: int, case_id: str = '',
                        success: bool = True) -> None:
         """事件到达即建 pending 记录，让前端立刻看到「排队中/分析中」。
@@ -105,12 +145,16 @@ class AnalysisRunner:
                            task_id, case_id, item, exc_info=True)
 
     def prepare_manual_run(self, scope: str, task_id: int,
-                           case_id: str = '') -> Optional[Dict[str, Any]]:
+                           case_id: str = '',
+                           operator_id: Optional[int] = None
+                           ) -> Optional[Dict[str, Any]]:
         """手动触发前同步建/重置 pending 记录（前端立刻可见「分析中」）。
 
         - 已有 completed：原样返回（幂等，不重复调用模型）
         - pending/running：原样返回（避免并发重复跑）
         - failed/skipped：重置为 pending，交给后台线程重跑
+
+        operator_id：本次点击分析的用户，额度按「谁跑用谁」记在该用户名下。
         """
         item = _ITEM_BY_SCOPE.get(scope)
         if item is None:
@@ -124,19 +168,23 @@ class AnalysisRunner:
                                     prompt_version=prompt_version)
             if record is None:
                 return self._repo.create_pending(**self._record_fields(
-                    task, item, task_id, case_id, bundle, [], prompt_version))
+                    task, item, task_id, case_id, bundle, [], prompt_version,
+                    operator_id=operator_id))
             if record.get('status') in ('completed', 'pending', 'running'):
                 return record
             return self._repo.update(record['id'], status='pending',
                                      error_code=None, error_message=None,
-                                     completed_at=None)
+                                     completed_at=None,
+                                     owner_id=self._owner_id(task, operator_id))
         except Exception:  # noqa: BLE001
             logger.warning('准备手动分析失败 task=%s case=%s scope=%s',
                            task_id, case_id, scope, exc_info=True)
             return None
 
     def prepare_retry(self, scope: str, task_id: int,
-                      case_id: str = '') -> Optional[Dict[str, Any]]:
+                      case_id: str = '',
+                      operator_id: Optional[int] = None
+                      ) -> Optional[Dict[str, Any]]:
         """重跑前把记录重置为 pending（completed/failed/skipped 都可重跑）。"""
         item = _ITEM_BY_SCOPE.get(scope)
         if item is None:
@@ -150,27 +198,33 @@ class AnalysisRunner:
                                     prompt_version=prompt_version)
             if record is None:
                 return self._repo.create_pending(**self._record_fields(
-                    task, item, task_id, case_id, bundle, [], prompt_version))
+                    task, item, task_id, case_id, bundle, [], prompt_version,
+                    operator_id=operator_id))
             if record.get('status') in ('pending', 'running'):
                 return record
             return self._repo.update(record['id'], status='pending',
                                      error_code=None, error_message=None,
-                                     completed_at=None)
+                                     completed_at=None,
+                                     owner_id=self._owner_id(task, operator_id))
         except Exception:  # noqa: BLE001
             logger.warning('准备重跑分析失败 task=%s case=%s scope=%s',
                            task_id, case_id, scope, exc_info=True)
             return None
 
-    def execute_manual(self, scope: str, task_id: int, case_id: str = '') -> None:
+    def execute_manual(self, scope: str, task_id: int, case_id: str = '',
+                       operator_id: Optional[int] = None) -> None:
         """后台线程执行手动分析；不满足条件时把 pending 落 skipped，避免卡在「分析中」。"""
         try:
             if scope == AnalysisScope.CASE_EXECUTION.value:
                 record = self.run_case_execution(
-                    task_id, case_id, success=False, force=True)
+                    task_id, case_id, success=False, force=True,
+                    operator_id=operator_id)
             elif scope == AnalysisScope.CASE_EVALUATION.value:
-                record = self.run_case_evaluation(task_id, case_id, force=True)
+                record = self.run_case_evaluation(
+                    task_id, case_id, force=True, operator_id=operator_id)
             else:
-                record = self.run_task(task_id, force=True)
+                record = self.run_task(
+                    task_id, force=True, operator_id=operator_id)
             if record is None:
                 self._skip_pending(
                     scope, task_id, case_id,
@@ -203,7 +257,9 @@ class AnalysisRunner:
 
     def run_case_execution(self, task_id: int, case_id: str,
                            success: bool,
-                           force: bool = False) -> Optional[Dict[str, Any]]:
+                           force: bool = False,
+                           operator_id: Optional[int] = None
+                           ) -> Optional[Dict[str, Any]]:
         """用例执行分析。
 
         force=True（前端手动「立即灵犀分析」）时不看任务勾选与「仅异常用例」过滤，
@@ -236,10 +292,15 @@ class AnalysisRunner:
                 results=results, logs=logs, logs_source=logs_source)
 
         return self._run_llm(task, AnalysisItem.CASE_EXECUTION, task_id,
-                             case_id, algorithms, build)
+                             case_id, algorithms, build,
+                             fingerprint=self._fingerprint(
+                                 _result_fingerprint_rows(results)),
+                             operator_id=operator_id)
 
     def run_case_evaluation(self, task_id: int, case_id: str,
-                            force: bool = False) -> Optional[Dict[str, Any]]:
+                            force: bool = False,
+                            operator_id: Optional[int] = None
+                            ) -> Optional[Dict[str, Any]]:
         """用例评估分析（force=True 时忽略任务勾选，手动触发即分析）。"""
         task = self._context.get_task(task_id)
         if not force and self._selection(task, AnalysisItem.CASE_EVALUATION) is None:
@@ -266,10 +327,15 @@ class AnalysisRunner:
                 logs_source=logs_source)
 
         return self._run_llm(task, AnalysisItem.CASE_EVALUATION, task_id,
-                             case_id, algorithms, build)
+                             case_id, algorithms, build,
+                             fingerprint=self._fingerprint(
+                                 _dimension_fingerprint_rows(dimension_map)),
+                             operator_id=operator_id)
 
     def run_task(self, task_id: int,
-                 force: bool = False) -> Optional[Dict[str, Any]]:
+                 force: bool = False,
+                 operator_id: Optional[int] = None
+                 ) -> Optional[Dict[str, Any]]:
         """任务总结分析（force=True 时忽略任务勾选，但执行/评估仍须收敛）。"""
         task = self._context.get_task(task_id, use_cache=False)
         if not force and self._selection(task, AnalysisItem.TASK_SUMMARY) is None:
@@ -308,7 +374,12 @@ class AnalysisRunner:
                 case_analyses=case_analyses)
 
         return self._run_llm(task, AnalysisItem.TASK_SUMMARY, task_id, '',
-                             algorithms, build)
+                             algorithms, build,
+                             # 任务总结同时依据结果与维度评估：两者任一重建都要重跑
+                             fingerprint=self._fingerprint(
+                                 _result_fingerprint_rows(results)
+                                 + _dimension_fingerprint_rows(dimension_map)),
+                             operator_id=operator_id)
 
     # ------------------------------------------------------------ internal
 
@@ -340,6 +411,24 @@ class AnalysisRunner:
                 f'{bundle.content_hash[:8]}')
 
     @staticmethod
+    def _fingerprint(rows: List[Any]) -> str:
+        """结果/维度行的数据版本指纹（同一批数据得到同一指纹）。"""
+        raw = json.dumps(rows, ensure_ascii=False, sort_keys=True, default=str)
+        return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:32]
+
+    @staticmethod
+    def _data_changed(record: Dict[str, Any], fingerprint: str) -> bool:
+        """分析记录依据的数据是否已重建（重新执行 / 重新评估）。
+
+        幂等键只跟 Skill 口径有关，数据变化不会换 key；这里比对结果指纹：
+        重新执行会删旧结果重建、重新评估会重写维度行，指纹随之变化。
+        历史记录未存指纹（None）按已变化处理，下次事件到达时补跑并写入指纹。
+        """
+        if not fingerprint:
+            return False
+        return str(record.get('context_sha256') or '') != fingerprint
+
+    @staticmethod
     def _algorithms(task: Dict[str, Any],
                     results: List[Dict[str, Any]]) -> List[str]:
         names: List[str] = []
@@ -351,14 +440,15 @@ class AnalysisRunner:
         return names[:3]
 
     def _record_fields(self, task, item, task_id, case_id, bundle, refs,
-                       prompt_version) -> Dict[str, Any]:
+                       prompt_version,
+                       operator_id: Optional[int] = None) -> Dict[str, Any]:
         return {
             'scope': SCOPE_BY_ITEM[item].value,
             'status': 'pending',
             'task_id': int(task_id),
             'test_case_id': case_id or '',
             'result_id': 0,
-            'owner_id': int(task.get('created_by_user_id') or 0) or None,
+            'owner_id': self._owner_id(task, operator_id),
             'algorithm_type': (task.get('algorithm_type') or ''),
             'skill_name': bundle.name,
             'skill_version': bundle.version,
@@ -384,7 +474,9 @@ class AnalysisRunner:
         return skipped
 
     def _run_llm(self, task, item, task_id, case_id, algorithms,
-                 build_messages: Callable[[str], List[Dict[str, str]]]):
+                 build_messages: Callable[[str], List[Dict[str, str]]],
+                 fingerprint: str = '',
+                 operator_id: Optional[int] = None):
         try:
             bundle = self._skills.get(SKILL_BY_ITEM[item])
         except SkillUnavailable as exc:
@@ -399,11 +491,23 @@ class AnalysisRunner:
         record = self._repo.get(scope=scope, task_id=task_id,
                                 test_case_id=case_id or '',
                                 prompt_version=prompt_version)
+        # 额度归属：谁跑用谁的 token（操作人 > 任务更新人 > 创建人）
+        owner_id = self._owner_id(task, operator_id)
+        if record and (int(record.get('owner_id') or 0) or None) != owner_id:
+            record = self._repo.update(record['id'], owner_id=owner_id) or record
         if record and record.get('status') == 'completed':
-            return record
+            if not self._data_changed(record, fingerprint):
+                return record
+            # 数据已重建（重新执行/重新评估）：旧结论作废，就地重跑覆盖
+            logger.info('分析依据的数据已变化，重跑分析 scope=%s task=%s case=%s',
+                        scope, task_id, case_id)
+            record = self._repo.update(
+                record['id'], status='pending', completed_at=None,
+                error_code=None, error_message=None)
         if record is None:
             record = self._repo.create_pending(**self._record_fields(
-                task, item, task_id, case_id, bundle, refs, prompt_version))
+                task, item, task_id, case_id, bundle, refs, prompt_version,
+                operator_id=operator_id))
 
         try:
             messages = build_messages(prompt)
@@ -426,7 +530,7 @@ class AnalysisRunner:
         # Agent 失败回退单轮补全不占用重试次数：额外预留一次尝试
         attempts = max(1, int(Config.MAX_ATTEMPTS)) + (1 if agent_mode else 0)
         messages_attempt = messages
-        owner_id = int(task.get('created_by_user_id') or 0)
+        owner_id = owner_id or 0
         scope = {'task_ids': [int(task_id)]}
 
         for attempt in range(attempts):
@@ -480,6 +584,8 @@ class AnalysisRunner:
                     tokens_in=int(usage.get('prompt_tokens') or 0),
                     tokens_out=int(usage.get('completion_tokens') or 0),
                     latency_ms=int((time.monotonic() - started) * 1000),
+                    # 记录本次分析依据的数据版本，重新执行/重新评估后据此重跑
+                    context_sha256=fingerprint or (record.get('context_sha256') or None),
                 )
                 publish_status(completed, EventType.ANALYSIS_COMPLETED)
                 return completed

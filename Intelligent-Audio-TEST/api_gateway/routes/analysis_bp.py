@@ -7,6 +7,7 @@
 - POST /api/v1/analysis/{id}/retry 重跑
 
 鉴权在网关（task:read）；查询只读，不暴露 owner_id / 快照指针等内部字段。
+写操作转发 X-User-Id：模型额度按「谁跑用谁」记在本次操作人名下。
 """
 import logging
 from typing import Optional
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 
 from api_gateway.application.services.auth.dependencies import require_permission
 from api_gateway.config.config import Config
+from shared.infrastructure.user_context import get_current_user_id
 
 logger = logging.getLogger(__name__)
 
@@ -30,14 +32,19 @@ def _upstream(path: str, query: str = '') -> str:
 
 def _forward(request: Request, method: str, path: str,
              content: Optional[bytes] = None) -> Response:
+    headers = {}
+    if content is not None:
+        headers['Content-Type'] = 'application/json'
+        user_id = get_current_user_id()
+        if user_id:
+            headers['X-User-Id'] = str(user_id)
     try:
         with httpx.Client(
                 timeout=Config.ANALYSIS_SERVICE_TIMEOUT_SECONDS) as client:
             upstream = client.request(
                 method, _upstream(path, request.url.query),
                 content=content,
-                headers={'Content-Type': 'application/json'}
-                if content is not None else None)
+                headers=headers or None)
     except httpx.HTTPError:
         logger.warning('analysis_service 不可用 %s %s', method, path,
                        exc_info=True)

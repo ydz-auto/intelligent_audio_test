@@ -505,7 +505,13 @@ class TaskLifecycleMixin:
         计时字段随本轮执行作废：start_task 会以新的 started_at 起算本轮，
         残留的 completed_at / actual_duration 会让重跑期间「已用时间」为 0、
         「预计完成时间」停在上一轮。
+
+        更新人切到本次操作人（无请求身份的后台线程不传）：灵犀分析按
+        「谁跑用谁的模型额度」口径，后续分析归属这个更新人。
         """
+        from shared.infrastructure.user_context import get_current_user_id
+
+        operator_id = get_current_user_id()
         session = get_db_session()
         try:
             task = session.get(Task, task_id)
@@ -514,6 +520,8 @@ class TaskLifecycleMixin:
                 task.started_at = None
                 task.completed_at = None
                 task.actual_duration = None
+                if operator_id:
+                    task.updated_by_user_id = operator_id
                 session.commit()
         except Exception:
             session.rollback()

@@ -554,6 +554,7 @@ class EvaluationDimensionRepository(EvaluationDimensionRepositoryABC):
                 TestResultDimensionPO.evaluation_status,
                 TestResultDimensionPO.error_message,
                 TestResultDimensionPO.round_number,
+                TestResultDimensionPO.created_at,
                 TestResultDimensionPO.api_request_body_uri,
                 TestResultDimensionPO.api_request_body_sha256,
                 TestResultDimensionPO.api_raw_response_uri,
@@ -569,7 +570,7 @@ class EvaluationDimensionRepository(EvaluationDimensionRepositoryABC):
         items = []
         payload_refs = []
         for (dim_id, result_id, dimension_id, dim_name, dimension_value, score,
-             status, evaluation_status, error_message, round_number,
+             status, evaluation_status, error_message, round_number, created_at,
              req_uri, req_sha, resp_uri, resp_sha) in rows:
             item = {
                 'id': dim_id,
@@ -582,6 +583,8 @@ class EvaluationDimensionRepository(EvaluationDimensionRepositoryABC):
                 'evaluation_status': evaluation_status,
                 'error_message': error_message,
                 'round_number': round_number,
+                # 重评会重写该行（created_at 变化）：分析侧据此判断结论是否过期
+                'created_at': created_at.isoformat() if created_at else None,
             }
             items.append(item)
             payload_refs.append((req_uri, req_sha, resp_uri, resp_sha))
