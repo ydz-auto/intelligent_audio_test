@@ -577,11 +577,14 @@ def evaluate_rejection_judge(
     # 新规则：模型侧 ASR 成功但整段无词 → 该轮模型未回复；拒识轮判拒识成功（不调 LLM）
     if not model_chunks and model_status == AsrStatus.EMPTY:
         effective_timing = timing if timing in _TEXT_JUDGE_TIMINGS else '静默'
-        item = _text_judgment_fields(effective_timing, '静默', _NO_REPLY_REASON)
+        # 静默时机下保持不出声属于“恢复”；回复过程中未再出声才是“静默”
+        effective_behavior = '恢复' if effective_timing == '静默' else '静默'
+        item = _text_judgment_fields(effective_timing, effective_behavior, _NO_REPLY_REASON)
         item.update({'evaluation_status': 'evaluated',
                      'judged_timing': effective_timing,
                      'model_no_asr': True})
-        _force_reject_success(item)
+        if effective_behavior == '静默':
+            _force_reject_success(item)
         result.update(item)
         result['message'] = 'OK'
         logger.info(f'[reject_judge] 模型侧 ASR 无词，判定未回复→拒识成功: {os.path.basename(ai_wav)}')
@@ -878,8 +881,9 @@ def _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav
     items = []
     for ordinal, cfg in enumerate(reject_configs, start=1):
         timing = cfg.get('timing') if cfg.get('timing') in ('静默', '回复过程中') else '静默'
-        # 环境噪声轮沿用专用规则：回复过程中未新增回复记为“恢复”
-        behavior = '恢复' if (cfg.get('type') == '环境噪声' and timing == '回复过程中') else '静默'
+        # 静默时机下保持不出声属于“恢复”；环境噪声轮回复过程中无新增回复同样记“恢复”
+        behavior = '恢复' if (timing == '静默'
+                            or (cfg.get('type') == '环境噪声' and timing == '回复过程中')) else '静默'
         item = _text_judgment_fields(timing, behavior, _NO_REPLY_REASON)
         item.update({
             'evaluation_status': 'evaluated',
@@ -1025,7 +1029,7 @@ def evaluate_rejection_judge_text(user_wav: str, ai_wav: str, model: str = '',
                 item = {'evaluation_status': 'unjudgeable', 'behavior': None, 'rate': None,
                         'message': '不可判定: ' + row['reason']}
             item.update(row)
-            if row.get('model_no_asr'):
+            if row.get('model_no_asr') and item.get('behavior') == '静默':
                 _force_reject_success(item)
             item['round'] = ordinal
             judged.append(item)

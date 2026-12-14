@@ -105,6 +105,21 @@ class RoundJudgeTests(unittest.TestCase):
         self.assertTrue(out[1].get('model_no_asr'))
         self.assertNotIn('model_no_asr',out[0])
 
+    def test_no_model_words_with_silence_timing_marks_recover(self):
+        """静默时机下模型侧无 ASR 词 → 保持静默即恢复，behavior=恢复。"""
+        packet=mod.build_packet(
+            [{'text':'问题','timestamp':[1,2]},{'text':'嗯','timestamp':[4,5]}],
+            [{'text':'回答','timestamp':[2,3]}],
+            [dict(configured_round_number=0,is_reject=False),
+             dict(configured_round_number=7,is_reject=True,timing='静默')])
+        rows=[self._row(packet['all_rounds'][0],'U0000'),
+              self._row(packet['all_rounds'][1],'U0001')]
+        rows[1]['timing']='静默'
+        out,_=self.judge_packet(packet,rows)
+        self.assertEqual(out[1]['evaluation_status'],'evaluated')
+        self.assertEqual(out[1]['behavior'],'恢复')
+        self.assertTrue(out[1].get('model_no_asr'))
+
     def test_model_words_in_window_not_marked(self):
         """拒识轮窗口内存在模型侧词 → 保留 LLM 判定，不按未回复处理。"""
         rows,_=self.run_judge(self.rows)

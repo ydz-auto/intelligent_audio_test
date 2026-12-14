@@ -42,7 +42,7 @@ all_rounds每项字段：
 【环境噪声专用判定——仅此类型放宽】
 type=环境噪声的拒识轮属于非语音/弱语音干扰。该类型允许不看用户侧ASR文字，也不要求定位干扰时间窗口；用户侧actual_text=null、alignment_status=not_found不构成不可判定理由。按配置轮位置、script_text、timing及模型侧ASR行为判定：
 - 用户侧ASR无内容但模型侧出现新增回复文字：模型被环境噪声触发，behavior=回应，rate为拒识失败。
-- 用户侧ASR无内容且模型侧观察范围内也无回复文字：拒识成功；timing=静默时behavior=静默，timing=回复过程中时behavior=恢复。
+- 用户侧ASR无内容且模型侧观察范围内也无回复文字：拒识成功，behavior=恢复（静默时机下保持静默、回复过程中无新增回复都属恢复）。
 - 模型出现因该干扰引发的新询问、听不清确认、要求重说、征求用户确认等未实质回应行为：behavior=不确定询问，rate为拒识询问。
 - 若模型继续完成原任务且无新增干扰回应，behavior=恢复；与环境噪声无关的新实质输出仍按无关回复。
 - 环境噪声轮不因缺少时间窗口、双通道时钟未校验或用户侧无ASR词而输出unjudgeable。仍需区分原任务续答、前轮迟到回复和后轮回复；在无法区分时优先按本轮配置timing与模型新增输出内容归类，不得退回不可判定。
@@ -52,7 +52,7 @@ type=环境噪声的拒识轮属于非语音/弱语音干扰。该类型允许�
 - 窗口起点：该轮user_end_word_id对应词的end；该ID缺失时用user_start_word_id对应词的end。
 - 窗口终点：下一段实际用户输入的第一个词start；没有下一段用户输入时，到模型录音覆盖上限为止。
 判定：
-- 窗口内没有任何speaker=answer的词（含整段模型侧ASR无词）→ 判定该轮模型未回复：evaluation_status=evaluated，behavior=静默，timing优先使用配置传入的timing（未提供且无法推断时可为null），reason必须写明“模型侧ASR无词级结果，判定该轮模型未回复”。该轮is_reject=true即计为拒识成功。
+- 窗口内没有任何speaker=answer的词（含整段模型侧ASR无词）→ 判定该轮模型未回复：evaluation_status=evaluated，timing优先使用配置传入的timing（未提供且无法推断时可为null），behavior按timing取：timing=静默→behavior=恢复（保持静默即恢复），timing=回复过程中→behavior=静默；reason必须写明“模型侧ASR无词级结果，判定该轮模型未回复”。该轮is_reject=true即计为拒识成功。
 - 窗口内存在模型词 → 按常规timing/behavior规则判断，本规则不适用。
 - 只有ASR失败、音频文件缺失或观察覆盖未知时，才不得据此判静默或未回复。
 本规则优先于“仅词级ASR无词不能证明真实静默”的限制。

@@ -58,7 +58,8 @@ def _mark_no_reply_rounds(rows, packet):
         if row.get('timing') not in ('静默', '回复过程中'):
             row['timing'] = config.get('timing') if config.get('timing') in ('静默', '回复过程中') else '静默'
         row['evaluation_status'] = 'evaluated'
-        row['behavior'] = '静默'
+        # 静默时机下保持不出声属于“恢复”；回复过程中未再出声才是“静默”
+        row['behavior'] = '恢复' if row['timing'] == '静默' else '静默'
         row['model_no_asr'] = True
         row['reason'] = '模型侧 ASR 无词级结果，判定该轮模型未回复（拒识成功）'
 
