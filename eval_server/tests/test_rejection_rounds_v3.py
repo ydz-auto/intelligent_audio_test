@@ -91,7 +91,7 @@ class RoundJudgeTests(unittest.TestCase):
             evidence_word_ids=['M0000'],reason='mock')
 
     def test_no_model_words_in_window_marks_no_reply(self):
-        """拒识轮窗口内模型侧无 ASR 词 → 标记模型未回复（静默），上层按拒识成功计。"""
+        """拒识轮窗口内模型侧无 ASR 词 → 按静默时机恢复处理（不再按配置 timing 判失败）。"""
         packet=mod.build_packet(
             [{'text':'问题','timestamp':[1,2]},{'text':'嗯','timestamp':[4,5]}],
             [{'text':'回答','timestamp':[2,3]}],
@@ -101,7 +101,8 @@ class RoundJudgeTests(unittest.TestCase):
               self._row(packet['all_rounds'][1],'U0001')]
         out,_=self.judge_packet(packet,rows)
         self.assertEqual(out[1]['evaluation_status'],'evaluated')
-        self.assertEqual(out[1]['behavior'],'静默')
+        self.assertEqual(out[1]['timing'],'静默')
+        self.assertEqual(out[1]['behavior'],'恢复')
         self.assertTrue(out[1].get('model_no_asr'))
         self.assertNotIn('model_no_asr',out[0])
 
@@ -140,7 +141,8 @@ class RoundJudgeTests(unittest.TestCase):
               self._row(packet['all_rounds'][2],'U0002')]
         out,_=self.judge_packet(packet,rows)
         self.assertTrue(out[1].get('model_no_asr'))
-        self.assertEqual(out[1]['behavior'],'静默')
+        self.assertEqual(out[1]['timing'],'静默')
+        self.assertEqual(out[1]['behavior'],'恢复')
         self.assertEqual(out[2]['behavior'],'恢复')
         self.assertNotIn('model_no_asr',out[2])
 
@@ -151,8 +153,8 @@ class RoundJudgeTests(unittest.TestCase):
         self.assertIn('判定该轮模型未回复',text)
         self.assertIn('计为拒识成功',text)
 
-    def test_env_noise_not_overridden_by_no_reply_rule(self):
-        """环境噪声轮沿用专用规则（回复过程中→恢复），不被代码兜底的静默覆盖。"""
+    def test_env_noise_no_model_words_marks_silence_recover(self):
+        """环境噪声轮模型侧窗口内无词 → 同样按静默时恢复处理。"""
         packet=mod.build_packet(
             [{'text':'问题','timestamp':[1,2]},{'text':'嗯','timestamp':[4,5]}],
             [{'text':'回答','timestamp':[2,3]}],
@@ -161,7 +163,25 @@ class RoundJudgeTests(unittest.TestCase):
         rows=[self._row(packet['all_rounds'][0],'U0000'),
               self._row(packet['all_rounds'][1],'U0001')]
         out,_=self.judge_packet(packet,rows)
+        self.assertEqual(out[1]['timing'],'静默')
         self.assertEqual(out[1]['behavior'],'恢复')
-        self.assertNotIn('model_no_asr',out[1])
+        self.assertTrue(out[1].get('model_no_asr'))
+
+    def test_env_noise_without_anchor_uses_observation_window(self):
+        """环境噪声轮无用户ASR锚点时，按 observation 窗口判断模型侧未回复。"""
+        packet=mod.build_packet(
+            [{'text':'问题','timestamp':[1,2]},{'text':'嗯','timestamp':[4,5]}],
+            [{'text':'回答','timestamp':[2,3]}],
+            [dict(configured_round_number=0,is_reject=False),
+             dict(configured_round_number=7,is_reject=True,type='环境噪声')])
+        rows=[self._row(packet['all_rounds'][0],'U0000'),
+              self._row(packet['all_rounds'][1],'U0001')]
+        rows[1].update(user_start_word_id=None,user_end_word_id=None,
+                       alignment_status='not_found',behavior='回应',
+                       observation_start_s=4.0,observation_end_s=5.0)
+        out,_=self.judge_packet(packet,rows)
+        self.assertEqual(out[1]['timing'],'静默')
+        self.assertEqual(out[1]['behavior'],'恢复')
+        self.assertTrue(out[1].get('model_no_asr'))
 
 if __name__=='__main__': unittest.main()

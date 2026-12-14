@@ -515,7 +515,10 @@ class RejectionJudgeCalculator(_BaseEnvJudgeCalculator):
 
             judged_timing = str(result.get('judged_timing', '') or '').strip()
             config_timing = str(rd.get('timing') or task_params.get('timing') or '静默').strip()
-            if judged_timing and config_timing and judged_timing != config_timing:
+            # 模型侧 ASR 无词时统一按静默时机恢复处理（timing 被归一为静默），
+            # 不再因与配置 timing 不一致而排除，确保计入“静默时拒识恢复行为数量”。
+            if (judged_timing and config_timing and judged_timing != config_timing
+                    and not result.get('model_no_asr')):
                 result['timing_mismatch'] = True
                 result['excluded'] = True
                 result['message'] = (

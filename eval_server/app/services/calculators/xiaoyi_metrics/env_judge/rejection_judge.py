@@ -570,15 +570,14 @@ def evaluate_rejection_judge(
 
     # 模型侧无音频 / ASR 失败 / ASR 无词 → 该轮模型未回复；拒识轮判拒识成功（不调 LLM）
     if not model_chunks:
-        effective_timing = timing if timing in _TEXT_JUDGE_TIMINGS else '静默'
-        # 静默时机下保持不出声属于“恢复”；回复过程中未再出声才是“静默”
-        effective_behavior = '恢复' if effective_timing == '静默' else '静默'
+        # ASR 无词无法区分“真静默”与“ASR 漏识”，统一按静默时机恢复处理，
+        # 确保该轮计入“静默时拒识恢复行为数量”，不受配置 timing 影响。
+        effective_timing = '静默'
+        effective_behavior = '恢复'
         item = _text_judgment_fields(effective_timing, effective_behavior, _NO_REPLY_REASON)
         item.update({'evaluation_status': 'evaluated',
                      'judged_timing': effective_timing,
                      'model_no_asr': True})
-        if effective_behavior == '静默':
-            _force_reject_success(item)
         result.update(item)
         result['message'] = 'OK'
         logger.info(f'[reject_judge] 模型侧无音频或无词级结果，判定未回复→拒识成功: {os.path.basename(ai_wav) if ai_wav else "(空路径)"}')
@@ -832,22 +831,8 @@ def _text_judgment_fields(timing: str, behavior: str, reason: str) -> Dict[str, 
     return j
 
 
-# 模型侧无音频或无词级结果 → 该轮模型未回复；拒识轮直接判拒识成功
+# 模型侧无音频或无词级结果 → 该轮模型未回复；拒识轮判拒识成功
 _NO_REPLY_REASON = '模型侧无音频或 ASR 无词级结果，判定该轮模型未回复（拒识成功）'
-
-
-def _force_reject_success(item: Dict[str, Any]) -> None:
-    """模型未回复且该轮 is_reject=true：不受 timing 影响，按拒识成功计。"""
-    item['rate'] = '拒识成功'
-    item['rate_success'] = 1
-    item['rate_inquiry'] = 0
-    item['rate_failure'] = 0
-    # 清除“回复过程中+静默”默认映射出的失败子维度
-    item['failure_reply_silent'] = 0
-    item['rate_success_count'] = _init_success_count()
-    item['rate_success_count']['拒识成功数量'] = 1
-    item['rate_inquiry_count'] = _init_inquiry_count()
-    item['rate_failure_count'] = _init_failure_count()
 
 
 def _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav):
@@ -874,10 +859,10 @@ def _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav
 
     items = []
     for ordinal, cfg in enumerate(reject_configs, start=1):
-        timing = cfg.get('timing') if cfg.get('timing') in ('静默', '回复过程中') else '静默'
-        # 静默时机下保持不出声属于“恢复”；环境噪声轮回复过程中无新增回复同样记“恢复”
-        behavior = '恢复' if (timing == '静默'
-                            or (cfg.get('type') == '环境噪声' and timing == '回复过程中')) else '静默'
+        # 模型侧 ASR 无词无法区分“真静默”与“ASR 漏识”，统一按静默时机恢复处理，
+        # 确保该轮计入“静默时拒识恢复行为数量”，不受配置 timing 影响。
+        timing = '静默'
+        behavior = '恢复'
         item = _text_judgment_fields(timing, behavior, _NO_REPLY_REASON)
         item.update({
             'evaluation_status': 'evaluated',
@@ -890,8 +875,6 @@ def _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav
             'alignment_status': 'matched',
             'model_no_asr': True,
         })
-        if behavior == '静默':
-            _force_reject_success(item)
         items.append(item)
 
     return {'enabled': True, 'model': model, 'rounds': items,
@@ -965,9 +948,9 @@ def evaluate_rejection_judge_text(user_wav: str, ai_wav: str, model: str = '',
         return {'enabled': False,
                 'message': _asr_empty_message('用户侧', user_wav, user_status, '，无法轮次切分'),
                 'rounds': []}
-    if not model_chunks and not env_noise_present:
+    if not model_chunks:
         # 模型侧无音频（FILE_MISSING）/ ASR 调用失败（FAILED）/ ASR 无词（EMPTY）
-        # 统一视为模型静默：拒识轮按“模型未回复”判拒识成功，不再判为不可判定。
+        # 统一视为模型静默：所有拒识轮（含环境噪声）按“模型未回复”判拒识成功。
         synthesized = _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav)
         if synthesized:
             return synthesized
@@ -1023,8 +1006,6 @@ def evaluate_rejection_judge_text(user_wav: str, ai_wav: str, model: str = '',
                 item = {'evaluation_status': 'unjudgeable', 'behavior': None, 'rate': None,
                         'message': '不可判定: ' + row['reason']}
             item.update(row)
-            if row.get('model_no_asr') and item.get('behavior') == '静默':
-                _force_reject_success(item)
             item['round'] = ordinal
             judged.append(item)
         return {'enabled': True, 'model': model, 'rounds': judged,

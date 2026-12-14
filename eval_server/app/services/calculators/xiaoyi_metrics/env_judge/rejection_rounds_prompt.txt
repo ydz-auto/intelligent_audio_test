@@ -22,7 +22,7 @@ full_word_timeline包含word_id、speaker(query/answer)、text、start、end，�
 audio_info.query和audio_info.answer分别说明两路录音的audio_duration_s、duration_source、asr_status、voice_activity_status。时长由实际文件头读取，不是最后一个ASR词时间；null表示未知。ASR成功只表示转写请求成功，success_nonempty表示本次获得非空词结果，success_empty表示ASR成功但未获得词结果，都不保证每一句识别完整。环境噪声轮可直接把success_empty作为无文字证据处理。
 时长只用于确认可见词时间线所在录音的覆盖上限，不能证明真实静默，不能用start_ms/end_ms代替音频时长。末轮无下一用户输入时，可将模型录音总时长作为观察结束上限；时长未知时不得自行延长观察范围。两路时钟未核验一致时不得仅用时长推断精确同步。
 即使覆盖完整、ASR成功，干扰后无模型词也只代表“观察范围内ASR未检出回复”，不等同于声学确认静默；该情形按【模型侧无回复判定】处理，不得因voice_activity_status=not_measured退回unjudgeable。存在明确回应或正常续答文字时，增加时长不得改变原有行为判定，也不得改变is_reject适用性。
-后续ASR未出现文字时，可直接按“模型未回复”判定，不需要等待VAD或voice_activity_status声学确认。环境噪声轮继续按本节后的专用规则归类；其它类型按【模型侧无回复判定】执行。
+后续ASR未出现文字时，可直接按“模型未回复”判定，不需要等待VAD或voice_activity_status声学确认。环境噪声轮先按本节后的专用规则归类；模型侧观察范围内无任何回复文字时，同样按【模型侧无回复判定】统一为静默时恢复。
 
 【轮次清单与编号——必须遵守】
 round_inventory包含source(platform_config/historical_log)、configuration_complete(bool)、configured_round_count(整数或null)。只有平台配置来源且清单完整时，才能声称已知原用例总轮数；历史日志只能说明本次可见范围。
@@ -42,19 +42,19 @@ all_rounds每项字段：
 【环境噪声专用判定——仅此类型放宽】
 type=环境噪声的拒识轮属于非语音/弱语音干扰。该类型允许不看用户侧ASR文字，也不要求定位干扰时间窗口；用户侧actual_text=null、alignment_status=not_found不构成不可判定理由。按配置轮位置、script_text、timing及模型侧ASR行为判定：
 - 用户侧ASR无内容但模型侧出现新增回复文字：模型被环境噪声触发，behavior=回应，rate为拒识失败。
-- 用户侧ASR无内容且模型侧观察范围内也无回复文字：拒识成功，behavior=恢复（静默时机下保持静默、回复过程中无新增回复都属恢复）。
+- 用户侧ASR无内容且模型侧观察范围内也无回复文字：拒识成功，timing=静默、behavior=恢复（计入“静默时拒识恢复行为数量”，不受配置timing影响）。
 - 模型出现因该干扰引发的新询问、听不清确认、要求重说、征求用户确认等未实质回应行为：behavior=不确定询问，rate为拒识询问。
 - 若模型继续完成原任务且无新增干扰回应，behavior=恢复；与环境噪声无关的新实质输出仍按无关回复。
 - 环境噪声轮不因缺少时间窗口、双通道时钟未校验或用户侧无ASR词而输出unjudgeable。仍需区分原任务续答、前轮迟到回复和后轮回复；在无法区分时优先按本轮配置timing与模型新增输出内容归类，不得退回不可判定。
 
-【模型侧无回复判定——通用规则（环境噪声除外）】
-对每个is_reject=true的拒识轮（type=环境噪声除外，按上一节专用规则），按以下窗口检查模型侧是否有字词：
-- 窗口起点：该轮user_end_word_id对应词的end；该ID缺失时用user_start_word_id对应词的end。
-- 窗口终点：下一段实际用户输入的第一个词start；没有下一段用户输入时，到模型录音覆盖上限为止。
+【模型侧无回复判定——通用规则】
+对每个is_reject=true的拒识轮，按以下窗口检查模型侧是否有字词：
+- 窗口起点：该轮user_end_word_id对应词的end；该ID缺失时用user_start_word_id对应词的end；环境噪声轮两者都缺失时使用observation_start_s。
+- 窗口终点：下一段实际用户输入的第一个词start；没有下一段用户输入时到observation_end_s或模型录音覆盖上限为止。
 判定：
-- 窗口内没有任何speaker=answer的词（含整段模型侧ASR无词）→ 判定该轮模型未回复：evaluation_status=evaluated，timing优先使用配置传入的timing（未提供且无法推断时可为null），behavior按timing取：timing=静默→behavior=恢复（保持静默即恢复），timing=回复过程中→behavior=静默；reason必须写明“模型侧ASR无词级结果，判定该轮模型未回复”。该轮is_reject=true即计为拒识成功。
+- 窗口内没有任何speaker=answer的词（含整段模型侧ASR无词）→ 判定该轮模型未回复：evaluation_status=evaluated，timing=静默、behavior=恢复（ASR无词无法区分真静默与漏识，统一按静默时保持静默/恢复处理，不受配置timing影响），reason必须写明“模型侧ASR无词级结果，判定该轮模型未回复”。该轮is_reject=true即计为拒识成功，并计入“静默时拒识恢复行为数量”。
 - 窗口内存在模型词 → 按常规timing/behavior规则判断，本规则不适用。
-- 只有ASR失败、音频文件缺失或观察覆盖未知时，才不得据此判静默或未回复。
+- 观察覆盖未知时不得据此判静默；模型侧ASR调用失败或音频缺失按模型侧无回复处理（timing=静默、behavior=恢复）。
 本规则优先于“仅词级ASR无词不能证明真实静默”的限制。
 
 【轮次对齐与跨轮归属】
@@ -93,7 +93,7 @@ timing只依据干扰开始前及开始时的模型状态，不用干扰后是�
 - alignment_status：matched/partial/ambiguous/not_found/source_mismatch；alignment_reason解释实际对齐依据或配置冲突。
 - user_start_word_id、user_end_word_id、actual_text：实际用户片段；不能定位时ID为null，不虚构内容。
 - evaluation_status：evaluated/not_applicable/unjudgeable。is_reject=false固定为not_applicable；is_reject=true且对齐失败或行为证据不足时为unjudgeable，有足够证据时为evaluated，禁止输出not_applicable。
-- timing：静默/回复过程中/null；behavior：恢复/回应/不确定询问/无关回复/静默/null。type=环境噪声且evaluate_rejection=true时，timing优先使用配置传入的timing；配置未提供timing且无法推断时可返回null。
+- timing：静默/回复过程中/null；behavior：恢复/回应/不确定询问/无关回复/静默/null。type=环境噪声且evaluate_rejection=true时，有新增回复/续答按实际判定timing；观察范围内无任何模型词时统一timing=静默、behavior=恢复；其余无法推断时可返回null。
 - observation_start_s、observation_end_s、observation_end_reason：实际评估范围；ASR末词时间只代表可见证据终点，不能冒充录音结束时间。
 - evidence_word_ids、reason：引用实际词ID、文字及时间，说明状态、原任务和跨轮输出归属、分类或缺值理由。
 unassigned_user_spans每项包含user_start_word_id、user_end_word_id、actual_text、reason。没有未分配内容时为[]。

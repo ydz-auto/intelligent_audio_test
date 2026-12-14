@@ -222,6 +222,7 @@ def test_model_asr_empty_marks_reject_success(fake_llm, monkeypatch):
     assert result.get('n_rate_success') == 1
     assert result.get('n_rate_failure') == 0
     assert result.get('n_reject_rounds') == 1
+    assert result.get('n_success_silent_recover') == 1, 'ASR无词统一计入静默时拒识恢复'
     assert fake_llm.calls == 0
 
 
@@ -241,7 +242,31 @@ def test_model_audio_missing_or_asr_failed_marks_reject_success(fake_llm, monkey
     assert result.get('n_rate_success') == 1
     assert result.get('n_rate_failure') == 0
     assert result.get('n_reject_rounds') == 1
+    assert result.get('n_success_silent_recover') == 1, '音频缺失/ASR失败同样按静默时恢复计'
     assert fake_llm.calls == 0
+
+
+def test_text_overall_no_model_words_after_interference_counts_silent_recover(fake_llm, monkeypatch):
+    """整体文本评估：干扰后模型侧无 ASR 词 → 统一按静默时恢复并计入子维度。"""
+    def _status(path):
+        if 'ai' in str(path or ''):
+            # 模型只在干扰前有输出，干扰后窗口内无词
+            return [{'text': '好的', 'timestamp': [2.0, 4.0]}], AsrStatus.OK
+        return [{'text': '你好', 'timestamp': [0.0, 1.0]},
+                {'text': '嗯', 'timestamp': [5.0, 5.5]}], AsrStatus.OK
+    monkeypatch.setattr(rj_mod, '_asr_chunks_with_status', _status)
+
+    judged = rj_mod.evaluate_rejection_judge_text(
+        user_wav='user.wav', ai_wav='ai.wav', model='test-model',
+        configured_rounds=[
+            {'configured_round_number': 0, 'is_reject': False},
+            {'configured_round_number': 1, 'is_reject': True, 'timing': '回复过程中'},
+        ])
+    reject = judged['rounds'][0]
+    assert reject['timing'] == '静默'
+    assert reject['behavior'] == '恢复'
+    assert reject['success_silent_recover'] == 1
+    assert reject['rate'] == '拒识成功'
 
 
 def test_skip_depends_on_is_reject_not_judge_rate(fake_llm, monkeypatch):

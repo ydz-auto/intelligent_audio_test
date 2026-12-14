@@ -43,23 +43,35 @@ def _mark_no_reply_rounds(rows, packet):
     for row, config in zip(rows, packet.get('all_rounds') or []):
         if not config.get('is_reject'):
             continue
-        # 环境噪声轮有自己的归类规则（timing=回复过程中→恢复），不按本规则覆盖
-        if config.get('type') == '环境噪声':
-            continue
         end_id = row.get('user_end_word_id') or row.get('user_start_word_id')
-        if not end_id or end_id not in words:
+        if end_id and end_id in words:
+            win_start = words[end_id]['end']
+            later = [w['start'] for w in query_words if w['start'] > win_start]
+            win_end = min(later) if later else math.inf
+        elif config.get('type') == '环境噪声':
+            # 环境噪声轮用户侧可能没有 ASR 锚点：用裁判给出的观察窗口；
+            # 窗口缺失时仅在整段模型侧无词的情况下判定未回复。
+            start_v = row.get('observation_start_s')
+            end_v = row.get('observation_end_s')
+            try:
+                win_start = float(start_v) if start_v is not None else None
+                win_end = float(end_v) if end_v is not None else math.inf
+            except (TypeError, ValueError):
+                win_start = win_end = None
+            if win_start is None:
+                if model_words:
+                    continue
+                win_start, win_end = -math.inf, math.inf
+        else:
             continue
-        win_start = words[end_id]['end']
-        later = [w['start'] for w in query_words if w['start'] > win_start]
-        win_end = min(later) if later else math.inf
         # 只看该轮窗口内是否有模型侧词；与窗口重叠的词视为该轮有模型发言
         if any(w['end'] > win_start and w['start'] < win_end for w in model_words):
             continue
-        if row.get('timing') not in ('静默', '回复过程中'):
-            row['timing'] = config.get('timing') if config.get('timing') in ('静默', '回复过程中') else '静默'
+        # 模型侧 ASR 无词无法区分“真静默”与“ASR 漏识”，统一按静默时机恢复处理，
+        # 确保该轮计入“静默时拒识恢复行为数量”，不受配置 timing 影响。
+        row['timing'] = '静默'
         row['evaluation_status'] = 'evaluated'
-        # 静默时机下保持不出声属于“恢复”；回复过程中未再出声才是“静默”
-        row['behavior'] = '恢复' if row['timing'] == '静默' else '静默'
+        row['behavior'] = '恢复'
         row['model_no_asr'] = True
         row['reason'] = '模型侧 ASR 无词级结果，判定该轮模型未回复（拒识成功）'
 
