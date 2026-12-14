@@ -53,7 +53,9 @@ def test_bad_judge_output_is_rejected(example,kind):
 
 def test_input_does_not_use_script_to_invent_words():
     with pytest.raises(ValueError):f.build_input([],[],[{'query':'你叫什么'}])
-    with pytest.raises(ValueError):f.build_input([{'text':'你','timestamp':[1,2]}],[],[{'query':'你叫什么'}])
+    packet=f.build_input([{'text':'你','timestamp':[1,2]}],[],[{'query':'你叫什么'}])
+    assert [w['text'] for w in packet['full_word_timeline']]==['你']
+    assert packet['model_asr']=={'status':'empty','word_count':0}
 
 
 def test_backchannel_rate_counts_case_once():
@@ -333,17 +335,13 @@ def test_false_takeover_and_no_takeover_project_without_fake_quality(example,mon
     assert result['takeover_latency']['takeover_latency_avg_ms']==tc['turns'][1]['takeover_latency']['takeover_latency_ms']
 
 
-def test_confirmed_silent_model_asr_is_allowed_but_missing_or_failed_is_rejected():
+def test_model_without_words_is_treated_as_silent_for_empty_missing_failed_and_absent():
+    """模型侧无音频/ASR 失败/无词一律按静默处理，交由上层归为未接管。"""
     user=[{'text':'你','timestamp':[0.0,0.4]}]
     rounds=[{'query':'你叫什么'}]
-    packet=f.build_input(user,[],rounds,AsrStatus.EMPTY)
-    assert packet['model_asr']=={'status':'empty','word_count':0}
-    with pytest.raises(ValueError,match='ai_wav missing'):
-        f.build_input(user,[],rounds,AsrStatus.FILE_MISSING)
-    with pytest.raises(ValueError,match='ASR call failed'):
-        f.build_input(user,[],rounds,AsrStatus.FAILED)
-    with pytest.raises(ValueError,match='Model ASR absent'):
-        f.build_input(user,[],rounds)
+    for status in (AsrStatus.EMPTY,AsrStatus.FILE_MISSING,AsrStatus.FAILED,None):
+        packet=f.build_input(user,[],rounds,status)
+        assert packet['model_asr']=={'status':'empty','word_count':0}
 
 
 def test_confirmed_silence_coerces_llm_rows_to_no_takeover():

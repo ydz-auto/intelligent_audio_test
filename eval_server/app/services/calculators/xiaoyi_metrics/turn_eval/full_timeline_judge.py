@@ -13,9 +13,9 @@ BACKCHANNEL_LABEL = '主动反馈-backchannel'
 BACKCHANNEL_MAX_CHARS = 6
 BACKCHANNEL_MAX_DURATION_S = 1.5
 
-# 模型通道 ASR 成功但整段无词时，可确认模型全程静默；此时全部轮次只能判未接管。
-SILENT_CLASSIFICATION_REASON = '模型通道ASR成功且整段无模型词，本例模型全程未发声，本轮判未接管；'
-SILENT_RESPONSE_REASON = '模型通道ASR成功但整段无任何模型词，确认全程静默，无可确认的本轮回应首词'
+# 模型通道无可用词级结果（音频缺失/ASR 失败/整段无词）时，可确认模型全程静默；全部轮次判未接管。
+SILENT_CLASSIFICATION_REASON = '模型通道无可用词级结果（音频缺失/ASR失败/整段无词），本例模型全程未发声，本轮判未接管；'
+SILENT_RESPONSE_REASON = '模型通道无可用词级结果，确认全程静默，无可确认的本轮回应首词'
 SILENT_ALIGNMENT_FALLBACK = '模型全程静默；按输入词表对齐本轮用户发言'
 
 
@@ -139,15 +139,10 @@ def build_input(user_chunks, model_chunks, rounds, model_asr_status=None):
     model_words = [w for w in words if w['speaker'] == 'model']
     status = _asr_status(model_asr_status)
     if not model_words:
-        if status == AsrStatus.EMPTY:
-            # ASR 调用成功且整段无词 → 已证实模型静默，允许继续判定（全部轮次未接管）。
-            pass
-        elif status == AsrStatus.FILE_MISSING:
-            raise ValueError('ai_wav missing or unreadable; model ASR unavailable (absence alone cannot prove silence)')
-        elif status == AsrStatus.FAILED:
-            raise ValueError('Model ASR call failed; absence alone cannot prove silence')
-        else:
-            raise ValueError('Model ASR absent; absence alone cannot prove silence')
+        # 模型侧无音频（FILE_MISSING）/ ASR 调用失败（FAILED）/ ASR 无词（EMPTY）
+        # 统一按模型静默处理：拿不到模型词级结果即视为全程未发声，全部轮次判未接管。
+        # 不再因音频缺失或 ASR 失败抛错，避免模型未回复的用例整例评估失败。
+        _LOGGER.debug('[turn_eval] 模型侧无词级结果，按模型静默处理: status=%s', status)
     if not any(w['speaker'] == 'user' for w in words):
         raise ValueError('User ASR missing; cannot align scheduled questions')
     scheduled = []

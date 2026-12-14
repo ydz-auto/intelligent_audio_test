@@ -558,24 +558,18 @@ def evaluate_rejection_judge(
         'message': '',
     }
 
-    # ─── 参数校验 ───
-    if not ai_wav or not exists(ai_wav):
-        result['message'] = f'模型回复音频(ai_wav)不存在或路径无效: ai_wav={ai_wav!r}'
-        result['enabled'] = False
-        logger.error(f'[reject_judge] {result["message"]}')
-        return result
-
     # ─── 构建 ASR 时间线 + 交互文字 ───
+    # 模型侧音频缺失不再提前判失败，统一走下方“模型未回复”分支。
     user_chunks = None
     model_chunks = None
-    model_status = AsrStatus.OK
+    model_status = AsrStatus.FILE_MISSING
     if user_wav and exists(user_wav):
         user_chunks = get_asr_chunks(user_wav)
     if ai_wav and exists(ai_wav):
         model_chunks, model_status = _asr_chunks_with_status(ai_wav)
 
-    # 新规则：模型侧 ASR 成功但整段无词 → 该轮模型未回复；拒识轮判拒识成功（不调 LLM）
-    if not model_chunks and model_status == AsrStatus.EMPTY:
+    # 模型侧无音频 / ASR 失败 / ASR 无词 → 该轮模型未回复；拒识轮判拒识成功（不调 LLM）
+    if not model_chunks:
         effective_timing = timing if timing in _TEXT_JUDGE_TIMINGS else '静默'
         # 静默时机下保持不出声属于“恢复”；回复过程中未再出声才是“静默”
         effective_behavior = '恢复' if effective_timing == '静默' else '静默'
@@ -587,7 +581,7 @@ def evaluate_rejection_judge(
             _force_reject_success(item)
         result.update(item)
         result['message'] = 'OK'
-        logger.info(f'[reject_judge] 模型侧 ASR 无词，判定未回复→拒识成功: {os.path.basename(ai_wav)}')
+        logger.info(f'[reject_judge] 模型侧无音频或无词级结果，判定未回复→拒识成功: {os.path.basename(ai_wav) if ai_wav else "(空路径)"}')
         return result
 
     interaction_text = build_interaction_text(user_chunks, model_chunks)
@@ -838,8 +832,8 @@ def _text_judgment_fields(timing: str, behavior: str, reason: str) -> Dict[str, 
     return j
 
 
-# 新规则：模型侧 ASR 无词级结果 → 该轮模型未回复；拒识轮直接判拒识成功
-_NO_REPLY_REASON = '模型侧 ASR 无词级结果，判定该轮模型未回复（拒识成功）'
+# 模型侧无音频或无词级结果 → 该轮模型未回复；拒识轮直接判拒识成功
+_NO_REPLY_REASON = '模型侧无音频或 ASR 无词级结果，判定该轮模型未回复（拒识成功）'
 
 
 def _force_reject_success(item: Dict[str, Any]) -> None:
@@ -857,7 +851,7 @@ def _force_reject_success(item: Dict[str, Any]) -> None:
 
 
 def _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav):
-    """模型侧整段无词时，为每个拒识轮生成“未回复→拒识成功”的结果。"""
+    """模型侧无音频或无词级结果时，为每个拒识轮生成“未回复→拒识成功”的结果。"""
     if configured_rounds is None:
         if has_intent:
             return None
@@ -972,11 +966,11 @@ def evaluate_rejection_judge_text(user_wav: str, ai_wav: str, model: str = '',
                 'message': _asr_empty_message('用户侧', user_wav, user_status, '，无法轮次切分'),
                 'rounds': []}
     if not model_chunks and not env_noise_present:
-        # 新规则：ASR 成功但模型侧整段无词 → 该轮模型未回复；拒识轮判拒识成功
-        if model_status == AsrStatus.EMPTY:
-            synthesized = _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav)
-            if synthesized:
-                return synthesized
+        # 模型侧无音频（FILE_MISSING）/ ASR 调用失败（FAILED）/ ASR 无词（EMPTY）
+        # 统一视为模型静默：拒识轮按“模型未回复”判拒识成功，不再判为不可判定。
+        synthesized = _build_no_reply_items(configured_rounds, has_intent, model, user_wav, ai_wav)
+        if synthesized:
+            return synthesized
         return {'enabled': False,
                 'message': _asr_empty_message('模型侧', ai_wav, model_status),
                 'rounds': []}

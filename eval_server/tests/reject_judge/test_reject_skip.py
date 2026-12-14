@@ -225,6 +225,25 @@ def test_model_asr_empty_marks_reject_success(fake_llm, monkeypatch):
     assert fake_llm.calls == 0
 
 
+@pytest.mark.parametrize('model_status', [AsrStatus.FILE_MISSING, AsrStatus.FAILED])
+def test_model_audio_missing_or_asr_failed_marks_reject_success(fake_llm, monkeypatch, model_status):
+    """模型侧无音频或 ASR 失败：同样按模型静默处理，拒识轮判拒识成功。"""
+    def _status(path):
+        if 'ai' in str(path or ''):
+            return None, model_status
+        return [{'text': '你好', 'timestamp': [0.0, 1.0]},
+                {'text': '嗯', 'timestamp': [5.0, 5.5]}], AsrStatus.OK
+
+    monkeypatch.setattr(rj_mod, '_asr_chunks_with_status', _status)
+
+    result = TaskService.calculate('reject_judge', _params([_rd(True)], round_number=0))
+    assert result.get('rate') == '拒识成功'
+    assert result.get('n_rate_success') == 1
+    assert result.get('n_rate_failure') == 0
+    assert result.get('n_reject_rounds') == 1
+    assert fake_llm.calls == 0
+
+
 def test_skip_depends_on_is_reject_not_judge_rate(fake_llm, monkeypatch):
     """跳过只取决于 is_reject=false，与 LLM 本会判出的 rate 无关。
 
