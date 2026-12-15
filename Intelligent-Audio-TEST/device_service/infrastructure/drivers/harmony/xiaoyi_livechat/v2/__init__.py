@@ -41,7 +41,7 @@ class XiaoyilivechatV2(HarmonyDriver):
     version = "v2"
     platform = DevicePlatform.HARMONYOS
     keywords = "harmony.xiaoyi_livechat.v2"
-    display_name = "小艺通话聊天 v2"
+    display_name = "小艺通话聊天（基础版本）v2"
     dependencies = ["hypium"]
 
 

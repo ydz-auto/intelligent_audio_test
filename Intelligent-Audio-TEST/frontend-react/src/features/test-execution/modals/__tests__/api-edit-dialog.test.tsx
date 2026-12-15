@@ -190,6 +190,29 @@ describe('关联算法存类型码（INT-1778 修：原实现存的是显示名�
   })
 })
 
+describe('供应商字段（vendor）入库', () => {
+  it('编辑态回填供应商，修改后保存随请求体提交', async () => {
+    renderDialog({ ...API_FIXTURE, vendor: 'yibu' })
+    expect(screen.getByLabelText('供应商')).toHaveValue('yibu')
+    fireEvent.change(screen.getByLabelText('供应商'), { target: { value: 'volcengine' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(saveMock).toHaveBeenCalledTimes(1))
+    expect(saveMock.mock.calls[0][0].vendor).toBe('volcengine')
+  })
+})
+
+describe('版本字段（meta.version）入库', () => {
+  it('编辑态回填版本，修改后保存写入 meta.version', async () => {
+    renderDialog(API_FIXTURE)
+    expect(screen.getByLabelText('版本')).toHaveValue('v1')
+    fireEvent.change(screen.getByLabelText('版本'), { target: { value: 'v2' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(saveMock).toHaveBeenCalledTimes(1))
+    const payload = saveMock.mock.calls[0][0]
+    expect(payload.meta).toEqual({ ...API_FIXTURE.meta, version: 'v2' })
+  })
+})
+
 describe('meta / audio_config 保存口径（INT-1777）', () => {
   it('非法 JSON 拦截保存，弹窗不关、保存请求不发出', async () => {
     renderDialog(API_FIXTURE)

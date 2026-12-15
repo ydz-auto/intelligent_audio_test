@@ -45,7 +45,7 @@ class XiaoyiLivechatReject(RejectTimingMixin, Xiaoyilivechat):
     version = "v1"
     platform = DevicePlatform.HARMONYOS
     keywords = "harmony.xiaoyi_livechat_reject.v1"
-    display_name = "小艺通话聊天拒识试验驱动"
+    display_name = "小艺通话聊天（拒识版本）v1"
     dependencies = ["hypium"]
 
     # timing 词表与打断型判定见 reject_timing.RejectTimingMixin（INT-2402 起与豆包

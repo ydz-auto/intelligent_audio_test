@@ -131,6 +131,8 @@ const MAX_PROCESS_MESSAGE = '请输入 1~128 的整数'
 
 const apiFormSchema = z.object({
   name: z.string().min(1, '请输入必填项'),
+  vendor: z.string().optional(),
+  version: z.string().optional(),
   algorithmType: z.string().min(1, '请输入必填项'),
   // INT-1939：留空（valueAsNumber → NaN）/ 越界都要落到中文内联提示，不靠浏览器原生气泡
   maxProcess: z
@@ -252,6 +254,8 @@ function computeFormValues(
 ): ApiForm {
   return {
     name: api?.name ?? '',
+    vendor: api?.vendor ?? '',
+    version: typeof api?.meta?.version === 'string' ? api.meta.version : '',
     // 关联算法的存储值是**算法类型码**（apis.algorithm_type，缺省取全局算法；INT-1778 修：
     // 原实现回填/提交的是显示名，导致 api 的 algorithm_type 落成「小艺语音大模型」，
     // 按类型码取参数的输出字段 / 映射页签恒空）
@@ -763,6 +767,7 @@ export function ApiEditDialog({ open, onOpenChange, api }: ApiEditDialogProps) {
     const payload: Partial<ApiConfig> & { name: string } = {
       id: api?.id,
       name: values.name,
+      vendor: values.vendor?.trim() || null,
       algorithmType: values.algorithmType,
       defaultMaxProcess: values.maxProcess,
       description: values.description || null,
@@ -790,9 +795,14 @@ export function ApiEditDialog({ open, onOpenChange, api }: ApiEditDialogProps) {
     // 触碰 → 以 base 为底按「请求模板 → 响应解析」串行合并，提交合并后的整对象。
     // A3：gRPC / SSE 的请求模板区块是**协议必填面**（后端执行期缺 meta.grpc 直接报错），
     // 即使用户没动过任何控件也要走一次合并 + 校验，否则会存下一个执行必失败的配置。
+    // 版本（meta.version）是基础页签的顶层入口：与 base 不同即视为 meta 变更。
+    const versionText = (values.version ?? '').trim()
+    const baseVersion =
+      typeof baseApi?.meta?.version === 'string' ? baseApi.meta.version.trim() : ''
+    const versionChanged = versionText !== baseVersion
     const protocolBlockRequired = watchedProtocol === 'grpc' || watchedProtocol === 'sse'
-    if (metaTouched || responseTouched || protocolBlockRequired) {
-      let meta: Record<string, unknown> = baseApi?.meta ?? {}
+    if (metaTouched || responseTouched || protocolBlockRequired || versionChanged) {
+      let meta: Record<string, unknown> = { ...(baseApi?.meta ?? {}) }
       const requestResult =
         metaTouched || protocolBlockRequired
           ? mergeRequestTemplateMeta(meta, metaDraft, requestTarget)
@@ -802,6 +812,11 @@ export function ApiEditDialog({ open, onOpenChange, api }: ApiEditDialogProps) {
         ? mergeResponseParserMeta(meta, responseDraft)
         : { meta, errors: [] as ResponseParserDraftError[] }
       meta = responseResult.meta
+
+      if (versionChanged) {
+        if (versionText) meta.version = versionText
+        else delete meta.version
+      }
 
       setMetaErrors(requestResult.errors)
       setResponseErrors(responseResult.errors)
@@ -887,6 +902,24 @@ export function ApiEditDialog({ open, onOpenChange, api }: ApiEditDialogProps) {
                   {form.formState.errors.name && (
                     <p className='text-destructive text-xs'>{form.formState.errors.name.message}</p>
                   )}
+                </div>
+
+                <div className='space-y-1.5'>
+                  <Label htmlFor='api-vendor'>供应商</Label>
+                  <Input
+                    id='api-vendor'
+                    placeholder='请输入供应商，如 yibu / volcengine'
+                    {...form.register('vendor')}
+                  />
+                </div>
+
+                <div className='space-y-1.5'>
+                  <Label htmlFor='api-version'>版本</Label>
+                  <Input
+                    id='api-version'
+                    placeholder='请输入版本，如 v1 / 1.3.0.0'
+                    {...form.register('version')}
+                  />
                 </div>
 
                 <div className='space-y-1.5'>

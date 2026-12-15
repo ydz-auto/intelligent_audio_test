@@ -74,7 +74,7 @@ class TestRegistration:
         assert entry is not None, '拒识驱动必须登记到注册表'
         cls = entry.driver_cls
         assert cls.keywords == 'harmony.xiaoyi_livechat_reject.v1'
-        assert cls.display_name == '小艺通话聊天拒识试验驱动'
+        assert cls.display_name == '小艺通话聊天（拒识版本）v1'
         assert cls.platform == DevicePlatform.HARMONYOS
         assert cls.version == 'v1'
         # 继承基类：非拒识轮行为复用 Xiaoyilivechat

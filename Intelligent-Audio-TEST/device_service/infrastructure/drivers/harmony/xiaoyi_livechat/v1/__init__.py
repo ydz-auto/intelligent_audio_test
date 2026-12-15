@@ -44,7 +44,7 @@ class Xiaoyilivechat(HarmonyDriver):
     version = "v1"
     platform = DevicePlatform.HARMONYOS
     keywords = "harmony.xiaoyi_livechat.v1"
-    display_name = "小艺通话聊天 v1"
+    display_name = "小艺通话聊天（基础版本）v1"
     dependencies = ["hypium"]
 
     RECORDER_BUNDLE = 'com.huawei.hmos.screenrecorder'
