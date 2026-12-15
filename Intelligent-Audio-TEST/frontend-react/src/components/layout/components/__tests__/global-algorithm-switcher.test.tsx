@@ -89,6 +89,25 @@ describe('GlobalAlgorithmSwitcher', () => {
     })
   })
 
+  it('长算法名不被顶栏挤掉：触发钮保留完整名称并给出 title，宽度上限够放 7 字名', async () => {
+    useAuthStore.setState({ user: makeUser(['algorithm:read']) })
+    vi.mocked(fetchAlgorithmOptions).mockResolvedValue([
+      { value: 'xiao-yi', name: '小艺语音大模型' },
+    ])
+    useAlgorithmStore.setState({ algorithmId: 'xiao-yi' })
+    renderSwitcher()
+
+    const trigger = await screen.findByRole('button', { name: triggerName })
+    await waitFor(() => {
+      expect(trigger).toHaveTextContent('小艺语音大模型')
+    })
+    // 截断兜底：hover 可看到完整名（title 与按钮文案同源）
+    expect(trigger).toHaveAttribute('title', '小艺语音大模型')
+    // 尺寸契约：max-w-40(160px) 时「算法 + 名字 + 箭头」只够 6 字，
+    // 必须放宽，否则长名会被截成「小艺语音大模…」
+    expect(trigger.className).toContain('max-w-52')
+  })
+
   it('打开面板选中算法 → 写回全局 store（跨组件同步点）', async () => {
     const user = userEvent.setup()
     useAuthStore.setState({ user: makeUser(['algorithm:read']) })

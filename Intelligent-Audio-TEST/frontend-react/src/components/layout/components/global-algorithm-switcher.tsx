@@ -33,6 +33,7 @@ export function GlobalAlgorithmSwitcher() {
 
   const current = options.find((option) => option.value === algorithmId)
   const isAll = !algorithmId || !current
+  const currentLabel = isAll ? '全部算法' : (current?.name ?? '选择算法')
 
   // 无 algorithm:read（device_admin/guest）：整钮不渲染（隐藏而非置灰）
   if (!canRead) return null
@@ -50,17 +51,18 @@ export function GlobalAlgorithmSwitcher() {
           <Button
             variant='outline'
             size='sm'
-            className='h-8 max-w-40 gap-1.5 px-2.5 font-normal'
+            // 宽度上限要放得下完整算法名（「算法」前缀 + 名字 + 折叠箭头），
+            // 过窄会把「小艺语音大模型」截成「小艺语音大模…」，像被顶栏挡住
+            className='h-8 max-w-52 gap-1.5 px-2.5 font-normal'
             aria-label='切换全局算法'
+            title={currentLabel}
           />
         }
       >
         <span className='text-muted-foreground hidden text-xs sm:inline'>
           算法
         </span>
-        <span className='min-w-0 max-w-28 truncate'>
-          {isAll ? '全部算法' : (current?.name ?? '选择算法')}
-        </span>
+        <span className='min-w-0 max-w-36 truncate'>{currentLabel}</span>
         <ChevronsUpDown aria-hidden='true' className='size-3.5 shrink-0' />
       </PopoverTrigger>
       <PopoverContent align='start' className='w-64 p-0'>
