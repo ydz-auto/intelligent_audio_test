@@ -32,14 +32,16 @@ export function Header({
   return (
     <header
       className={cn(
-        'sticky top-0 z-40 h-[var(--app-header-height,3rem)] w-full shrink-0 bg-transparent',
+        // flex + items-center：调用方把高度改成 h-auto（换行场景）时，
+        // 内容仍在顶栏内垂直居中，不会贴到窗口最上沿被裁掉上下边界
+        'sticky top-0 z-40 flex h-[var(--app-header-height,3rem)] w-full shrink-0 items-center bg-transparent',
         className
       )}
       {...props}
     >
       <div
         className={cn(
-          'flex h-full items-center gap-1.5 px-2 sm:gap-2 sm:px-3',
+          'flex w-full items-center gap-1.5 px-2 sm:gap-2 sm:px-3',
           contentClassName
         )}
       >
