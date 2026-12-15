@@ -28,6 +28,7 @@ import base64
 import hashlib
 import logging
 import os
+import re
 from io import BytesIO
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,25 @@ def _fail(message: str, reason: str, code: int = 400) -> dict:
 
 def _ok(data: dict, message: str, code: int = 200) -> dict:
     return {'success': True, 'message': message, 'data': data, 'code': code}
+
+
+def _sanitize_file_name(name: str) -> str:
+    """存储文件名安全化：只保留最后一段，去掉路径分隔符/控制字符/非法字符。"""
+    text = str(name or '').replace('\\', '/').split('/')[-1]
+    text = ''.join(ch for ch in text if ch >= ' ' and ch not in '<>:"|?*')
+    text = text.strip(' .')
+    if len(text) > 200:
+        stem, ext = os.path.splitext(text)
+        text = stem[:200 - len(ext)] + ext
+    return text
+
+
+def _sanitize_relative_path(value: str) -> str:
+    """相对路径安全化：统一分隔符，去盘符/空段/`.`/`..`，禁止绝对路径。"""
+    text = str(value or '').replace('\\', '/').strip()
+    text = re.sub(r'^[A-Za-z]:', '', text)
+    parts = [p for p in text.split('/') if p and p not in ('.', '..')]
+    return '/'.join(parts)
 
 
 class AudioRegisterByBytesMixin:
@@ -95,12 +115,23 @@ class AudioRegisterByBytesMixin:
             data.get('audio_type', data.get('audioType')) or 'dry')
         source_filename = str(data.get('source_filename', data.get('sourceFilename'))
                               or name).strip() or name
+        # 可选相对路径（含文件名）用于还原原目录结构；只取目录段，
+        # 存储文件名始终使用 source_filename，避免包内临时名覆盖语义名
+        relative_path = _sanitize_relative_path(
+            data.get('relative_path', data.get('relativePath')) or '')
+        safe_name = _sanitize_file_name(source_filename) or 'audio.wav'
+        rel_dir = ''
+        if relative_path:
+            last_segment = relative_path.rsplit('/', 1)[-1]
+            rel_dir = (os.path.dirname(relative_path)
+                       if os.path.splitext(last_segment)[1] else relative_path)
+        target_rel = f'{rel_dir}/{safe_name}' if rel_dir else ''
 
         # 复用上传链：转码/落存储/真实时长探测；空内容与非音频在此被拒
         temp_path = None
         try:
-            temp_path = self._write_temp_audio_file(content, source_filename)
-            upload_file = self._build_virtual_upload_file(source_filename)
+            temp_path = self._write_temp_audio_file(content, safe_name, target_rel)
+            upload_file = self._build_virtual_upload_file(safe_name, target_rel)
             meta = self._transcoding_service.transcode_and_extract_metadata(
                 temp_path, upload_file)
         except Exception as e:
@@ -139,8 +170,13 @@ class AudioRegisterByBytesMixin:
         payload = self._registered_audio_payload(new_audio, reused=False)
         return _ok(payload, '音频登记成功')
 
-    def _write_temp_audio_file(self, content: bytes, source_filename: str) -> str:
-        """把入参字节写成上传链要求的临时文件，返回临时文件路径。"""
+    def _write_temp_audio_file(self, content: bytes, filename: str,
+                               relative_path: str = '') -> str:
+        """把入参字节写成上传链要求的临时文件，返回临时文件路径。
+
+        不再加 `import_` 前缀：临时文件名会沿用为最终存储文件名，保留语义原名
+        与可选相对目录（relative_path 含文件名）。
+        """
         from audio_service.application.services.audio_file_utils import _retry_file_operation
         from audio_service.application.services.audio_upload.transcoding_service import (
             _generate_audio_storage_path,
@@ -148,16 +184,16 @@ class AudioRegisterByBytesMixin:
         )
 
         temp_path = _generate_audio_storage_path(
-            source_filename, self._get_base_upload_dir(), 'import_', '')
+            filename, self._get_base_upload_dir(), '', relative_path)
         file_obj = BytesIO(content)
-        file_obj.filename = source_filename
+        file_obj.filename = filename
         _retry_file_operation(_persist_file_content, file_obj, temp_path)
         return temp_path
 
-    def _build_virtual_upload_file(self, source_filename: str):
+    def _build_virtual_upload_file(self, filename: str, relative_path: str = ''):
         """上传链只读 filename / relative_path；按字节登记没有 upload_file 行，用轻量实体顶替。"""
         from audio_service.domain.entities import UploadFileEntity
-        return UploadFileEntity(filename=source_filename, relative_path='')
+        return UploadFileEntity(filename=filename, relative_path=relative_path)
 
     def _remove_temp_file(self, temp_path):
         if temp_path and os.path.exists(temp_path):

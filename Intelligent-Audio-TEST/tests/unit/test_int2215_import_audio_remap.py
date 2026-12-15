@@ -229,7 +229,7 @@ def test_manifest_parsed_into_package_entries():
     entry = package.entries[0]
     assert entry['source_id'] == 7
     assert entry['name'] == '源音频A.wav'
-    assert entry['source_filename'] == '7.wav'   # 保留扩展名，不触发 ffmpeg 转码分支
+    assert entry['source_filename'] == '源音频A.wav'   # 用 manifest 语义名，不再用包内 audio_id 文件名
     assert entry['md5'] == hashlib.md5(_wav_bytes(1)).hexdigest()
     assert entry['content'] == _wav_bytes(1)
     assert entry['audio_type'] == 'dry', '老包清单无 audio_type → dry'

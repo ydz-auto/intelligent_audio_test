@@ -1222,12 +1222,42 @@ class TestCaseExportService:
             'audio_type': str(record.get('audio_type') or '').strip() or DEFAULT_AUDIO_TYPE,
             'file_path': file_path,
         }
+        # 原目录结构（含语义文件名）：导入侧据此还原存储路径，避免再次拍平。
+        # 平铺音频（如历史 import_xxx.wav）不写该键，保持老包形态。
+        relative_path = TestCaseExportService._audio_relative_path(
+            file_path, name, ext)
+        if relative_path:
+            entry['relative_path'] = relative_path
         # source_md5：源库 audios.md5（原始上传字节），与包内字节 md5 口径不同，
         # 导入端先用它做复用查找（INT-2314）；源记录无 md5 时不写该键。
         source_md5 = TestCaseExportService._normalize_source_md5(record)
         if source_md5:
             entry['source_md5'] = source_md5
         return entry
+
+    @staticmethod
+    def _audio_relative_path(file_path, name, ext):
+        """从源 `file_path` 提取目录段 + 语义文件名，供导入端还原存储结构。
+
+        平铺音频（无子目录，如历史 `audios/import_xxx.wav`）返回空串，
+        manifest 不写 `relative_path`，保持老包/平铺行为。
+        """
+        raw = str(file_path or '').replace('\\', '/')
+        rel = ''
+        for prefix in (f'{AUDIOS_DIR}/', 'oss://audios/', 'local://audios/'):
+            if raw.startswith(prefix):
+                rel = raw[len(prefix):]
+                break
+        if not rel:
+            return ''
+        parts = [p for p in os.path.dirname(rel).split('/')
+                 if p and p not in ('.', '..')]
+        base = os.path.basename(str(name or '').replace('\\', '/')).strip()
+        if not parts or not base:
+            return ''
+        if not os.path.splitext(base)[1]:
+            base = f'{base}.{ext}'
+        return '/'.join(parts + [base])
 
     @staticmethod
     def _write_audio_entry(zf, entry, tmp_dir):
@@ -1276,6 +1306,8 @@ class TestCaseExportService:
             'format': entry['format'],
             'audio_type': entry.get('audio_type') or DEFAULT_AUDIO_TYPE,
         }
+        if entry.get('relative_path'):
+            packed['relative_path'] = entry['relative_path']
         if entry.get('source_md5'):
             packed['source_md5'] = entry['source_md5']
         return packed

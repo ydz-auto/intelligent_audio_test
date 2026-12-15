@@ -120,11 +120,20 @@ class ImportAudioPackage:
             if not content:
                 unavailable[source_id] = REGISTER_FAIL_REASON_MISSING_IN_PACKAGE
                 continue
+            # 存储名优先取 manifest 的语义名（导出侧记录的原名），
+            # 包内文件只是 `audios/{audio_id}.ext` 载体，不能拿它当最终文件名
+            display_name = str(item.get('name') or '').strip()
+            zip_base = _basename(zip_path)
+            ext = _ext_of(zip_path) or _ext_of(display_name) or 'wav'
+            source_filename = _ensure_audio_ext(display_name or zip_base, ext)
             entries.append({
                 'source_id': source_id,
-                'name': str(item.get('name') or _basename(zip_path) or source_id),
-                # 登记时传包内真实文件名并保留扩展名（不带扩展名会走 ffmpeg 转码分支）
-                'source_filename': _basename(zip_path),
+                'name': display_name or zip_base or str(source_id),
+                # 登记时传语义文件名并保留扩展名（不带扩展名会走 ffmpeg 转码分支）
+                'source_filename': source_filename,
+                # 可选原目录结构（含文件名）；老包无该键 → 平铺
+                'relative_path': _normalize_relative_path(
+                    item.get('relative_path', item.get('relativePath'))),
                 'file': zip_path,
                 'md5': md5,
                 # 源库 audios.md5（原始上传字节）；缺失/非法即 None，老包不受影响
@@ -245,6 +254,8 @@ def _register_entry(audio_acl, entry):
         'format': entry['format'],
         'size': entry['size'],
         'source_filename': entry['source_filename'],
+        # 原目录结构（含文件名），audio_service 据此还原存储路径
+        'relative_path': entry.get('relative_path') or '',
         # 类型透传（INT-2311）：audio_service 已支持该入参，缺省 dry
         'audio_type': entry.get('audio_type') or DEFAULT_AUDIO_TYPE,
     }
@@ -308,3 +319,20 @@ def _ext_of(path):
     if '.' not in name:
         return ''
     return name.rsplit('.', 1)[-1].lower()
+
+
+def _ensure_audio_ext(name, ext):
+    """语义文件名补齐扩展名（manifest.name 可能不带后缀）。"""
+    base = _basename(name).strip()
+    if not base:
+        return f'audio.{ext}'
+    if not _ext_of(base):
+        return f'{base}.{ext}'
+    return base
+
+
+def _normalize_relative_path(value):
+    """包内相对路径安全化：统一分隔符、去掉空段/`.`/`..`。"""
+    text = str(value or '').replace('\\', '/').strip()
+    parts = [p for p in text.split('/') if p and p not in ('.', '..')]
+    return '/'.join(parts)
