@@ -3,7 +3,7 @@
 
 前缀 /tasks/results（挂载：app.py include_router(review_router, prefix='/api/v1/tasks/results')）。
 
-权限点（seed_rbac.py INT-340 新增）：task.result.review 人工复核提交；
+权限点（scripts/seed.py（rbac 段） INT-340 新增）：task.result.review 人工复核提交；
 查询侧（计数/历史）对齐任务列表口径放行 task:read（覆盖提醒与历史展示即读任务结果）。
 AI 复核（INT-800/INT-824）：发起/驳回 task.result.ai_review（新码，seed_rbac 注册），
 历史 task:read，采纳 task.result.review（衔接权威改判，对齐设计 §6）。

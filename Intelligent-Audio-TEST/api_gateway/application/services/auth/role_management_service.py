@@ -47,7 +47,7 @@ class RoleManagementService:
 
     @staticmethod
     def list_permissions() -> Tuple[Dict, int]:
-        """全量权限点（只读，权限点由 seed_rbac.py 管理）。"""
+        """全量权限点（只读，权限点由 scripts/seed.py（rbac 段） 管理）。"""
         data, fail = call_auth_rpc('ListPermissions',
                                    auth_pb.ListPermissionsRequest(),
                                    default_error='查询权限点失败')

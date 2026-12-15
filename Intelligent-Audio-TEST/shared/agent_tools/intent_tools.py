@@ -856,7 +856,7 @@ INTENT_TOOLS: List[IntentTool] = [
 
     # ---------------- 探索-生成层（INT-2492，M2 已实现并启用） ----------------
     # 权限码口径（INT-2501）：一律取 RBAC 事实源
-    # （scripts/migrations/202608/seed_rbac.py）与同能力 MCP 工具
+    # （scripts/seed.py（rbac 段））与同能力 MCP 工具
     # （mcp_registry.py）实际使用的码，多码按 OR 判定；不自己拼不存在的码。
     # memory_write 只要求登录（记忆域无 RBAC 码，隔离由服务端构造路径 + 审批）；
     # driver_propose 在 INT-2467 用 device:update 作为持有者判定（RBAC 仍无独立

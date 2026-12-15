@@ -2,7 +2,7 @@
 """评估维度族定义（按 task_type_code 配置化取值）
 
 打断族现状口径：interruption_metrics 主维 + 打断检查/恢复时延、连贯性、
-相关性、适应性子维（scripts/migrations/202609/seed_interruption_dimensions.py）。
+相关性、适应性子维（scripts/seed_data.json 的打断维度快照）。
 族标识必须走本枚举集合，禁止硬编码维度 id、禁止引入魔法字符串。
 
 新增打断族维度族谱（如 interruption_v2 结构）时须在此登记对应 task_type_code，
@@ -12,7 +12,7 @@ from enum import Enum
 
 
 class InterruptionFamilyTaskType(str, Enum):
-    """打断族 task_type_code 集合（现网金标，见 seed_interruption_dimensions.py）"""
+    """打断族 task_type_code 集合（现网金标，见 scripts/seed_data.json 的打断维度快照）"""
     METRICS = 'interruption_metrics'
     STOP_LATENCY = 'interruption_stop_latency'
     RECOVERY_LATENCY = 'interruption_recovery_latency'
@@ -30,7 +30,7 @@ def is_interruption_family_task_type(task_type_code) -> bool:
     """task_type_code 是否属于打断族。
 
     精确集合匹配而非 'interruption_' 前缀：环境音裁判族的
-    interruption_judge（seed_env_sound_judge.py）同属 interruption_ 前缀
+    interruption_judge（scripts/seed_data.json 的环境音维度快照）同属 interruption_ 前缀
     但为另一维度族，前缀匹配会误捕进 per_round 清理范围。
     """
     return task_type_code in INTERRUPTION_FAMILY_TASK_TYPES

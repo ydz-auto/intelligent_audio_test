@@ -7,7 +7,7 @@ PO 映射在 infrastructure/persistence/models/access_token_models.py。
 
 对齐 new-api user_access_tokens 口径（INT-1140/INT-1142 评审 §1）：
 - 明文 token 只生成一次（创建响应），库中只存 SHA-256 哈希 + 末 4 位 hint；
-- scopes 用现有 RBAC 权限码（scripts/migrations/202608/seed_rbac.py 130 权限点），
+- scopes 用现有 RBAC 权限码（scripts/seed.py 的 rbac 段 134 权限点），
   空列表 = 继承用户全部权限；
 - expires_at None = 永不过期（对外契约 0=永不过期）；
 - 软删（deleted_at）+ status（enabled|disabled），对齐本平台收藏/回收站语义

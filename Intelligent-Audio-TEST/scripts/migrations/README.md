@@ -17,13 +17,12 @@ python scripts/migrations/202608/add_audit_columns.py                     # ③ 
 python scripts/migrations/202608/add_reevaluated_at.py                    # ④ 重新评估列
 python scripts/migrations/202608/fix_audio_tags_types.py                  # ⑤ 列类型修复（可选）
 python scripts/migrations/202608/fix_partial_unique_indexes.py --apply    # ⑥ 部分唯一索引（可选）
-python scripts/migrations/202608/seed_rbac.py                             # ⑦ RBAC 种子数据
+python scripts/seed.py --apply --only rbac                               # ⑦ RBAC 种子（统一 seed 的 rbac 段；须在 ⑫ 之后、㉑ 之前）
 
 # ── 202609 ──────────────────────────────────────────────
 python scripts/migrations/202609/add_pass_threshold_to_eval_params.py     # ⑧ 评估阈值列
 python scripts/migrations/202609/add_task_case_device_type.py             # ⑨ 用例级设备路由列（执行域 P0）
 python scripts/migrations/202609/add_published_tasks.py                   # ⑩ 已发布任务表 + 日常任务追溯字段（任务发布功能）
-python scripts/migrations/202609/seed_voice_llm.py                        # ⑪ 算法/维度种子（按需）
 
 # ── 202610 ──────────────────────────────────────────────
 python scripts/migrations/202610/add_timestamp_db_defaults.py             # ⑫ 时间戳列补 DB 级 DEFAULT（INT-47，既有库对齐；全新库为 no-op）
@@ -38,9 +37,6 @@ python scripts/migrations/202610/add_api_device_adapter_columns.py       # ⑲ a
 python scripts/migrations/202610/cleanup_compare_report_audios_dup.py --apply  # ⑳ 存量对比报告 audios 重复对象清洗（INT-135；默认 dry-run，本环境 2026-10-11 dry-run 0 受影响、无需执行）
 python scripts/migrations/202610/fix_users_schema_drift.py --apply      # ㉑ users 表旧 schema 漂移收敛 + dev 引导用户种子（INT-156；默认 dry-run）
 python scripts/migrations/202610/add_user_oauth_bindings.py             # ㉒ 建 user_oauth_bindings 第三方账号绑定表（INT-147 打回 F1；全新库 create_all 已含，执行为全 SKIP）
-python scripts/migrations/202610/seed_turn_eval.py                      # ㉓ 逐轮话轮评估维度种子（INT-192，1 主 + 6 子；依赖 ⑪ seed_voice_llm）
-python scripts/migrations/202610/seed_env_judge.py                      # ㉔ 环境理解维度种子（INT-192，3 主；依赖 ⑪ seed_voice_llm）
-python scripts/migrations/202610/seed_interruption_v2.py                # ㉕ 打断指标 v2 维度种子（INT-192，11 主 + 时延容器 + 3 子；依赖 ⑪ seed_voice_llm）
 python scripts/migrations/202610/backfill_report_snapshot_freeze.py --apply  # ㉖ 存量已发布任务 report_snapshot 补冻结（INT-258；默认 dry-run）
 python scripts/migrations/202610/cleanup_reeval_ghost_round_rows.py --apply  # ㉗ failed 重评幽灵失败逐轮行清理（INT-364；默认 dry-run）
 python scripts/migrations/202610/add_uq_task_case_route_int604.py           # ㉘ task_case_relations (task, case, 路由) 唯一索引（INT-604；建索引前先查重，存在重复即中止）
@@ -62,13 +58,11 @@ python scripts/migrations/202610/add_pg_stat_statements_int1783.py --apply  # �
 python scripts/migrations/202610/add_api_param_field_path_int1747.py --apply    # ㊺ algorithm_api_params 补输出字段取值路径列 field_path（INT-1747 / C2，C0 §9.2 §9.3：非空按路径从厂商原始响应取嵌套值，空 = 按 param_code 取顶层键；VARCHAR(255) NULL 无索引；lock_timeout 5s 可经 DB_MIGRATION_LOCK_TIMEOUT_MS 覆盖；幂等，全新库 create_all 已含为全 SKIP）
 python scripts/migrations/202610/add_api_id_scope_int1751.py --apply  # ㊻ algorithm_api_params 补 api_id 作用域 + 唯一索引（INT-1756 C6a；幂等）
 python scripts/migrations/202610/add_data_transfer_source_maps_int1760.py  # ㊼ 建 data_transfer_source_maps 离线搬运映射表 + 唯一约束 + 两索引（INT-1760 / D0 A3-A4；建表必须在 INT-1741 ANALYZE 之前；幂等）
-python scripts/migrations/202610/seed_voice_llm_device_output_int1748.py --apply  # ㊽-1 voice_llm 设备输出声明修正种子（INT-1748 / C3：algorithm_device_params 新增 record_file=audio_file、user_wav/ai_wav 由 text 改 audio_file；只影响 rounds 轮内子键类型与音频路径归一，label 留空以便轮内展示名回落 param_code；幂等，软删行恢复；默认 dry-run。API 输出声明与 source='api' 映射归 INT-1746 ㊹，本脚本不重复）
 python scripts/migrations/202610/drop_redundant_indexes_int1784.py --apply  # ㊽-2 下线 22 个定义级冗余索引 + 废弃空表 report_detail_data（INT-1784 数据库档1 瘦身；索引名+定义双匹配才删，覆盖索引缺失则跳过；默认 dry-run）
 python scripts/migrations/202610/alter_report_studio_sources.py --apply  # ㊽-3 Report Studio 文档来源类型（INT-1763：documents 补 source_type/parent_doc_id/source_file_path/source_format/source_file_size 五列，放开 documents/chart_specs.report_id 非空，建 idx_rs_doc_source_type/idx_rs_doc_parent；幂等，列/索引存在即 SKIP）
-python scripts/migrations/202610/seed_api_eval_mapping_int1746.py --apply       # ㊽-4 voice_llm 的 API 输出声明 + source='api' 评估映射种子（INT-1746 / C1，INT-1875 补回引导链：algorithm_api_params 补 8 条 direction=output 声明——answer + session_id/round_count/total_latency/context_mode/history_count/error/rounds；param_mappings 逐未删除 llm_judge 维度补 api.answer→answer；须在 ⑪ seed_voice_llm 之后、㊽ INT-1741 ANALYZE 之前；幂等，自然键已存在即 SKIP；缺 llm_judge 维度时只补声明段）
 python scripts/migrations/202610/add_raw_payload_pointers_int1807.py --apply    # ㊽-5 test_result_dimensions 补原始报文指针列（INT-1807 / C1：response / request 两组各五列 uri+sha256+bytes+content_type+created_at，全部可空无默认无索引；只加列，应用读写路径不变；10 列合成一条 ALTER TABLE 只拿一次锁；须在 ㊽ INT-1741 ANALYZE 之前；幂等，全新库 create_all 已含为全 SKIP。存量回填另见 202610/backfill_raw_payload_pointers_int1807.py，按设计不进引导链）
 python scripts/migrations/202610/add_merge_snapshots_int1762.py --apply         # ㊽-6 建合并快照两表 evaluation_merge_snapshots / report_merge_snapshots（INT-1762 D4 跨服务合并 RPC；create_all 只建缺失表，存量库缺表即 UndefinedTable；须在 ㊽ INT-1741 ANALYZE 之前；幂等，表/索引存在即 SKIP，全新库为全 SKIP）
-python scripts/migrations/202610/fix_voice_llm_reference_params_definitions.py --apply  # ㊽-8 voice_llm 参考参数定义口径订正（INT-2040：algorithm_reference_params 7 行 annotation_code 统一 voice_llm、annotation_format 统一 json、field_path 统一 segments[].<字段>，按文档《参考参数生成器设计文档》口径；只改这三列，不新增行；须在 ⑪ seed_voice_llm 之后、㊽ INT-1741 ANALYZE 之前；幂等，取值已一致的行不进 UPDATE；默认 dry-run）
+python scripts/migrations/202610/fix_voice_llm_reference_params_definitions.py --apply  # ㊽-8 voice_llm 参考参数定义口径订正（INT-2040：algorithm_reference_params 7 行 annotation_code 统一 voice_llm、annotation_format 统一 json、field_path 统一 segments[].<字段>，按文档《参考参数生成器设计文档》口径；只改这三列，不新增行；统一 seed 的快照已是订正后的值，本步仅保留编号稳定；须在 ㊽ INT-1741 ANALYZE 之前；幂等，取值已一致的行不进 UPDATE；默认 dry-run）
 python scripts/migrations/202610/drop_published_task_type_and_case_derived_test_type.py  # ㊾ 任务类型 / 用例执行口径列下线：DROP published_tasks.type + test_cases.derived_test_type（含 ix_test_cases_derived_test_type）；任务类型 api/e2e/mixed 概念废除，执行方式只看 task_case_relations.device_type；须在 ㊽ INT-1741 ANALYZE 之前；幂等，列/索引不存在即 SKIP
 python scripts/migrations/202610/widen_case_param_scope_to_device_type.py  # ㊿-2 用例参数作用域词表改 device_type：case_algorithm_params.scope VARCHAR(10)→VARCHAR(20)（'websocket_api' 13 字符，不改宽写入必失败）+ 存量值 e2e→physical / api→http_api；须在 ㊽ INT-1741 ANALYZE 之前；幂等，列宽达标即 SKIP、值映射命中 0 行（--dry-run 预览）
 # ── 202611 ──────────────────────────────────────────────
@@ -81,8 +75,11 @@ python scripts/migrations/202611/add_agent_llm_provider_table.py --apply  # ㊾-
 python scripts/migrations/202611/add_agent_tool_call_result_code.py --apply  # ㊾-9 agent_tool_call 补 result_code 审计列（INT-2453 / 方案 §6.3：审计行 run_id / tool / args_hash / decision / latency / result_code 齐全；列可 NULL、存量不迁移；幂等，列存在即 SKIP，全新库 create_all 已含为全 SKIP；须在 ㊽ INT-1741 ANALYZE 之前）
 python scripts/migrations/202611/drop_agent_redundant_indexes_int2516.py --apply  # ㊾-10 agent_step / agent_context_snapshot 冗余索引下线（INT-2516：`ix_agent_step_run (run_id, "index")` / `ix_agent_context_snapshot_run (run_id, version)` 与同列同序唯一约束完全重复，纯写放大；ORM Index(...) 与 ㊾-8 的 INDEXES 清单已同步移除，本步兜底删存量库；按「索引名 + 定义」双匹配才 DROP，覆盖的唯一约束索引缺失时跳过并 WARN；DROP INDEX IF EXISTS 幂等，全新库为全 SKIP；默认 dry-run，须在 ㊾-8 之后、㊽ INT-1741 ANALYZE 之前）
 python scripts/migrations/202611/add_agent_approval_table.py --apply  # ㊾-11 agent_approval 写操作审批单（INT-2466 / 方案 §9.4 / §10：proposal / diff / status / expires_at / decided_by / decided_at / decision_permissions；唯一约束 (run_id, tool_call_id)、索引 (status, expires_at) / (run_id, created_at)；幂等，表/约束/索引 IF NOT EXISTS、约束先查 pg_constraint，全新库 create_all 已含为全 SKIP；默认 dry-run，引导链须在 ㊽ INT-1741 ANALYZE 之前）
-# ── 数据补齐（INT-2099，独立窗口，不进 docker 引导链）────────────────────
-python scripts/migrations/202610/seed_tag_categories_int2099.py --apply  # ㊿ 真实库标签分类数据补齐（INT-2099：按名称规则建 6 个活跃分类 + 给活跃标签补 category_id；**真实库用户数据定向补齐，不进 docker 引导链**，须负责人确认分类口径后由部署卡单独执行；只补 NULL、不动软删行、不删数据；默认 dry-run）
+# ── 统一配置种子（引导链末尾，ANALYZE 之前）──────────────────────────────
+python scripts/seed.py                 # 预览（只读，不写库）
+python scripts/seed.py --apply         # 执行：RBAC / 用户 / 算法定义与参数 / 评估维度与参数 /
+                                       # 参数映射 / 参数策略与绑定 / 系统选项 / 实验室与设备（含逻辑音箱组）
+                                       # 数据源 scripts/seed_data.json（本机库只读导出的活跃行快照）
 # ── 档4 M1（INT-1995，独立窗口，不进 docker 引导链）──────────────────────
 python scripts/migrations/202610/drop_report_cases_payload_columns_int1995.py --apply --confirm-read-path --confirm-backup --strict-24h  # ㊽-9 report_cases 九字段 payload 列 + idx_report_cases_category DROP + VACUUM FULL + ANALYZE（INT-1995 / 档4 M1；**破坏性 DDL + VACUUM FULL 长持锁，须低峰独立窗口 + 备份预案，由部署卡单独执行**；默认 dry-run，--apply 必须带 --confirm-read-path / --confirm-backup；列已删后 --apply --force-vacuum 可续跑压缩）
 python scripts/migrations/202610/sweep_report_case_snapshots_int1995.py --apply  # ㊽-10 report_case_snapshots 孤儿快照低频 sweep（INT-1995；**必须在 hard_delete_expired 之后跑**，建议月度 / 手动；子查询显式滤 NULL——PG NOT IN 遇 NULL 返回空集一条都删不掉；不建 refcount 列；默认只打印孤儿统计）
@@ -98,7 +95,7 @@ python scripts/migrations/202610/sweep_report_case_snapshots_int1995.py --apply 
 
 > ✅ **2026-10-18 修复记录（INT-659）**：已发布任务列表 `GET /api/v1/published-tasks` 恒 400（`published_tasks.type` 不存在，INT-638 接线实测发现）。已执行 ㉘：补 `type` 列 [EXEC]（`algorithm_type` 列此前已存在 [SKIP]）、建 `idx_published_task_algorithm_type`、历史快照回填 13 行（type 按快照用例级 device_type 派生 api/e2e，algorithm_type 取快照 algorithmType）。重复执行全列 [SKIP]、回填仅触碰 algorithm_type 为 NULL 的行（快照无 algorithmType 的行写出 NULL 值无变化，幂等无报错）。同批修正 ⑯ `drop_task_type_and_testcase_test_type.py` 反向冲突：`DROP_COLUMNS` 移除 `('published_tasks', 'type')`（INT-148 裁定该列保留），dry-run 确认不再尝试删除该列；本次运行库实测该脚本 dry-run 全 [SKIP]（test_tasks.type / test_cases.test_type 此前已删除）。验收实测：真实后端带/不带 `type` 筛选参数 `GET /api/v1/published-tasks` 均恢复 200。
 
-> ✅ **2026-10-18 执行记录（INT-673）**：Report Studio 业务资产 4 表已执行 ㉚（全新库 create_all 已含，执行为全 SKIP；运行库本次全部 APPLY 11 步：4 表 + 7 索引）。同批执行 ⑦ seed_rbac.py 注册 `report:studio:create/edit/undo/export` 4 码 + tester/algo_engineer 授权矩阵（幂等，重跑 0 新增）。临时库红-绿自测：建表路径 APPLY → 重复执行全 SKIP → 结构逐列与 ORM 对齐 → 销毁。
+> ✅ **2026-10-18 执行记录（INT-673）**：Report Studio 业务资产 4 表已执行 ㉚（全新库 create_all 已含，执行为全 SKIP；运行库本次全部 APPLY 11 步：4 表 + 7 索引）。同批执行 ⑦ scripts/seed.py（rbac 段） 注册 `report:studio:create/edit/undo/export` 4 码 + tester/algo_engineer 授权矩阵（幂等，重跑 0 新增）。临时库红-绿自测：建表路径 APPLY → 重复执行全 SKIP → 结构逐列与 ORM 对齐 → 销毁。
 
 > ✅ **2026-10-19 执行记录（INT-789）**：任务用例被测设备类型数据回填。⑯ 的 device_type 回填被 `test_tasks.type` 列存在性门控整体 SKIP（运行库该列先删），历史 NULL 行从未补齐 → 任务列表 E2E 任务误显「API测试」。已执行 ㉝ `--apply`：按关系表确定性回填——task_api_relations→http_api、task_device_relations→physical、websocket 前缀→websocket_api，合并容器任务按设计 §3.3 不回填；device_id 一并回填（physical=task_device_relations.device_id / API=task_api_relations.api_id）。运行库本次 ① 0 行 / ② 4154 行 / ③ 0 行：执行前 `device_type` 已全量非 NULL（FEAT 评审前实测 2877 行 NULL；开发自测阶段一次 psycopg2 隐性事务回滚失败使该批提前落为 physical，值符合评审结论"本库全 dev_only"，`device_id` 全量 NULL）；执行后 `device_type` 全量 physical + `device_id` 4154 行全部回填；重复执行三步均 0 行（幂等）。临时库红-绿自测：fresh 库九分支（device-only/api-only/兼有/合并容器/既有值/无关系/ws 前缀/http 前缀/部分迁移态）全断言通过，重跑三步全 0。
 
@@ -118,24 +115,29 @@ python scripts/migrations/202610/sweep_report_case_snapshots_int1995.py --apply 
    - `add_audit_columns.py` 读 `.env` 的 `DATABASE_URL`（支持 `--dry-run`）；
    - `fix_audio_tags_types.py` **硬编码** `postgres/postgres@localhost`，环境不同需先改脚本。
 3. **验证结果**：`python scripts/migrations/202608/add_audit_columns.py --dry-run` 输出"所有表均已包含审计列，无需迁移"即结构完整。
-4. 部分脚本用法特殊：`fix_partial_unique_indexes.py` 默认 dry-run，需 `--apply` 才真正执行；`add_laboratory_tables.py` / `seed_rbac.py` 支持 `--dry-run` / `--step N`。
+4. 部分脚本用法特殊：`fix_partial_unique_indexes.py` 默认 dry-run，需 `--apply` 才真正执行；`add_laboratory_tables.py` 支持 `--dry-run` / `--step N`；统一种子 `scripts/seed.py` 默认只读预览，需 `--apply` 才写库，`--only <段>` 只跑指定段（rbac / users / system / algorithm / evaluation / profiles / environment）。
 
 ## 生产环境（`DB_BOOTSTRAP_PROFILE=prod`）
 
-`docker/db_bootstrap_entrypoint.py` 默认是 dev 口径（完整引导链，含所有 `seed_*` 与数据迁移）。**生产禁止直接使用默认档**：
+`docker/db_bootstrap_entrypoint.py` 默认是 dev 口径（完整引导链，含统一种子 `scripts/seed.py` 与数据迁移）。**生产禁止直接使用默认档**：
 
 - 生产库的算法参数、评估参数、设备参数与映射是金标，不允许被 seed 或数据迁移改写；
-- 用 `DB_BOOTSTRAP_PROFILE=prod` 只执行结构 DDL 白名单（默认拒绝，未列入的步骤一律跳过）：
+- 用 `DB_BOOTSTRAP_PROFILE=prod` 只执行结构 DDL 白名单（默认拒绝，未列入的步骤一律跳过）。
+  **Docker 栈必须同时设 `docker/.env` 的 `DB_BOOTSTRAP_PROFILE=prod`**（compose 的
+  `db_bootstrap.environment` 已透传该变量，缺省 `dev`）——否则每次 `docker compose up`
+  都会按 dev 全链执行 `scripts/seed.py --apply`，用 `scripts/seed_data.json` 回写生产配置：
 
   ```bash
   DB_BOOTSTRAP_PROFILE=prod DATABASE_URI=... python docker/db_bootstrap_entrypoint.py
   ```
 
 - `add_param_profiles_scope.py` 在 prod 档自动降级为 `--apply --ddl-only`（只建表/索引、补 `deleted` 默认值，不搬数据、不软删算法级行、不回填绑定）；
+- 统一种子 `scripts/seed.py` 在 prod 档**只跑 rbac 段**（权限点 / 角色 / 角色-权限映射，属系统基线），
+  其余段（users / system / algorithm / evaluation / profiles / environment）不跑；
 - 以下脚本在 prod 档**永不执行**，需要时由 DBA 在变更窗口单独评估后手工执行：
-  `seed_rbac`、全部 `seed_*`、`fix_voice_llm_reference_params_definitions`、
+  `fix_voice_llm_reference_params_definitions`、
   `backfill_result_type_channel_*`、`migrate_device_params_to_profiles`、
-  `associate_devices_to_default_lab`、`seed_playback_speaker_groups`、
+  `associate_devices_to_default_lab`、
   `normalize_report_status_int2238`、`restore_api_algorithm_level`；
 - `add_pg_stat_statements_int1783.py` 也**不在** prod 白名单：`CREATE EXTENSION` 需要超级用户，生产业务账号无此权限（2026-11-02 副本演练实测整链失败）。该扩展由 DBA 用超级用户单独安装，不属于业务上线阻塞项；
 - 也可沿用 `docker-compose.simprod.yml` 的 `db_bootstrap: command: ["true"]` 整体关闭，
@@ -162,9 +164,9 @@ python scripts/migrations/202610/sweep_report_case_snapshots_int1995.py --apply 
 
 1. `add_visibility_columns_int423.py` 必须在 `remove_foreign_keys_and_soft_delete.py` **之前**——否则后者建 `(created_by_user_id, visibility)` 索引时列不存在；
 2. `add_param_profiles_scope.py --apply --ddl-only` 必须在 `add_device_id_scope.py` **之前**——后者依赖 `param_profiles` 已存在；
-3. `add_timestamp_db_defaults.py` 必须在 `seed_rbac.py` **之前**——存量库 `permissions.created_at` 无 DB 默认值，早跑会 `NotNullViolation`；
-4. `seed_rbac.py` 必须在 `fix_users_schema_drift.py` **之前**——后者依赖 `roles` 才能种子管理员；
-5. `analyze_stale_statistics_int1741.py` 必须保持末位。
+3. `add_timestamp_db_defaults.py` 必须在 `scripts/seed.py`（rbac 段）**之前**——存量库 `permissions.created_at` 无 DB 默认值，早跑会 `NotNullViolation`；
+4. `scripts/seed.py`（rbac 段）必须在 `fix_users_schema_drift.py` **之前**——后者依赖 `roles` 才能种子管理员；
+5. 全量 `scripts/seed.py` 必须排在全部结构 DDL / 数据迁移之后、`analyze_stale_statistics_int1741.py`（末位）之前。
 
 演练验收口径：
 
@@ -173,44 +175,44 @@ python scripts/migrations/202610/sweep_report_case_snapshots_int1995.py --apply 
 - 金标表行数不变：`algorithm_api_params` 0、`algorithm_device_params` 6、
   `algorithm_reference_params` 3、`param_mappings` 138（case 80 / device 42 / reference 16）。
 
-### 生产变更窗口必做的数据步骤（RBAC 自动 + 8 步手工）
+### 生产变更窗口必做的数据步骤（RBAC 自动 + 6 步手工）
 
-`seed_rbac` 已进 prod 档白名单（130 权限点 / 5 角色 / 181 角色-权限，幂等），由引导链自动执行；
-其余 8 步由 DBA 在变更窗口**按序**手工执行（均幂等，2026-11-03 干净副本从头实测）：
+`scripts/seed.py --apply --only rbac` 已进 prod 档白名单（权限点 / 角色 / 角色-权限映射，幂等），由引导链自动执行；
+其余 6 步由 DBA 在变更窗口**按序**手工执行（均幂等）：
 
 ```bash
 export DATABASE_URL=... DATABASE_URI=...   # 生产业务账号；LAB_NAME 与部署口径一致（缺省 lab-a）
-# ①~④ 存量业务数据补齐
+# ①~③ 存量业务数据补齐
 python scripts/migrations/202611/associate_devices_to_default_lab.py --apply
-python scripts/migrations/202611/seed_playback_speaker_groups.py --apply
 python scripts/migrations/202610/backfill_result_type_channel_20261029.py --apply
 python scripts/migrations/202610/migrate_cases_to_speaker_groups.py          # 用例实体音箱引用 → 逻辑音箱
-# ⑤ 引导管理员（二选一）
+# ④ 引导管理员（二选一）
 #    A. 走「首个注册用户即管理员」：跳过本步（空库 + 自助注册 → admin）
 #    B. 预置管理员：显式给强密码执行；之后注册的用户都是 guest
 #    prod 档未显式给 DEV_DEFAULT_PASSWORD 时本脚本自动跳过（不用缺省密码建号）
 DEV_DEFAULT_PASSWORD='<强密码>' python scripts/migrations/202610/fix_users_schema_drift.py --apply
-# ⑥ 登录提供方（未配置 HW_OAUTH_* 时自动跳过）
-python scripts/migrations/202610/seed_custom_oauth_providers.py
-# ⑦ 设备参数下沉为 scope=device 策略（算法级行保留作兜底层）
+# ⑤ 设备参数下沉为 scope=device 策略（算法级行保留作兜底层）
 python scripts/migrations/202611/migrate_device_params_to_profiles.py --apply
-# ⑧ 存量音频源文件 → 对象存储（只上传对象，不改 DB）
+# ⑥ 存量音频源文件 → 对象存储（只上传对象，不改 DB）
 #    生产源文件在 D:/00_static/static/audios（脚本默认主根）；
 #    主根找不到时按同一相对路径回退 C:\S2TT\...
 python scripts/migrations/202610/migrate_audios_to_oss.py --dry-run
 python scripts/migrations/202610/migrate_audios_to_oss.py
 ```
 
+> ⚠️ 原「逻辑音箱补建」与「登录提供方（华为云 OAuth）」两步随 19 个 `seed_*.py` 一并删除，
+> 统一快照种子 `scripts/seed.py` **没有等价的生产脚本**：它的 `environment` / `system` 段写的是
+> 开发库快照（设备 / API / 实验室 / 自定义 OAuth 提供方），不能对生产执行。这两项如需在生产补齐，
+> 须由 DBA 手工 SQL 或在管理后台维护。
+
 | 步骤 | 作用 | 不做的后果 |
 |------|------|-----------|
-| （自动）`seed_rbac` | prod 档自动写 130 权限点、5 角色、181 角色-权限 | 无权限/角色，登录后全部 403 |
+| （自动）`scripts/seed.py --only rbac` | prod 档自动写权限点、角色、角色-权限映射 | 无权限/角色，登录后全部 403 |
 | （自动）存量库索引/种子补齐 | `add_system_options_table`（11 条默认 KV）、`fix_users_email_unique --apply`（`uq_users_email`）、`add_logs_query_indexes_int1468`（lower() 函数索引）、`add_test_cases_group_id_index_int1470`（分组计数索引） | 设置项为空、邮箱可重复、日志检索与用例分组统计走全表扫描 |
 | `associate_devices_to_default_lab` | `laboratories` 为空时建实验室，未归属设备/播放设备挂上 | 实验室页空、逻辑音箱无法绑设备、任务按实验室路由无实验室可选 |
-| `seed_playback_speaker_groups`（依赖上一步） | 每个在用播放设备补建同名逻辑音箱组 + 组内条目 | 用例引用的逻辑音箱解析不到实体音箱 |
 | `backfill_result_type_channel_20261029` | 按通道回填 `test_results.result_type` | 存量结果全落「待补充」，按类型筛选/报告候选行退化 |
 | `migrate_cases_to_speaker_groups` | 用例 `playback_device_id` → `playback_speaker_group_id(s)` | 用例仍引用实体播放设备，与现行模型不一致 |
 | `fix_users_schema_drift --apply` | `users` 为空时种子引导管理员 | 方案 B 才有意义；方案 A 跳过，首个注册用户即 admin |
-| `seed_custom_oauth_providers` | 按 `HW_OAUTH_*` 写华为云提供方 | 未配置时跳过；账号密码登录不受影响 |
 | `migrate_device_params_to_profiles` | 建 `scope=device` 的 `default` 策略并绑定设备 | 设备参数页「策略层」恒空，只能吃算法级兜底 |
 | `migrate_audios_to_oss` | 按 `audios.file_path` 作 key 上传本地源文件 | `GET /audios/{id}/stream` 预签名 404，音频播不了 |
 
@@ -219,6 +221,33 @@ python scripts/migrations/202610/migrate_audios_to_oss.py
 `role_permissions` 181、`param_profiles` 1 / 策略参数 6 / 策略映射 42 / 设备绑定 5、
 音频 `local_found=1953 / missing_local=0`；金标 `algorithm_device_params` 6、`param_mappings` 138 不变。
 方案 A 另经应用层实测：空库首个注册用户 → admin，第二个 → guest。
+
+## 统一配置种子
+
+| 文件 | 用途 |
+|------|------|
+| [../seed.py](../seed.py) | 统一配置种子入口：按自然键幂等 upsert，全程单事务，默认只读预览，`--apply` 才写库，`--only <段>` 只跑指定段 |
+| [../seed_data.json](../seed_data.json) | 数据快照：本机库只读导出的**活跃**配置与环境数据（软删行不导出） |
+
+覆盖段与表：
+
+- `rbac`：`permissions` / `roles` / `role_permissions`
+- `users`：`users`（密码哈希 / 邮箱 / oauth_* 脱敏为 NULL，且**只在 INSERT 时写**，重跑不抹掉库内真实凭据）
+- `system`：`system_options` / `languages` / `custom_oauth_providers` / `tag_categories` / `benchmark_metric_mappings`
+- `algorithm`：`algorithm_groups` / `algorithm_definitions` / `algorithm_api_params` / `algorithm_device_params` / `algorithm_reference_params` / `case_algorithm_params`
+- `evaluation`：`categories` / `dimensions` / `evaluation_dimension_params` / `algorithm_dimension_relations` / `param_mappings` / `evaluation_strategies`
+- `profiles`：`param_profiles` / `param_profile_params` / `param_profile_mappings` / `api_param_bindings` / `device_param_bindings`
+- `environment`：`laboratories` / `devices` / `apis` / `api_rms_spl_mappings` / `playback_devices` / `spl_mappings` / `playback_speaker_groups` / `playback_speaker_group_items`
+
+行为约定：
+
+- 引用一律按自然键重新解析（维度 / 角色 / 设备 / API / 策略 / 实验室），不写死 id，全新库与存量库都能跑；
+- 命中已有行则 UPDATE、未命中才 INSERT，从不 DELETE；同键软删行会被复活（`deleted` 置回 false）；
+- 循环引用列（`dimensions.parent_dimension_id` / `playback_devices.current_spl_mapping_id` / `apis.rms_spl_mapping_id` / `param_profiles.cloned_from`）先不写，全部表处理完再回填；
+- 脱敏列只在 INSERT 时写：`apis.meta` / `apis.api_endpoints` 内的密钥为 `<YOUR_API_KEY>` 占位；
+- 连接串取 `DATABASE_URI`（兼容 `DATABASE_URL`），未设置直接失败，不连默认库。
+
+> 原 19 个 `seed_*.py`（202608/202609/202610/202611）已删除，其数据全部并入本快照。
 
 ## 脚本明细
 
@@ -232,22 +261,17 @@ python scripts/migrations/202610/migrate_audios_to_oss.py
 | [add_reevaluated_at.py](202608/add_reevaluated_at.py) | 重新评估功能 | `test_tasks` 加 `reevaluated_at` / `reevaluation_count` |
 | [fix_audio_tags_types.py](202608/fix_audio_tags_types.py) | 类型修复 | `audio_tags` 审计列 VARCHAR(36) → BIGINT（历史临时脚本遗留）；⚠️ 连接串硬编码 |
 | [fix_partial_unique_indexes.py](202608/fix_partial_unique_indexes.py) | 唯一约束与软删除冲突 | 将 UniqueConstraint 替换为部分唯一索引（`WHERE deleted = false`），软删除记录不再占用唯一键；默认 dry-run，`--apply` 执行 |
-| [seed_rbac.py](202608/seed_rbac.py) | RBAC 种子数据 | 130 个权限点、5 个系统角色（admin/tester/algo_engineer/device_admin/guest）及角色-权限映射；依赖 RBAC 表已存在（① 已建） |
 
-### 202609 — 评估维度与算法种子
+> 原 202608 的 RBAC 种子脚本及 202609/202610/202611 的全部 `seed_*.py`（共 19 个）已删除，
+> 种子统一到 [../seed.py](../seed.py) + [../seed_data.json](../seed_data.json)，见下文「统一配置种子」。
+
+### 202609 — 评估维度与算法（结构列）
 
 | 脚本 | 用途 |
 |------|------|
 | [add_pass_threshold_to_eval_params.py](202609/add_pass_threshold_to_eval_params.py) | `evaluation_dimension_params` 加 `pass_threshold` 列（评估通过阈值） |
 | [add_task_case_device_type.py](202609/add_task_case_device_type.py) | `task_case_relations` 加 `device_type` / `device_id` / `lab_id` 列及索引（执行域 P0：用例级设备路由 + 实验室扩展列） |
 | [add_published_tasks.py](202609/add_published_tasks.py) | 任务发布功能：建 `published_tasks` 表（不可变版本快照/版本链/归档）；`test_tasks` 加 `execution_source` / `published_task_id` / `published_task_version` 追溯列；`published_tasks.report_snapshot` 冻结报告列 |
-| [seed_voice_llm.py](202609/seed_voice_llm.py) | voice_llm 算法全套种子：算法定义 / 用例参数 / 设备输出字段 / API 输入输出字段 / 参考参数 / 参数映射 / 算法-维度关联（`ON CONFLICT DO NOTHING`） |
-| [seed_llm_judge_dimension.py](202609/seed_llm_judge_dimension.py) | LLM Judge 评估维度 |
-| [seed_interruption_dimensions.py](202609/seed_interruption_dimensions.py) | 打断（tor / false_takeover / takeover_latency）维度 |
-| [seed_env_sound_judge.py](202609/seed_env_sound_judge.py) | 环境音识别维度 |
-| [seed_non_interactive_latency.py](202609/seed_non_interactive_latency.py) | 非交互时延维度 |
-| [seed_noise_latency.py](202609/seed_noise_latency.py) | 噪声场景时延维度 |
-| [seed_xiaoyi_dimensions.py](202609/seed_xiaoyi_dimensions.py) | 小艺指标维度 |
 
 ### 202610 — Benchmark 排行（D1 双轨排行）
 
@@ -265,9 +289,6 @@ python scripts/migrations/202610/migrate_audios_to_oss.py
 | [add_trash_operator_and_favorites.py](202610/add_trash_operator_and_favorites.py) | CUD 操作人列 + 收藏表（INT-141） | `test_tasks`/`test_cases`/`test_reports` 补 `deleted_by_user_id`（幂等兜底补 `created_by_user_id`/`updated_by_user_id` 及索引）；建 `favorites`（task_service 管 task\|testcase）与 `report_favorites`（report_service 管 report；单库部署下 Base.metadata 表名全局唯一，不能同名复用），(user_id, entity_type, entity_id) 唯一；幂等，支持 `--dry-run` |
 | [fix_users_schema_drift.py](202610/fix_users_schema_drift.py) | users 表旧 schema 漂移收敛 + dev 引导用户种子（INT-156） | 快照恢复/旧库升级场景 users 表与 ORM 模型漂移导致任何建号必败：① `password_hash` ② `email` 置 nullable（对齐 user_models.py）；③ legacy 列 `role` 按 `roles.name` 回填 `role_id` 后 **DROP COLUMN**（⚠️ 破坏性：原值删除，代码与 202608 后数据均以 role_id 为准）；④ users 表为空时种子 dev 引导用户（`DEV_DEFAULT_USERNAME`/`DEV_DEFAULT_ROLE`/`DEV_DEFAULT_PASSWORD` 环境变量可覆盖，默认 dev_user/admin/dev_password，bcrypt 哈希）。幂等（默认 dry-run，`--apply` 执行），全新库 ①②③ 为 no-op |
 | [add_user_oauth_bindings.py](202610/add_user_oauth_bindings.py) | 建 `user_oauth_bindings` 第三方账号绑定表（INT-147 打回 F1） | 第三方身份绑定（user_id BIGINT / provider_id INTEGER / provider_user_id VARCHAR(255) / created_at）；`uq_provider_user (provider_id, provider_user_id)` 唯一约束——一个第三方身份至多绑定一个本地用户；索引 `ix_binding_user(user_id)` / `ix_user_oauth_bindings_provider_id(provider_id)`；无外键（应用层管理引用完整性）；幂等（缺约束自愈），支持 `--dry-run`；DDL 与 auth_service `UserOAuthBinding` ORM 元数据逐列对齐 |
-| [seed_turn_eval.py](202610/seed_turn_eval.py) | 逐轮话轮评估维度种子（INT-192，移植 V9.7.10 202606） | turn_eval 主维度（仅 input+映射，无 output）+ turn_evaluation 6 子维度（三分类/接管率/未接管率/误接管率/时延均值/内容均分）；param_mappings 仅挂主维度；分类→话轮接管；INSERT 显式补 sort_order/api_status/estimated_exec_time/agg_denominator/exclude_rounds（fresh create_all 库无 DB 级默认）；UPDATE 不写 status（保留运行库现状）；幂等（运行库执行零插入） |
-| [seed_env_judge.py](202610/seed_env_judge.py) | 环境理解维度种子（INT-192，移植 V9.7.10 202609） | env_judge 3 主维度（准确率 pass_rate / 平均回复时延 average / 评分 average）；case_config 轮次音频映射 3 条共享，LLM 判定维度另挂 case→correctAnswer；分类→环境理解；api_settings.group_key 仅作 V9.7.10 金标对齐保留（V9.7.31 由 task_dispatcher 运行时签名合并，不消费）；同上幂等口径 |
-| [seed_interruption_v2.py](202610/seed_interruption_v2.py) | 打断指标 v2 维度种子（INT-192，移植 V9.7.10 202609） | 11 主维度（8 数量类 COUNT 模板 + 3 评分类 SCORE 模板）+「打断时延」容器 + 3 时延子维度；Step 0 物理清理旧代 interruption_metrics 树（interruption_judge 属 seed_env_sound_judge 另一族不动）；分类→打断；同上幂等口径 |
 | [backfill_report_snapshot_freeze.py](202610/backfill_report_snapshot_freeze.py) | 存量已发布任务 `report_snapshot` 补冻结（INT-258） | 发布快照语义修正为「引用 + 冻结双轨」（冻结报告管理生成的真实报告 7 表渲染数据 + sourceReportId 引用）：report_snapshot 为空且源任务有未删报告 → 补冻结；存量 v1 旧结构且源报告仍在 → 升级 v2；无报告/无源任务 → 保持空态（v1 快照且报告已不在的保留原数据）；复用 task_service `freeze_report_snapshot` 单一事实源；幂等（schemaVersion=2 一律 SKIP）；默认 dry-run，`--apply` 执行 |
 | [cleanup_reeval_ghost_round_rows.py](202610/cleanup_reeval_ghost_round_rows.py) | failed 重评幽灵失败逐轮行清理（INT-364，移植 V9.7.10 f02ba75e 同名脚本） | 删除「逐轮失败（round_number 非空 + failed）+ 同 (result, dimension) 整体行已 completed」的幽灵行——E2E 每轮未配评估维度 + per_round 投影残留 failed 行场景下用例被永久判 failed；随附将不再有失败维度行的用例 TaskCase 恢复 completed、限定 `--task-id` 时同步任务统计；代码侧修复（failed 重评提交前清幽灵行）已随实现落地，本脚本处理存量历史数据；缺省全库扫描（任务过滤 `%(task_id)s IS NULL OR 列 = %(task_id)s`，None 绑定 NULL 恒假的静默失效已修，审计 P3 回归 tests/unit/test_int364_cleanup_script_full_db_mode.py）；幂等，默认 dry-run，`--apply` 执行 |
 | [add_uq_task_case_route_int604.py](202610/add_uq_task_case_route_int604.py) | task_case_relations (task, case, 路由) 唯一索引（INT-604 混选前置 + 评审①补录） | 同一用例可同时存在设备侧/API 侧多条 TaskCase，但 (task_id, test_case_id, COALESCE(device_type,''), COALESCE(device_id,'')) 不得重复；**建索引前先查重**——历史无 DB 唯一约束，理论存在 (task,case) 重复行，检测到即 ABORT 并列出重复行（交人工去重），避免唯一索引创建失败；幂等（索引已存在即 SKIP），支持 `--dry-run` |
@@ -290,7 +311,6 @@ python scripts/migrations/202610/migrate_audios_to_oss.py
 | [fix_voice_llm_reference_params_definitions.py](202610/fix_voice_llm_reference_params_definitions.py) | voice_llm 参考参数定义口径订正（INT-2040 参考参数恒为 0） | `algorithm_reference_params` 的 7 行把「segment 字段名」当 `annotation_code`（correct_answer / pause / input_lastword / is_return_to_topic）、把「segment 字段值类型」当 `annotation_format`（text / boolean），而生成器按文档口径拿它们比 audio_service 实返的 `code`（voice_llm）/ `format`（json）→ 行行不匹配、`GenerateReferenceParams` 恒 0 条。按 `(algorithm_type, code)` 定位这 7 行，只订正 `annotation_code → voice_llm`、`annotation_format → json`、`field_path → segments[].<code>` 三列，`param_type` / `merge_mode` / `name` / `help_text` 保留现值，不新增行、不动软删行；已纳入 `BOOTSTRAP_STEPS` ㊽-8（排在 ⑪ `seed_voice_llm` 之后、㊽ INT-1741 ANALYZE 之前，带 `--apply`）；幂等（取值已一致的行不进 UPDATE，重复执行命中 0 行），默认 dry-run 打印「改前 → 改后」对照后回滚；纯数据 UPDATE 无 DDL |
 | [drop_report_cases_payload_columns_int1995.py](202610/drop_report_cases_payload_columns_int1995.py) | 档4 M1：DROP `report_cases` 九字段 payload 列 + `idx_report_cases_category` + `VACUUM FULL`（INT-1995） | 报告用例快照外置 M1：九字段内容列（`name` / `description` / `category` / `tags` / `metrics` / `results` / `audios` / `reference_params` / `algorithm_results`）已由 R1（INT-1994）外置到 `report_case_snapshots`，本步删列 + 删 `idx_report_cases_category`（`category` 随列删）+ `VACUUM FULL` + `ANALYZE`（PG 16 只 DROP 不重写不释放磁盘）。**保留** `id` / `report_id` / `test_case_id` / `algorithm_type` / `logs` 五列（SQL 投影 / 谓词 / 体积可忽略）与 4 个指针列。前置门禁：回填门禁 0（无 NULL 指针 / 无悬空）/ 读路径已切快照（`--confirm-read-path`）/ 近 24h 无内容列写入 / VACUUM FULL 前逻辑备份（`--confirm-backup`）。**破坏性 DDL + VACUUM FULL 长持锁：不进 docker 引导链，须低峰独立窗口，由部署卡单独执行**；幂等（列已删即 SKIP，TOAST 未回收 exit 3 要求 `--force-vacuum` 续跑），默认 dry-run，`--apply` 执行 |
 | [sweep_report_case_snapshots_int1995.py](202610/sweep_report_case_snapshots_int1995.py) | `report_case_snapshots` 孤儿快照低频 sweep（INT-1995，必须 `hard_delete_expired` 之后跑） | 内容寻址共享表按报告删会打断别的报告解引用，孤儿由 anti-join 回收：`DELETE FROM report_case_snapshots WHERE sha256 NOT IN (SELECT snapshot_sha256 FROM report_cases WHERE snapshot_sha256 IS NOT NULL)`——**子查询显式滤 NULL**（PG `NOT IN` 遇 NULL 返回空集一条都删不掉）；**不建 refcount 列**（软删/搬运/替换/导入四条链路都会让计数漂移，权威引用集合永远可从 `report_cases` 重算）。建议月度 / 手动执行；不进引导链；默认只打印孤儿统计，`--apply` 删除 |
-| [seed_tag_categories_int2099.py](202610/seed_tag_categories_int2099.py) | 标签分类数据补齐（INT-2099 阶段 1） | 真实库 `tag_categories` 105 行全软删、88 条活跃 `tags.category_id` 全 NULL → 分类接口空、按分类分组只剩 `category: null`。按**名称规则**（声明式配置块，优先级：人工录制 > 打断 > 拒识 > 接管 > 恢复前文 > 环境理解）建 6 个活跃分类并给命中的活跃标签补 `category_id`，其余标签保持未分类。边界：分类按名称 upsert（同名软删行**不复活、不改写**，只按活跃行复用，重跑不产生重复）；标签**只写 `category_id IS NULL` 的活跃行**（已分配/软删标签不动，其它列一律不动）；不删任何行、不写操作人列（`created_by_user_id` 留 NULL，visibility=shared）。**真实库用户数据的定向补齐，不进 docker 引导链**：须负责人在 INT-2096 确认分类口径后（本卡阶段 2）由部署卡单独执行；默认 dry-run，`--apply` 执行。单测 `tests/unit/test_int2099_tag_category_seed.py`、隔离库验收 `tests/integration/test_int2099_tag_category_seed_real_pg.py` |
 
 > ✅ **2026-10-23 修复记录（INT-1565）**：㊳ 的派生列迁移脚本虽随 INT-1469 落盘（`202610/add_derived_test_type_int1469.py`），但**没接 docker db_bootstrap 引导链** —— `create_all` 只建缺失的表、不给已被 `create_all` 建过的存量表补列，真实库 / 隔离库始终没有 `test_cases.derived_test_type`，task_service 新镜像一重建即 `UndefinedColumn` 400（冒烟门禁 S2）。本卡把该步纳入 `docker/db_bootstrap_entrypoint.py` 的 `BOOTSTRAP_STEPS`（带 `--apply`，脚本默认 dry-run），存量库每次部署自动补列 + 按 `derive_case_test_type` 回填 + 建索引（幂等：列/索引存在即 SKIP、回填按值比对，全新建的库为全 SKIP）。真实 Postgres 临时库红-绿验收：`tests/integration/test_int1565_derived_test_type_migration_pg.py`（存量形态插入报 UndefinedColumn → `--apply` 后列 NOT NULL DEFAULT 'api' / 索引 / e2e 存量行回填正确 → 二次执行全 SKIP、待改 0）；静态守卫：`tests/unit/test_int1565_schema_migration_guard.py`（模型列必须有迁移脚本 + 迁移必须在引导链，基线快照 `tests/data/schema_baseline.json`）。**不跑 docker 引导链的环境（如本机 Postgres 并行栈的隔离库）仍需手工执行一次**：`DATABASE_URL=<隔离库连接串> python scripts/migrations/202610/add_derived_test_type_int1469.py --apply`。
 
@@ -306,9 +326,11 @@ python scripts/migrations/202610/migrate_audios_to_oss.py
 > ✅ **2026-10-25 修复记录（INT-1875）**：INT-1746（C1）的种子 `seed_api_eval_mapping_int1746.py` **文件在、但没挂进引导链** —— 集成合入 INT-1746/INT-1749（`f8a97ea94`）时整份取了 int-1749 侧的 `docker/db_bootstrap_entrypoint.py`，把 C1 分支上的追加项静默丢掉（`git diff 5e2d6cb0b f8a97ea94 -- docker/db_bootstrap_entrypoint.py` 为空，README 的执行顺序行同批丢失）。后果只落在**引导链从零建库 / 新环境**：`voice_llm` 的 `direction=output` 声明只剩主库既有的 `response_audio`，INT-1748（C3）删掉执行侧硬编码 7 字段后展示字段清单无来源，任务详情与报告的 voice_llm 结果整段降级。本卡补 ㊾ 步（带 `--apply`，排在 ⑪ `seed_voice_llm` 之后、㊽ INT-1741 `ANALYZE` 之前；INT-1748 的设备输出声明种子合入后应排在它之前）+ 恢复本 README 的执行顺序行 + `tests/unit/test_int1875_bootstrap_seed_wiring.py` 静态守卫（步骤在链内且早于 ANALYZE）。**教训**：种子脚本存在 ≠ 会被引导链执行，验收引导链类缺陷一律按「`BOOTSTRAP_STEPS` 里能否 grep 到脚本名」核对，不看文件是否落盘。
 
 ## 新增迁移脚本约定
-1. 放入 `scripts/migrations/YYYYMM/`，一个变更一个脚本，文件名即意图（`add_xxx` / `fix_xxx` / `seed_xxx`）。
+1. 放入 `scripts/migrations/YYYYMM/`，一个变更一个脚本，文件名即意图（`add_xxx` / `fix_xxx`）。
+   **不再新增 `seed_*.py`**：配置/环境种子统一改 `scripts/seed.py` + `scripts/seed_data.json`
+   （新增表要进种子时，在 `scripts/seed.py` 的 `SPECS` 登记规格并重新导出快照）。
 2. 沿用现有模板：psycopg2/SQLAlchemy 直连 + savepoint 逐表回滚 + `[SKIP]` 跳过已完成项；文件头 docstring 写明目标、幂等性、用法、依赖。
-3. 必须幂等——重复执行不得报错、不得产生重复数据（种子用 `ON CONFLICT DO NOTHING`）。
+3. 必须幂等——重复执行不得报错、不得产生重复数据。
 4. 涉及破坏性操作（DROP / 改类型）时在 docstring 与本 README 中显著标注。
 5. 执行完成后更新本 README 的「执行顺序总览」与执行记录。
 6. 「已就绪即跳过」只能按 SQLSTATE 判定（`42701` duplicate_column / `42P07` duplicate_table / `42710` duplicate_object / `42703` undefined_column / `42P01` undefined_table / `42704` undefined_object 等），**禁止按异常文本匹配**：SQLAlchemy 异常串里带原 SQL，`IF NOT EXISTS` 会让 `'exists'` 命中所有错误，把锁超时（`55P03`）当成「已存在」吞掉（INT-1652）。

@@ -4,7 +4,7 @@
 前缀 /tasks/cherry-picks（设计文档 §8 契约路径；页面文案一律中文，
 路由路径为技术标识不受文案红线约束）。
 
-权限点（seed_rbac.py INT-339 新增）：task:cherry_pick 挑选合并全操作；
+权限点（scripts/seed.py（rbac 段） INT-339 新增）：task:cherry_pick 挑选合并全操作；
 查询侧对齐任务列表口径放行 task:read（挑选器数据源即任务结果只读）。
 
 挂载：app.py 中 include_router(cherry_pick_router, prefix='/api/v1/tasks/cherry-picks')。

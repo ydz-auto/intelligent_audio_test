@@ -7,7 +7,7 @@
 
 - ``WILDCARD_PERMISSION``：超级通配，内置 ``admin`` 角色持有；
 - ``SKILL_ADMIN_PERMISSION``：TENANT 级共享 Skill 与发布审核的专属码，
-  显式授予自定义租户管理员角色（``scripts/migrations/202608/seed_rbac.py``）。
+  显式授予自定义租户管理员角色（``scripts/seed.py（rbac 段）``）。
 
 两者都是**管理员级授予**：持码即具备该域的管理员能力，网关据同一
 permissions 集合算出 ``X-User-Is-Admin`` 下发，服务端复核「该标记 +

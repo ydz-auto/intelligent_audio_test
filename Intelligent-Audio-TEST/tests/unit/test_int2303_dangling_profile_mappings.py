@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
-"""INT-2303：引导链软删维度树未级联 param_profile_mappings / 映射复制未过滤软删维度。
+"""INT-2303：映射复制未过滤软删维度 / 复制前未回收孤儿映射。
 
-两个根因各钉一组单测（不连库，用假 conn 记录 SQL）：
+（原「维度种子软删维度树未级联 param_profile_mappings」一组随 19 个 seed_*.py
+删除而移除：统一 seed 只做 upsert、不软删维度树。）
 
-1. ``202609/seed_interruption_dimensions.py::_soft_delete_dimension_tree`` 的级联
-   不含 ``param_profile_mappings``：软删维度树后，指向它的参数策略映射原样存活，
-   留下「生效映射指向已软删维度」的悬空行。
-2. ``202611/migrate_device_params_to_profiles.py::_COPY_MAPPINGS_SQL`` 不看维度
-   ``deleted``：源映射自身没软删、但维度已软删时，每轮引导都会把它复制成一条新的
-   生效策略映射。复制口径只认未软删维度，``dimension_id IS NULL``（设备侧允许不挂
-   维度）照抄；另外复制前对新旧孤儿做一次幂等回收。
+本文件钉死（不连库，用假 conn 记录 SQL）：
+
+``202611/migrate_device_params_to_profiles.py::_COPY_MAPPINGS_SQL`` 不看维度
+``deleted``：源映射自身没软删、但维度已软删时，每轮引导都会把它复制成一条新的
+生效策略映射。复制口径只认未软删维度，``dimension_id IS NULL``（设备侧允许不挂
+维度）照抄；另外复制前对新旧孤儿做一次幂等回收。
 """
 import importlib.util
 import os
@@ -27,9 +27,6 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-SEED_PATH = os.path.join(
-    PROJECT_ROOT, 'scripts', 'migrations', '202609',
-    'seed_interruption_dimensions.py')
 MIGRATION_PATH = os.path.join(
     PROJECT_ROOT, 'scripts', 'migrations', '202611',
     'migrate_device_params_to_profiles.py')
@@ -42,7 +39,6 @@ def _load(module_name, path):
     return module
 
 
-seed = _load('int2303_seed_interruption_dimensions', SEED_PATH)
 migration = _load('int2303_migrate_device_params_to_profiles', MIGRATION_PATH)
 
 
@@ -51,78 +47,7 @@ def _norm(sql):
 
 
 # ============================================================
-# 1. 软删维度树 → param_profile_mappings 级联软删
-# ============================================================
-
-class _FakeResult:
-    def __init__(self, rows=None):
-        self._rows = list(rows or [])
-        self.rowcount = len(self._rows)
-
-    def fetchall(self):
-        return self._rows
-
-    def fetchone(self):
-        return self._rows[0] if self._rows else None
-
-
-class _SeedFakeConn:
-    """按 parent_dimension_id 返回子树；记录全部 (sql, params)。"""
-
-    def __init__(self, children=None):
-        self.children = dict(children or {})
-        self.calls = []
-
-    def execute(self, stmt, params=None):
-        sql = str(stmt)
-        bound = dict(params or {})
-        self.calls.append((sql, bound))
-        if 'parent_dimension_id = :pid' in sql:
-            return _FakeResult(self.children.get(bound.get('pid'), []))
-        return _FakeResult()
-
-    def updates(self, table):
-        marker = f'update {table.lower()} set'
-        return [c for c in self.calls
-                if c[0].lower().lstrip().startswith('update')
-                and marker in _norm(c[0]).lower()]
-
-
-def test_soft_delete_tree_cascades_to_param_profile_mappings():
-    """软删维度树后，指向它的 param_profile_mappings 必须全部置 deleted=TRUE。"""
-    conn = _SeedFakeConn()
-    seed._soft_delete_dimension_tree(conn, 412, '单测')
-
-    rows = conn.updates('param_profile_mappings')
-    assert rows, '软删维度树必须级联 param_profile_mappings'
-    assert 'deleted = true' in _norm(rows[0][0]).lower()
-    assert "where dimension_id = :did" in _norm(rows[0][0]).lower()
-    assert rows[0][1]['did'] == 412
-
-
-def test_soft_delete_tree_cascades_children_profile_mappings():
-    """子维度递归软删时同样级联（子维度也能被映射引用）。"""
-    conn = _SeedFakeConn(children={412: [(413, '子维度')]})
-    seed._soft_delete_dimension_tree(conn, 412, '单测')
-
-    dids = {c[1]['did'] for c in conn.updates('param_profile_mappings')}
-    assert dids == {412, 413}
-
-
-def test_soft_delete_tree_keeps_existing_cascades():
-    """原有级联一个都不能少（新增的 param_profile_mappings 只是多一张表）。"""
-    conn = _SeedFakeConn()
-    seed._soft_delete_dimension_tree(conn, 412, '单测')
-
-    for table in ('dimensions', 'evaluation_dimension_params', 'param_mappings',
-                  'algorithm_dimension_relations', 'param_profile_mappings'):
-        rows = conn.updates(table)
-        assert rows, f'{table} 未被级联软删'
-        assert 'deleted = true' in _norm(rows[0][0]).lower(), table
-
-
-# ============================================================
-# 2. 映射复制只看未软删维度；复制前幂等回收孤儿
+# 映射复制只看未软删维度；复制前幂等回收孤儿
 # ============================================================
 
 def test_copy_mappings_sql_excludes_soft_deleted_dimension():

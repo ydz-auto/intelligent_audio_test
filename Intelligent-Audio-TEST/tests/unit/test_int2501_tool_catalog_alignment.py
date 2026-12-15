@@ -5,13 +5,12 @@
 
 1. ``ENDPOINT_PREFIXES`` 只列网关真实注册的前缀，不再返回不存在的
    ``/api/v1/trash``；回收站按「各实体路由下的 restore / purge 动作」表述。
-2. 意图工具声明的权限码必须出自 RBAC 事实源（``seed_rbac.PERMISSIONS``）
-   或同能力 MCP 工具实际使用的码；M0 暂未定码的 driver_propose 在 INT-2467
+2. 意图工具声明的权限码必须出自 RBAC 事实源（``scripts/seed_data.json`` 的
+   ``permissions``）或同能力 MCP 工具实际使用的码；M0 暂未定码的 driver_propose 在 INT-2467
    启用时改用 ``device:update``（驱动属于设备接入能力，发布仍走单独审批），
    「待规格」白名单随之清空。记忆工具（INT-2490）只要求登录：记忆域没有
    RBAC 权限码，隔离由服务端按身份构造路径 + 审批保证。
 """
-import ast
 import os
 
 os.environ.setdefault('DATABASE_URL', 'sqlite:///:memory:')
@@ -54,16 +53,12 @@ _EXPECTED_PERMISSIONS = {
 
 
 def _rbac_codes():
-    """从 RBAC 种子脚本读权限码全集（静态解析，不连库）。"""
-    path = os.path.join(_REPO_ROOT, 'scripts', 'migrations', '202608',
-                        'seed_rbac.py')
+    """从统一 seed 的数据快照读权限码全集（静态读取，不连库）。"""
+    import json
+    path = os.path.join(_REPO_ROOT, 'scripts', 'seed_data.json')
     with open(path, encoding='utf-8') as fh:
-        tree = ast.parse(fh.read())
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and \
-                getattr(node.targets[0], 'id', '') == 'PERMISSIONS':
-            return {ast.literal_eval(elt)[0] for elt in node.value.elts}
-    raise AssertionError('seed_rbac.PERMISSIONS 未找到')
+        data = json.load(fh)
+    return {row['name'] for row in data['tables']['permissions']}
 
 
 def _gateway_paths():

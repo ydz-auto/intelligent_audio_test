@@ -3,8 +3,8 @@
 
 隔离库口径（负责人指定 intelligent_audio_test_test）下，UI 用例需要：
 1. permissions/roles/role_permissions 有 RBAC 种子（否则注册用户无任何权限，
-   路由守卫把所有页面弹回首页）——种子由 scripts/migrations/202608/seed_rbac.py
-   以 DATABASE_URI 指向隔离库重播（幂等，已存在则跳过）；
+   路由守卫把所有页面弹回首页）——种子由 scripts/seed.py 的 rbac 段
+   以 DATABASE_URI 指向隔离库重播（幂等，按自然键 upsert）；
 2. 存在可登录的 admin 账号（空库首个注册用户自动获 admin 角色，见
    auth_service handle_create_user 的 _FIRST_USER_ROLE_NAME 逻辑）。
 
@@ -18,7 +18,7 @@ import sys
 import psycopg2
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-SEED_RBAC = os.path.join(PROJECT_ROOT, 'scripts', 'migrations', '202608', 'seed_rbac.py')
+SEED_SCRIPT = os.path.join(PROJECT_ROOT, 'scripts', 'seed.py')
 
 
 def isolated_db_url() -> str:
@@ -59,9 +59,10 @@ def seed_rbac(url: str) -> None:
     env['DATABASE_URI'] = url
     env.pop('DATABASE_URL', None)  # 脚本只读 DATABASE_URI，防止串库歧义
     proc = subprocess.run(
-        [sys.executable, SEED_RBAC],
+        [sys.executable, SEED_SCRIPT, '--apply', '--only', 'rbac'],
         cwd=PROJECT_ROOT, env=env, capture_output=True, text=True, timeout=120,
     )
     if proc.returncode != 0:
         raise RuntimeError(
-            f'seed_rbac.py 失败（exit {proc.returncode}）:\n{proc.stdout[-800:]}\n{proc.stderr[-800:]}')
+            f'scripts/seed.py --only rbac 失败（exit {proc.returncode}）:\n'
+            f'{proc.stdout[-800:]}\n{proc.stderr[-800:]}')

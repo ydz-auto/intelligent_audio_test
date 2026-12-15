@@ -45,10 +45,9 @@
 INT-2303（悬空映射）：
     复制口径只认「维度未软删」的源行（``dimension_id IS NULL`` 的行照抄——设备侧
     允许不挂维度），并在处理任何算法类型之前先回收旧部署遗留的「生效映射 → 已
-    软删维度」行（幂等 UPDATE，重复执行命中 0 行）。维度树被软删时，
-    ``202609/seed_interruption_dimensions.py`` 的级联也同步软删
-    ``param_profile_mappings``；两处合起来不再产生悬空引用。硬删仍走数据清理卡
-    （INT-2294），不进引导链。
+    软删维度」行（幂等 UPDATE，重复执行命中 0 行）。维度树被软删时，维度种子的
+    级联也同步软删 ``param_profile_mappings``；两处合起来不再产生悬空引用。硬删
+    仍走数据清理卡（INT-2294），不进引导链。
 
 用法：
     python scripts/migrations/202611/migrate_device_params_to_profiles.py            # 预览

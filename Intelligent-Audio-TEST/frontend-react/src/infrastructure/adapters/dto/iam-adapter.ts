@@ -2,7 +2,7 @@
  * IAM/系统设置 DTO → 领域模型适配器（infrastructure 层，INT-729 接线）。
  * snake_case → camelCase 收敛只发生在本层；interfaces/application 只消费
  * camelCase 领域对象。角色/权限码与中文名映射照 ROLE_META / PERMISSION_CATALOG
- * 事实来源（seed_rbac.py，INT-347 §2.0）。
+ * 事实来源（scripts/seed.py（rbac 段），INT-347 §2.0）。
  */
 import { ROLE_META } from '@/domain/models/role'
 import type { PlatformRole } from '@/domain/models/role'

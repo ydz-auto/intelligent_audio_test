@@ -3,7 +3,7 @@
 
 表：custom_oauth_providers
 存储自定义 OAuth 提供方配置（授权码模式），华为云等预置提供方
-以数据行形态存在（scripts/migrations/202610/seed_custom_oauth_providers.py）。
+以数据行形态存在（scripts/seed_data.json 的 custom_oauth_providers）。
 """
 from shared.models.database import Base, utc8now
 from sqlalchemy import (

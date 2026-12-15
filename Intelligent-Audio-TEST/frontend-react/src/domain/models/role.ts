@@ -1,6 +1,6 @@
 /**
  * 角色领域模型（domain 层）。
- * 事实来源：seed_rbac.py:174-253（五系统角色 + 角色×权限串全量，INT-347 §2.0 实测）。
+ * 事实来源：scripts/seed.py（rbac 段）:174-253（五系统角色 + 角色×权限串全量，INT-347 §2.0 实测）。
  * 字段口径沿用 auth_service/domain/entities/role.py：is_system 内置角色不可删除、
  * admin 的 `*` 不可移除（role_bp.py:56 实测约束）。
  */
@@ -37,7 +37,7 @@ export const ROLE_META: Record<RoleCode, { name: string; description: string }> 
   guest: { name: '游客', description: '只读访问报告与首页统计' },
 }
 
-/** 五系统角色（seed_rbac.py:174-180 ROLES 全量） */
+/** 五系统角色（scripts/seed.py（rbac 段）:174-180 ROLES 全量） */
 export const SYSTEM_ROLES: PlatformRole[] = [
   {
     id: 'role-admin',

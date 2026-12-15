@@ -47,7 +47,7 @@ python scripts/reset_test_db.py      # 冒烟后清库
    不参与日常回归）；
 2. **隔离库守卫**：`/health` 上报的 database 必须等于
    `intelligent_audio_test_test`；指向共享业务库或字段缺失 → 整会话 FAIL；
-3. **引导自举**：隔离库 RBAC 种子（`scripts/migrations/202608/seed_rbac.py`
+3. **引导自举**：隔离库 RBAC 种子（`scripts/seed.py（rbac 段）`
    幂等重播）+ admin 账号（空库首注册即 admin 角色，与 .env `DEV_DEFAULT_*`
    同口径 admin/admin123）。
 

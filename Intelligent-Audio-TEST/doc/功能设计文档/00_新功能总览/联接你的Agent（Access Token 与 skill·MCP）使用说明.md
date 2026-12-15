@@ -24,7 +24,7 @@
 - **覆盖（经 skill / MCP 暴露）**：task / case / audio / device / evaluation / report / algorithm / tag / group 业务接口；`:share` 数据可见性分享点；data-transfer（task 导出 / 导入）；favorites / trash（收藏 / 回收站，INT-141）；benchmarks；report-studio（对话式报告工作台）。
 - **除外（不暴露）**：auth users / roles / permissions / oauth-providers（系统设置）、auth me / self / change-password / OAuth 绑定（个人信息）、option（系统设置）、system health / status。
 - **待负责人验收核对**：logs 域只读（`log:read`）倾向覆盖、`log:manage` / `log:websocket` 倾向除外；SSE `/api/v1/sse` 倾向除外（长连接推送）。
-- scopes 目录从 `scripts/migrations/202608/seed_rbac.py` 130 权限点中挑「业务可暴露子集」生成，前端个人配置页按目录勾选。
+- scopes 目录从 `scripts/seed.py（rbac 段）` 130 权限点中挑「业务可暴露子集」生成，前端个人配置页按目录勾选。
 
 ### 1.3 契约来源与实现状态
 
@@ -75,7 +75,7 @@ Access Token 是平台为外部 agent / skill / MCP 调用能力接口签发的�
 
 - token 的**生效权限 = 用户当前权限 ∩ token scopes**：网关每次请求实时拉取用户当前权限再取交集，不使用 JWT 内嵌权限快照（用户权限被实时收回即从生效集消失）。
 - 勾选 scopes 后，越权请求返回 403；不勾选（继承全部）时，权限与用户当前权限一致。
-- scopes 必须使用现有 RBAC 权限码（seed_rbac.py 130 权限点中的业务可暴露子集）；非法权限码创建时报错。
+- scopes 必须使用现有 RBAC 权限码（scripts/seed.py（rbac 段） 130 权限点中的业务可暴露子集）；非法权限码创建时报错。
 
 ### 2.4 有效时间
 

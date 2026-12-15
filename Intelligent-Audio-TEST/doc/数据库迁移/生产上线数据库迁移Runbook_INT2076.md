@@ -7,6 +7,13 @@
 > （Phase 0~6），是 INT-2077（隔离库补跑取证）与生产部署卡的**执行契约**。
 > **不改任何迁移脚本代码、不跑迁移**；发现的脚本缺陷以实施卡登记（§10）。与 INT-2075 基线冲突以本文件为准。
 
+> ⚠️ **2026-12-11 变更**：`scripts/migrations` 下 19 个 `seed_*.py` 已删除，配置种子统一为
+> `scripts/seed.py` + `scripts/seed_data.json`（按自然键幂等 upsert）。本文件中出现的所有
+> `seed_*.py` 步骤号（如 14~20、30~32、36、49）均为**历史记录**，实际执行改以
+> `docker/db_bootstrap_entrypoint.py` 的 `BOOTSTRAP_STEPS` 为准；prod 档统一种子只跑
+> `--only rbac`。原「逻辑音箱补建」「自定义 OAuth 提供方」两步已无等价生产脚本，
+> 需由 DBA 手工维护。
+
 ## 0.0 执行口径更新（2026-11-03，**以本节为准**；下文 §2~§8 为历史版本，仅作脚本级参考）
 
 > 依据：用 `D:\新建文件夹\1101.rar` 解出的干净副本（Windows PG 16.15，端口 15441）从头跑通
@@ -39,7 +46,7 @@ python scripts/migrations/202610/backfill_result_type_channel_20261029.py --appl
 python scripts/migrations/202610/migrate_cases_to_speaker_groups.py            # ④ 用例→逻辑音箱
 # ⑤ 引导管理员：二选一（见 §C）；prod 档未显式给 DEV_DEFAULT_PASSWORD 会自动跳过
 DEV_DEFAULT_PASSWORD='<强密码>' python scripts/migrations/202610/fix_users_schema_drift.py --apply
-python scripts/migrations/202610/seed_custom_oauth_providers.py                # ⑥ 需 HW_OAUTH_*，否则跳过
+python scripts/seed_data.json 的 custom_oauth_providers                # ⑥ 需 HW_OAUTH_*，否则跳过
 python scripts/migrations/202611/migrate_device_params_to_profiles.py --apply  # ⑦ 设备参数下沉
 python scripts/migrations/202610/migrate_audios_to_oss.py --dry-run            # ⑧ 音频先 dry-run
 python scripts/migrations/202610/migrate_audios_to_oss.py
@@ -160,7 +167,7 @@ python scripts/migrations/202610/migrate_audios_to_oss.py
 | 3 | `migrations/202608/add_audit_columns.py` | — | 审计/软删列逐表兜底 |
 | 4 | `migrations/202608/add_reevaluated_at.py` | — | 重评列 |
 | 5 | `migrations/202608/add_laboratory_tables.py` | — | 实验室扩展 |
-| 6 | `migrations/202608/seed_rbac.py` | — | RBAC 权限点 + 5 角色；⚠️ 前置 INT-47（§2-5） |
+| 6 | `scripts/seed.py（rbac 段）` | — | RBAC 权限点 + 5 角色；⚠️ 前置 INT-47（§2-5） |
 | 7 | `migrations/202609/add_pass_threshold_to_eval_params.py` | — | 评估阈值列 |
 | 8 | `migrations/202609/add_task_case_device_type.py` | — | 用例级设备路由列 |
 | 9 | `migrations/202609/add_published_tasks.py` | — | 已发布任务表 + 追溯列 |
@@ -213,12 +220,12 @@ python scripts/migrations/202610/migrate_audios_to_oss.py
 | # | 脚本 | 跳过判据（核对 SQL，命中即跳过） | 盲跑风险 | 依赖 |
 |---|---|---|---|---|
 | 14 | `202609/seed_voice_llm.py` | `SELECT id FROM algorithm_definitions WHERE type='voice_llm' AND deleted=false` 有行，且 `algorithm_device_params` 已有 7 字段 | Step3/5/7 对已配库是**回退**（删会话协议字段、软删 param_mappings） | 15~20/30~32/52 的底层 |
-| 15 | `202609/seed_interruption_dimensions.py` | `dimensions` 该 task_type_code 族有行 | 按金标 UPDATE | 14 |
+| 15 | `202609/scripts/seed_data.json 的打断维度快照` | `dimensions` 该 task_type_code 族有行 | 按金标 UPDATE | 14 |
 | 16 | `202609/seed_noise_latency.py` | `task_type_code='noise_latency'` 有行 | 按金标 UPDATE | 14 |
 | 17 | `202609/seed_reject_judge.py` | `task_type_code='reject_judge'` 有行 | 按金标 UPDATE | 14 |
 | 18 | `202609/seed_non_interactive_latency.py` | `task_type_code='non_interactive_latency'` 有行 | 按金标 UPDATE | 14 |
 | 19 | `202609/seed_xiaoyi_dimensions.py` | 6 个 task_type_code 族有行 | task_type_code 变更时**软删旧记录并新建** | 14 |
-| 20 | `202609/seed_env_sound_judge.py` | `task_type_code IN ('rejection_judge','interruption_judge')` 有行 | 按金标 UPDATE | 14 |
+| 20 | `202609/scripts/seed_data.json 的环境音维度快照` | `task_type_code IN ('rejection_judge','interruption_judge')` 有行 | 按金标 UPDATE | 14 |
 | 30 | `202610/seed_turn_eval.py` | `task_type_code IN ('turn_eval','turn_evaluation')` 有行 | 按金标 UPDATE（UPDATE 不写 status） | 14 |
 | 31 | `202610/seed_env_judge.py` | `task_type_code='env_judge'` 有行 | 全字段 UPDATE + 软删定义外残留参数 | 14 |
 | 32 | `202610/seed_interruption_v2.py` | 新 11+3 名单主维度存在 | Step0 **物理删除**不在名单的旧代 interruption_metrics 树 | 14 |

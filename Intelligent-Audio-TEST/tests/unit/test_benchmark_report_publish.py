@@ -466,25 +466,28 @@ class TestGrpcServicer:
 
 class TestRbacSeed:
     def test_report_permissions_seeded_and_granted(self):
-        import importlib.util
+        import json
         from pathlib import Path
 
-        spec = importlib.util.spec_from_file_location(
-            'seed_rbac', str(Path(__file__).resolve().parents[2]
-                             / 'scripts' / 'migrations' / '202608' / 'seed_rbac.py'))
-        seed_rbac = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(seed_rbac)
-
-        perm_names = {name for name, _ in seed_rbac.PERMISSIONS}
+        data = json.loads(
+            (Path(__file__).resolve().parents[2] / 'scripts' / 'seed_data.json')
+            .read_text(encoding='utf-8'))
+        tables = data['tables']
+        perm_names = {row['name'] for row in tables['permissions']}
         assert 'benchmark:report:read' in perm_names
         assert 'benchmark:report:publish' in perm_names
         # tester / algo_engineer 均获授
-        assert 'benchmark:report:read' in seed_rbac.TESTER_PERMS
-        assert 'benchmark:report:publish' in seed_rbac.TESTER_PERMS
-        assert 'benchmark:report:read' in seed_rbac.ALGO_ENGINEER_PERMS
-        assert 'benchmark:report:publish' in seed_rbac.ALGO_ENGINEER_PERMS
+        role_names = {row['id']: row['name'] for row in tables['roles']}
+        perm_ids = {row['id']: row['name'] for row in tables['permissions']}
+        granted = {}
+        for row in tables['role_permissions']:
+            granted.setdefault(role_names[row['role_id']], set()).add(
+                perm_ids[row['permission_id']])
+        for role in ('tester', 'algo_engineer'):
+            assert 'benchmark:report:read' in granted[role], role
+            assert 'benchmark:report:publish' in granted[role], role
         # admin 超级通配 * 仍可用
-        assert '*' in seed_rbac.PERMISSIONS[-1]
+        assert '*' in perm_names
 
 
 # ==================== report_service HTTP 直连（FastAPI 路由） ====================

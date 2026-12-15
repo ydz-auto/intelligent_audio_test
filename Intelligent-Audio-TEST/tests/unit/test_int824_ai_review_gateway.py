@@ -390,17 +390,26 @@ def test_ai_review_record_dto_shape():
     assert dto2.confidence is None
 
 
-# ==================== seed_rbac 权限注册 ====================
+# ==================== RBAC 种子权限注册 ====================
 
 def test_seed_rbac_registers_ai_review_permission():
+    import json
     from pathlib import Path
     repo_root = Path(__file__).resolve().parents[2]
-    src = (repo_root / 'scripts' / 'migrations' / '202608' / 'seed_rbac.py').read_text(
-        encoding='utf-8')
-    assert "('task.result.ai_review'," in src  # PERMISSIONS 注册
-    assert "'task.result.ai_review'," in src   # TESTER_PERMS 授予
-    # admin 通配（'*'）覆盖新码；algo_engineer 未授（负责人拍板项，本卡不授）
-    assert "('*', '超级权限" in src
+    data = json.loads((repo_root / 'scripts' / 'seed_data.json').read_text(
+        encoding='utf-8'))
+    tables = data['tables']
+    perm_names = {row['name'] for row in tables['permissions']}
+    assert 'task.result.ai_review' in perm_names  # PERMISSIONS 注册
+    role_names = {row['id']: row['name'] for row in tables['roles']}
+    perm_ids = {row['id']: row['name'] for row in tables['permissions']}
+    granted = {}
+    for row in tables['role_permissions']:
+        granted.setdefault(role_names[row['role_id']], set()).add(
+            perm_ids[row['permission_id']])
+    assert 'task.result.ai_review' in granted['tester']   # TESTER_PERMS 授予
+    # admin 通配（'*'）覆盖新码
+    assert '*' in perm_names
 
 
 def test_ai_review_service_methods_exist():

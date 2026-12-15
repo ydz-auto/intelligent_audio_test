@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""INT-423 数据可见性基座实方言验收：迁移脚本 + seed_rbac 在真实 PostgreSQL 上复核。
+"""INT-423 数据可见性基座实方言验收：迁移脚本 + 统一 seed（rbac 段）在真实 PostgreSQL 上复核。
 
 tests/unit/test_int423_visibility_base.py 已验证 shared 层语义（Visibility 枚举 /
 visibility_filter 三助手 / AuditEvent）；本文件按 INT-337/INT-364 验收同款方式
@@ -10,7 +10,7 @@ visibility_filter 三助手 / AuditEvent）；本文件按 INT-337/INT-364 验�
 - 10 表 visibility 列 NOT NULL DEFAULT 'shared'，存量行自动回填 shared（零回归）；
   published_tasks 补 created_by_user_id（存量置 NULL，不回填）；
   各表 visibility 单列索引 + 高频 5 表 (created_by_user_id, visibility) 复合索引齐备；
-- seed_rbac.py 幂等重跑授予 7 个 share 权限点：tester 全给、
+- scripts/seed.py --only rbac 幂等重跑授予 7 个 share 权限点：tester 全给、
   algo_engineer 给 report:share/evaluation:share、admin 通配 '*' 自动覆盖。
 
 DB：本文件模块级夹具整库创建 → 真实 PO 建表 → 用后即删（测试数据不落库外）。
@@ -39,8 +39,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 _MIGRATION = os.path.join(
     PROJECT_ROOT, 'scripts', 'migrations', '202610',
     'add_visibility_columns_int423.py')
-_SEED_RBAC = os.path.join(
-    PROJECT_ROOT, 'scripts', 'migrations', '202608', 'seed_rbac.py')
+_SEED = os.path.join(PROJECT_ROOT, 'scripts', 'seed.py')
 
 VISIBILITY_TABLES = (
     'test_tasks', 'test_cases', 'test_case_groups', 'tags', 'tag_categories',
@@ -92,12 +91,12 @@ def int423_pg_db(storage_env):
     admin.close()
 
 
-def _run_script(script, env_extra):
+def _run_script(script, env_extra, args=()):
     """以真实 CLI 方式运行迁移/种子脚本（独立进程，环境变量注入连接串）。"""
     env = dict(os.environ)
     env.update(env_extra)
     proc = subprocess.run(
-        [sys.executable, script], env=env, cwd=PROJECT_ROOT,
+        [sys.executable, script, *args], env=env, cwd=PROJECT_ROOT,
         capture_output=True, text=True)
     return proc
 
@@ -107,7 +106,7 @@ def _run_migration(uri):
 
 
 def _run_seed_rbac(uri):
-    return _run_script(_SEED_RBAC, {'DATABASE_URI': uri})
+    return _run_script(_SEED, {'DATABASE_URI': uri}, ('--apply', '--only', 'rbac'))
 
 
 class TestVisibilityMigrationRealPG:
@@ -191,7 +190,7 @@ class TestVisibilityMigrationRealPG:
 
 
 class TestSeedRbacSharePermissionsRealPG:
-    """验收④：seed_rbac 幂等重跑授予 7 新权限点，role→权限映射正确。"""
+    """验收④：统一 seed 的 rbac 段幂等重跑授予 7 新权限点，role→权限映射正确。"""
 
     def test_seed_rbac_idempotent_and_share_mappings(self, int423_pg_db):
         uri = int423_pg_db

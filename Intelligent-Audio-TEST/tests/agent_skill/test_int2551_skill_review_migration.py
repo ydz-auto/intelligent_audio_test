@@ -139,10 +139,12 @@ def test_model_registered_in_create_all_tables():
 
 
 def test_rbac_registers_admin_permission():
-    path = os.path.join(PROJECT_ROOT, 'scripts', 'migrations', '202608',
-                        'seed_rbac.py')
-    text = open(path, encoding='utf-8').read()
-    assert "('agent:skill:admin'" in text
+    import json
+    path = os.path.join(PROJECT_ROOT, 'scripts', 'seed_data.json')
+    with open(path, encoding='utf-8') as fh:
+        data = json.load(fh)
+    names = {row['name'] for row in data['tables']['permissions']}
+    assert 'agent:skill:admin' in names
 
 
 def test_no_status_action_magic_strings():

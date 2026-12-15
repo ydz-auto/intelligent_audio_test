@@ -4,7 +4,7 @@
 背景：各服务 PO 的 created_at / updated_at / received_at / published_at /
 computed_at 等时间戳列此前仅有 SQLAlchemy ORM 层默认值（default=utc8now），
 ``Base.metadata.create_all()`` 建出的表 NOT NULL 但不带 DB 级 DEFAULT，
-裸 SQL INSERT（如 seed_rbac.py）在全新库上报 NotNullViolation：
+裸 SQL INSERT（如只写业务列的种子脚本）在全新库上报 NotNullViolation：
 
     sqlalchemy.exc.IntegrityError: (psycopg2.errors.NotNullViolation)
     null value in column "created_at" of relation "permissions" ...

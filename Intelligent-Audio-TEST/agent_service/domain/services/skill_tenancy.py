@@ -25,7 +25,7 @@ from shared.constants.permissions import (
     SKILL_ADMIN_PERMISSION, WILDCARD_PERMISSION,
 )
 
-# 网关 RBAC 权限码（与 api_gateway/routes/agent_skill_bp.py、seed_rbac.py
+# 网关 RBAC 权限码（与 api_gateway/routes/agent_skill_bp.py、scripts/seed.py（rbac 段）
 # 同一值，字面值只存在于 shared.constants.permissions）
 TENANT_ADMIN_PERMISSION = SKILL_ADMIN_PERMISSION
 

@@ -1,7 +1,7 @@
 """角色与权限点管理路由 — interfaces 层（INT-30）
 
 全部挂 /api/v1/auth 前缀，admin 独占端点（require_permission 标注，
-spec §3.16）；权限点仅只读暴露（由 seed_rbac.py 管理）。
+spec §3.16）；权限点仅只读暴露（由 scripts/seed.py（rbac 段） 管理）。
 """
 from fastapi import APIRouter
 

@@ -15,13 +15,10 @@ provider 验证」要求，mock IdP 为真实 TCP 服务而非 monkeypatch）。
 - AC2 权限回归：guest 访问 /oauth-providers 403；admin 200
 - AC3 华为云预置：/auth/login 入口在 DB 无记录时回退环境预置提供方
   （30x 授权 URL 等效旧硬编码行为，state 可验签）
-- seed_custom_oauth_providers 幂等（二次执行不覆盖/不重复；未配置环境
-  变量时跳过）
 
 不依赖外部服务：auth_config_service 代理以真实 AuthServicer 注入
 （进程内直连，与 test_g3_oauth_provider_management 同款模式）。
 """
-import importlib.util
 import json
 import os
 import tempfile
@@ -50,7 +47,6 @@ os.environ.setdefault('OSS_ACCESS_KEY', 'test')
 os.environ.setdefault('OSS_SECRET_KEY', 'test')
 
 from sqlalchemy import BigInteger
-from sqlalchemy import create_engine
 from sqlalchemy.ext.compiler import compiles
 
 from shared.models.database import init_db, get_db_session, get_engine, remove_db_session
@@ -736,58 +732,3 @@ class TestPresetProviderDisableHttp:
         finally:
             session.delete(row)
             session.commit()
-
-
-class TestSeedCustomOAuthProvidersScript:
-    """seed_custom_oauth_providers.py：幂等 + 未配置环境变量跳过。"""
-
-    def _load_seed_module(self):
-        path = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
-            '..', '..', 'scripts', 'migrations', '202610',
-            'seed_custom_oauth_providers.py')
-        spec = importlib.util.spec_from_file_location(
-            f'seed_custom_oauth_providers_{_RUN}', path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    def _make_db(self, tmp_path, name):
-        from shared.models.database import Base
-        from auth_service.infrastructure.persistence.models import (
-            CustomOAuthProvider,
-        )
-        engine = create_engine(
-            f'sqlite:///{tmp_path / name}')
-        Base.metadata.create_all(bind=engine,
-                                 tables=[CustomOAuthProvider.__table__])
-        return engine
-
-    def _count(self, engine):
-        from sqlalchemy import text
-        with engine.begin() as conn:
-            return conn.execute(text(
-                'SELECT COUNT(*) FROM custom_oauth_providers')).scalar()
-
-    def test_seed_idempotent_and_skip_without_env(self, tmp_path,
-                                                  monkeypatch):
-        module = self._load_seed_module()
-        monkeypatch.setenv('HW_OAUTH_CLIENT_ID', 'hw-seed-1')
-        monkeypatch.setenv('HW_OAUTH_CLIENT_SECRET', 'hw-seed-secret')
-
-        engine = self._make_db(tmp_path, 'seed.db')
-        with engine.begin() as conn:
-            module.seed_providers(conn)
-        assert self._count(engine) == 1
-
-        # 二次执行：slug 已存在 → 跳过（不覆盖、不重复）
-        with engine.begin() as conn:
-            module.seed_providers(conn)
-        assert self._count(engine) == 1
-
-        # 未配置 HW_OAUTH_CLIENT_ID → 跳过插入
-        monkeypatch.delenv('HW_OAUTH_CLIENT_ID', raising=False)
-        engine2 = self._make_db(tmp_path, 'seed2.db')
-        with engine2.begin() as conn:
-            module.seed_providers(conn)
-        assert self._count(engine2) == 0

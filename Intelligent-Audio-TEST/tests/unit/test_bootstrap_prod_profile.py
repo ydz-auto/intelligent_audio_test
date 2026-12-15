@@ -25,27 +25,13 @@ os.environ.setdefault('OSS_ACCESS_KEY', 'test')
 os.environ.setdefault('OSS_SECRET_KEY', 'test')
 os.environ.setdefault('DATABASE_URL', 'postgresql://u:p@localhost:1/unused')
 
-# 生产绝对不允许执行的数据脚本（seed / 数据迁移 / 回填）
-# 例外：seed_rbac 属系统基线（权限点/角色），已进 prod 白名单
+# 生产绝对不允许执行的数据脚本（数据迁移 / 回填）
+# 例外：统一 seed 的 rbac 段（权限点/角色）已进 prod 白名单，其余段不跑
 PROD_FORBIDDEN = {
-    'scripts/migrations/202609/seed_voice_llm.py',
-    'scripts/migrations/202609/seed_interruption_dimensions.py',
-    'scripts/migrations/202609/seed_noise_latency.py',
-    'scripts/migrations/202609/seed_reject_judge.py',
-    'scripts/migrations/202609/seed_non_interactive_latency.py',
-    'scripts/migrations/202609/seed_xiaoyi_dimensions.py',
-    'scripts/migrations/202609/seed_env_sound_judge.py',
-    'scripts/migrations/202610/seed_turn_eval.py',
-    'scripts/migrations/202610/seed_env_judge.py',
-    'scripts/migrations/202610/seed_interruption_v2.py',
-    'scripts/migrations/202610/seed_custom_oauth_providers.py',
-    'scripts/migrations/202610/seed_voice_llm_device_output_int1748.py',
-    'scripts/migrations/202610/seed_api_eval_mapping_int1746.py',
     'scripts/migrations/202610/fix_voice_llm_reference_params_definitions.py',
     'scripts/migrations/202610/backfill_result_type_channel_20261029.py',
     'scripts/migrations/202611/migrate_device_params_to_profiles.py',
     'scripts/migrations/202611/associate_devices_to_default_lab.py',
-    'scripts/migrations/202611/seed_playback_speaker_groups.py',
     'scripts/migrations/202611/normalize_report_status_int2238.py',
     'scripts/migrations/202611/restore_api_algorithm_level.py',
 }
@@ -81,12 +67,16 @@ def test_prod_profile_is_ddl_only_default_deny(monkeypatch):
 
 
 def test_prod_includes_rbac_seed_before_bootstrap_user(monkeypatch):
-    """RBAC 属系统基线（130 权限 / 5 角色），必须进 prod 档，
+    """RBAC 属系统基线（权限点 / 角色），必须进 prod 档（统一 seed 只跑 rbac 段），
     且排在 fix_users_schema_drift 之前——否则 roles 缺失、引导管理员被跳过。"""
     monkeypatch.setenv('DB_BOOTSTRAP_PROFILE', 'prod')
-    scripts = [step[1] for step in _bootstrap.select_steps()]
-    assert 'scripts/migrations/202608/seed_rbac.py' in scripts
-    assert scripts.index('scripts/migrations/202608/seed_rbac.py') < \
+    steps = _bootstrap.select_steps()
+    scripts = [step[1] for step in steps]
+    seed_steps = [step for step in steps if step[1] == 'scripts/seed.py']
+    assert len(seed_steps) == 1, 'prod 档统一 seed 只应出现一次'
+    assert seed_steps[0][2:] == ('--apply', '--only', 'rbac'), \
+        'prod 档只允许跑 rbac 段'
+    assert scripts.index('scripts/seed.py') < \
         scripts.index('scripts/migrations/202610/fix_users_schema_drift.py')
 
 
@@ -145,7 +135,10 @@ def test_schema_gap_scripts_run_in_both_profiles():
 def test_bootstrap_step_order_constraints():
     """演练实测的顺序硬约束：错了整链失败。"""
     chain = [step[1] for step in _bootstrap.BOOTSTRAP_STEPS]
-    idx = {script: i for i, script in enumerate(chain)}
+    # scripts/seed.py 在链里出现两次（rbac 段 + 全量段），顺序约束按首次出现算
+    idx = {}
+    for i, script in enumerate(chain):
+        idx.setdefault(script, i)
 
     def before(first, second):
         assert idx[first] < idx[second], f'{first} 必须在 {second} 之前'
@@ -159,7 +152,9 @@ def test_bootstrap_step_order_constraints():
     # RBAC 种子依赖 ⑫ 补齐 permissions/roles 的 created_at DB 默认值，
     # 又必须先于 fix_users_schema_drift（后者依赖 roles 种子管理员）
     before('scripts/migrations/202610/add_timestamp_db_defaults.py',
-           'scripts/migrations/202608/seed_rbac.py')
-    before('scripts/migrations/202608/seed_rbac.py',
+           'scripts/seed.py')
+    before('scripts/seed.py',
            'scripts/migrations/202610/fix_users_schema_drift.py')
+    # 全量种子必须排在末位 ANALYZE 之前（写数据会让统计过期）
     assert chain[-1].endswith('analyze_stale_statistics_int1741.py')
+    assert chain[-2] == 'scripts/seed.py'

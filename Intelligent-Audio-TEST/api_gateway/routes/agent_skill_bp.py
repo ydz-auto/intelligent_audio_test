@@ -4,7 +4,7 @@
 职责边界（§3.1）：身份、租户、限流、审计留在网关；本路由只做「鉴权后的
 透明转发」，不绕过 AuthMiddleware。
 
-权限码（RBAC 已注册，见 202608/seed_rbac.py）：
+权限码（RBAC 已注册，见 scripts/seed.py（rbac 段））：
 - ``agent:skill:read``：列表 / 详情 / 版本 / 导出；
 - ``agent:skill:manage``：新建 / 保存 / 发布 / 停用 / 删除 / fork / 导入；
 - ``agent:skill:admin``：TENANT 级共享 Skill 的写入口与发布审核

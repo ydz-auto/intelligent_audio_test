@@ -22,7 +22,7 @@ users 表旧 schema 漂移收敛 + dev 引导用户种子（INT-156）
      的数据均以 role_id 为准，代码库无任何裸 SQL 引用 users.role）；
   ④ users 表为空时种子 dev 引导用户：username=DEV_DEFAULT_USERNAME
      （默认 admin），绑定角色 DEV_DEFAULT_ROLE（默认 admin，
-     roles 表缺失该角色则跳过并提示先跑 seed_rbac.py），密码哈希
+     roles 表缺失该角色则跳过并提示先跑 scripts/seed.py --only rbac），密码哈希
      DEV_DEFAULT_PASSWORD（默认 admin123，bcrypt），email NULL，
      status='active'。表非空则跳过（运行时 INT-36 引导路径自会建号）。
 
@@ -178,7 +178,7 @@ def main():
                 role_id = row[0] if row else None
         if role_id is None:
             print(f"  [WARN] 角色 {DEV_ROLE!r} 不存在，跳过种子——"
-                  "先跑 scripts/migrations/202608/seed_rbac.py 再重跑本脚本")
+                  "先跑 scripts/seed.py --apply --only rbac 再重跑本脚本")
         else:
             import bcrypt
             password_hash = bcrypt.hashpw(

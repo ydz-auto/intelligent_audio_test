@@ -23,7 +23,7 @@ source_language / target_language），参考参数定义一律带真实过滤
 没抓到本缺陷，正是它 monkeypatch 的 ref_param 没设这两个过滤，等于绕过了
 出问题的分支。
 """
-import ast
+import json
 import os
 import sys
 
@@ -273,18 +273,12 @@ class TestSpeakersFromAnnotations:
 # ──────────────────── 种子 / 幂等迁移口径一致 ────────────────────
 
 def _seed_ref_params_rows():
-    """AST 解析 seed_voice_llm.py 的 Step 6 ref_params 字面量（不执行脚本）。"""
-    path = os.path.join(REPO_ROOT, 'scripts', 'migrations', '202609',
-                        'seed_voice_llm.py')
+    """统一 seed 快照里 voice_llm 的参考参数定义（静态读取，不执行脚本）。"""
+    path = os.path.join(REPO_ROOT, 'scripts', 'seed_data.json')
     with open(path, encoding='utf-8') as f:
-        tree = ast.parse(f.read(), filename=path)
-    for node in ast.walk(tree):
-        if (isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == 'ref_params'
-                        for t in node.targets)
-                and isinstance(node.value, ast.List)):
-            return ast.literal_eval(node.value)
-    raise AssertionError('seed_voice_llm.py 里没找到 ref_params 定义')
+        data = json.load(f)
+    return [row for row in data['tables']['algorithm_reference_params']
+            if row['algorithm_type'] == 'voice_llm']
 
 
 def _migration_module():
@@ -297,18 +291,18 @@ def _migration_module():
 
 def test_seed_definitions_match_document_vocabulary():
     rows = _seed_ref_params_rows()
-    by_code = {r[1]: r for r in rows}
+    by_code = {r['code']: r for r in rows}
 
-    assert set(by_code) == {d['code'] for d in VOICE_LLM_DEFINITIONS}
+    # 文档口径的 7 条必须齐全（快照里允许有文档外的补充定义，如 stm_ref）
+    assert {d['code'] for d in VOICE_LLM_DEFINITIONS} <= set(by_code)
     for definition in VOICE_LLM_DEFINITIONS:
-        (_algo, _code, _name, param_type, annotation_code, annotation_format,
-         field_path, _merge_mode, _help_text) = by_code[definition['code']]
-        assert annotation_code == 'voice_llm', definition['code']
-        assert annotation_format == 'json', definition['code']
-        assert field_path == f'segments[].{definition["code"]}', definition['code']
+        row = by_code[definition['code']]
+        assert row['annotation_code'] == 'voice_llm', definition['code']
+        assert row['annotation_format'] == 'json', definition['code']
+        assert row['field_path'] == f'segments[].{definition["code"]}', definition['code']
         # param_type / merge_mode 与主库现值一致（全新库 == 老库订正后）
-        assert param_type == definition['param_type'], definition['code']
-        assert _merge_mode == definition['merge_mode'], definition['code']
+        assert row['param_type'] == definition['param_type'], definition['code']
+        assert row['merge_mode'] == definition['merge_mode'], definition['code']
 
 
 def test_migration_targets_match_definitions():

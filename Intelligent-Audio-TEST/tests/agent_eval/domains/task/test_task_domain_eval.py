@@ -222,17 +222,12 @@ def test_task_diagnose_contract():
 
 
 def test_task_diagnose_permissions_exist_in_rbac():
-    import ast
+    import json
 
-    path = os.path.join(_PROJECT_ROOT, 'scripts', 'migrations', '202608',
-                        'seed_rbac.py')
+    path = os.path.join(_PROJECT_ROOT, 'scripts', 'seed_data.json')
     with open(path, encoding='utf-8') as handle:
-        tree = ast.parse(handle.read())
-    codes = set()
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and \
-                getattr(node.targets[0], 'id', '') == 'PERMISSIONS':
-            codes = {ast.literal_eval(elt)[0] for elt in node.value.elts}
+        data = json.load(handle)
+    codes = {row['name'] for row in data['tables']['permissions']}
     tool = intent_tools.INTENT_TOOL_BY_NAME['task_diagnose']
     assert set(tool.permissions) <= codes
 

@@ -3,9 +3,11 @@
 
 执行 scripts/migrations/README.md 全新库初始化链（全脚本幂等）：
     1. create_all_tables.py            —— 69 表建表（Base.metadata.create_all）
-    2. 202608 结构基线 + 审计列 + RBAC 种子
-    3. 202609 结构列 + 种子
-    4. 202610 结构迁移 + dev 引导用户种子
+    2. 202608 结构基线 + 审计列
+    3. 202609 结构列
+    4. 202610 / 202611 / 202612 结构迁移 + dev 引导用户种子
+    5. scripts/seed.py                 —— 统一配置种子（RBAC / 用户 / 算法参数 /
+       评估维度 / 参数映射 / 策略绑定 / 系统选项 / 实验室与设备）
     （数据回填/清洗类脚本不在引导链内：仅对存量数据有意义，全新库为 no-op）
 
 任一步非零退出即整体失败 —— compose 以 service_completed_successfully 门控
@@ -142,26 +144,19 @@ BOOTSTRAP_STEPS = [
     ('python', 'scripts/migrations/202609/add_task_case_device_type.py'),
     # ⑩ 已发布任务表 + 日常任务追溯字段
     ('python', 'scripts/migrations/202609/add_published_tasks.py'),
-    # 维度列扩展（dimension seeds 的前置：sort_order / agg_denominator /
+    # 维度列扩展（维度种子的前置：sort_order / agg_denominator /
     # exclude_rounds 为 fresh create_all 库缺失的列；worker_instance_id 为
-    # test_results 执行实例列）
+    # test_results 执行实例列）。维度 / 参数 / 映射种子已统一到链末的 scripts/seed.py。
     ('python', 'scripts/migrations/202609/add_dimension_sort_order.py'),
     ('python', 'scripts/migrations/202609/add_agg_denominator_column.py'),
     ('python', 'scripts/migrations/202609/add_exclude_rounds_column.py'),
     ('python', 'scripts/migrations/202609/add_worker_instance_id.py'),
-    # 维度种子（评估域金标；seed_voice_llm 为 ㉓㉔㉕ 前置）
-    ('python', 'scripts/migrations/202609/seed_voice_llm.py'),
-    ('python', 'scripts/migrations/202609/seed_interruption_dimensions.py'),
-    ('python', 'scripts/migrations/202609/seed_noise_latency.py'),
-    ('python', 'scripts/migrations/202609/seed_reject_judge.py'),
-    ('python', 'scripts/migrations/202609/seed_non_interactive_latency.py'),
-    ('python', 'scripts/migrations/202609/seed_xiaoyi_dimensions.py'),
-    ('python', 'scripts/migrations/202609/seed_env_sound_judge.py'),
     # ⑫ 时间戳列 DB 级 DEFAULT（INT-47；create_all 新库为 no-op）
     ('python', 'scripts/migrations/202610/add_timestamp_db_defaults.py'),
-    # ⑦（续）RBAC 种子：依赖 ⑫ 已补齐 permissions/roles 的 created_at 默认值；
-    #     必须早于 fix_users_schema_drift（后者依赖 roles 才能种子引导管理员）。
-    ('python', 'scripts/migrations/202608/seed_rbac.py'),
+    # ⑦（续）RBAC 种子（统一 seed 的 rbac 段）：依赖 ⑫ 已补齐 permissions/roles 的
+    #     created_at 默认值；必须早于 fix_users_schema_drift（后者依赖 roles 才能
+    #     种子引导管理员）。全量种子在引导链末尾（ANALYZE 之前）再跑一次。
+    ('python', 'scripts/seed.py', '--apply', '--only', 'rbac'),
     # ⑬ Benchmark 排行 4 表 + 指标映射种子（INT-27）
     ('python', 'scripts/migrations/202610/add_benchmark_tables.py'),
     # ⑬.1 system_options 表 + 11 条默认 KV（INT-620）：全新库 create_all 只建表、
@@ -184,18 +179,12 @@ BOOTSTRAP_STEPS = [
     ('python', 'scripts/migrations/202610/add_user_oauth_bindings.py'),
     # INT-1140 access_tokens 表（Access Token + skill/MCP 鉴权令牌；全新库 create_all 已含，执行为全 SKIP）
     ('python', 'scripts/migrations/202610/add_access_tokens_table.py'),
-    # ㉓㉔㉕ INT-192 三族维度种子（依赖 seed_voice_llm）
-    ('python', 'scripts/migrations/202610/seed_turn_eval.py'),
-    ('python', 'scripts/migrations/202610/seed_env_judge.py'),
-    ('python', 'scripts/migrations/202610/seed_interruption_v2.py'),
     # INT-299 CUD 操作人列（幂等兜底）
     ('python', 'scripts/migrations/202610/add_operator_columns_int299.py'),
     # INT-141 收藏表 + 删除操作人列
     ('python', 'scripts/migrations/202610/add_trash_operator_and_favorites.py'),
     # published_tasks 算法类型列（INT-303 追溯）
     ('python', 'scripts/migrations/202610/add_published_task_type_algorithm_type.py'),
-    # 自定义 OAuth 提供方种子（INT-147 数据行形态）
-    ('python', 'scripts/migrations/202610/seed_custom_oauth_providers.py'),
     # ㉘ task_case_relations (task, case, 路由) 唯一索引（INT-604；建索引前先查重）
     ('python', 'scripts/migrations/202610/add_uq_task_case_route_int604.py'),
     # ㊴ report_export_records 报告导出历史表（INT-1555；INT-1609 补迁移守卫）：
@@ -266,13 +255,6 @@ BOOTSTRAP_STEPS = [
     #     注：本步是建表 DDL，必须排在 ㊽ 的 ANALYZE 之前（INT-1741 口径：统计
     #     兜底在建表之后、且保持引导链末位），不要追加到末尾。
     ('python', 'scripts/migrations/202610/add_data_transfer_source_maps_int1760.py'),
-    # ㊽-1 voice_llm 设备输出声明修正种子（INT-1748 / C3）：`rounds` 轮内子键的
-    #     类型与音频路径归一改由 algorithm_device_params(direction=output) 解析
-    #     （改造前取硬编码 DEVICE_FIELDS）。补 record_file=audio_file、user_wav /
-    #     ai_wav 由 text 改 audio_file，否则历史结果的完整录音路径丢失、两个通道
-    #     音频不做路径归一。脚本幂等（自然键已存在且类型正确即 SKIP、软删行恢复），
-    #     默认 dry-run，引导链须 --apply。API 输出声明与 source='api' 映射归 INT-1746。
-    ('python', 'scripts/migrations/202610/seed_voice_llm_device_output_int1748.py', '--apply'),
     # ㊽-2 冗余索引下线 + 废弃空表报告明细表（INT-1784）：索引有三个重建源（ORM 的
     #     Index(...) / Column(index=True)、本链里 202608/202610 的采索引脚本、存量库的
     #     历史索引），前两者已同步移除，本步兜底——按「索引名 + 定义」双匹配才 DROP，
@@ -289,25 +271,6 @@ BOOTSTRAP_STEPS = [
     #     须排在 ㊸ 统计兜底 ANALYZE 之前（该步固定为引导链末步，见
     #     test_int1741::test_bootstrap_step_is_last）。
     ('python', 'scripts/migrations/202610/alter_report_studio_sources.py', '--apply'),
-    # ㊽-4 voice_llm 的 API 输出声明 + source='api' 评估映射种子（INT-1746 / C1，
-    #     C0 裁定 1/3；本步在 INT-1875 补回——C1 交付分支有这个追加项，但集成
-    #     合入 INT-1746/INT-1749 时整份取了 int-1749 侧的引导链，本步静默丢失，
-    #     新环境跑完引导链 voice_llm 只剩 response_audio 一条输出声明）：
-    #     ① algorithm_api_params 补 8 条 direction=output 声明（answer + C3 展示
-    #        字段 session_id / round_count / total_latency / context_mode /
-    #        history_count / error / rounds）。INT-1748（C3）删除执行侧硬编码
-    #        7 字段后，展示字段清单只剩这份声明一个来源，缺 rounds 会让任务详情
-    #        的轮次展开整段降级；② param_mappings 逐未删除的 llm_judge 维度补
-    #        api.answer→answer，否则 API 用例走 llm_judge 维度时入参恒空。
-    #     脚本幂等（自然键已存在即 SKIP），默认 dry-run，引导链必须带 --apply。
-    #     依赖：必须在 ⑪ seed_voice_llm（Step 5 会 DELETE session_id 等会话协议
-    #     字段）之后，否则补回的 session_id 会被它删掉。
-    #     序号按 V9.7.31 现状顺延（㊸~㊽ 已由 INT-1827 重排，不复用旧号），物理位置
-    #     落在 ㊽ ANALYZE 之前的末尾追加位；INT-1748 的设备输出声明种子合入后须排在
-    #     本步之前（同为 voice_llm 声明种子，两步一起排在 ANALYZE 之前）。
-    #     盲点：llm_judge 维度种子（202609/seed_llm_judge_dimension.py）不在引导链内，
-    #     全新库 / 维度全部软删时 B 段插入 0 条，只补 A 段并提示（既有前置，非本步缺陷）。
-    ('python', 'scripts/migrations/202610/seed_api_eval_mapping_int1746.py', '--apply'),
     # ㊽-5 test_result_dimensions 原始报文指针列（INT-1807 / C1）：补两组各五列
     #     （response / request 各自 uri + sha256 + bytes + content_type + created_at），
     #     为「报文按内容寻址搬进对象存储」做准备。create_all 只建缺失的表、不给存量表
@@ -342,9 +305,10 @@ BOOTSTRAP_STEPS = [
     #     format=json）对不上 → GenerateReferenceParams 恒生成 0 条。本步按
     #     (algorithm_type, code) 定位这 7 行，只订正 annotation_code / annotation_format /
     #     field_path 三列（param_type / merge_mode 保留现值），不新增行、不改其他列。
-    #     ⑪ seed_voice_llm 的「已存在即 SKIP」对老库无效，故老库必须由本步订正。
+    #     ⑪ 统一 seed 的「已存在即按快照更新」会直接写入订正后的值，故老库也无需
+    #     依赖本步；本步保留只为历史引导链编号稳定（全新库无行可订正，全 SKIP）。
     #     幂等（取值已一致的行不进 UPDATE，重复执行命中 0 行），默认 dry-run，
-    #     引导链必须带 --apply。纯数据 UPDATE、无 DDL；须排在 ⑪ 之后、㊽ ANALYZE 之前。
+    #     引导链必须带 --apply。纯数据 UPDATE、无 DDL；须排在 ㊽ ANALYZE 之前。
     ('python', 'scripts/migrations/202610/fix_voice_llm_reference_params_definitions.py', '--apply'),
     # ㊾ 任务类型 / 用例执行口径列下线：published_tasks.type（api/e2e 任务类型）
     #     与 test_cases.derived_test_type（INT-1469 为列表 test_type 过滤物化的
@@ -394,12 +358,8 @@ BOOTSTRAP_STEPS = [
     # ㊾-2 设备/播放设备统一归属缺省实验室：laboratories 为空时按 LAB_NAME
     #     （缺省 lab-a）建实验室，并把 lab_id IS NULL 的在用设备与播放设备挂上去。
     #     幂等（实验室按 code 复用，UPDATE 只命中未归属行）。纯数据写入，
-    #     须排在 ㊽ ANALYZE 之前；须先于 ㊾-3（组内条目要求 lab_id 非空）。
+    #     须排在 ㊽ ANALYZE 之前。
     ('python', 'scripts/migrations/202611/associate_devices_to_default_lab.py', '--apply'),
-    # ㊾-3 逻辑音箱补建：每个在用播放设备确保存在同名逻辑音箱组，并写入
-    #     (group_id, lab_id, playback_device_id) 组内条目（用例只引用逻辑音箱）。
-    #     幂等（组按名复用、设备已有条目即跳过）。纯数据写入，须排在 ㊽ 之前。
-    ('python', 'scripts/migrations/202611/seed_playback_speaker_groups.py', '--apply'),
     # ㊾-4 audios 补 md5 / file_path 局部索引（INT-2280）：上传按 md5 去重、ZIP 回导
     #     逐文件去重（INT-2215）、stream/download 的 file_path 可见性校验此前无索引
     #     可命中，每次都是整表顺序扫描（O(文件数 × 表行数)）。两条索引都是局部索引
@@ -517,6 +477,13 @@ BOOTSTRAP_STEPS = [
     #     历史 0/1 原地转 false/true（USING excluded <> 0）。幂等（已是 BOOLEAN
     #     只补 DEFAULT/NOT NULL）；默认 dry-run，引导链必须带 --apply。
     ('python', 'scripts/migrations/202612/convert_test_result_excluded_boolean.py', '--apply'),
+    # 统一配置种子（scripts/seed.py + scripts/seed_data.json）：RBAC / 用户 / 算法
+    #     定义与参数 / 评估维度与参数 / 参数映射 / 参数策略与绑定 / 系统选项 /
+    #     实验室与设备（含逻辑音箱组）——按自然键幂等 upsert，从不 DELETE。
+    #     取代原 scripts/migrations 下 19 个 seed_*.py（已删除）。
+    #     必须排在全部结构 DDL 与数据迁移之后（引用列 / 表 / 唯一索引都在前面补齐），
+    #     且必须排在 ㊽ ANALYZE 之前（写数据会让统计过期）。
+    ('python', 'scripts/seed.py', '--apply'),
     # ㊽ 统计信息兜底重建（INT-1741）：Postgres 统计子系统在**非正常关机**后从零
     #     开始计数（本机 2026-10-23 一天 7 次 crash-restart），而 autoanalyze 的
     #     触发阈值 = 50 + 0.1×reltuples，大表（logs 304k 行需 3 万次变更）在计数器
@@ -544,10 +511,10 @@ PROD_DDL_SCRIPTS = frozenset({
     'scripts/migrations/202608/remove_foreign_keys_and_soft_delete.py',
     'scripts/migrations/202608/add_audit_columns.py',
     'scripts/migrations/202608/add_reevaluated_at.py',
-    # RBAC 系统基线（130 权限点 / 5 系统角色 / 角色-权限映射）：属结构级参考数据，
-    # 不是业务金标。脚本幂等；位置在 add_timestamp_db_defaults 之后（否则
-    # permissions.created_at 无默认值 → NotNullViolation）、fix_users 之前。
-    'scripts/migrations/202608/seed_rbac.py',
+    # RBAC 系统基线（权限点 / 系统角色 / 角色-权限映射）：属结构级参考数据，不是
+    # 业务金标。统一 seed 在 prod 档只跑 rbac 段（见 PROD_STEP_ARGS），其余段
+    # （算法 / 评估 / 参数 / 设备 / 用户）一律不跑。位置在 add_timestamp_db_defaults
+    # 之后（否则 permissions.created_at 无默认值 → NotNullViolation）、fix_users 之前。
     # 存量库结构补齐（③.1~③.6）：生产副本演练实测缺这 19 列，纯 DDL、幂等
     'scripts/migrations/202610/add_users_display_name.py',
     'scripts/migrations/202610/add_api_proxy_columns.py',
@@ -633,6 +600,9 @@ PROD_STEP_ARGS = {
     'scripts/migrations/202610/add_param_profiles_scope.py': ('--apply', '--ddl-only'),
     # 默认 dry-run 的结构/数据收敛脚本：prod 档必须带 --apply 才真正执行
     'scripts/migrations/202610/fix_users_email_unique.py': ('--apply',),
+    # 统一 seed 在 prod 只跑 rbac 段（权限点 / 角色 / 角色-权限映射）；
+    # 算法 / 评估 / 参数 / 设备 / 用户等业务金标段不跑。
+    'scripts/seed.py': ('--apply', '--only', 'rbac'),
 }
 # 允许以「改参数」形式进入 prod 的脚本（本身仍是白名单的一部分）。
 PROD_DDL_SCRIPTS = PROD_DDL_SCRIPTS | frozenset(PROD_STEP_ARGS)
@@ -648,14 +618,19 @@ def select_steps():
 
     prod 为**默认拒绝**：只有 PROD_DDL_SCRIPTS 里的结构步骤会执行，seed /
     数据迁移 / 回填一律跳过；需要时由 DBA 在变更窗口手工执行。
+
+    同一脚本在引导链里出现多次时（如 scripts/seed.py 的 rbac 段与全量段），
+    prod 档只保留第一次出现的那一步 —— prod 只跑 rbac 段，跑两遍没有意义。
     """
     if bootstrap_profile() != 'prod':
         return list(BOOTSTRAP_STEPS)
     steps = []
+    seen = set()
     for step in BOOTSTRAP_STEPS:
         script = step[1]
-        if script not in PROD_DDL_SCRIPTS:
+        if script not in PROD_DDL_SCRIPTS or script in seen:
             continue
+        seen.add(script)
         args = PROD_STEP_ARGS.get(script, tuple(step[2:]))
         steps.append((step[0], script) + tuple(args))
     return steps
@@ -858,8 +833,7 @@ def main():
     print(f"[BOOTSTRAP] profile={profile}：执行 {len(steps)} 个步骤"
           f"（引导链共 {len(BOOTSTRAP_STEPS)} 个，跳过 {len(BOOTSTRAP_STEPS) - len(steps)} 个）",
           flush=True)
-    # 交互式确认类 seed 脚本（202609 seed_voice_llm 等 6 个的 input() 提示）：
-    # stdin 预喂 y 逐条确认（脚本幂等，重复执行安全）。
+    # stdin 预喂 y：个别存量迁移脚本仍带 input() 确认提示（脚本幂等，重复执行安全）。
     confirmations = ['y'] * len(steps)
     # 脚本以「仓库根」为 cwd 运行（README 手工口径：python scripts/migrations/...）。
     # BOOTSTRAP_STEPS 的路径自带 scripts/ 前缀，故 script_root 必须是仓库根：

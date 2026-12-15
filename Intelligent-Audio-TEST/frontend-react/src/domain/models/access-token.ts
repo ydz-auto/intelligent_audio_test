@@ -7,7 +7,7 @@
  * token_hint / scopes(JSON) / expires_at(0=永不过期) / status(enabled|disabled) /
  * last_used_at / last_used_ip / created_at / deleted_at（软删 + status）。
  *
- * scopes 目录：INT-1140「能力覆盖与除外边界」业务可暴露子集（seed_rbac.py 130
+ * scopes 目录：INT-1140「能力覆盖与除外边界」业务可暴露子集（scripts/seed.py（rbac 段） 130
  * 权限点中挑），前端个人页按目录勾选；空列表 = 继承用户全部权限（后端语义）。
  */
 import type { PermissionModule } from './permission'

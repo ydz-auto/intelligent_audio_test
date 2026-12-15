@@ -147,11 +147,13 @@ def test_bootstrap_contains_step_before_analyze():
 
 
 def test_rbac_registers_skill_permissions():
-    path = os.path.join(PROJECT_ROOT, 'scripts', 'migrations', '202608',
-                        'seed_rbac.py')
-    text = open(path, encoding='utf-8').read()
-    assert "('agent:skill:read'" in text
-    assert "('agent:skill:manage'" in text
+    import json
+    path = os.path.join(PROJECT_ROOT, 'scripts', 'seed_data.json')
+    with open(path, encoding='utf-8') as fh:
+        data = json.load(fh)
+    names = {row['name'] for row in data['tables']['permissions']}
+    assert 'agent:skill:read' in names
+    assert 'agent:skill:manage' in names
 
 
 def test_no_scope_status_magic_strings():

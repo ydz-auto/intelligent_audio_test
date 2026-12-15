@@ -207,7 +207,7 @@ export interface LlmProvider {
 }
 
 /**
- * 能力 → 权限码映射（§5 表单一来源，对齐 seed_rbac.py 实测；report:update 为过渡口径，
+ * 能力 → 权限码映射（§5 表单一来源，对齐 scripts/seed.py（rbac 段） 实测；report:update 为过渡口径，
  * Studio 专码 report:studio:* 待后端立项后替换）。
  */
 export const AGENT_CAPABILITY_PERMISSIONS = {

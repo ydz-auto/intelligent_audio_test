@@ -474,10 +474,16 @@ def test_gateway_admin_flag_follows_permission_code():
 
 
 def test_seed_grants_admin_code_to_admin_role():
-    path = os.path.join(PROJECT_ROOT, 'scripts', 'migrations', '202608',
-                        'seed_rbac.py')
-    text = open(path, encoding='utf-8').read()
-    assert "('admin', ['*', 'agent:skill:admin'])" in text
+    import json
+    path = os.path.join(PROJECT_ROOT, 'scripts', 'seed_data.json')
+    with open(path, encoding='utf-8') as fh:
+        data = json.load(fh)
+    tables = data['tables']
+    role_ids = {row['id']: row['name'] for row in tables['roles']}
+    perm_names = {row['id']: row['name'] for row in tables['permissions']}
+    admin_codes = {perm_names[row['permission_id']] for row in tables['role_permissions']
+                   if role_ids[row['role_id']] == 'admin'}
+    assert {'*', 'agent:skill:admin'} <= admin_codes
 
 
 def test_service_accepts_code_role_end_to_end(tmp_path):

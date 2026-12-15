@@ -11,28 +11,19 @@ V9.7.10 金标（commit `3d27e8028^`）是 `weighted_sum_ratio`。两者口径�
   `turn_classification.<count>` / `turn_classification.total_turns`，Σ分子/Σ分母。
 
 本文件钉死两件事（不连库）：
-1. 种子配置：三个率占比子维度必须 `weighted_sum_ratio` + `agg_denominator='round'`，
+1. 种子配置（统一 seed 快照 scripts/seed_data.json）：三个率占比子维度必须
+   `weighted_sum_ratio` + `agg_denominator='round'`，
    main/numerator/denominator 三种 agg_role 指向 turn_classification 对应字段；
 2. 口径行为：同一批「用例级比率 + 部分用例有轮次、部分没有」的 item，
    ratio 会算出 >100% 的非物理值，weighted_sum_ratio 恒为 Σ分子/Σ分母。
 """
-import importlib.util
+import json
 import os
-import sys
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
 
-# 种子脚本 import 期会读取配置（不触网），与其它种子单测同口径先序兜底。
-os.environ.setdefault('OSS_ACCESS_KEY', 'test')
-os.environ.setdefault('OSS_SECRET_KEY', 'test')
-os.environ.setdefault('DATABASE_URL', 'postgresql://u:p@localhost:1/unused')
-os.environ.setdefault('DATABASE_URI', 'postgresql://u:p@localhost:1/unused')
-
-SEED_PATH = os.path.join(
-    PROJECT_ROOT, 'scripts', 'migrations', '202610', 'seed_turn_eval.py')
+SEED_DATA = os.path.join(PROJECT_ROOT, 'scripts', 'seed_data.json')
 
 RATE_DIMS = {
     '接管率占比': ('normal_takeover_count', 'turn_classification.normal_takeover_count'),
@@ -41,55 +32,59 @@ RATE_DIMS = {
 }
 
 
-def _load_seed():
-    spec = importlib.util.spec_from_file_location('int2149_seed_turn_eval', SEED_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def _seed_tables():
+    with open(SEED_DATA, encoding='utf-8') as fh:
+        return json.load(fh)['tables']
 
 
 def _sub_dim(name):
-    for sub in _load_seed().SUB_DIMENSIONS:
-        if sub['name'] == name:
-            return sub
+    """返回 (维度行, 该维度的评估参数行列表)。"""
+    tables = _seed_tables()
+    for row in tables['dimensions']:
+        if row['name'] == name:
+            params = [p for p in tables['evaluation_dimension_params']
+                      if p['dimension_id'] == row['id']]
+            return row, params
     raise AssertionError(f'子维度不存在: {name}')
 
 
 def test_rate_dims_use_weighted_sum_ratio():
     """三个率占比子维度必须按金标走 weighted_sum_ratio + 按轮次分母。"""
     for name in RATE_DIMS:
-        sub = _sub_dim(name)
-        assert sub['statistic_method'] == 'weighted_sum_ratio', name
-        assert sub['agg_denominator'] == 'round', name
+        dim, _params = _sub_dim(name)
+        assert dim['statistic_method'] == 'weighted_sum_ratio', name
+        assert dim['agg_denominator'] == 'round', name
 
 
 def test_rate_dims_agg_roles_map_to_turn_classification():
     """main/numerator/denominator 三种 agg_role 指向 turn_classification 的对应字段。"""
     for name, (count_code, count_path) in RATE_DIMS.items():
-        params = {p[0]: p for p in _sub_dim(name)['params']}
-        by_role = {p[6]: p for p in params.values() if p[6] in ('main', 'numerator', 'denominator')}
+        _dim, params = _sub_dim(name)
+        by_role = {p['agg_role']: p for p in params
+                   if p['agg_role'] in ('main', 'numerator', 'denominator')}
 
         assert set(by_role) == {'main', 'numerator', 'denominator'}, name
         main = by_role['main']
-        assert main[5].startswith('turn_classification.'), name
-        assert main[5].endswith('_rate'), name
+        assert main['field_path'].startswith('turn_classification.'), name
+        assert main['field_path'].endswith('_rate'), name
 
         numerator = by_role['numerator']
-        assert numerator[0] == count_code, name
-        assert numerator[5] == count_path, name
+        assert numerator['param_code'] == count_code, name
+        assert numerator['field_path'] == count_path, name
 
         denominator = by_role['denominator']
-        assert denominator[0] == 'total_turns', name
-        assert denominator[5] == 'turn_classification.total_turns', name
+        assert denominator['param_code'] == 'total_turns', name
+        assert denominator['field_path'] == 'turn_classification.total_turns', name
 
 
 def test_rate_dim_help_text_no_longer_claims_ratio():
     """分子/分母参数的 help_text 必须与新口径一致，不再写 'ratio 分子/分母'。"""
     for name in RATE_DIMS:
-        for param in _sub_dim(name)['params']:
-            if param[6] in ('numerator', 'denominator'):
-                assert 'weighted_sum_ratio' in param[11], (name, param[0])
-                assert not param[11].startswith('ratio'), (name, param[0])
+        _dim, params = _sub_dim(name)
+        for param in params:
+            if param['agg_role'] in ('numerator', 'denominator'):
+                assert 'weighted_sum_ratio' in param['help_text'], (name, param['param_code'])
+                assert not param['help_text'].startswith('ratio'), (name, param['param_code'])
 
 
 def test_ratio_overcounts_case_rate_without_round_rows():

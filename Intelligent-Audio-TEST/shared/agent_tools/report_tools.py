@@ -48,7 +48,7 @@ from shared.agent_tools.mcp_registry import tool_entry
 from shared.models.common_enums import StudioExportFormat, StudioExportStatus
 
 # ---------------------------------------------------------------- 权限码
-# 口径：RBAC 事实源（scripts/migrations/202608/seed_rbac.py）与同能力 MCP 工具
+# 口径：RBAC 事实源（scripts/seed.py（rbac 段））与同能力 MCP 工具
 # 实际使用的码，多码按 OR 判定；不自己拼不存在的码。
 REPORT_CREATE = 'report:create'
 STUDIO_CREATE = 'report:studio:create'

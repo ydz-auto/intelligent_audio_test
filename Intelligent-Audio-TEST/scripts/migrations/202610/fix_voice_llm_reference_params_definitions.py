@@ -15,9 +15,9 @@
   input_lastword / is_return_to_topic），把「segment 字段值类型」当
   annotation_format（text / boolean），两列语义都被混用，导致按 format=json、
   code=voice_llm 过滤时行行不匹配。
-- 种子 `scripts/migrations/202609/seed_voice_llm.py` Step 6 有同样的错位、且缺
-  `env_type` / `is_reject` 两行；其「已存在则跳过」逻辑对老库无效，因此老库必须由
-  本脚本订正（种子只管全新库）。
+- 统一种子 `scripts/seed.py` 的快照已按订正后的口径写入（annotation_code=voice_llm /
+  annotation_format=json + field_path），且按自然键 upsert 会覆盖老库的错位值；本脚本
+  保留只为历史引导链编号稳定（全新库无行可订正，全 SKIP）。
 
 订正内容（只改这三列，param_type / merge_mode / name / help_text 保留现值）：
     annotation_code   → 'voice_llm'

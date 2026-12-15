@@ -2,8 +2,9 @@
 #
 # 全新库初始化链（scripts/migrations/README.md 口径）：
 #   1. create_all_tables.py        —— Base.metadata.create_all() 建全部表
-#   2. 幂等迁移（结构 + 种子）      —— ①结构基线 ②实验室 ③审计列 ④⑧⑨⑩ ⑫-㉑ 等
-#   3. seed_rbac.py                —— RBAC 权限点/角色种子
+#   2. 幂等迁移（结构 + 数据）      —— ①结构基线 ②实验室 ③审计列 ④⑧⑨⑩ ⑫-㉑ 等
+#   3. scripts/seed.py             —— 统一配置种子（RBAC / 用户 / 算法参数 / 评估
+#                                     维度 / 参数映射 / 策略绑定 / 系统选项 / 设备）
 # 已初始化的库：全部脚本幂等（IF NOT EXISTS / 已存在即 SKIP），job 秒级完成退出。
 #
 # 迁移脚本经卷只读挂载（../scripts:/opt/scripts:ro）：运行期遮蔽镜像内 COPY 的同源

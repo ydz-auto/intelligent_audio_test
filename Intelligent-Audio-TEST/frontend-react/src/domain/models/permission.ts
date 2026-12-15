@@ -1,6 +1,6 @@
 /**
  * 权限点目录领域模型（domain 层）。
- * 事实来源：seed_rbac.py:46-168 权限点全量 + 中文描述原值（INT-347 §2.0 实测）。
+ * 事实来源：scripts/seed.py（rbac 段）:46-168 权限点全量 + 中文描述原值（INT-347 §2.0 实测）。
  * 权限点目录由 seed 管理，后端只读暴露（role_bp.py 注释「权限点仅只读暴露」）——
  * 本平台不设权限点 CRUD；矩阵行按角色 permissions 列表渲染，permission:read 缺失
  * 时仅缺 Tooltip 描述。

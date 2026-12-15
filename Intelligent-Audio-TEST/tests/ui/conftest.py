@@ -5,7 +5,7 @@
 1. RUN_LIVE_STACK=1 显式纳入 —— 默认整目录 skip，UI 实机用例不参与日常回归；
 2. 隔离库守卫 —— /health 的 database 必须等于 intelligent_audio_test_test，
    指向共享业务库直接 FAIL（负责人数据零污染红线；UI 用例有写操作）；
-3. 引导自举 —— 隔离库 RBAC 种子（seed_rbac.py 幂等重播）+ admin 账号
+3. 引导自举 —— 隔离库 RBAC 种子（scripts/seed.py（rbac 段） 幂等重播）+ admin 账号
    （空库首注册即 admin 角色），全部用例共享。
 
 INT-363 served-mode 前置条件：认证链路用例（test_ui_01 表单登录跳转/
