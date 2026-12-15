@@ -88,6 +88,10 @@ services:
       # INT-156 种子 AUTH_MODE 感知：prod 形态不种子 dev 引导用户（缺省弱口令管理员不得
       # 进入生产形态，门控在 fix_users_schema_drift.py ④）；off/dev/未设行为不变。
       AUTH_MODE: ${AUTH_MODE:-}
+      # 引导档位：dev（缺省，全链含全量配置种子）/ prod（只跑结构 DDL + seed 的 rbac 段）。
+      # 生产库必须在 docker/.env 显式设 DB_BOOTSTRAP_PROFILE=prod，否则每次 up 都会用
+      # 快照回写生产配置（scripts/seed.py --apply）。
+      DB_BOOTSTRAP_PROFILE: ${DB_BOOTSTRAP_PROFILE:-dev}
       # 评估维度种子端点：种子脚本按此写入 dimensions.api_url。缺省指向宿主 mock
       # 裁判替身（:5097），避免重建栈后维度回落不可达的外部服务。
       EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://host.docker.internal:5097}
@@ -896,6 +900,8 @@ services:
       - agent_memory:/app/memory
       # onboarding 交付包 staging（INT-2491）：只落 staging，不写生产目录。
       - agent_onboarding_staging:/app/storage/onboarding_staging
+      # 本地持久缓存/静态资源根（与其它后端服务共用宿主 STORAGE_LOCAL_HOST_DIR）
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
       # 配置目录只读：model_catalog.json（窗口/输出上限）+ agent_defaults.json
       # （预算/压缩/Skill 阈值）。改配置需重启容器，避免运行期口径漂移。
       - ../agent_service/config:/app/agent_service/config:ro
@@ -986,6 +992,8 @@ services:
     volumes:
       - ../skills:/app/skills:ro
       - service_logs:/app/logs
+      # 本地持久缓存根（与其它后端服务共用宿主 STORAGE_LOCAL_HOST_DIR）
+      - ${STORAGE_LOCAL_HOST_DIR:-storage_static}:/app/storage/static
     depends_on:
       postgres:
         condition: service_healthy

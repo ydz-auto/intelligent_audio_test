@@ -32,6 +32,11 @@ x-backend-env: &backend-env
   AWS_REQUEST_CHECKSUM_CALCULATION: ${AWS_REQUEST_CHECKSUM_CALCULATION:-when_required}
   AWS_RESPONSE_CHECKSUM_VALIDATION: ${AWS_RESPONSE_CHECKSUM_VALIDATION:-when_required}
   STORAGE_FALLBACK_ENABLED: ${STORAGE_FALLBACK_ENABLED:-false}
+  # 本地持久缓存：读 oss:// 文件先查本地缓存根（{root}/{category}/{key}），
+  # 未命中再回源对象存储并按需回填；缓存根与 /app/storage/static 同一份数据
+  STORAGE_LOCAL_CACHE_ENABLED: ${STORAGE_LOCAL_CACHE_ENABLED:-true}
+  STORAGE_LOCAL_CACHE_WRITE: ${STORAGE_LOCAL_CACHE_WRITE:-true}
+  STORAGE_LOCAL_CACHE_ROOT: ${STORAGE_LOCAL_CACHE_ROOT:-/app/storage/static}
   # local 后端的落盘根目录（与 storage_local 卷对应）
   STORAGE_LOCAL_ROOT: ${STORAGE_LOCAL_ROOT:-/app/storage/local}
   # 浏览器播放取流：true = 网关代理（服务器出流量），false = COS 预签名直连桶
@@ -127,11 +132,11 @@ services:
       <<: *backend-env
       EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://eval_server:8888}
       EVAL_FALLBACK_URLS: ${EVAL_FALLBACK_URLS:-http://eval_server:8888}
-      # 原始报文/case_result 本地优先：先读 storage_local 冷存副本，未命中回源
+      # 原始报文/case_result 本地优先：先读本地缓存副本，未命中回源
       # 对象存储并回填本地（30 天热存到期后仍可从本地冷存读）
-      STORAGE_LOCAL_CACHE_ENABLED: ${EVAL_LOCAL_CACHE_ENABLED:-false}
-      STORAGE_LOCAL_CACHE_WRITE: ${EVAL_LOCAL_CACHE_WRITE:-false}
-      STORAGE_LOCAL_CACHE_ROOT: ${EVAL_LOCAL_CACHE_ROOT:-/app/storage/local}
+      STORAGE_LOCAL_CACHE_ENABLED: ${EVAL_LOCAL_CACHE_ENABLED:-true}
+      STORAGE_LOCAL_CACHE_WRITE: ${EVAL_LOCAL_CACHE_WRITE:-true}
+      STORAGE_LOCAL_CACHE_ROOT: ${EVAL_LOCAL_CACHE_ROOT:-/app/storage/static}
     ports:
       - "${EVALUATION_SERVICE_HTTP_PORT:-5004}:5004"
       - "${EVALUATION_SERVICE_GRPC_PORT:-51091}:51091"
@@ -167,9 +172,10 @@ services:
       <<: *backend-env
       # api_test_service 已迁到执行机（10.0.0.9，经 SSH 反向隧道 51071 接入）
       API_TEST_SERVICE_HOST: ${API_TEST_SERVICE_HOST:-10.0.0.9}
-      # 报告读结果文件本地优先：先命中 storage_local 冷存副本，缺的自动回源对象存储
-      STORAGE_LOCAL_CACHE_ENABLED: ${REPORT_LOCAL_CACHE_ENABLED:-false}
-      STORAGE_LOCAL_CACHE_ROOT: ${REPORT_LOCAL_CACHE_ROOT:-/app/storage/local}
+      # 报告读结果文件本地优先：先命中本地缓存副本，缺的自动回源对象存储
+      STORAGE_LOCAL_CACHE_ENABLED: ${REPORT_LOCAL_CACHE_ENABLED:-true}
+      STORAGE_LOCAL_CACHE_WRITE: ${REPORT_LOCAL_CACHE_WRITE:-true}
+      STORAGE_LOCAL_CACHE_ROOT: ${REPORT_LOCAL_CACHE_ROOT:-/app/storage/static}
     ports:
       - "${REPORT_SERVICE_HTTP_PORT:-5006}:5006"
       - "${REPORT_SERVICE_GRPC_PORT:-51068}:51068"
