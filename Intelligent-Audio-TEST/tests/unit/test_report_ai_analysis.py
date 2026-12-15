@@ -188,8 +188,8 @@ class TestCompactSummary:
         assert values['接管率占比@overall'] == 20.0
         assert values['接管率占比@round:1'] == 10.0
 
-    def test_percent_unit_values_are_normalized_to_percentage(self):
-        """unit='%' 的比率类维度按百分数输出（0.7195 → 71.95），所有维度通用。"""
+    def test_weighted_percent_values_are_kept_as_percentage_points(self):
+        """weighted_sum_ratio 聚合已是 0~100：0.7195 表示 0.7195%，不能放大 100 倍。"""
         summary = _compact_summary({
             'all_metrics': [
                 {'name': '接管率占比', 'unit': '%',
@@ -204,9 +204,25 @@ class TestCompactSummary:
                 {'metric': '接管率占比', 'value': 0.7},
             ]}],
         })
-        assert summary['metric_data']['r1']['接管率占比'] == 71.95
+        assert summary['metric_data']['r1']['接管率占比'] == 0.7195
         assert summary['metric_data']['r1']['接管时延平均值'] == 1864.4
-        assert summary['case_type_stats']['话轮接管']['接管率占比'] == 70.0
+        assert summary['case_type_stats']['话轮接管']['接管率占比'] == 0.7
+
+    def test_degraded_weighted_and_average_percent_values_are_scaled(self):
+        """降级为 simple average（或 average 维度）时，0~1 比率需 ×100。"""
+        summary = _compact_summary({
+            'all_metrics': [
+                {'name': '降级接管率', 'unit': '%',
+                 'statistic_method': 'weighted_sum_ratio', 'applied_method': 'average'},
+                {'name': '接话率', 'unit': '%', 'statistic_method': 'average'},
+            ],
+            'metric_data': [{'resource': 'r1', 'metrics': [
+                {'metric': '降级接管率', 'value': 0.7195},
+                {'metric': '接话率', 'value': 0.7},
+            ]}],
+        })
+        assert summary['metric_data']['r1']['降级接管率'] == 71.95
+        assert summary['metric_data']['r1']['接话率'] == 70.0
 
 
 class TestCompactTask:

@@ -21,46 +21,75 @@ _PERCENT_FIELDS = (
     'metric_data', 'tag_metric_data', 'tag_category_metric_data',
     'case_type_stats', 'device_stats', 'api_stats', 'raw_data',
 )
+#: 聚合策略直接产出 0~100 百分数的 statistic_method。这些维度即使值落在
+#: 0~1（如 0.578%），也不能按 0~1 比率再 ×100。
+_PERCENT_SCALE_METHODS = frozenset(
+    {'pass_rate', 'ratio', 'weighted_sum_ratio', 'weighted_wer'})
 
 
-def _percent_units(summary: dict) -> Dict[str, str]:
-    """维度名 → 单位（score_unit 优先，回退 unit）。"""
-    units: Dict[str, str] = {}
+def percent_metric_meta(summary: dict) -> Dict[str, Dict[str, Any]]:
+    """维度名 → 百分数展示元数据（单位 / 统计方式 / 实际聚合方式）。"""
+    metas: Dict[str, Dict[str, Any]] = {}
     for metric in summary.get('all_metrics') or []:
         if not isinstance(metric, dict) or not metric.get('name'):
             continue
         unit = metric.get('score_unit') or metric.get('unit')
-        if unit:
-            units[str(metric['name'])] = str(unit)
-    return units
+        if not unit:
+            continue
+        metas[str(metric['name'])] = {
+            'unit': str(unit),
+            'statistic_method': metric.get('statistic_method'),
+            'applied_method': metric.get('applied_method'),
+        }
+    return metas
 
 
-def _to_percent_value(value: Any, unit: Optional[str]) -> Any:
-    """比率 → 百分数（0~1 视为比率，已按百分数存的值原样返回）。"""
-    if unit != '%' or isinstance(value, bool) or not isinstance(value, (int, float)):
+def to_display_percent(value: Any, meta: Optional[Dict[str, Any]],
+                       aggregated: bool = True) -> Any:
+    """按指标口径把取值换算为百分数展示值。
+
+    - 单位非 ``%`` 或非数值：原样返回；
+    - 取值不在 0~1：视为已是百分数，原样返回；
+    - 聚合视图（``aggregated=True``）且统计方式本身产出 0~100
+      （pass_rate / ratio / weighted_sum_ratio / weighted_wer）：原样返回，
+      避免把真实值 0.578（即 0.578%）误放大成 57.8%。只有该维度因缺少原始
+      响应降级为 simple average（``applied_method='average'``）时，取值才是
+      逐用例 0~1 比率的平均，需要 ×100；
+    - 逐用例原始值（``aggregated=False``）或未知统计方式：0~1 视为比率 ×100。
+    """
+    if not isinstance(meta, dict):
+        return value
+    if meta.get('unit') != '%' or isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
     if not 0 <= value <= 1:
         return value
+    if aggregated:
+        method = meta.get('statistic_method')
+        if method in _PERCENT_SCALE_METHODS and meta.get('applied_method') != 'average':
+            return value
     return round(value * 100, _PERCENT_DECIMALS)
 
 
-def _normalize_metric_nodes(node: Any, units: Dict[str, str]) -> Any:
+def _normalize_metric_nodes(node: Any, metas: Dict[str, Dict[str, Any]],
+                            aggregated: bool = True) -> Any:
     """递归换算指标取值（兼容数组/字典/逐用例 values 三种历史形态）。"""
     if isinstance(node, list):
-        return [_normalize_metric_nodes(item, units) for item in node]
+        return [_normalize_metric_nodes(item, metas, aggregated) for item in node]
     if not isinstance(node, dict):
         return node
     metric_name = node.get('metric')
     # 聚合行：{metric, value}
     if isinstance(metric_name, str) and 'value' in node:
         normalized = dict(node)
-        normalized['value'] = _to_percent_value(node.get('value'), units.get(metric_name))
+        normalized['value'] = to_display_percent(
+            node.get('value'), metas.get(metric_name), aggregated)
         return normalized
     # 逐用例原始值：{metric, values: [...]}
     if isinstance(metric_name, str) and isinstance(node.get('values'), list):
         normalized = dict(node)
         normalized['values'] = [
-            _to_percent_value(item, units.get(metric_name)) for item in node['values']
+            to_display_percent(item, metas.get(metric_name), aggregated)
+            for item in node['values']
         ]
         return normalized
     # 旧 dict 形态：{维度名: 数值} / {资源: {维度名: 数值}}
@@ -68,22 +97,25 @@ def _normalize_metric_nodes(node: Any, units: Dict[str, str]) -> Any:
         isinstance(item, (int, float)) and not isinstance(item, bool)
         for item in node.values()
     ):
-        return {str(key): _to_percent_value(item, units.get(str(key)))
+        return {str(key): to_display_percent(item, metas.get(str(key)), aggregated)
                 for key, item in node.items()}
-    return {key: _normalize_metric_nodes(item, units) for key, item in node.items()}
+    return {key: _normalize_metric_nodes(item, metas, aggregated)
+            for key, item in node.items()}
 
 
 def normalize_percent_metric_values(summary: dict) -> dict:
-    """按维度单位把比率类取值统一换算为百分数（报告读取边界的唯一归一）。
+    """按维度口径把比率类取值统一换算为百分数（报告读取边界的唯一归一）。
 
-    背景：聚合链路里 ``weighted_sum_ratio``（含降级为逐用例比率平均）产出的是
-    0~1 比率（如接管率占比 0.7195），直接拼 % 会显示成「0.72%」；而部分维度
-    又已按百分数存储（如环境理解准确率 50.0）。展示层若各自用范围启发式补算，
-    就会出现同一指标「0.72% / 71.95%」两个量级。
+    背景：聚合视图与逐用例视图的数值量级不同——``pass_rate`` /
+    ``ratio`` / ``weighted_sum_ratio`` 聚合产出 0~100 百分数（真实值
+    0.578 表示 0.578%），而逐用例的比率维度值是 0~1（0.578 表示 57.8%）。
+    如果只按值域 ``0 <= value <= 1`` 猜测，会把 0.578% 误放大成 57.8%。
 
-    这里在报告读取出口统一归一：只按 ``all_metrics`` 的单位判断（``unit='%'``），
-    对所有评估维度通用（话轮接管 / 打断 / 拒识 / ASR / 翻译…），不按维度名特判；
-    0~1 值 ×100 并保留两位小数（精确到 0.01%），已是百分数的值原样保留。
+    这里在报告读取出口统一归一：
+      - 聚合字段按 ``all_metrics.statistic_method`` 判定量级，只有降级为
+        simple average 时才按 0~1 比率换算；
+      - ``raw_data`` 是逐用例原值，按 0~1 比率换算；
+      - 非 ``%`` 单位或已是百分数的值原样保留。
 
     Args:
         summary: 报告读取模型（含 all_metrics 与各统计字段）
@@ -93,15 +125,16 @@ def normalize_percent_metric_values(summary: dict) -> dict:
     """
     if not isinstance(summary, dict):
         return summary
-    units = _percent_units(summary)
-    if not units:
+    metas = percent_metric_meta(summary)
+    if not metas:
         return summary
     normalized = dict(summary)
     for field in _PERCENT_FIELDS:
         value = normalized.get(field)
         if value in (None, [], {}):
             continue
-        normalized[field] = _normalize_metric_nodes(value, units)
+        normalized[field] = _normalize_metric_nodes(
+            value, metas, aggregated=field != 'raw_data')
     return normalized
 
 
