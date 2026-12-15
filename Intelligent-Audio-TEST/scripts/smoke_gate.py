@@ -224,47 +224,30 @@ def _isolated_db_url() -> str:
     return urlunsplit((parts.scheme, parts.netloc, '/' + ISOLATED_TEST_DB_NAME, '', ''))
 
 
-def _seeded(url: str, table: str, where: str) -> bool:
-    conn = psycopg2.connect(url, connect_timeout=5)
-    try:
-        with conn.cursor() as cur:
-            cur.execute(f'SELECT count(*) FROM {table} WHERE {where}')
-            return (cur.fetchone()[0] or 0) > 0
-    finally:
-        conn.close()
-
-
-def _run_seed(script_rel: str, url: str) -> None:
+def _run_seed(script_rel: str, url: str, args=()) -> None:
     env = dict(os.environ)
     env['DATABASE_URI'] = url          # seed 脚本只读 DATABASE_URI，防串库歧义
     env.pop('DATABASE_URL', None)
     env['EVAL_SERVER_URL'] = f'http://127.0.0.1:{MOCK_JUDGE_PORT}'
     env['PYTHONUTF8'] = '1'
-    proc = subprocess.run([PY, os.path.join(PROJECT_ROOT, script_rel)],
+    proc = subprocess.run([PY, os.path.join(PROJECT_ROOT, script_rel), *args],
                           cwd=PROJECT_ROOT, env=env, capture_output=True,
-                          text=True, timeout=180,
-                          input='y\n')  # seed_voice_llm 有交互确认，管道喂 y
+                          text=True, timeout=180)
     if proc.returncode != 0:
         raise GateFail(f'{script_rel} 失败（exit {proc.returncode}）:\n'
                        f'{proc.stdout[-500:]}\n{proc.stderr[-500:]}')
 
 
 def bootstrap_db(url: str) -> None:
-    """RBAC 种子 + admin 自举 + voice_llm/turn_eval 维度种子（全部幂等）。"""
-    from tests.ui.utils import bootstrap  # 复用 INT-260 口径（含 seed_rbac 播放）
+    """统一配置种子（RBAC / 算法 / 维度 / 参数 / 设备）+ admin 自举（全部幂等）。"""
+    from tests.ui.utils import bootstrap  # 复用 INT-260 口径（含 rbac 段播放）
     if not bootstrap.roles_seeded(url):
         bootstrap.seed_rbac(url)
         print('[前置] RBAC 种子完成')
 
-    # voice_llm 算法定义（audio 用例与执行依赖 algorithm_definitions/device_params）
-    if not _seeded(url, 'algorithm_definitions', "type='voice_llm' AND deleted=FALSE"):
-        _run_seed(os.path.join('scripts', 'migrations', '202609', 'seed_voice_llm.py'), url)
-        print('[前置] seed_voice_llm 完成')
-
-    # turn_eval 维度族（seed 幂等；主维度 UPDATE 会刷新 api_url，子维度不刷）
-    if not _seeded(url, 'dimensions', "task_type_code='turn_eval' AND deleted=FALSE"):
-        _run_seed(os.path.join('scripts', 'migrations', '202610', 'seed_turn_eval.py'), url)
-        print('[前置] seed_turn_eval 完成')
+    # 统一配置种子：voice_llm 算法定义与参数、评估维度族、参数映射等（幂等 upsert）
+    _run_seed(os.path.join('scripts', 'seed.py'), url, ('--apply',))
+    print('[前置] 统一配置种子完成')
 
     # 维度端点归位：隔离库维度可能残留旧替身端口（:18888 等历史轮端口），统一
     # 指向当前裁判替身 :5097（INT-182 口径）。仅写隔离库，幂等。
