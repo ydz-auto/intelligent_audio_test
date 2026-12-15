@@ -39,6 +39,24 @@ from api_test_service.domain.value_objects.round_execution_plan import (
 logger = logging.getLogger(__name__)
 
 
+def _renewed_after_barge(client, renewed: bool) -> bool:
+    """打断后模型是否真的重新开口：打断信号之后必须还有 AI 音频帧到达。
+
+    `timing=response` 的顺延轮不重置轮内累计，上一轮回复的完成/音频会被
+    `wait_ai_complete` 当成「已恢复」（DD105：AI 在打断前就说完了，执行侧仍记
+    ai_renewed=true）。以 `client.barge_in_ts` 为界做二次校验。
+
+    旧客户端/测试替身没有该属性时保持既有语义（不改变历史行为）。
+    """
+    if not renewed:
+        return False
+    barge_ts = getattr(client, 'barge_in_ts', None)
+    checker = getattr(client, 'has_audio_after', None)
+    if barge_ts is None or checker is None:
+        return renewed
+    return bool(checker(barge_ts))
+
+
 def audio_bytes_to_ms(audio_bytes: int, sample_rate: int,
                       bytes_per_sample: int = 2) -> float:
     """PCM 音频字节数 → 毫秒（s16 单声道：每样本 2 字节，与 session 契约一致）。
@@ -344,6 +362,9 @@ class RealtimeVoiceLlmRoundDriver:
                 end_timeout=pacing.effective_fallback_end_timeout(
                     float(self._cfg('ai_complete_timeout_seconds', 60))),
                 stop_check=self._stop_check(ctx.task_id))
+            # INT-541：顺延轮不重置轮内累计，上一轮回复的完成会被当成「已恢复」；
+            # 以打断信号时刻为界，要求之后确实还有 AI 音频帧到达才算重新开口。
+            renewed = _renewed_after_barge(client, renewed)
         else:
             # 拒识轮（is_reject）：模型不应回复，只给有界观察窗口，
             # 沉默也正常收轮（行为好坏由 reject_judge 判定）

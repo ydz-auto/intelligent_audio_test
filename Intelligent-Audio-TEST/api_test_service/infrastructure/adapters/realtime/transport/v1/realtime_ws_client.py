@@ -169,6 +169,9 @@ class RealtimeWSClient:
         self.barge_in_detected = False
         self.barge_in_latency_ms: Optional[int] = None
         self._speech_started_ts: Optional[float] = None
+        # 本轮打断信号（user_speech_started / response_cancelled）到达时刻：
+        # 判定「打断之后模型是否真的又有音频」的基准，缺省 None
+        self._barge_in_ts: Optional[float] = None
 
     # ── 连接生命周期 ──
     def connect(self, proxy_type: Optional[str] = None,
@@ -323,6 +326,7 @@ class RealtimeWSClient:
         self.barge_in_detected = False
         self.barge_in_latency_ms = None
         self._speech_started_ts = None
+        self._barge_in_ts = None
 
     def begin_round(self, interruption: bool = False):
         """进入新一轮：重建「本轮回复归属」基线。
@@ -356,10 +360,20 @@ class RealtimeWSClient:
         timing=response 场景上一轮"不等回复完"就进入下一轮，不能整轮 reset；
         但上一轮遗留的 speech_started / response_cancelled 若不清，下一轮
         mark_commit 之后消费到这些迟到事件会误判打断且 barge_in_latency_ms 为负。
+
+        INT-541：同时清 `_commit_ts` 与 `_ai_complete`——
+        - `_commit_ts` 不清会沿用上一轮的 commit 作基线（`mark_commit` 仅首次
+          生效），`barge_in_latency_ms` 把上一轮时长也算进来（DD105 实测虚高
+          约 7.6s），迟到事件过滤窗口也跟着错；
+        - `_ai_complete` 不清会让上一轮回复的「完成」被本轮的
+          `wait_ai_complete` 立即当成「已恢复」，制造 ai_renewed 假阳性。
         """
         self.barge_in_detected = False
         self.barge_in_latency_ms = None
         self._speech_started_ts = None
+        self._barge_in_ts = None
+        self._commit_ts = None
+        self._ai_complete = False
 
     # ── 轮次语义（INT-1299：round_config → 轮次模式，类型兼容归一）──
 
@@ -582,6 +596,7 @@ class RealtimeWSClient:
             if not stale:
                 self.barge_in_detected = True
                 self._speech_started_ts = ts
+                self._barge_in_ts = ts
                 if self._commit_ts is not None:
                     self.barge_in_latency_ms = int((ts - self._commit_ts) * 1000)
         elif ntype == RealtimeFrameType.RESPONSE_CANCELLED.value:
@@ -589,6 +604,7 @@ class RealtimeWSClient:
             self._response_active = False
             if self._commit_ts is None or ts >= self._commit_ts:
                 self.barge_in_detected = True
+                self._barge_in_ts = ts
         elif ntype == RealtimeFrameType.ERROR.value:
             err = event.get('error') or {}
             if isinstance(err, dict):
@@ -664,6 +680,21 @@ class RealtimeWSClient:
             else:
                 before += size
         return {'before': before, 'after': after}
+
+    @property
+    def barge_in_ts(self) -> Optional[float]:
+        """本轮打断信号（user_speech_started / response_cancelled）到达时刻"""
+        return self._barge_in_ts
+
+    def has_audio_after(self, ts: Optional[float]) -> bool:
+        """指定时刻之后是否还有 AI 音频帧到达（判定打断后模型是否真的再开口）。
+
+        只看本实例累计的 ai_audio_marks：timing=response 的顺延轮不清轮内累计，
+        因此这里天然同时覆盖「上一轮迟到音频」与「本轮新回复」，按时间戳区分。
+        """
+        if ts is None:
+            return False
+        return any(mark[0] > ts for mark in self._ai_audio_marks)
 
     def raw_events(self) -> List[dict]:
         """本轮厂商原始事件全量（逐轮明细本地冷存用）。

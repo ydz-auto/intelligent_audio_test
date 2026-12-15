@@ -103,6 +103,40 @@ def _is_quota_exceeded(detail) -> bool:
     return any(k in text for k in ('45000292', 'quota', 'concurrency'))
 
 
+def _plan_paced_chunks(pcm: bytes, marks, rate: int, t0: float):
+    """AI 轨逐 chunk 落位计划：[(起始字节, chunk), ...] + 实际落位末尾字节。
+
+    入参 marks 为「(到达时间戳, 字节数)」列表（client.ai_audio_marks），pcm 为
+    同一轮 AI 回传音频的连续拼接。落位规则：
+
+    - 同一 burst 内（到达时刻早于上一块末尾）→ 紧接上一块，不重叠、不丢音频；
+    - burst 之间（到达时刻晚于上一块末尾）→ 按到达时刻落位，保留真实停顿；
+    - marks 与 pcm 长度不齐时，剩余尾巴紧接最后一块（不丢音频）。
+
+    旧实现从首帧起连续铺满，把「模型停下再开口」的停顿压掉，评估侧看不到
+    m_next 恢复段，打断时延全部无值（任务 541 一次打断用例根因）。
+    """
+    plan = []
+    cursor = 0
+    offset = 0
+    for ts, size in marks:
+        size = int(size or 0)
+        if size <= 0:
+            continue
+        chunk = pcm[offset:offset + size]
+        if not chunk:
+            break
+        start = max(cursor, max(0, int(round((ts - t0) * rate))) * 2)
+        plan.append((start, chunk))
+        cursor = start + len(chunk)
+        offset += size
+    if offset < len(pcm) and plan:
+        # 末块之后仍有字节（到达标记缺失/截断）→ 紧接，保证音频不丢
+        plan.append((cursor, pcm[offset:]))
+        cursor += len(pcm) - offset
+    return plan, cursor
+
+
 # 算法字段映射 / 评估入队 ACL 由 core/eval_output_collector 与
 # core/evaluation_submitter 统一持有（INT-1790 提库）。本模块保留同名引用作为
 # 既有单测 / 集成测试的替身注入点（rt_mod._algo_acl / rt_mod._evaluation_acl）。
@@ -857,7 +891,8 @@ class RealtimeSessionExecutor:
 
         - 以会话内最早事件为 0 时刻，轮间静默按实际间隔保留；
         - 用户输入按逐 chunk 发送时刻落位（含轮间等待）；
-        - AI 音频按每轮首帧到达时刻落位后连续播放（播放语义）；
+        - AI 音频按逐 chunk 到达时刻落位：同一 burst 内紧接，burst 之间保留
+          停顿（模型「先停、再答」的间隙），落位计划失败则该轮退回旧连续铺满；
         - 同时输出每轮 reply_latency_ms（AI 首帧 - 用户输入推完），便于直接
           测量回复时延。
         """
@@ -878,10 +913,30 @@ class RealtimeSessionExecutor:
             user_end = max(
                 (_offset(t['input_marks'][0][0], in_rate) * 2 + len(t['input_pcm'])
                  for t in timelines if t.get('input_marks')), default=0)
-            ai_end = max(
-                (_offset(t['ai_marks'][0][0], out_rate) * 2 + len(t['ai_pcm'])
-                 for t in timelines if t.get('ai_marks') and t.get('ai_pcm')),
-                default=0)
+
+            # AI 轨逐 chunk 按到达时刻落位：同一 burst 内紧接，burst 之间保留真实
+            # 停顿（模型「先停、再答」的间隙）。落位计划异常时逐轮退回旧「首帧起
+            # 连续铺满」，避免单轮异常让整条会话时间轴丢失（下方 except 仍兜底）。
+            ai_plans = []
+            ai_end = 0
+            for t in timelines:
+                ai_marks = t.get('ai_marks') or []
+                ai_pcm = t.get('ai_pcm') or b''
+                ai_plan = None
+                if ai_marks and ai_pcm:
+                    try:
+                        ai_plan, placed_end = _plan_paced_chunks(
+                            ai_pcm, ai_marks, out_rate, t0)
+                    except Exception:
+                        logger.debug("AI 轨逐块落位失败，回退连续铺满", exc_info=True)
+                        ai_plan, placed_end = None, 0
+                    if not ai_plan:
+                        start = _offset(ai_marks[0][0], out_rate) * 2
+                        ai_plan = [(start, ai_pcm)]
+                        placed_end = start + len(ai_pcm)
+                    ai_end = max(ai_end, placed_end)
+                ai_plans.append((t, ai_plan, max(
+                    (st + len(chunk) for st, chunk in (ai_plan or [])), default=0)))
 
             # 两条时间轴音频补齐到同一时长：user 轨按实际输入结束会早于 AI 轨结束，
             # 短的一条补静音（按各自采样率换算帧数），保证双轨播放/波形长度一致。
@@ -889,13 +944,12 @@ class RealtimeSessionExecutor:
             user_buf = bytearray(int(round(target_sec * in_rate)) * 2)
             ai_buf = bytearray(int(round(target_sec * out_rate)) * 2)
             rounds_meta = []
-            for t in timelines:
+            for t, ai_plan, ai_placed_end in ai_plans:
                 marks = t.get('input_marks') or []
                 if marks:
                     start = _offset(marks[0][0], in_rate) * 2
                     user_buf[start:start + len(t['input_pcm'])] = t['input_pcm']
                 ai_marks = t.get('ai_marks') or []
-                ai_pcm = t.get('ai_pcm') or b''
                 meta = {
                     'round_number': t.get('round_number'),
                     'input_start_ms': round((marks[0][0] - t0) * 1000) if marks else None,
@@ -903,9 +957,9 @@ class RealtimeSessionExecutor:
                                      if t.get('input_end_ts') else None),
                     'ai_start_ms': (round((ai_marks[0][0] - t0) * 1000)
                                     if ai_marks else None),
-                    'ai_end_ms': (round((ai_marks[0][0] - t0) * 1000
-                                        + len(ai_pcm) / 2 / out_rate * 1000)
-                                  if (ai_marks and ai_pcm) else None),
+                    # 实际落位末尾（含保留的停顿），不是「首帧 + 音频总长」
+                    'ai_end_ms': (round(ai_placed_end / 2 / out_rate * 1000)
+                                  if ai_plan else None),
                 }
                 if meta['ai_start_ms'] is not None and meta['input_end_ms'] is not None:
                     meta['reply_latency_ms'] = meta['ai_start_ms'] - meta['input_end_ms']
@@ -915,9 +969,9 @@ class RealtimeSessionExecutor:
                     if t.get(key) is not None:
                         meta[key] = t.get(key)
                 rounds_meta.append(meta)
-                if ai_marks and ai_pcm:
-                    start = _offset(ai_marks[0][0], out_rate) * 2
-                    ai_buf[start:start + len(ai_pcm)] = ai_pcm
+                if ai_plan:
+                    for start, chunk in ai_plan:
+                        ai_buf[start:start + len(chunk)] = chunk
 
             from shared.infrastructure.storage import storage
             stamp = int(time.time() * 1000)
