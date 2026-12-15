@@ -212,13 +212,14 @@ def test_build_eval_output_mapping_missing_value_omitted():
 def _patch_single_round_acl(monkeypatch, field_mappings):
     from api_test_service.core import api_task_runner as runner_mod
     monkeypatch.setattr(runner_mod._algo_acl, 'get_field_mappings',
-                        lambda algorithm_type, api_id=None: field_mappings)
+                        lambda algorithm_type, api_id=None, device_id=None: field_mappings)
     monkeypatch.setattr(runner_mod._algo_acl, 'get_device_params',
-                        lambda algorithm_type, api_id=None: [])
+                        lambda algorithm_type, api_id=None, device_id=None: [])
     monkeypatch.setattr(runner_mod._algo_acl, 'get_api_params',
-                        lambda algorithm_type, api_id=None: [])
+                        lambda algorithm_type, api_id=None, device_id=None: [])
     monkeypatch.setattr(runner_mod._algo_acl, 'get_param_mapping',
-                        lambda algorithm_type, comp_type, api_id=None: [])
+                        lambda algorithm_type, comp_type, api_id=None,
+                        device_id=None: [])
     return runner_mod
 
 
@@ -331,7 +332,7 @@ def _make_realtime_executor():
 def _patch_realtime_acl(monkeypatch, field_mappings):
     from api_test_service.core import realtime_session_executor as rt_mod
     monkeypatch.setattr(rt_mod._algo_acl, 'get_field_mappings',
-                        lambda algorithm_type, api_id=None: field_mappings)
+                        lambda algorithm_type, api_id=None, device_id=None: field_mappings)
     return rt_mod
 
 
@@ -387,34 +388,32 @@ def test_normalize_round_output_dict_short_circuit():
 
 # ==================== 7. 种子形状可达性 ====================
 
-def _load_seed_module():
-    import importlib.util
+def _algo_level_output_decls():
+    """统一 seed 快照里 voice_llm 的算法级（api_id 为空）direction=output 声明。"""
+    import json
     path = os.path.join(
         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        'scripts', 'migrations', '202610', 'seed_api_eval_mapping_int1746.py')
-    spec = importlib.util.spec_from_file_location('_seed_int1746', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+        'scripts', 'seed_data.json')
+    with open(path, encoding='utf-8') as fh:
+        data = json.load(fh)
+    return [row for row in data['tables']['algorithm_api_params']
+            if row['algorithm_type'] == 'voice_llm'
+            and row['direction'] == 'output'
+            and row.get('api_id') is None]
 
 
 def test_seed_declares_voice_llm_display_output_fields():
-    """A 段声明集合：answer + 7 条展示字段，rounds 最后，不重复插 response_audio。
+    """算法级输出声明必须覆盖 answer + 7 条展示字段。
 
     C3（INT-1748）删掉 ``VoiceLlmStrategy.get_output_fields`` 的硬编码 7 字段后，
-    这 7 条只剩种子一个来源（需求规划师 2026-10-24 08:05Z 种子边界）。
+    这 7 条只剩声明一个来源（需求规划师 2026-10-24 08:05Z 种子边界）。
     """
-    seed = _load_seed_module()
-    decls = seed.API_OUTPUT_DECLS
-
-    assert all(d['algorithm_type'] == 'voice_llm' and d['direction'] == 'output'
-               for d in decls)
+    decls = _algo_level_output_decls()
     codes = [d['param_code'] for d in decls]
-    assert sorted(codes) == sorted([
+    assert set([
         'answer', 'session_id', 'round_count', 'total_latency',
-        'context_mode', 'history_count', 'error', 'rounds'])
+        'context_mode', 'history_count', 'error', 'rounds']) <= set(codes)
     assert len(codes) == len(set(codes)), '声明 param_code 不能重复'
-    assert 'response_audio' not in codes, '主库已有，重复插会破坏幂等语义'
 
     types = {d['param_code']: d['param_type'] for d in decls}
     assert types['rounds'] == 'json'
@@ -432,26 +431,26 @@ def _stub_field_definition_cache(monkeypatch, *, api_params, mappings):
     from algorithm_service.application.queries import field_mapping_queries as q
     from types import SimpleNamespace
     cache = SimpleNamespace(
-        get_device_params=lambda algorithm_type, api_id=None: [],
-        get_api_params=lambda algorithm_type, api_id=None: api_params,
-        get_reference_params=lambda algorithm_type, api_id=None: [],
-        get_param_mapping=lambda algorithm_type, component, api_id=None: (
+        get_device_params=lambda algorithm_type, api_id=None, device_id=None: [],
+        get_api_params=lambda algorithm_type, api_id=None, device_id=None: api_params,
+        get_reference_params=lambda algorithm_type, api_id=None, device_id=None: [],
+        get_param_mapping=lambda algorithm_type, component, api_id=None,
+        device_id=None: (
             mappings if component == 'evaluation' else []),
-        get_case_params=lambda algorithm_type, api_id=None: [],
+        get_case_params=lambda algorithm_type, api_id=None, device_id=None: [],
     )
     monkeypatch.setattr(q, 'get_config_cache', lambda: cache)
     return q.FieldMappingQueryHandler.get_field_definitions('voice_llm')
 
 
 def test_seed_shape_makes_eval_mapping_visible(monkeypatch):
-    """声明 + source='api' 映射两件齐备 → 映射可见，8 条声明全进 api.output。"""
-    seed = _load_seed_module()
+    """声明 + source='api' 映射两件齐备 → 映射可见，声明全部进 api.output。"""
+    decls = _algo_level_output_decls()
     api_params = [
         {'code': d['param_code'], 'direction': d['direction'],
          'param_type': d['param_type'], 'label': d['param_name']}
-        for d in seed.API_OUTPUT_DECLS
-    ] + [{'code': 'response_audio', 'direction': 'output',
-          'param_type': 'audio_file'}]
+        for d in decls
+    ]
     defs = _stub_field_definition_cache(
         monkeypatch,
         api_params=api_params,
@@ -462,8 +461,8 @@ def test_seed_shape_makes_eval_mapping_visible(monkeypatch):
     entry = defs['original']['evaluation']['output']['answer']
     assert entry['source'] == 'api'
     assert entry['target_param'] == 'answer'
-    # 8 条种子声明 + 存量 response_audio 全部可见（C3 展示清单的来源）
-    expected = {d['param_code'] for d in seed.API_OUTPUT_DECLS} | {'response_audio'}
+    # 快照里的算法级输出声明全部可见（C3 展示清单的来源）
+    expected = {d['param_code'] for d in decls}
     assert set(defs['original']['api']['output']) == expected
     assert set(defs['mapped']['api']) == expected
 

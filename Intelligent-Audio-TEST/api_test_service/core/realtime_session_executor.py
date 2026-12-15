@@ -53,7 +53,11 @@ from api_test_service.application.realtime_round_driver import (
 from api_test_service.application.round_render_service import RoundRenderService
 from api_test_service.core import eval_output_collector, evaluation_submitter
 from api_test_service.core.eval_output_collector import collect_round_eval_fields
-from api_test_service.core.evaluation_submitter import submit_case_evaluation
+from api_test_service.core.evaluation_submitter import (
+    has_overall_evaluation_dimensions,
+    round_evaluation_enabled,
+    submit_case_evaluation,
+)
 from api_test_service.domain.entities.api import resolve_audio_sample_rate
 from api_test_service.domain.services.api_rms_spl_service import ApiRmsSplService
 from api_test_service.domain.services.realtime_pacing_service import (
@@ -440,9 +444,21 @@ class RealtimeSessionExecutor:
                 })
 
             if result_id and all_success:
-                self._submit_evaluation(task_id, result_id, test_case_id,
-                                        case_config, data, algorithm_type,
-                                        aggregated, api_id)
+                # 逐轮评估（0 基轮下标）+ 整体评估（None），与 E2E 同口径
+                _case_cfg = case_config or {}
+                _submitted = False
+                for _round_idx in range(len(round_results)):
+                    if not round_evaluation_enabled(_case_cfg, _round_idx):
+                        continue
+                    self._submit_evaluation(
+                        task_id, result_id, test_case_id, case_config, data,
+                        algorithm_type, aggregated, api_id,
+                        round_number=_round_idx)
+                    _submitted = True
+                if has_overall_evaluation_dimensions(_case_cfg) or not _submitted:
+                    self._submit_evaluation(
+                        task_id, result_id, test_case_id, case_config, data,
+                        algorithm_type, aggregated, api_id, round_number=None)
 
             self._refresh_progress(task_id)
             return all_success
@@ -1033,11 +1049,13 @@ class RealtimeSessionExecutor:
 
     # ── 评估提交（异步入队，不阻塞会话）──
     def _submit_evaluation(self, task_id, result_id, test_case_id, case_config,
-                           data, algorithm_type, aggregated, api_id):
+                           data, algorithm_type, aggregated, api_id,
+                           round_number=None):
         """提交评估：复用多轮会话评估入参链路，device_type 由用例级路由透传
 
         实现见 `core/evaluation_submitter.submit_case_evaluation`：INT-1790（A2）
         提库后与按事件切的流式策略共用同一入参口径。
+        ``round_number``：0 基轮下标（逐轮），None 为整体评估。
         """
         submit_case_evaluation(
             task_id=task_id, result_id=result_id, test_case_id=test_case_id,
@@ -1045,7 +1063,9 @@ class RealtimeSessionExecutor:
             case_algorithm_params=data.get('case_algorithm_params'),
             algorithm_params_col=data.get('algorithm_params_col'),
             reference_params=case_config.get('reference_params', {}),
+            reference_params_col=data.get('reference_params_col'),
             algorithm_type=algorithm_type, acl=_evaluation_acl,
+            round_number=round_number,
             device_type=(data.get('device_type') or 'websocket_api'),
             api_id=api_id,
             log=lambda level, msg: self._log(level=level, category='evaluation',

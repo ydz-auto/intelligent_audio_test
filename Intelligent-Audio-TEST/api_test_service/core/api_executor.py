@@ -30,6 +30,10 @@ from api_test_service.core.api_session_executor import APISessionExecutor
 from api_test_service.core.realtime_session_executor import RealtimeSessionExecutor
 from api_test_service.core.grpc_stream_executor import GrpcStreamExecutor
 from api_test_service.core.stream_session_executor import StreamSessionExecutor
+from api_test_service.core.evaluation_submitter import (
+    has_overall_evaluation_dimensions,
+    round_evaluation_enabled,
+)
 from shared.utils.config_manager import config_manager
 
 logger = logging.getLogger(__name__)
@@ -499,6 +503,7 @@ class APIExecutor(BaseExecutor):
                     total_audio_duration, case_config, case_algorithm_params,
                     device_type=data.get('device_type'),
                     algorithm_params_col=data.get('algorithm_params_col'),
+                    reference_params_col=data.get('reference_params_col'),
                 )
             except Exception as e:
                 import traceback
@@ -538,7 +543,8 @@ class APIExecutor(BaseExecutor):
     def _run_single_api(self, task_id, tc_rel_id, test_case_id, case_name, algorithm_type,
                         api_config, api_specific_config, audio,
                         total_audio_duration, case_config, case_algorithm_params,
-                        device_type=None, algorithm_params_col=None):
+                        device_type=None, algorithm_params_col=None,
+                        reference_params_col=None):
         """执行单个 API 的完整流程：健康检查 -> 创建任务 -> 等待 -> 结果 -> 评估"""
         api_paths, select_base_url, release_base_url = self._task_runner.setup_endpoints(
             task_id, tc_rel_id, case_name, api_config
@@ -628,16 +634,29 @@ class APIExecutor(BaseExecutor):
                 )
 
         if success and result_id:
-            self._evaluate_result(
+            _case_cfg = case_config or {}
+            _eval_kwargs = dict(
                 task_id=task_id, result_id=result_id, test_case_id=test_case_id,
-                algo_result=algo_result_dict, case_config=case_config,
-                case_reference_params=case_config.get('reference_params', {}) if case_config else {},
+                algo_result=algo_result_dict, case_config=_case_cfg,
+                case_reference_params=_case_cfg.get('reference_params', {}),
                 algorithm_type=algorithm_type,
                 device_type=device_type or DeviceType.HTTP_API.value,
                 case_algorithm_params=case_algorithm_params,
                 algorithm_params_col=algorithm_params_col,
+                reference_params_col=reference_params_col,
                 tc_rel_id=tc_rel_id,
             )
+            # 逐轮评估（round_number=轮下标）+ 整体评估（round_number=None），
+            # 与 E2E 链同口径：线性单轮用例若只配了轮次级维度，仅提交整体评估
+            # 会因无整体维度而在评估入口被跳过。
+            _submitted = False
+            for _round_idx in range(len(_case_cfg.get('rounds') or [])):
+                if not round_evaluation_enabled(_case_cfg, _round_idx):
+                    continue
+                self._evaluate_result(round_number=_round_idx, **_eval_kwargs)
+                _submitted = True
+            if has_overall_evaluation_dimensions(_case_cfg) or not _submitted:
+                self._evaluate_result(round_number=None, **_eval_kwargs)
             self._log(level='INFO', category='evaluation',
                       content=f"API {api_config.id} 用例 {case_name} 采集完成，已提交评估队列",
                       task_id=task_id, api_id=api_config.id)
@@ -867,6 +886,11 @@ class APIExecutor(BaseExecutor):
         if not api_specific_config and case_device_type != DeviceType.PHYSICAL.value:
             api_specific_config = case_config2
 
+        # test_cases.reference_params（list，含 reference_params_path）原样带出：
+        # 评估侧 source='reference' 映射依赖它加载参考文本（query 等），
+        # 缺失会导致 API 首次评估参考字段为空（与 E2E 链数据口径对齐）。
+        reference_params_col = case.get('reference_params')
+
         return True, {
             'tc_rel_id': tc_rel_id_local,
             'task_id': task_id,
@@ -884,7 +908,10 @@ class APIExecutor(BaseExecutor):
             'api_specific_config': api_specific_config,
             'total_audio_duration': total_audio_duration,
             'case_algorithm_params': algorithm_params,
-            'algorithm_params_col': algorithm_params_col
+            'algorithm_params_col': algorithm_params_col,
+            'reference_params_col': (
+                reference_params_col
+                if isinstance(reference_params_col, list) else None),
         }
 
     def _get_api_configs(self, task_id, api_id=None):

@@ -12,14 +12,12 @@ INT-1790（A2）把原方法提库：按轮次切（WS）与按事件切（SSE�
 
 性能：`extract_case_all_params` + `submit_evaluate_case` 是跨服务同步调用
 （实测单次 EvaluateCase 约 2.2s），直接在会话收尾线程里执行会占死执行槽位。
-现改为模块级小线程池异步提交，积压超过上限时反压调用线程，避免无界排队。
+现改为共享评估提交池异步提交（按用例保序 + 积压反压），避免无界排队。
 """
 import logging
-import os
-from concurrent.futures import ThreadPoolExecutor
-from threading import BoundedSemaphore
 
 from shared.utils.dto_utils import dto_to_dict
+from shared.infrastructure.base_executor._results_mixin import _eval_submitter
 from api_test_service.infrastructure.acl import (
     AlgorithmQueryAclRepositoryImpl,
     EvaluationAclRepositoryImpl,
@@ -31,54 +29,78 @@ logger = logging.getLogger(__name__)
 _evaluation_acl = EvaluationAclRepositoryImpl()
 _algo_acl = AlgorithmQueryAclRepositoryImpl()
 
-_EVAL_SUBMIT_WORKERS = max(int(os.environ.get('EVAL_SUBMIT_WORKERS', '8')), 1)
-_EVAL_SUBMIT_MAX_PENDING = max(int(os.environ.get('EVAL_SUBMIT_MAX_PENDING', '2000')), 1)
-_eval_submit_pool = ThreadPoolExecutor(
-    max_workers=_EVAL_SUBMIT_WORKERS, thread_name_prefix='eval-submit')
-_eval_submit_slots = BoundedSemaphore(_EVAL_SUBMIT_MAX_PENDING)
+# 多轮整体评估口径的 round_scope 取值（与评估侧 case_loader 一致）
+OVERALL_ROUND_SCOPE = 'multi'
+
+
+def round_evaluation_enabled(case_config, round_idx):
+    """本轮是否配置了逐轮评估维度（对齐 E2E / 重评链路判定口径）。
+
+    用例未配置 rounds 时返回 False：线/会话执行道不按轮提交，
+    由整体评估兜底，避免无维度配置时产生空提交。
+    """
+    rounds = (case_config or {}).get('rounds') or []
+    if not rounds:
+        return False
+    if round_idx < len(rounds) and isinstance(rounds[round_idx], dict):
+        evaluation = rounds[round_idx].get('evaluation', {})
+        if isinstance(evaluation, dict):
+            if evaluation.get('enabled', True) is False:
+                return False
+            if not evaluation.get('dimensions'):
+                return False
+    return True
+
+
+def has_overall_evaluation_dimensions(case_config):
+    """是否存在整体评估维度（顶层 dimensions 或轮次注入的 round_scope=multi）。"""
+    if not isinstance(case_config, dict):
+        return False
+    if case_config.get('dimensions'):
+        return True
+    for round_item in case_config.get('rounds') or []:
+        if not isinstance(round_item, dict):
+            continue
+        evaluation = round_item.get('evaluation', {})
+        if not isinstance(evaluation, dict):
+            continue
+        for dim in evaluation.get('dimensions') or []:
+            if isinstance(dim, dict) and dim.get('round_scope') == OVERALL_ROUND_SCOPE:
+                return True
+    return False
 
 
 def submit_case_evaluation(**kwargs):
-    """异步提交评估：立即返回，实际入队由独立线程池完成
+    """异步提交评估：立即返回，实际入队由共享评估提交池完成
 
-    ``EVAL_SUBMIT_WORKERS`` 控制并发提交数（默认 8）；积压超过
-    ``EVAL_SUBMIT_MAX_PENDING``（默认 2000）时阻塞调用线程形成反压。
+    与 E2E / BaseExecutor 共用 ``shared`` 的按用例保序提交池：
+    同一 (task_id, test_case_id) 的逐轮评估与整体评估按提交顺序串行，
+    跨用例并行（整体评估需在逐轮之后，避免重复判定）。
     ``on_error``：可选回调，接收提交异常；异步后异常不再抛回执行线程，
     调用方用它补「执行保持、评估置 FAILED」终态。
     """
     on_error = kwargs.pop('on_error', None)
-    _eval_submit_slots.acquire()
-    _eval_submit_pool.submit(_run_submit_case_evaluation, dict(kwargs), on_error)
-
-
-def _run_submit_case_evaluation(kwargs, on_error=None):
-    try:
-        _submit_case_evaluation_sync(**kwargs)
-    except Exception as exc:
-        logger.warning(
-            "提交评估失败：task_id=%s result_id=%s",
-            kwargs.get('task_id'), kwargs.get('result_id'), exc_info=True)
-        if callable(on_error):
-            try:
-                on_error(exc)
-            except Exception:
-                logger.warning(
-                    "评估提交失败终态回写异常：task_id=%s result_id=%s",
-                    kwargs.get('task_id'), kwargs.get('result_id'), exc_info=True)
-    finally:
-        _eval_submit_slots.release()
+    key = (str(kwargs.get('task_id')), str(kwargs.get('test_case_id')))
+    _eval_submitter.submit(
+        key, lambda: _submit_case_evaluation_sync(**kwargs), on_error)
 
 
 def _submit_case_evaluation_sync(*, task_id, result_id, test_case_id,
                                  algorithm_result, case_algorithm_params=None,
                                  algorithm_params_col=None,
-                                 reference_params=None, algorithm_type=None,
-                                 device_type=None, api_id=None, log=None, acl=None):
+                                 reference_params=None, reference_params_col=None,
+                                 algorithm_type=None,
+                                 device_type=None, api_id=None,
+                                 round_number=None, log=None, acl=None):
     """按用例把结果提交评估队列（result_id 且全轮成功时由执行器调用）
 
     ``device_type``：用例级执行路由（physical / http_api / websocket_api），
     评估侧按该路由判定物理/API 口径。
     ``api_id``：结果所属 API 实例（评估映射按「策略 + 实例覆盖」解析）。
+    ``reference_params_col``：test_cases.reference_params 原始列表（含
+    reference_params_path），供评估侧 source='reference' 映射按轮加载参考文本；
+    缺失会让首评 query 等参考字段为空。
+    ``round_number``：0 基轮次下标；逐轮评估传该值，整体评估传 None。
     ``acl``：评估服务 ACL 端口（缺省用本模块单例）。保持可注入是为了既有集成
     测试的替身注入点（经执行器模块的 `_evaluation_acl` 注入）。
     """
@@ -89,6 +111,7 @@ def _submit_case_evaluation_sync(*, task_id, result_id, test_case_id,
     full_case_params = {
         'algorithm_params': case_algorithm_params or {},
         'reference_params': reference_params or {},
+        'reference_params_col': reference_params_col,
         'algorithm_type': algorithm_type,
         'api_id': api_id,
     }
@@ -113,6 +136,11 @@ def _submit_case_evaluation_sync(*, task_id, result_id, test_case_id,
         isinstance(item, dict) and 'round_number' in item for item in per_round_params
     ):
         eval_params['algorithm_params_col'] = per_round_params
+    if reference_params_col is not None:
+        eval_params['reference_params_col'] = reference_params_col
+    # 0 基轮次下标：逐轮评估传 rounds[round_number]，整体评估不传（取 rounds[-1]）
+    if round_number is not None:
+        eval_params['round_number'] = round_number
 
     acl.submit_evaluate_case(
         task_id=task_id,

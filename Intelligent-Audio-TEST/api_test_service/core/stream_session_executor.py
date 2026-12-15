@@ -28,7 +28,11 @@ from shared.utils.api_key_provider import (
     resolver_from_config,
 )
 from api_test_service.core.eval_output_collector import collect_round_eval_fields
-from api_test_service.core.evaluation_submitter import submit_case_evaluation
+from api_test_service.core.evaluation_submitter import (
+    has_overall_evaluation_dimensions,
+    round_evaluation_enabled,
+    submit_case_evaluation,
+)
 from api_test_service.domain.services.stream_round_splitter import (
     StreamRoundSplitter,
 )
@@ -278,18 +282,30 @@ class StreamSessionExecutor:
             reference_params=(case_config or {}).get('reference_params', {}))
         aggregated['result_id'] = result_id
         if result_id and all_success:
-            submit_case_evaluation(
+            _data = data or {}
+            _case_cfg = case_config or {}
+            _eval_kwargs = dict(
                 task_id=task_id, result_id=result_id, test_case_id=test_case_id,
                 algorithm_result=aggregated.get('algorithm_result', {}),
-                case_algorithm_params=(data or {}).get('case_algorithm_params'),
-                algorithm_params_col=(data or {}).get('algorithm_params_col'),
-                reference_params=(case_config or {}).get('reference_params', {}),
+                case_algorithm_params=_data.get('case_algorithm_params'),
+                algorithm_params_col=_data.get('algorithm_params_col'),
+                reference_params=_case_cfg.get('reference_params', {}),
+                reference_params_col=_data.get('reference_params_col'),
                 algorithm_type=algorithm_type,
-                device_type=(data or {}).get('device_type'),
+                device_type=_data.get('device_type'),
                 api_id=getattr(api_config, 'id', None),
                 log=lambda level, msg: self._log(level=level, content=msg,
                                                  task_id=task_id,
                                                  api_id=getattr(api_config, 'id', None)))
+            # 逐轮评估（0 基轮下标）+ 整体评估（None），与 E2E 同口径
+            _submitted = False
+            for _round_idx in range(len(rounds)):
+                if not round_evaluation_enabled(_case_cfg, _round_idx):
+                    continue
+                submit_case_evaluation(round_number=_round_idx, **_eval_kwargs)
+                _submitted = True
+            if has_overall_evaluation_dimensions(_case_cfg) or not _submitted:
+                submit_case_evaluation(round_number=None, **_eval_kwargs)
         self._refresh_progress(task_id)
         return aggregated
 

@@ -43,7 +43,11 @@ from api_test_service.infrastructure.persistence.api_rms_spl_repository import (
     ApiRmsSplRepositoryImpl,
 )
 from api_test_service.core.session_context import SessionContext
-from api_test_service.core.evaluation_submitter import submit_case_evaluation
+from api_test_service.core.evaluation_submitter import (
+    has_overall_evaluation_dimensions,
+    round_evaluation_enabled,
+    submit_case_evaluation,
+)
 from api_test_service.infrastructure.adapters import vendor_adapter_registry
 
 # 跨服务出站 gRPC 经 ACL 仓储（返回 DTO），不返回 raw dict
@@ -152,11 +156,33 @@ class APISessionExecutor:
                     # 承载（对齐 INT-107/INT-115 评估侧终态口径），不再把整例
                     # 打成 execution failed
                     try:
-                        self._submit_evaluation(task_id, result_id, test_case_id, case_name,
-                                               case_config, case_algorithm_params,
-                                               algorithm_type, aggregated, api_id,
-                                               device_type=data.get('device_type'),
-                                               tc_rel_id=tc_rel_id)
+                        # 逐轮评估（0 基轮下标）+ 整体评估（None），与 E2E 同口径：
+                        # 只有轮次级维度时，仅提交整体评估会被评估入口跳过。
+                        _case_cfg = case_config or {}
+                        _submitted = False
+                        for _round_idx in range(len(round_results)):
+                            if not round_evaluation_enabled(_case_cfg, _round_idx):
+                                continue
+                            self._submit_evaluation(
+                                task_id, result_id, test_case_id, case_name,
+                                case_config, case_algorithm_params,
+                                algorithm_type, aggregated, api_id,
+                                device_type=data.get('device_type'),
+                                tc_rel_id=tc_rel_id,
+                                round_number=_round_idx,
+                                reference_params_col=data.get('reference_params_col'),
+                                algorithm_params_col=data.get('algorithm_params_col'))
+                            _submitted = True
+                        if has_overall_evaluation_dimensions(_case_cfg) or not _submitted:
+                            self._submit_evaluation(
+                                task_id, result_id, test_case_id, case_name,
+                                case_config, case_algorithm_params,
+                                algorithm_type, aggregated, api_id,
+                                device_type=data.get('device_type'),
+                                tc_rel_id=tc_rel_id,
+                                round_number=None,
+                                reference_params_col=data.get('reference_params_col'),
+                                algorithm_params_col=data.get('algorithm_params_col'))
                     except Exception as eval_err:
                         self._finalize_evaluation_submit_failure(
                             task_id, test_case_id, api_id, eval_err, tc_rel_id)
@@ -272,12 +298,15 @@ class APISessionExecutor:
     def _submit_evaluation(self, task_id, result_id, test_case_id, case_name,
                            case_config, case_algorithm_params,
                            algorithm_type, aggregated, api_id, device_type=None,
-                           tc_rel_id=None):
+                           tc_rel_id=None, round_number=None,
+                           reference_params_col=None,
+                           algorithm_params_col=None):
         """提交多轮会话评估（异步入队，不占执行线程）
 
         评估入参展开与 EvaluateCase 均为跨服务同步调用，直接在会话收尾线程
-        执行会占死执行槽位；这里只入独立提交池，失败经 on_error 补
+        执行会占死执行槽位；这里只入按用例保序的提交池，失败经 on_error 补
         「执行保持、评估置 FAILED」终态（对齐 INT-123）。
+        ``round_number``：0 基轮下标（逐轮），None 为整体评估。
         """
         device_type = device_type or DeviceType.HTTP_API.value
         submit_case_evaluation(
@@ -286,10 +315,13 @@ class APISessionExecutor:
             test_case_id=test_case_id,
             algorithm_result=aggregated.get('algorithm_result', {}),
             case_algorithm_params=case_algorithm_params,
+            algorithm_params_col=algorithm_params_col,
             reference_params=case_config.get('reference_params', {}),
+            reference_params_col=reference_params_col,
             algorithm_type=algorithm_type,
             device_type=device_type,
             api_id=api_id,
+            round_number=round_number,
             log=lambda level, msg: self._log(
                 level=level, category='evaluation',
                 content=f"API {api_id} 用例 {case_name} {msg}",
