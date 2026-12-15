@@ -233,8 +233,9 @@ class TaskLifecycleMixin:
 
         - selected: 仅命中 case_ids 的 task_cases（无论已完成/失败，交由
           调用方按既有 retry 状态机分流处理）；
-        - failed_only: 执行失败/中断或评估失败/中断的用例（与任务级
-          failed_cases 计数口径一致：stopped 也计入失败）。
+        - failed_only: 执行失败/中断、评估失败/中断，以及停止/重启后残留的
+          未完成用例（pending/queued/running/evaluating）——停止同样按失败
+          口径纳入，保证已停止任务点「重新执行」一定有可补跑的用例。
         其余用例一律不动（不重置、不清结果、不重新入队）。
         """
         from shared.models.common_enums import RetryScopeMode
@@ -247,15 +248,20 @@ class TaskLifecycleMixin:
             if mode == RetryScopeMode.SELECTED.value:
                 q = q.filter(TaskCase.test_case_id.in_([str(c) for c in (selected_case_ids or [])]))
             elif mode == RetryScopeMode.FAILED_ONLY.value:
-                # 停止任务会把未完成用例标记为 stopped，任务级 failed_cases
-                # 也按失败展示；这里必须一并纳入，否则「重新执行失败用例」
-                # 在已停止任务上会查到 0 条并直接返回“没有需要重试的用例”。
+                # 停止同样算失败：除了执行/评估侧的 failed/stopped，还要覆盖
+                # 停止、服务重启后残留的未完成行（pending/queued/running/evaluating）。
+                # 只排除真正成功结束的 completed/skipped，避免「重新执行失败用例」
+                # 在已停止任务上查到 0 条而不重置、不入队。
                 q = q.filter(or_(
                     TaskCase.execution_status.in_([
                         ExecutionStatus.FAILED, ExecutionStatus.STOPPED,
                     ]),
                     TaskCase.evaluation_status.in_([
                         EvaluationStatus.FAILED, EvaluationStatus.STOPPED,
+                    ]),
+                    TaskCase.status.is_(None),
+                    TaskCase.status.notin_([
+                        TaskCaseStatus.COMPLETED, TaskCaseStatus.SKIPPED,
                     ]),
                 ))
             cases = q.all()

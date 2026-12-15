@@ -150,7 +150,19 @@ class TaskLifecycleService:
                 retry_cases = task_repository.find_retry_cases_scoped(task_id, mode, selected_case_ids)
 
             if not retry_cases:
-                return {'success': True, 'message': '没有需要重试的用例', 'data': None}
+                # 空范围不得伪装成功：停止任务时若用例都已在执行/评估阶段终态完成
+                # （典型：评估阶段停止且结果已回写），默认的「仅失败用例」范围会
+                # 命中 0 条。旧实现返回 success=True，前端固定提示“已发起重新执行”，
+                # 实际既不重置也不入队，表现为点击无反应、任务状态不变。
+                logger.warning(
+                    "重执行范围为空，未重置/未入队: task_id=%s, mode=%s, status=%s",
+                    task_id, mode, task.status)
+                return {
+                    'success': False,
+                    'message': '所选范围内没有需要重新执行的用例，请改用「全部用例」后重试',
+                    'data': {'code': 400},
+                    'code': 400,
+                }
 
             # 「重新执行」语义（INT-302 口径修正）：
             # - all / selected：范围内用例一律重置并重新执行（含已成功用例）——
@@ -226,10 +238,12 @@ class TaskLifecycleService:
 
             return {
                 'success': True,
-                'message': '重试任务已启动',
+                'message': message or '重试任务已启动',
                 'data': {
                     'task_id': str(task.id),
-                    'status': TaskStatus.RUNNING,
+                    # 同 API/设备槽位被占用时只入队不立即执行，状态须如实返回
+                    'status': (TaskStatus.QUEUED if '队列' in message
+                               else TaskStatus.RUNNING),
                     'retry_mode': mode,
                     'retry_case_count': len(retry_cases),
                 },

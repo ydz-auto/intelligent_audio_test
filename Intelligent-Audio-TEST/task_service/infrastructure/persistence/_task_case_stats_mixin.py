@@ -68,8 +68,12 @@ class TaskCaseStatsMixin:
                 return None
             old_status = task.status
             # 停止是终态：评估侧迟到的 running/completed/failed 回写不得覆盖 stopped
-            # （重评排队/重评中停止后，残留线程仍可能回写状态）
-            if old_status == SharedTaskStatus.STOPPED and status != SharedTaskStatus.STOPPED:
+            # （重评排队/重评中停止后，残留线程仍可能回写状态）。
+            # 例外：用户显式发起的重新评估（reevaluate_queued）允许从 stopped 重新入队，
+            # 否则提交会被静默忽略、评估侧随后按 stopped 丢弃排队项。
+            if (old_status == SharedTaskStatus.STOPPED
+                    and status not in (SharedTaskStatus.STOPPED,
+                                       SharedTaskStatus.REEVALUATE_QUEUED)):
                 return {
                     'task_id': task.id,
                     'old_status': old_status,
