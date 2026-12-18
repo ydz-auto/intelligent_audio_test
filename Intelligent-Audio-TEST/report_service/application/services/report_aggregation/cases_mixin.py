@@ -156,16 +156,56 @@ class _AggregationCasesMixin:
         return True
 
     @staticmethod
+    def _metric_base_name(name) -> str:
+        """指标 key 去轮次后缀（@overall / @round:N）→ 基础维度名（与前端 parseMetricKey 同口径）。"""
+        text = str(name or '').strip()
+        for suffix in ('@overall', '@round:'):
+            idx = text.lower().find(suffix)
+            if idx > 0:
+                return text[:idx]
+        return text
+
+    @staticmethod
+    def _collect_case_metric_names(case: dict) -> set:
+        """收集用例 metrics 的基础维度名集合（兼容 dict / list 双格式与轮次后缀）。"""
+        case_metrics = case.get('metrics')
+        names = set()
+
+        def _add(name):
+            base = _AggregationCasesMixin._metric_base_name(name)
+            if base:
+                names.add(base)
+
+        def _collect_resource(resource_metrics):
+            if isinstance(resource_metrics, dict):
+                for key in resource_metrics.keys():
+                    _add(key)
+            elif isinstance(resource_metrics, list):
+                for item in resource_metrics:
+                    if isinstance(item, dict):
+                        _add(item.get('metric') or item.get('name'))
+
+        if isinstance(case_metrics, dict):
+            # {resource: {dimension: value}} 或 {resource: [{metric, value}]}
+            for resource_values in case_metrics.values():
+                _collect_resource(resource_values)
+        elif isinstance(case_metrics, list):
+            # [{resource, metrics: [{metric, value}]}]（报告用例标准落库格式）
+            for group in case_metrics:
+                if isinstance(group, dict):
+                    _collect_resource(group.get('metrics'))
+        return names
+
+    @staticmethod
     def _match_metrics(case: dict, metrics_filter: list) -> bool:
-        """检查 case 的 metrics 中是否包含任一筛选指标名。"""
-        case_metrics = case.get('metrics') or {}
-        if not isinstance(case_metrics, dict):
-            return False
-        metric_names = set()
-        for v in case_metrics.values():
-            if isinstance(v, dict):
-                metric_names.update(v.keys())
-        return any(str(m) in metric_names for m in metrics_filter)
+        """检查 case 的 metrics 中是否包含任一筛选维度（筛选值为基础维度名）。"""
+        metric_names = _AggregationCasesMixin._collect_case_metric_names(case)
+        wanted = {
+            _AggregationCasesMixin._metric_base_name(m)
+            for m in metrics_filter
+            if _AggregationCasesMixin._metric_base_name(m)
+        }
+        return bool(metric_names & wanted)
 
     @staticmethod
     def sort_and_paginate_cases(

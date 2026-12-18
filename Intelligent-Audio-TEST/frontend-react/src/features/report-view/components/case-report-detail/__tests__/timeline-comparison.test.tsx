@@ -154,7 +154,7 @@ describe('voice_llm 轮次条带与点击播放', () => {
     render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} />)
     const playable = screen
       .getAllByRole('button')
-      .filter((el) => (el.getAttribute('title') ?? '').includes('点击播放该段音频'))
+      .filter((el) => (el.getAttribute('aria-label') ?? '').includes('点击播放该段音频'))
     expect(playable.length).toBeGreaterThan(0)
   })
 
@@ -163,9 +163,9 @@ describe('voice_llm 轮次条带与点击播放', () => {
     expect(screen.getByText('参考 · user')).toBeInTheDocument()
     const inputClips = screen
       .getAllByRole('button')
-      .filter((el) => (el.getAttribute('title') ?? '').includes('DD041_silence_1.wav'))
+      .filter((el) => (el.getAttribute('aria-label') ?? '').includes('DD041_silence_1.wav'))
     expect(inputClips.length).toBe(1)
-    expect(inputClips[0].getAttribute('title')).toContain('点击播放该段音频')
+    expect(inputClips[0].getAttribute('aria-label')).toContain('点击播放该段音频')
   })
 
   it('输入音频缺时间轴字段时按轮次输入窗口对齐（仍画参考轨）', () => {
@@ -185,8 +185,8 @@ describe('voice_llm 轮次条带与点击播放', () => {
     )
     expect(screen.getByText('参考 · user')).toBeInTheDocument()
     // 第 1 轮输入窗口 0–3.439s（timeline.rounds）→ 参考段对齐到该窗口
-    expect(screen.getByTitle(/DD041_silence_1\.wav/)).toHaveAttribute(
-      'title',
+    expect(screen.getByLabelText(/DD041_silence_1\.wav/)).toHaveAttribute(
+      'aria-label',
       expect.stringContaining('0.00s - 3.44s')
     )
   })
@@ -208,6 +208,40 @@ describe('voice_llm 轮次条带与点击播放', () => {
       />
     )
     expect(screen.queryByText('参考 · user')).toBeNull()
+  })
+})
+
+describe('色条分段与悬浮提示', () => {
+  it('STM 按真实停顿切分的 ai 段渲染为两段独立色条（非连续一条）', () => {
+    const pausedCase = {
+      ...VOICE_CASE,
+      algorithmResults: [
+        {
+          ...(VOICE_CASE.algorithmResults as unknown as Array<Record<string, unknown>>)[0],
+          value:
+            'realtime_session 1 user 0.000 3.439\n' +
+            'realtime_session 1 ai 3.987 10.000\n' +
+            'realtime_session 1 ai 12.000 16.989',
+        },
+        (VOICE_CASE.algorithmResults as unknown as Array<Record<string, unknown>>)[1],
+      ],
+    } as unknown as ReportCaseItem
+    render(<TimelineComparison caseItem={pausedCase} report={REPORT} />)
+    const aiBars = screen
+      .getAllByRole('button')
+      .filter((el) => (el.getAttribute('aria-label') ?? '').startsWith('ai '))
+    expect(aiBars).toHaveLength(2)
+    expect(aiBars[0].style.width).not.toBe(aiBars[1].style.width)
+  })
+
+  it('色条与轮次条带提供可读的悬浮文案', () => {
+    render(<TimelineComparison caseItem={VOICE_CASE} report={REPORT} />)
+    expect(screen.getByLabelText(/第1轮 · 正常/).getAttribute('aria-label')).toContain(
+      '第1轮 · 正常'
+    )
+    expect(
+      screen.getByLabelText('user 0.00s - 3.44s · 点击播放该段音频').getAttribute('aria-label')
+    ).toBe('user 0.00s - 3.44s · 点击播放该段音频')
   })
 })
 
@@ -233,7 +267,7 @@ describe('色条点击交给播放器弹窗', () => {
 
     const segment = screen
       .getAllByRole('button')
-      .find((el) => el.getAttribute('title') === 'user 0.00s - 3.44s · 点击播放该段音频')
+      .find((el) => el.getAttribute('aria-label') === 'user 0.00s - 3.44s · 点击播放该段音频')
     expect(segment).toBeTruthy()
     fireEvent.click(segment as HTMLElement)
 
@@ -252,7 +286,7 @@ describe('色条点击交给播放器弹窗', () => {
 
     const clip = screen
       .getAllByRole('button')
-      .find((el) => (el.getAttribute('title') ?? '').includes('DD041_silence_1.wav'))
+      .find((el) => (el.getAttribute('aria-label') ?? '').includes('DD041_silence_1.wav'))
     expect(clip).toBeTruthy()
     fireEvent.click(clip as HTMLElement)
 

@@ -95,6 +95,8 @@ def test_ai_end_ms_uses_actual_placement(monkeypatch):
     meta = timeline['rounds'][0]
     assert meta['ai_start_ms'] == 500
     assert meta['ai_end_ms'] == 1600  # 1.5s 恢复 + 0.1s 音频
+    # 停顿处切成两段真实语音，STM 不再压成一条连续色条
+    assert meta['ai_segments_ms'] == [[500, 600], [1500, 1600]]
 
     wav_key = next(k for k in saved if 'timeline_ai' in k)
     with wave.open(io.BytesIO(saved[wav_key]), 'rb') as w:
@@ -121,6 +123,7 @@ def test_falls_back_to_contiguous_when_planner_raises(monkeypatch):
     timeline, saved = _run_timeline(monkeypatch, timelines)
     # 回退旧行为：首帧 0.5s 起连续铺满，停顿被压掉
     assert timeline['rounds'][0]['ai_end_ms'] == 700
+    assert timeline['rounds'][0]['ai_segments_ms'] == [[500, 700]]
     wav_key = next(k for k in saved if 'timeline_ai' in k)
     with wave.open(io.BytesIO(saved[wav_key]), 'rb') as w:
         data = w.readframes(w.getnframes())

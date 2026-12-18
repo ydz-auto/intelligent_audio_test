@@ -141,6 +141,42 @@ def _plan_paced_chunks(pcm: bytes, marks, rate: int, t0: float):
     return plan, cursor
 
 
+#: AI 语音片段切分的最小停顿（毫秒）：小于该值的 chunk 间隔视为同一次连续说话
+AI_BURST_GAP_SPLIT_MS = 200
+
+
+def _ai_burst_ranges(plan, out_rate: int) -> list:
+    """AI 落位计划 → 语音片段毫秒区间 ``[[start_ms, end_ms], ...]``（去停顿）。
+
+    ``_plan_paced_chunks`` 在 burst 内紧接（start == 上一块末尾），burst 之间按
+    到达时刻留出真实停顿；这里把停顿（≥ AI_BURST_GAP_SPLIT_MS）切成独立片段，
+    供 STM/RTTM 按真实说话段输出，而不是把整轮压成一条连续色条。
+    """
+    if not plan or out_rate <= 0:
+        return []
+
+    def _ms(byte_offset: int) -> int:
+        return round(byte_offset / 2 / out_rate * 1000)
+
+    bursts = []
+    cur_start = None
+    cur_end = None
+    for start, chunk in plan:
+        end = start + len(chunk)
+        if cur_start is None:
+            cur_start, cur_end = start, end
+            continue
+        gap_ms = (start - cur_end) / 2 / out_rate * 1000
+        if gap_ms >= AI_BURST_GAP_SPLIT_MS:
+            bursts.append([_ms(cur_start), _ms(cur_end)])
+            cur_start, cur_end = start, end
+        else:
+            cur_end = max(cur_end, end)
+    if cur_start is not None and cur_end is not None:
+        bursts.append([_ms(cur_start), _ms(cur_end)])
+    return bursts
+
+
 # 算法字段映射 / 评估入队 ACL 由 core/eval_output_collector 与
 # core/evaluation_submitter 统一持有（INT-1790 提库）。本模块保留同名引用作为
 # 既有单测 / 集成测试的替身注入点（rt_mod._algo_acl / rt_mod._evaluation_acl）。
@@ -951,8 +987,10 @@ class RealtimeSessionExecutor:
                         ai_plan = [(start, ai_pcm)]
                         placed_end = start + len(ai_pcm)
                     ai_end = max(ai_end, placed_end)
-                ai_plans.append((t, ai_plan, max(
-                    (st + len(chunk) for st, chunk in (ai_plan or [])), default=0)))
+                placed_end_bytes = max(
+                    (st + len(chunk) for st, chunk in (ai_plan or [])), default=0)
+                ai_plans.append((t, ai_plan, placed_end_bytes,
+                                 _ai_burst_ranges(ai_plan, out_rate)))
 
             # 两条时间轴音频补齐到同一时长：user 轨按实际输入结束会早于 AI 轨结束，
             # 短的一条补静音（按各自采样率换算帧数），保证双轨播放/波形长度一致。
@@ -960,7 +998,7 @@ class RealtimeSessionExecutor:
             user_buf = bytearray(int(round(target_sec * in_rate)) * 2)
             ai_buf = bytearray(int(round(target_sec * out_rate)) * 2)
             rounds_meta = []
-            for t, ai_plan, ai_placed_end in ai_plans:
+            for t, ai_plan, ai_placed_end, ai_bursts in ai_plans:
                 marks = t.get('input_marks') or []
                 if marks:
                     start = _offset(marks[0][0], in_rate) * 2
@@ -976,6 +1014,8 @@ class RealtimeSessionExecutor:
                     # 实际落位末尾（含保留的停顿），不是「首帧 + 音频总长」
                     'ai_end_ms': (round(ai_placed_end / 2 / out_rate * 1000)
                                   if ai_plan else None),
+                    # AI 真实语音片段（含停顿切分），STM/RTTM 按段输出而非压成连续一条
+                    'ai_segments_ms': ai_bursts,
                 }
                 if meta['ai_start_ms'] is not None and meta['input_end_ms'] is not None:
                     meta['reply_latency_ms'] = meta['ai_start_ms'] - meta['input_end_ms']
@@ -1020,8 +1060,9 @@ class RealtimeSessionExecutor:
     def _timeline_segments(timeline) -> list:
         """会话时间轴 → 说话人段（user/ai 双轨，单位秒）。
 
-        rounds 内毫秒字段均相对会话 t0：user 段取 input_start→input_end，
-        AI 段取 ai_start→ai_end（AI 回复单独一轨），与时间轴双轨音频同一口径。
+        rounds 内毫秒字段均相对会话 t0：user 段取 input_start→input_end；
+        AI 段优先取 ``ai_segments_ms``（按真实停顿切分的语音片段），旧数据
+        无该字段时回退 ``ai_start_ms``→``ai_end_ms`` 整轮一条。
         """
         segments = []
         for meta in timeline.get('rounds') or []:
@@ -1030,6 +1071,23 @@ class RealtimeSessionExecutor:
             if in_start is not None and in_end is not None and in_end > in_start:
                 segments.append({'speaker': 'user', 'start': in_start / 1000.0,
                                  'end': in_end / 1000.0, 'text': ''})
+            ai_bursts = meta.get('ai_segments_ms')
+            emitted_burst = False
+            if isinstance(ai_bursts, list):
+                for burst in ai_bursts:
+                    if not isinstance(burst, (list, tuple)) or len(burst) < 2:
+                        continue
+                    try:
+                        b_start = float(burst[0])
+                        b_end = float(burst[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if b_end > b_start:
+                        segments.append({'speaker': 'ai', 'start': b_start / 1000.0,
+                                         'end': b_end / 1000.0, 'text': ''})
+                        emitted_burst = True
+            if emitted_burst:
+                continue
             ai_start = meta.get('ai_start_ms')
             ai_end = meta.get('ai_end_ms')
             if ai_start is not None and ai_end is not None and ai_end > ai_start:

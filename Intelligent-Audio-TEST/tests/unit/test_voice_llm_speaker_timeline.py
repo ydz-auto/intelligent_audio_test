@@ -125,3 +125,46 @@ class TestRealtimeSessionTimelineSegments:
         assert RealtimeSessionExecutor._timeline_segments(
             {'rounds': [{'input_start_ms': 0}, {'ai_start_ms': 100, 'ai_end_ms': 100}]}
         ) == []
+
+    def test_ai_segments_ms_splits_segments_by_pause(self):
+        """AI 真实语音片段（带停顿切分）按段输出，不压成一条连续 AI 段。"""
+        timeline = {'rounds': [
+            {'round_number': 1, 'input_start_ms': 0, 'input_end_ms': 1500,
+             'ai_start_ms': 1800, 'ai_end_ms': 5000,
+             'ai_segments_ms': [[1800, 2600], [3000, 4200]]},
+        ]}
+        segments = RealtimeSessionExecutor._timeline_segments(timeline)
+        assert [(s['speaker'], s['start'], s['end']) for s in segments] == [
+            ('user', 0.0, 1.5),
+            ('ai', 1.8, 2.6),
+            ('ai', 3.0, 4.2),
+        ]
+
+    def test_old_timeline_without_bursts_falls_back_to_ai_window(self):
+        timeline = {'rounds': [
+            {'round_number': 1, 'input_start_ms': 0, 'input_end_ms': 1000,
+             'ai_start_ms': 1500, 'ai_end_ms': 3000, 'ai_segments_ms': []},
+        ]}
+        segments = RealtimeSessionExecutor._timeline_segments(timeline)
+        assert [(s['speaker'], s['start'], s['end']) for s in segments] == [
+            ('user', 0.0, 1.0),
+            ('ai', 1.5, 3.0),
+        ]
+
+
+class TestAiBurstRanges:
+    def test_pause_splits_and_small_gap_merges(self):
+        from api_test_service.core.realtime_session_executor import _ai_burst_ranges
+        # rate=1000Hz：每 100 帧 = 100ms = 200 字节
+        plan = [
+            (0, bytes(200)),
+            (200, bytes(200)),    # 紧接，同一 burst
+            (260, bytes(200)),    # 60ms 停顿 < 200ms → 合并（网络抖动）
+            (1000, bytes(200)),   # 270ms 停顿 → 切开
+        ]
+        assert _ai_burst_ranges(plan, 1000) == [[0, 230], [500, 600]]
+
+    def test_empty_plan_yields_empty(self):
+        from api_test_service.core.realtime_session_executor import _ai_burst_ranges
+        assert _ai_burst_ranges([], 1000) == []
+        assert _ai_burst_ranges(None, 1000) == []

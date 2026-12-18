@@ -14,6 +14,11 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -342,16 +347,22 @@ function RoundBands({
                 : ` · 回复延迟 ${(latency / 1000).toFixed(2)}s`) +
             (round.reply_deferred ? ' · 本轮无回复' : '')
           return (
-            <div
-              key={`${round.round_number ?? index}`}
-              className={`absolute top-0 flex h-full items-center overflow-hidden border-r border-background/60 px-1 text-[9px] last:border-r-0 ${bg[kind]}`}
-              style={{ left: `${left}%`, width: `${width}%` }}
-              title={tip}
-            >
-              <span className='truncate'>
-                {`第${round.round_number ?? index + 1}轮 · ${ROUND_KIND_LABEL[kind]}`}
-              </span>
-            </div>
+            <Tooltip key={`${round.round_number ?? index}`}>
+              <TooltipTrigger
+                render={
+                  <div
+                    className={`absolute top-0 flex h-full items-center overflow-hidden border-r border-background/60 px-1 text-[9px] last:border-r-0 ${bg[kind]}`}
+                    style={{ left: `${left}%`, width: `${width}%` }}
+                    aria-label={tip}
+                  >
+                    <span className='truncate'>
+                      {`第${round.round_number ?? index + 1}轮 · ${ROUND_KIND_LABEL[kind]}`}
+                    </span>
+                  </div>
+                }
+              />
+              <TooltipContent>{tip}</TooltipContent>
+            </Tooltip>
           )
         })}
       </div>
@@ -589,7 +600,7 @@ function SegmentLane({
     <div className='relative h-6 flex-1 overflow-hidden rounded-md bg-muted/40'>
       {segments.map((seg, index) => {
         const left = duration > 0 ? (seg.start / duration) * 100 : 0
-        const width = duration > 0 ? Math.max(0.4, ((seg.end - seg.start) / duration) * 100) : 0
+        const widthPct = duration > 0 ? ((seg.end - seg.start) / duration) * 100 : 0
         const clip = audioRange?.(seg, index)
         const url = clip?.url ?? audio
         const range = clip ? { start: clip.start, end: clip.end } : { start: seg.start, end: seg.end }
@@ -598,40 +609,53 @@ function SegmentLane({
         }${url ? ' · 点击播放该段音频' : ''}`
         const style = {
           left: `${left}%`,
-          width: `${width}%`,
+          width: `${Math.max(0.4, widthPct)}%`,
           backgroundColor: speakerColor(seg.rawSpeaker ?? seg.speaker),
           opacity,
           outline: seg.isMatch ? `1px solid ${speakerColor(seg.rawSpeaker ?? seg.speaker)}` : undefined,
         }
+        const key = `${seg.speaker}-${seg.start}-${index}`
         if (!url) {
           return (
-            <div
-              key={`${seg.speaker}-${seg.start}-${index}`}
-              className='absolute top-1 flex h-4 items-center overflow-hidden rounded-full px-1.5 text-[9px] leading-none text-white'
-              style={style}
-              title={title}
-            >
-              {width >= 7 && <span className='truncate'>{seg.speaker}</span>}
-            </div>
+            <Tooltip key={key}>
+              <TooltipTrigger
+                render={
+                  <div
+                    className='absolute top-1 flex h-4 items-center overflow-hidden rounded-full px-1.5 text-[9px] leading-none text-white'
+                    style={style}
+                    aria-label={title}
+                  >
+                    {widthPct >= 7 && <span className='truncate'>{seg.speaker}</span>}
+                  </div>
+                }
+              />
+              <TooltipContent>{title}</TooltipContent>
+            </Tooltip>
           )
         }
         return (
-          <button
-            key={`${seg.speaker}-${seg.start}-${index}`}
-            type='button'
-            className='absolute top-1 flex h-4 cursor-pointer items-center overflow-hidden rounded-full px-1.5 text-[9px] leading-none text-white transition-shadow hover:ring-2 hover:ring-foreground/30'
-            style={style}
-            title={title}
-            onClick={() => {
-              if (hasPlayHandler && onPlay) {
-                onPlay(seg, url, range)
-                return
+          <Tooltip key={key}>
+            <TooltipTrigger
+              render={
+                <button
+                  type='button'
+                  className='absolute top-1 flex h-4 cursor-pointer items-center overflow-hidden rounded-full px-1.5 text-[9px] leading-none text-white transition-shadow hover:ring-2 hover:ring-foreground/30'
+                  style={style}
+                  aria-label={title}
+                  onClick={() => {
+                    if (hasPlayHandler && onPlay) {
+                      onPlay(seg, url, range)
+                      return
+                    }
+                    void playAudioRange(url, range.start, range.end)
+                  }}
+                >
+                  {widthPct >= 7 && <span className='truncate'>{seg.speaker}</span>}
+                </button>
               }
-              void playAudioRange(url, range.start, range.end)
-            }}
-          >
-            {width >= 7 && <span className='truncate'>{seg.speaker}</span>}
-          </button>
+            />
+            <TooltipContent>{title}</TooltipContent>
+          </Tooltip>
         )
       })}
     </div>
