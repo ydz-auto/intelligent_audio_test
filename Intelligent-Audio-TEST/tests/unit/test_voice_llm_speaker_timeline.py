@@ -151,6 +151,21 @@ class TestRealtimeSessionTimelineSegments:
             ('ai', 1.5, 3.0),
         ]
 
+    def test_ai_segments_carry_reply_text(self):
+        """API 结果回复文本写入 AI 段 → STM/RTTM 文本列可供 hover 展示。"""
+        timeline = {'rounds': [
+            {'round_number': 1, 'input_start_ms': 0, 'input_end_ms': 1000,
+             'ai_start_ms': 1500, 'ai_end_ms': 3000,
+             'ai_segments_ms': [[1500, 2000], [2400, 3000]],
+             'reply_text': '第一行\n第二行 回复'},
+        ]}
+        segments = RealtimeSessionExecutor._timeline_segments(timeline)
+        assert [s['text'] for s in segments] == ['', '第一行 第二行 回复', '第一行 第二行 回复']
+        fields = build_timeline_text(segments, file_name='realtime_session')
+        assert fields['stm_hyp'].splitlines()[1] == (
+            'realtime_session 1 ai 1.500 2.000 第一行 第二行 回复')
+        assert fields['rttm_hyp'].splitlines()[1].endswith('第一行 第二行 回复')
+
 
 class TestAiBurstRanges:
     def test_pause_splits_and_small_gap_merges(self):

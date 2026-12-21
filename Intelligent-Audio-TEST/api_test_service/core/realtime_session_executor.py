@@ -379,6 +379,13 @@ class RealtimeSessionExecutor:
                     }
                     timeline['mode'] = result.get('mode') or 'normal'
                     timeline['reply_deferred'] = bool(result.get('reply_deferred'))
+                    # 结果文本随轮次下发：STM/RTTM 文本列与报告时间轴 hover 直接展示
+                    reply_text = result.get('answer_text')
+                    if reply_text is None:
+                        output = result.get('output')
+                        if isinstance(output, dict):
+                            reply_text = output.get('answer')
+                    timeline['reply_text'] = str(reply_text or '')
                     for code in ('is_reject', 'is_interruption', 'timing', 'type', 'stop_intent'):
                         if code in params:
                             timeline[code] = params[code]
@@ -1063,9 +1070,12 @@ class RealtimeSessionExecutor:
         rounds 内毫秒字段均相对会话 t0：user 段取 input_start→input_end；
         AI 段优先取 ``ai_segments_ms``（按真实停顿切分的语音片段），旧数据
         无该字段时回退 ``ai_start_ms``→``ai_end_ms`` 整轮一条。
+        AI 段文本取该轮 ``reply_text``（结果回复文本），供 STM/RTTM 文本列
+        与报告时间轴 hover 展示；换行折叠为单空格，避免破坏 STM 行结构。
         """
         segments = []
         for meta in timeline.get('rounds') or []:
+            reply_text = ' '.join(str(meta.get('reply_text') or '').split())
             in_start = meta.get('input_start_ms')
             in_end = meta.get('input_end_ms')
             if in_start is not None and in_end is not None and in_end > in_start:
@@ -1084,7 +1094,7 @@ class RealtimeSessionExecutor:
                         continue
                     if b_end > b_start:
                         segments.append({'speaker': 'ai', 'start': b_start / 1000.0,
-                                         'end': b_end / 1000.0, 'text': ''})
+                                         'end': b_end / 1000.0, 'text': reply_text})
                         emitted_burst = True
             if emitted_burst:
                 continue
@@ -1092,7 +1102,7 @@ class RealtimeSessionExecutor:
             ai_end = meta.get('ai_end_ms')
             if ai_start is not None and ai_end is not None and ai_end > ai_start:
                 segments.append({'speaker': 'ai', 'start': ai_start / 1000.0,
-                                 'end': ai_end / 1000.0, 'text': ''})
+                                 'end': ai_end / 1000.0, 'text': reply_text})
         return segments
 
     @staticmethod
