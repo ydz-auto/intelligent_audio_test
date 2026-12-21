@@ -386,6 +386,11 @@ class RealtimeSessionExecutor:
                         if isinstance(output, dict):
                             reply_text = output.get('answer')
                     timeline['reply_text'] = str(reply_text or '')
+                    timeline['reply_texts'] = [
+                        ' '.join(str(t or '').split())
+                        for t in (getattr(client, 'text_responses', None) or [])
+                        if str(t or '').strip()
+                    ]
                     timeline['question_text'] = self._round_question_text(
                         case_config, ctx.round_number)
                     for code in ('is_reject', 'is_interruption', 'timing', 'type', 'stop_intent'):
@@ -1095,13 +1100,20 @@ class RealtimeSessionExecutor:
         for meta in timeline.get('rounds') or []:
             question_text = ' '.join(str(meta.get('question_text') or '').split())
             reply_text = ' '.join(str(meta.get('reply_text') or '').split())
+            reply_texts = [
+                ' '.join(str(t or '').split())
+                for t in (meta.get('reply_texts') or [])
+                if str(t or '').strip()
+            ]
+            if not reply_texts and reply_text:
+                reply_texts = [reply_text]
             in_start = meta.get('input_start_ms')
             in_end = meta.get('input_end_ms')
             if in_start is not None and in_end is not None and in_end > in_start:
                 segments.append({'speaker': 'user', 'start': in_start / 1000.0,
                                  'end': in_end / 1000.0, 'text': question_text})
             ai_bursts = meta.get('ai_segments_ms')
-            emitted_burst = False
+            bursts = []
             if isinstance(ai_bursts, list):
                 for burst in ai_bursts:
                     if not isinstance(burst, (list, tuple)) or len(burst) < 2:
@@ -1112,16 +1124,26 @@ class RealtimeSessionExecutor:
                     except (TypeError, ValueError):
                         continue
                     if b_end > b_start:
-                        segments.append({'speaker': 'ai', 'start': b_start / 1000.0,
-                                         'end': b_end / 1000.0, 'text': reply_text})
-                        emitted_burst = True
-            if emitted_burst:
+                        bursts.append((b_start / 1000.0, b_end / 1000.0))
+            if bursts:
+                # 同轮多次回复（如顺延回复+打断回复）：回复文本按顺序与 AI 语音片段
+                # 一一对应；单回复多片段时所有片段共享该回复文本；数量不匹配时合并兜底
+                if len(reply_texts) == len(bursts):
+                    texts = reply_texts
+                elif len(reply_texts) <= 1:
+                    texts = [reply_texts[0] if reply_texts else ''] * len(bursts)
+                else:
+                    texts = [' '.join(reply_texts)] * len(bursts)
+                for (b_start, b_end), text in zip(bursts, texts):
+                    segments.append({'speaker': 'ai', 'start': b_start,
+                                     'end': b_end, 'text': text})
                 continue
             ai_start = meta.get('ai_start_ms')
             ai_end = meta.get('ai_end_ms')
             if ai_start is not None and ai_end is not None and ai_end > ai_start:
                 segments.append({'speaker': 'ai', 'start': ai_start / 1000.0,
-                                 'end': ai_end / 1000.0, 'text': reply_text})
+                                 'end': ai_end / 1000.0,
+                                 'text': ' '.join(reply_texts)})
         return segments
 
     @staticmethod

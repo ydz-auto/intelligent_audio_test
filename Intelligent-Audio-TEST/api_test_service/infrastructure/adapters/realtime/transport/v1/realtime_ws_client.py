@@ -150,6 +150,8 @@ class RealtimeWSClient:
         self._ai_text_chunks: List[str] = []
         # 当前回复文本来源（text / audio_transcript）：同回复只取先到来源，避免重复拼接
         self._ai_text_source: Optional[str] = None
+        # 按 response.created 分组的回复文本块（同轮多次回复时与 AI 片段顺序对齐）
+        self._ai_text_response_chunks: List[str] = []
         self._raw_event_log: List[dict] = []
 
         # 首帧延迟 / commit 时间戳
@@ -321,6 +323,7 @@ class RealtimeWSClient:
         self._ai_audio_marks = []
         self._ai_text_chunks = []
         self._ai_text_source = None
+        self._ai_text_response_chunks = []
         self._raw_event_log = []
         self._first_frame_ts = None
         self._commit_ts = None
@@ -585,6 +588,10 @@ class RealtimeWSClient:
                 elif source != self._ai_text_source:
                     # 同一次回复同时收到文本/转写两套事件时只保留先到的一套
                     delta = ''
+            if delta:
+                if not self._ai_text_response_chunks:
+                    self._ai_text_response_chunks.append('')
+                self._ai_text_response_chunks[-1] += delta
             self._ai_text_chunks.append(delta)
             payload = {'delta': delta}
         elif ntype == RealtimeFrameType.AI_TEXT_DONE.value:
@@ -594,6 +601,9 @@ class RealtimeWSClient:
                 done_text = event.get('transcript') or event.get('text') or ''
                 if done_text:
                     self._ai_text_chunks.append(str(done_text))
+                    if not self._ai_text_response_chunks:
+                        self._ai_text_response_chunks.append('')
+                    self._ai_text_response_chunks[-1] += str(done_text)
         elif ntype == RealtimeFrameType.AI_AUDIO_DONE.value:
             # 只认本轮归属的回复生命周期内的 done：上一轮 response.audio.done /
             # response.done 可能在下一轮才被消费（跨轮迟到），若不过滤会把
@@ -607,6 +617,7 @@ class RealtimeWSClient:
         elif raw_type == 'response.created':
             # 新回复创建：回复生命周期起点（仅文本回复无 audio delta 时也需据此
             # 识别本轮新回复）；基线之前创建的属上一轮，不武装本轮完成
+            self._ai_text_response_chunks.append('')
             if self._reply_belongs_to_round(ts):
                 self._response_active = True
                 self._reply_first_ts = ts
@@ -666,6 +677,15 @@ class RealtimeWSClient:
             self._commit_ts = time.time()
 
     # ── 输出聚合（executor 唯一取数入口，按需实时聚合）──
+    @property
+    def text_responses(self) -> List[str]:
+        """按 response 分组的回复文本列表（仅非空块；旧数据兜底单块）。"""
+        blocks = [b for b in self._ai_text_response_chunks if b]
+        if blocks:
+            return blocks
+        text = ''.join(self._ai_text_chunks)
+        return [text] if text else []
+
     @property
     def output(self) -> dict:
         return {
