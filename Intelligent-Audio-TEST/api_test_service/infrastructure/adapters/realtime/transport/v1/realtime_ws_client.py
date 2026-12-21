@@ -71,6 +71,9 @@ _EVENT_TYPE_MAP = {
     'response.done': RealtimeFrameType.AI_AUDIO_DONE,
     'response.text.delta': RealtimeFrameType.AI_TEXT_DELTA,
     'response.text.done': RealtimeFrameType.AI_TEXT_DONE,
+    # OpenAI/Qwen 音频模型（如 qwen-audio-realtime）的回复文本走 audio_transcript 事件
+    'response.audio_transcript.delta': RealtimeFrameType.AI_TEXT_DELTA,
+    'response.audio_transcript.done': RealtimeFrameType.AI_TEXT_DONE,
     'input_audio_buffer.speech_started': RealtimeFrameType.USER_SPEECH_STARTED,
     'input_audio_buffer.speech_stopped': RealtimeFrameType.USER_SPEECH_STOPPED,
     'response.cancelled': RealtimeFrameType.RESPONSE_CANCELLED,
@@ -145,6 +148,8 @@ class RealtimeWSClient:
         # (接收时间戳, 字节数)：AI 音频逐帧到达时间，用于会话级时间轴对齐
         self._ai_audio_marks: List[tuple] = []
         self._ai_text_chunks: List[str] = []
+        # 当前回复文本来源（text / audio_transcript）：同回复只取先到来源，避免重复拼接
+        self._ai_text_source: Optional[str] = None
         self._raw_event_log: List[dict] = []
 
         # 首帧延迟 / commit 时间戳
@@ -315,6 +320,7 @@ class RealtimeWSClient:
         self._ai_audio_chunks = []
         self._ai_audio_marks = []
         self._ai_text_chunks = []
+        self._ai_text_source = None
         self._raw_event_log = []
         self._first_frame_ts = None
         self._commit_ts = None
@@ -571,8 +577,23 @@ class RealtimeWSClient:
             payload = {'size': len(pcm)}
         elif ntype == RealtimeFrameType.AI_TEXT_DELTA.value:
             delta = event.get('delta', '')
+            source = ('audio_transcript'
+                      if raw_type == 'response.audio_transcript.delta' else 'text')
+            if delta:
+                if self._ai_text_source is None:
+                    self._ai_text_source = source
+                elif source != self._ai_text_source:
+                    # 同一次回复同时收到文本/转写两套事件时只保留先到的一套
+                    delta = ''
             self._ai_text_chunks.append(delta)
             payload = {'delta': delta}
+        elif ntype == RealtimeFrameType.AI_TEXT_DONE.value:
+            # 仅在没有 delta 累积时兜底取 done 里的完整文本（OpenAI text /
+            # Qwen audio_transcript）
+            if not self._ai_text_chunks:
+                done_text = event.get('transcript') or event.get('text') or ''
+                if done_text:
+                    self._ai_text_chunks.append(str(done_text))
         elif ntype == RealtimeFrameType.AI_AUDIO_DONE.value:
             # 只认本轮归属的回复生命周期内的 done：上一轮 response.audio.done /
             # response.done 可能在下一轮才被消费（跨轮迟到），若不过滤会把

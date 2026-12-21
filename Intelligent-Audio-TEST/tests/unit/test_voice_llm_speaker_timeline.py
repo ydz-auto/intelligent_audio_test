@@ -167,6 +167,27 @@ class TestRealtimeSessionTimelineSegments:
         assert fields['rttm_hyp'].splitlines()[1].endswith('第一行 第二行 回复')
 
 
+class TestRealtimeTranscriptText:
+    def test_qwen_audio_transcript_events_fill_answer_text(self):
+        """Qwen realtime 音频转写事件 → AI 文本输出（STM hover 回复文本来源）。"""
+        from api_test_service.infrastructure.adapters.realtime.transport.v1.realtime_ws_client import (
+            RealtimeWSClient,
+        )
+        client = RealtimeWSClient('ws://stub')
+        client._parse_event({'type': 'response.audio_transcript.delta', 'delta': '你好', 'ts': 1.0})
+        client._parse_event({'type': 'response.audio_transcript.delta', 'delta': '世界', 'ts': 1.1})
+        client._parse_event({'type': 'response.audio_transcript.done', 'transcript': '你好世界', 'ts': 1.2})
+        assert client.output['text'] == '你好世界'
+
+    def test_transcript_done_fallback_without_deltas(self):
+        from api_test_service.infrastructure.adapters.realtime.transport.v1.realtime_ws_client import (
+            RealtimeWSClient,
+        )
+        client = RealtimeWSClient('ws://stub')
+        client._parse_event({'type': 'response.audio_transcript.done', 'transcript': '完整回复', 'ts': 1.0})
+        assert client.output['text'] == '完整回复'
+
+
 class TestAiBurstRanges:
     def test_pause_splits_and_small_gap_merges(self):
         from api_test_service.core.realtime_session_executor import _ai_burst_ranges
