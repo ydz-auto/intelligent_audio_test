@@ -181,19 +181,22 @@ class TestRealtimeSessionTimelineSegments:
         assert [(s['start'], s['end'], s['text']) for s in ai] == [
             (1.5, 2.0, '第一轮回复'), (2.4, 3.0, '第二轮回复')]
 
-    def test_multi_reply_texts_split_by_audio_duration(self):
-        """多回复 + 多片段数量不等时按回复音频时长占比切分，避免把后续回复串到首段。"""
+    def test_multi_reply_boundary_splits_long_burst(self):
+        """跨回复边界的 AI 片段按回复音频时长边界拆开，避免第二回复文本压到第一段。"""
         timeline = {'rounds': [
-            {'round_number': 1, 'input_start_ms': 0, 'input_end_ms': 1000,
-             'ai_start_ms': 1500, 'ai_end_ms': 9000,
-             'ai_segments_ms': [[1500, 4000], [4500, 5000], [5500, 9000]],
-             'reply_texts': ['主回复', '短回复', '后续回复'],
-             'reply_audio_ms': [59000, 400, 6000]},
+            {'round_number': 2, 'input_start_ms': 0, 'input_end_ms': 1000,
+             'ai_start_ms': 5915, 'ai_end_ms': 42795,
+             'ai_segments_ms': [[6120, 41136], [41373, 42401]],
+             'reply_texts': ['第一次答复', '第二次答复'],
+             'reply_audio_ms': [17200, 19680]},
         ]}
         segments = RealtimeSessionExecutor._timeline_segments(timeline)
         ai = [s for s in segments if s['speaker'] == 'ai']
-        # 首段/次段归主回复；0.5s 段落在 400ms 短回复区间；末段归后续回复
-        assert [s['text'] for s in ai] == ['主回复', '短回复', '后续回复']
+        assert [(round(s['start'], 3), round(s['end'], 3), s['text']) for s in ai] == [
+            (6.12, 23.115, '第一次答复'),
+            (23.115, 41.136, '第二次答复'),
+            (41.373, 42.401, '第二次答复'),
+        ]
 
     def test_round_question_text_from_reference_params(self):
         case_config = {'reference_params': {

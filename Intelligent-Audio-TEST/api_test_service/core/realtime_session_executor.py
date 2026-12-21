@@ -1138,40 +1138,66 @@ class RealtimeSessionExecutor:
                     if b_end > b_start:
                         bursts.append((b_start / 1000.0, b_end / 1000.0))
             if bursts:
-                # 同轮多次回复（如顺延回复+打断回复）：回复文本按顺序与 AI 语音片段
-                # 一一对应；多次回复片段数不一致时按各回复音频时长占比切分 burst 区间；
-                # 单回复多片段时所有片段共享该回复文本；数量不匹配时合并兜底
-                if len(reply_texts) == len(bursts):
-                    texts = reply_texts
-                elif len(reply_texts) <= 1:
-                    texts = [reply_texts[0] if reply_texts else ''] * len(bursts)
-                elif len(reply_audio_ms) == len(reply_texts) and sum(reply_audio_ms) > 0:
-                    total_audio = sum(reply_audio_ms)
-                    total_burst_s = sum(max(0.0, b_end - b_start) for b_start, b_end in bursts)
-                    boundaries = []
-                    cursor = 0.0
-                    for ms in reply_audio_ms:
-                        cursor += ms
-                        boundaries.append(cursor)
-                    texts = []
-                    burst_cursor = 0.0
-                    for b_start, b_end in bursts:
-                        if total_burst_s > 0:
-                            pos = (burst_cursor / total_burst_s) * total_audio
-                        else:
-                            pos = 0.0
-                        idx = len(reply_texts) - 1
-                        for i, bound in enumerate(boundaries):
-                            if pos < bound:
-                                idx = i
-                                break
-                        texts.append(reply_texts[idx])
-                        burst_cursor += max(0.0, b_end - b_start)
+                # 同轮多次回复（如顺延回复+打断回复）：按回复音频时长计算每次回复在
+                # 时间轴上的起止边界；跨回复边界的 AI 语音片段在边界处拆开，避免把
+                # 后续回复文本压到前一段。单次回复时所有片段共享该回复文本。
+                if reply_texts:
+                    intervals = []
+                    if (len(reply_texts) > 1
+                            and len(reply_audio_ms) == len(reply_texts)
+                            and sum(reply_audio_ms) > 0
+                            and meta.get('ai_start_ms') is not None):
+                        cursor = float(meta['ai_start_ms']) / 1000.0
+                        for ms, text in zip(reply_audio_ms, reply_texts):
+                            dur = max(0.0, ms) / 1000.0
+                            intervals.append((cursor, cursor + dur, text))
+                            cursor += dur
+
+                    def _reply_index_at(t):
+                        for i, (_s, _e, _text) in enumerate(intervals):
+                            if t < _e:
+                                return i
+                        return len(intervals) - 1
+
+                    if intervals:
+                        for b_start, b_end in bursts:
+                            idx_start = _reply_index_at(b_start)
+                            idx_end = _reply_index_at(max(b_start, b_end - 1e-6))
+                            if idx_start == idx_end:
+                                segments.append({'speaker': 'ai', 'start': b_start,
+                                                 'end': b_end,
+                                                 'text': reply_texts[idx_start]})
+                                continue
+                            cuts = [b_start]
+                            for _s, _e, _text in intervals:
+                                if b_start < _s < b_end:
+                                    cuts.append(_s)
+                            cuts.append(b_end)
+                            cuts = sorted(set(cuts))
+                            for s, e in zip(cuts[:-1], cuts[1:]):
+                                if e - s <= 1e-6:
+                                    continue
+                                idx = _reply_index_at((s + e) / 2.0)
+                                segments.append({'speaker': 'ai', 'start': s, 'end': e,
+                                                 'text': reply_texts[idx]})
+                    elif len(reply_texts) == len(bursts):
+                        for (b_start, b_end), text in zip(bursts, reply_texts):
+                            segments.append({'speaker': 'ai', 'start': b_start,
+                                             'end': b_end, 'text': text})
+                    elif len(reply_texts) <= 1:
+                        text = reply_texts[0] if reply_texts else ''
+                        for b_start, b_end in bursts:
+                            segments.append({'speaker': 'ai', 'start': b_start,
+                                             'end': b_end, 'text': text})
+                    else:
+                        text = ' '.join(t for t in reply_texts if t)
+                        for b_start, b_end in bursts:
+                            segments.append({'speaker': 'ai', 'start': b_start,
+                                             'end': b_end, 'text': text})
                 else:
-                    texts = [' '.join(t for t in reply_texts if t)] * len(bursts)
-                for (b_start, b_end), text in zip(bursts, texts):
-                    segments.append({'speaker': 'ai', 'start': b_start,
-                                     'end': b_end, 'text': text})
+                    for b_start, b_end in bursts:
+                        segments.append({'speaker': 'ai', 'start': b_start,
+                                         'end': b_end, 'text': ''})
                 continue
             ai_start = meta.get('ai_start_ms')
             ai_end = meta.get('ai_end_ms')
