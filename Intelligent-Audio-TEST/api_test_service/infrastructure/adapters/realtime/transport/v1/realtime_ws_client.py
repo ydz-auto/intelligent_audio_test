@@ -152,6 +152,8 @@ class RealtimeWSClient:
         self._ai_text_source: Optional[str] = None
         # 按 response.created 分组的回复文本块（同轮多次回复时与 AI 片段顺序对齐）
         self._ai_text_response_chunks: List[str] = []
+        # 与文本块同序的回复音频字节数（用于把多次回复映射到 AI 语音片段）
+        self._ai_audio_response_sizes: List[int] = []
         self._raw_event_log: List[dict] = []
 
         # 首帧延迟 / commit 时间戳
@@ -324,6 +326,7 @@ class RealtimeWSClient:
         self._ai_text_chunks = []
         self._ai_text_source = None
         self._ai_text_response_chunks = []
+        self._ai_audio_response_sizes = []
         self._raw_event_log = []
         self._first_frame_ts = None
         self._commit_ts = None
@@ -575,6 +578,10 @@ class RealtimeWSClient:
                 self._reply_first_ts = ts
             self._ai_audio_chunks.append(pcm)
             self._ai_audio_marks.append((ts, len(pcm)))
+            if not self._ai_audio_response_sizes:
+                self._ai_audio_response_sizes.append(0)
+                self._ai_text_response_chunks.append('')
+            self._ai_audio_response_sizes[-1] += len(pcm)
             if self._reply_belongs_to_round(self._reply_first_ts):
                 self._mark_first_frame(ts)
             payload = {'size': len(pcm)}
@@ -591,6 +598,7 @@ class RealtimeWSClient:
             if delta:
                 if not self._ai_text_response_chunks:
                     self._ai_text_response_chunks.append('')
+                    self._ai_audio_response_sizes.append(0)
                 self._ai_text_response_chunks[-1] += delta
             self._ai_text_chunks.append(delta)
             payload = {'delta': delta}
@@ -603,6 +611,7 @@ class RealtimeWSClient:
                     self._ai_text_chunks.append(str(done_text))
                     if not self._ai_text_response_chunks:
                         self._ai_text_response_chunks.append('')
+                        self._ai_audio_response_sizes.append(0)
                     self._ai_text_response_chunks[-1] += str(done_text)
         elif ntype == RealtimeFrameType.AI_AUDIO_DONE.value:
             # 只认本轮归属的回复生命周期内的 done：上一轮 response.audio.done /
@@ -618,6 +627,7 @@ class RealtimeWSClient:
             # 新回复创建：回复生命周期起点（仅文本回复无 audio delta 时也需据此
             # 识别本轮新回复）；基线之前创建的属上一轮，不武装本轮完成
             self._ai_text_response_chunks.append('')
+            self._ai_audio_response_sizes.append(0)
             if self._reply_belongs_to_round(ts):
                 self._response_active = True
                 self._reply_first_ts = ts
@@ -685,6 +695,19 @@ class RealtimeWSClient:
             return blocks
         text = ''.join(self._ai_text_chunks)
         return [text] if text else []
+
+    @property
+    def reply_blocks(self) -> List[dict]:
+        """按 response 分组的回复块（文本 + 音频字节数，同序对应）。"""
+        blocks = []
+        for idx, text in enumerate(self._ai_text_response_chunks):
+            audio_bytes = (self._ai_audio_response_sizes[idx]
+                           if idx < len(self._ai_audio_response_sizes) else 0)
+            text = str(text or '')
+            if not text and audio_bytes <= 0:
+                continue
+            blocks.append({'text': text, 'audio_bytes': audio_bytes})
+        return blocks
 
     @property
     def output(self) -> dict:

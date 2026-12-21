@@ -386,11 +386,18 @@ class RealtimeSessionExecutor:
                         if isinstance(output, dict):
                             reply_text = output.get('answer')
                     timeline['reply_text'] = str(reply_text or '')
+                    reply_blocks = list(getattr(client, 'reply_blocks', None) or [])
                     timeline['reply_texts'] = [
-                        ' '.join(str(t or '').split())
-                        for t in (getattr(client, 'text_responses', None) or [])
-                        if str(t or '').strip()
+                        ' '.join(str(b.get('text') or '').split()) for b in reply_blocks
                     ]
+                    try:
+                        out_rate = resolve_audio_sample_rate(api_config, direction='output')
+                        timeline['reply_audio_ms'] = [
+                            round(float(b.get('audio_bytes') or 0) / 2 / out_rate * 1000, 3)
+                            for b in reply_blocks
+                        ]
+                    except Exception:
+                        timeline['reply_audio_ms'] = []
                     timeline['question_text'] = self._round_question_text(
                         case_config, ctx.round_number)
                     for code in ('is_reject', 'is_interruption', 'timing', 'type', 'stop_intent'):
@@ -1103,10 +1110,15 @@ class RealtimeSessionExecutor:
             reply_texts = [
                 ' '.join(str(t or '').split())
                 for t in (meta.get('reply_texts') or [])
-                if str(t or '').strip()
             ]
-            if not reply_texts and reply_text:
+            if not any(t for t in reply_texts) and reply_text:
                 reply_texts = [reply_text]
+            reply_audio_ms = []
+            for item in (meta.get('reply_audio_ms') or []):
+                try:
+                    reply_audio_ms.append(float(item or 0))
+                except (TypeError, ValueError):
+                    reply_audio_ms.append(0.0)
             in_start = meta.get('input_start_ms')
             in_end = meta.get('input_end_ms')
             if in_start is not None and in_end is not None and in_end > in_start:
@@ -1127,13 +1139,36 @@ class RealtimeSessionExecutor:
                         bursts.append((b_start / 1000.0, b_end / 1000.0))
             if bursts:
                 # 同轮多次回复（如顺延回复+打断回复）：回复文本按顺序与 AI 语音片段
-                # 一一对应；单回复多片段时所有片段共享该回复文本；数量不匹配时合并兜底
+                # 一一对应；多次回复片段数不一致时按各回复音频时长占比切分 burst 区间；
+                # 单回复多片段时所有片段共享该回复文本；数量不匹配时合并兜底
                 if len(reply_texts) == len(bursts):
                     texts = reply_texts
                 elif len(reply_texts) <= 1:
                     texts = [reply_texts[0] if reply_texts else ''] * len(bursts)
+                elif len(reply_audio_ms) == len(reply_texts) and sum(reply_audio_ms) > 0:
+                    total_audio = sum(reply_audio_ms)
+                    total_burst_s = sum(max(0.0, b_end - b_start) for b_start, b_end in bursts)
+                    boundaries = []
+                    cursor = 0.0
+                    for ms in reply_audio_ms:
+                        cursor += ms
+                        boundaries.append(cursor)
+                    texts = []
+                    burst_cursor = 0.0
+                    for b_start, b_end in bursts:
+                        if total_burst_s > 0:
+                            pos = (burst_cursor / total_burst_s) * total_audio
+                        else:
+                            pos = 0.0
+                        idx = len(reply_texts) - 1
+                        for i, bound in enumerate(boundaries):
+                            if pos < bound:
+                                idx = i
+                                break
+                        texts.append(reply_texts[idx])
+                        burst_cursor += max(0.0, b_end - b_start)
                 else:
-                    texts = [' '.join(reply_texts)] * len(bursts)
+                    texts = [' '.join(t for t in reply_texts if t)] * len(bursts)
                 for (b_start, b_end), text in zip(bursts, texts):
                     segments.append({'speaker': 'ai', 'start': b_start,
                                      'end': b_end, 'text': text})
@@ -1143,7 +1178,7 @@ class RealtimeSessionExecutor:
             if ai_start is not None and ai_end is not None and ai_end > ai_start:
                 segments.append({'speaker': 'ai', 'start': ai_start / 1000.0,
                                  'end': ai_end / 1000.0,
-                                 'text': ' '.join(reply_texts)})
+                                 'text': ' '.join(t for t in reply_texts if t)})
         return segments
 
     @staticmethod
