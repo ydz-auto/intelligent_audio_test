@@ -8,6 +8,66 @@
 
 from typing import Dict, Iterable, List
 
+#: 回复文本按语音片段拆分时每段至少保留的字符数（过短文本不拆，避免出现单字片段）
+MIN_SPLIT_PART_CHARS = 3
+
+_SPLIT_PUNCT = set('。！？；，、.!?;,：: \t\n')
+
+
+def split_text_by_durations(text: str, durations: Iterable[float],
+                            min_part_chars: int = MIN_SPLIT_PART_CHARS) -> List[str]:
+    """按各语音片段时长比例拆分一条回复文本。
+
+    同一回复被停顿切成多个 AI 片段时，每个片段只携带该时段对应的文字，
+    避免所有色块悬浮都展示同一段全文；切分点优先落在标点/空白之后，
+    且不拆开 ``**加粗**`` 成对标记。文本过短（不足每段最小字符数）时
+    保持整段文本，避免拆出单字片段。
+    """
+    raw = str(text or '').strip()
+    durs = [max(0.0, float(d or 0)) for d in durations or []]
+    count = len(durs)
+    if count <= 0:
+        return []
+    if count == 1 or not raw:
+        return [raw] + [''] * (count - 1)
+    total = sum(durs)
+    length = len(raw)
+    min_chars = max(1, int(min_part_chars))
+    if total <= 0 or length < min_chars * count:
+        return [raw] * count
+
+    # 候选切分点：标点/空白之后，且不在 ** 加粗标记内部
+    candidates = [0, length]
+    bold = 0
+    idx = 0
+    while idx < length:
+        if raw.startswith('**', idx):
+            bold += 1
+            idx += 2
+            continue
+        if idx + 1 < length and raw[idx] in _SPLIT_PUNCT and bold % 2 == 0:
+            candidates.append(idx + 1)
+        idx += 1
+    candidates = sorted(set(candidates))
+
+    cuts = [0]
+    cum = 0.0
+    for i in range(count - 1):
+        cum += durs[i]
+        target = length * cum / total
+        lo = cuts[-1] + min_chars
+        hi = length - min_chars * (count - 1 - i)
+        valid = [pos for pos in candidates if lo <= pos <= hi]
+        if valid:
+            best = min(valid, key=lambda pos: abs(pos - target))
+        else:
+            best = max(lo, min(hi, int(round(target))))
+        if best <= cuts[-1]:
+            best = cuts[-1] + 1
+        cuts.append(best)
+    cuts.append(length)
+    return [raw[a:b].strip() for a, b in zip(cuts[:-1], cuts[1:])]
+
 
 def _clean_segments(segments: Iterable[Dict]) -> List[Dict]:
     """过滤非法段（缺说话人 / 非数值 / 零宽）并按开始时间排序。"""

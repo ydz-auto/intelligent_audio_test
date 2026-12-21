@@ -160,13 +160,50 @@ class TestRealtimeSessionTimelineSegments:
              'question_text': '用户问题', 'reply_text': '第一行\n第二行 回复'},
         ]}
         segments = RealtimeSessionExecutor._timeline_segments(timeline)
-        assert [s['text'] for s in segments] == ['用户问题', '第一行 第二行 回复', '第一行 第二行 回复']
+        # 同一回复的多个语音片段按片段时长比例拆分文本，不再每段重复整段全文
+        assert [s['text'] for s in segments] == ['用户问题', '第一行', '第二行 回复']
         fields = build_timeline_text(segments, file_name='realtime_session')
         assert fields['stm_hyp'].splitlines()[0] == (
             'realtime_session 1 user 0.000 1.000 用户问题')
         assert fields['stm_hyp'].splitlines()[1] == (
-            'realtime_session 1 ai 1.500 2.000 第一行 第二行 回复')
-        assert fields['rttm_hyp'].splitlines()[1].endswith('第一行 第二行 回复')
+            'realtime_session 1 ai 1.500 2.000 第一行')
+        assert fields['stm_hyp'].splitlines()[2] == (
+            'realtime_session 1 ai 2.400 3.000 第二行 回复')
+        assert fields['rttm_hyp'].splitlines()[1].endswith('第一行')
+
+    def test_single_reply_multi_burst_splits_text_by_duration(self):
+        """单条长回复被停顿切成多段：每段只携带该时段对应文字。"""
+        text = '第一句话说得比较长一些。第二句稍微短一点。第三句收尾。'
+        timeline = {'rounds': [
+            {'round_number': 1, 'input_start_ms': 0, 'input_end_ms': 1000,
+             'ai_start_ms': 1500, 'ai_end_ms': 9000,
+             'ai_segments_ms': [[1500, 4500], [5000, 6500], [7000, 8500]],
+             'question_text': '问题', 'reply_texts': [text],
+             'reply_audio_ms': [7000]},
+        ]}
+        segments = RealtimeSessionExecutor._timeline_segments(timeline)
+        ai = [s for s in segments if s['speaker'] == 'ai']
+        assert len(ai) == 3
+        joined = ''.join(s['text'] for s in ai)
+        assert joined == text.replace(' ', '')
+        # 每段时长不同 → 文本长度大致按比例且互不相同
+        assert ai[0]['text'] != ai[1]['text'] != ai[2]['text']
+
+    def test_short_reply_text_kept_on_each_burst(self):
+        """回复文本过短（不足每段最小字符数）时不拆，避免出现单字片段。"""
+        from shared.utils.timeline_text import split_text_by_durations
+        assert split_text_by_durations('好的', [1.0, 0.5]) == ['好的', '好的']
+        assert split_text_by_durations('', [1.0, 0.5]) == ['', '']
+        assert split_text_by_durations('仅一段', [1.0]) == ['仅一段']
+
+    def test_split_text_keeps_markdown_bold_paired(self):
+        """切分点不落在 **加粗** 成对标记内部。"""
+        from shared.utils.timeline_text import split_text_by_durations
+        text = '**火车**和**飞机**都可以，看你更看重时间还是体验。'
+        parts = split_text_by_durations(text, [2.0, 2.0])
+        assert ''.join(parts) == text
+        for part in parts:
+            assert part.count('**') % 2 == 0
 
     def test_multi_reply_texts_pair_with_bursts(self):
         """同轮两次回复：回复文本按顺序对应两个 AI 语音片段，避免混到同一段。"""

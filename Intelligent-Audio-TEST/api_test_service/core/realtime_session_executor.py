@@ -39,7 +39,7 @@ from shared.models.common_enums import (
     RealtimeRoundMode,
 )
 from shared.utils.config_manager import config_manager
-from shared.utils.timeline_text import build_timeline_text
+from shared.utils.timeline_text import build_timeline_text, split_text_by_durations
 from shared.utils.api_key_provider import (
     endpoint_rotation_key,
     resolver_from_config,
@@ -1140,7 +1140,9 @@ class RealtimeSessionExecutor:
             if bursts:
                 # 同轮多次回复（如顺延回复+打断回复）：按回复音频时长计算每次回复在
                 # 时间轴上的起止边界；跨回复边界的 AI 语音片段在边界处拆开，避免把
-                # 后续回复文本压到前一段。单次回复时所有片段共享该回复文本。
+                # 后续回复文本压到前一段。同一回复被停顿切成多个语音片段时，按片段
+                # 时长比例拆分该回复文本，使每个片段只展示该时段对应的文字（不再
+                # 每个色块都重复整段全文）。
                 if reply_texts:
                     intervals = []
                     if (len(reply_texts) > 1
@@ -1159,14 +1161,15 @@ class RealtimeSessionExecutor:
                                 return i
                         return len(intervals) - 1
 
+                    # 先切成 (start, end, reply_idx) 片段：跨回复边界的 burst 按边界拆开
+                    pieces = []
+                    texts = reply_texts
                     if intervals:
                         for b_start, b_end in bursts:
                             idx_start = _reply_index_at(b_start)
                             idx_end = _reply_index_at(max(b_start, b_end - 1e-6))
                             if idx_start == idx_end:
-                                segments.append({'speaker': 'ai', 'start': b_start,
-                                                 'end': b_end,
-                                                 'text': reply_texts[idx_start]})
+                                pieces.append((b_start, b_end, idx_start))
                                 continue
                             cuts = [b_start]
                             for _s, _e, _text in intervals:
@@ -1177,23 +1180,27 @@ class RealtimeSessionExecutor:
                             for s, e in zip(cuts[:-1], cuts[1:]):
                                 if e - s <= 1e-6:
                                     continue
-                                idx = _reply_index_at((s + e) / 2.0)
-                                segments.append({'speaker': 'ai', 'start': s, 'end': e,
-                                                 'text': reply_texts[idx]})
+                                pieces.append((s, e, _reply_index_at((s + e) / 2.0)))
                     elif len(reply_texts) == len(bursts):
-                        for (b_start, b_end), text in zip(bursts, reply_texts):
-                            segments.append({'speaker': 'ai', 'start': b_start,
-                                             'end': b_end, 'text': text})
+                        pieces = [(b_start, b_end, i)
+                                  for i, (b_start, b_end) in enumerate(bursts)]
                     elif len(reply_texts) <= 1:
-                        text = reply_texts[0] if reply_texts else ''
-                        for b_start, b_end in bursts:
-                            segments.append({'speaker': 'ai', 'start': b_start,
-                                             'end': b_end, 'text': text})
+                        pieces = [(b_start, b_end, 0) for b_start, b_end in bursts]
                     else:
-                        text = ' '.join(t for t in reply_texts if t)
-                        for b_start, b_end in bursts:
-                            segments.append({'speaker': 'ai', 'start': b_start,
-                                             'end': b_end, 'text': text})
+                        # 片段数与回复数无法一一对应：合并文本后按片段时长比例拆分
+                        texts = [' '.join(t for t in reply_texts if t)]
+                        pieces = [(b_start, b_end, 0) for b_start, b_end in bursts]
+
+                    piece_texts = {}
+                    for idx in sorted({item[2] for item in pieces}):
+                        indexes = [i for i, item in enumerate(pieces) if item[2] == idx]
+                        durations = [pieces[i][1] - pieces[i][0] for i in indexes]
+                        parts = split_text_by_durations(texts[idx], durations)
+                        for i, part in zip(indexes, parts):
+                            piece_texts[i] = part
+                    for i, (s, e, _idx) in enumerate(pieces):
+                        segments.append({'speaker': 'ai', 'start': s, 'end': e,
+                                         'text': piece_texts.get(i, '')})
                 else:
                     for b_start, b_end in bursts:
                         segments.append({'speaker': 'ai', 'start': b_start,
