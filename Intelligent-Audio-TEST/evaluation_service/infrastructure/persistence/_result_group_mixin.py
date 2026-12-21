@@ -336,6 +336,21 @@ class GroupResultMixin:
             # 查询 dim_result_rows（INT-1809：只读指针列，payload 来自内存 / 对象）
             dim_result_rows = self._load_dim_result_rows(result_id, payload_context)
 
+            # 统一回填：评估 ASR 文本 → 时间轴 STM/RTTM 文本列（E2E/API 共用）
+            try:
+                from shared.utils.eval_asr_timeline_backfill import backfill_result_payloads
+                if backfill_result_payloads(result_data, algo_result, dim_result_rows):
+                    if isinstance(algo_result, dict) and algo_result:
+                        task_acl_repository.update_test_result_algorithm_result(
+                            result_id, algo_result)
+            except Exception as e:  # noqa: BLE001 —— 回填失败不阻断快照构建
+                self._log(
+                    level='WARNING',
+                    category='execution',
+                    content=f"评估 ASR 文本回填时间轴失败: result_id={result_id}: {e}",
+                    task_id=task_id, test_case_id=test_case_id,
+                )
+
             # 查询 aux_params_map（通过 gRPC 调 algorithm_service）
             aux_params_map = self._load_aux_params_map(dim_result_rows)
 
