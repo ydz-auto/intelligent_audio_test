@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import re
+
 from report_service.application.services.report_aggregation.stats_mixin import _AggregationStatsMixin
 
 
@@ -60,6 +62,25 @@ class _AggregationCasesMixin:
         }
 
     @staticmethod
+    def _case_tag_names(case: dict) -> set:
+        """收集用例标签名集合（兼容字符串 / {name} / {tag_name} 对象，真实落库为对象数组）。"""
+        names = set()
+        for raw in case.get('tags') or []:
+            if isinstance(raw, str):
+                if raw:
+                    names.add(raw)
+                continue
+            if isinstance(raw, dict):
+                name = raw.get('name') or raw.get('tag_name')
+                if name:
+                    names.add(str(name))
+                continue
+            name = getattr(raw, 'name', None) or getattr(raw, 'tag_name', None)
+            if name:
+                names.add(str(name))
+        return names
+
+    @staticmethod
     def filter_cases(all_cases: list, keyword: str, category: str, tags: list) -> list:
         """按 keyword/category/tags 客户端过滤用例列表。"""
         filtered = []
@@ -76,8 +97,8 @@ class _AggregationCasesMixin:
                 if str(case.get('category')) != str(category):
                     continue
             if tags:
-                case_tags = case.get('tags') or []
-                if not all(str(t) in [str(ct) for ct in case_tags] for t in tags):
+                case_tags = _AggregationCasesMixin._case_tag_names(case)
+                if not all(str(t) in case_tags for t in tags):
                     continue
             filtered.append(case)
         return filtered
@@ -146,13 +167,12 @@ class _AggregationCasesMixin:
 
     @staticmethod
     def _match_tags(case: dict, tag_set: set, tags: list, include_untagged: bool) -> bool:
-        """检查 case 是否匹配 tags 过滤条件。"""
-        case_tags = case.get('tags') or []
+        """检查 case 是否匹配 tags 过滤条件（用例标签归一化为名称集合后匹配）。"""
+        case_tag_names = _AggregationCasesMixin._case_tag_names(case)
         if include_untagged and not tag_set:
-            return not case_tags
+            return not case_tag_names
         if tag_set:
-            case_tag_strs = [str(ct) for ct in case_tags]
-            return any(str(t) in case_tag_strs for t in tags)
+            return any(str(t) in case_tag_names for t in tags)
         return True
 
     @staticmethod
@@ -210,14 +230,15 @@ class _AggregationCasesMixin:
     @staticmethod
     def sort_and_paginate_cases(
         filtered: list, sort_by: str, sort_order: str,
-        sort_metric: str, page: int, per_page: int, sort_resource: str = None
+        sort_metric: str, page: int, per_page: int, sort_resource: str = None,
+        sort_round: str = None
     ) -> tuple:
         """排序并分页用例列表，返回 (paged_cases, total, pages)。"""
         asc = (sort_order != 'desc')
 
         if sort_by == 'metric' and sort_metric:
             return _AggregationCasesMixin._sort_by_metric_and_paginate(
-                filtered, str(sort_metric), asc, page, per_page, sort_resource
+                filtered, str(sort_metric), asc, page, per_page, sort_resource, sort_round
             )
 
         # 常规排序
@@ -236,30 +257,71 @@ class _AggregationCasesMixin:
 
     @staticmethod
     def _sort_by_metric_and_paginate(filtered: list, metric_name: str, asc: bool, page: int, per_page: int,
-                                     sort_resource: str = None) -> tuple:
+                                     sort_resource: str = None, sort_round: str = None) -> tuple:
         """按评估维度排序并分页。
 
-        sort_resource 指定时只取该资源下的指标值（metrics 为 dict 或 list 格式均兼容），
-        缺省聚合所有资源取平均。
+        指标名按基础维度名匹配（去掉 @overall / @round:N 轮次后缀），与筛选同口径；
+        sort_round 指定轮次时只取该轮次的指标值：
+        - round:N：键 = 基础维度@round:N；
+        - overall：键 = 基础维度@overall；
+        - last：取该用例该资源下最大的 @round:N 轮次；
+        缺省聚合所有轮次与资源取平均。sort_resource 指定时只取该资源下的指标值
+        （metrics 为 dict 或 list 格式均兼容）。无该维度值的用例排在末尾且不丢用例。
         """
-        def _collect_values(resource_values):
-            """从单个资源的值（dict 或 list 格式）中提取该维度的数值列表"""
-            vals = []
+        target = _AggregationCasesMixin._metric_base_name(metric_name)
+        round_scope = str(sort_round or '').strip()
+        target_key = f'{target}@{round_scope}'.lower() if round_scope and round_scope != 'last' else None
+        round_suffix_re = re.compile(r'@round:(\d+)$', re.IGNORECASE)
+
+        def _collect_entries(resource_values):
+            entries = []
             if isinstance(resource_values, dict):
-                # dict 格式: {dim_name: value} 或 {metric: value}
-                if metric_name in resource_values:
-                    try:
-                        vals.append(float(resource_values[metric_name]))
-                    except (TypeError, ValueError):
-                        pass
+                # dict 格式: {dim_name: value}
+                entries.extend(resource_values.items())
             elif isinstance(resource_values, list):
-                # list 格式: [{metric: ..., value: ...}]
+                # list 格式: [{metric/name: ..., value: ...}]
                 for item in resource_values:
-                    if isinstance(item, dict) and item.get('metric') == metric_name:
-                        try:
-                            vals.append(float(item.get('value')))
-                        except (TypeError, ValueError):
-                            pass
+                    if isinstance(item, dict):
+                        entries.append((item.get('metric') or item.get('name'), item.get('value')))
+            return entries
+
+        def _collect_values(resource_values):
+            """从单个资源的值（dict 或 list 格式）中提取目标维度/轮次的数值列表"""
+            entries = _collect_entries(resource_values)
+            if not entries:
+                return []
+            if round_scope == 'last':
+                # 取本资源下该维度的最大轮次；无轮次后缀时回退基础维度键
+                round_vals = []
+                for name, value in entries:
+                    raw = str(name or '').strip()
+                    m = round_suffix_re.search(raw)
+                    if m and _AggregationCasesMixin._metric_base_name(raw) == target:
+                        round_vals.append((int(m.group(1)), value))
+                if round_vals:
+                    last_round = max(n for n, _ in round_vals)
+                    picked = [v for n, v in round_vals if n == last_round]
+                else:
+                    picked = [
+                        v for name, v in entries
+                        if str(name or '').strip() == target
+                    ]
+            elif round_scope:
+                picked = [
+                    v for name, v in entries
+                    if str(name or '').strip().lower() == target_key
+                ]
+            else:
+                picked = [
+                    v for name, v in entries
+                    if _AggregationCasesMixin._metric_base_name(name) == target
+                ]
+            vals = []
+            for value in picked:
+                try:
+                    vals.append(float(value))
+                except (TypeError, ValueError):
+                    pass
             return vals
 
         def _metric_key(case_item):
@@ -292,12 +354,14 @@ class _AggregationCasesMixin:
             # 没有该维度的 case 排到最后
             return (1, 0)
 
-        with_metric = [c for c in filtered if _metric_key(c)[0] == 0]
-        without_metric = [c for c in filtered if _metric_key(c)[1] == 1]
-        with_metric.sort(key=lambda c: _metric_key(c)[1], reverse=not asc)
-        filtered = with_metric + without_metric
-        total = len(filtered)
+        keyed = [(c, _metric_key(c)) for c in filtered]
+        with_metric = [(c, k[1]) for c, k in keyed if k[0] == 0]
+        without_metric = [c for c, k in keyed if k[0] != 0]
+        with_metric.sort(key=lambda item: item[1], reverse=not asc)
+        ordered = [c for c, _ in with_metric] + without_metric
+
+        total = len(ordered)
         start = (page - 1) * per_page
-        paged_cases = filtered[start:start + per_page]
+        paged_cases = ordered[start:start + per_page]
         pages = (total + per_page - 1) // per_page if per_page > 0 else 1
         return paged_cases, total, pages

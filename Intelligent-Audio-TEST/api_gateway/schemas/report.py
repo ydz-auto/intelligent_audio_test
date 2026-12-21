@@ -342,6 +342,8 @@ class ReportSearchCasesRequest(APIModel):
     sort_metric: Optional[str] = Field(None)
     # 当 sort_by='metric' 时限定排序用的资源（设备/API 名），缺省聚合所有资源
     sort_resource: Optional[str] = Field(None)
+    # 当 sort_by='metric' 时限定排序轮次（overall / round:N），缺省聚合所有轮次
+    sort_round: Optional[str] = Field(None)
     # 排序方向 asc/desc
     sort_order: Optional[str] = Field('asc')
     page: int = Field(1)

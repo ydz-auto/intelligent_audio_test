@@ -86,8 +86,9 @@ class ReportCasesQueryMixin:
         sort_order = (params_dict.get('sort_order') or 'asc').lower()
         sort_metric = params_dict.get('sort_metric')
         sort_resource = params_dict.get('sort_resource')
+        sort_round = params_dict.get('sort_round')
         paged_cases, total, pages = ReportAggregationService.sort_and_paginate_cases(
-            filtered, sort_by, sort_order, sort_metric, page, per_page, sort_resource
+            filtered, sort_by, sort_order, sort_metric, page, per_page, sort_resource, sort_round
         )
 
         # 构建前端用例项

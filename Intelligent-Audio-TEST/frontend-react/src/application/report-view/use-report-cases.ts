@@ -33,6 +33,8 @@ export interface CaseFilters {
   sortBy?: ReportSearchCasesRequest['sort_by'] | 'tag'
   sortMetric?: string
   sortResource?: string
+  /** 按评估维度排序的轮次（round:N / overall） */
+  sortRound?: string
   sortOrder?: ReportSearchCasesRequest['sort_order']
 }
 
@@ -75,6 +77,7 @@ export function useReportCases(
       sort_by: debouncedFilters.sortBy === 'tag' ? 'name' : debouncedFilters.sortBy,
       sort_metric: debouncedFilters.sortMetric,
       sort_resource: debouncedFilters.sortResource,
+      sort_round: debouncedFilters.sortBy === 'metric' ? debouncedFilters.sortRound : undefined,
       sort_order: debouncedFilters.sortOrder ?? 'asc',
       page,
       per_page: perPage,

@@ -26,7 +26,7 @@ import {
   Sparkles,
   Tag,
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
 import { AiButton } from '@/components/common/ai-button'
@@ -91,7 +91,7 @@ import {
   type ReportCaseSubGroup,
 } from './specific-case-grouping'
 
-import { getDeviceName, roundTagLabel } from '../case-report-detail/case-report-utils'
+import { getDeviceName, parseMetricKey, roundTagLabel } from '../case-report-detail/case-report-utils'
 import {
   matchTargetFilter,
   type TargetFilterValue,
@@ -105,6 +105,7 @@ import { ManualReviewDialog } from '../review/manual-review-dialog'
 import { ReviewHistoryDrawer } from '../review/review-history-drawer'
 import { CaseDisplaySettings } from './case-display-settings'
 import { ExportCaseFilterPanel } from './export-case-filter'
+import { SortRoundInput, SORT_ROUND_LAST } from './sort-round-input'
 import { FilterDimensionTree } from './filter-dimension-tree'
 import { FilterTagTree } from './filter-tag-tree'
 import { MultiSelectFilter, SelectedConditionsBar } from './multi-select-filter'
@@ -380,9 +381,84 @@ export function SpecificCaseComparison({
     return [...set]
   }, [fallbackCases, views.mergedCases, report.summary.all_tags, report.summary.all_case_tags])
 
+  /**
+   * 评估维度全集（筛选树 / 排序维度下拉共用）：
+   * 只取当前结果行的维度会在「按维度筛选」后把其它维度选项全部收窄掉，
+   * 故并上报告快照 all_metrics 的维度目录，保证选项稳定。
+   */
+  const dimensionCatalog = useMemo(() => {
+    const set = new Set<string>()
+    for (const name of views.baseDimensions) if (isNonEmptyString(name)) set.add(name)
+    for (const metric of report.summary.all_metrics ?? []) {
+      if (!isNonEmptyString(metric.name)) continue
+      const base = parseMetricKey(metric.name).base
+      if (base) set.add(base)
+    }
+    return [...set]
+  }, [views.baseDimensions, report.summary.all_metrics])
+
+  /**
+   * 可排序轮次（第 N 轮 / 最后一轮 / 整体）：跨渲染累积，避免按维度筛选后轮次选项被结果集收窄。
+   * 顺序：round:N 升序 → 最后一轮（存在具体轮次时）→ 整体（overall）末尾。
+   */
+  const roundsCacheRef = useRef<{ reportId: number; rounds: string[] }>({
+    reportId: report.id,
+    rounds: [],
+  })
+  const sortRoundOptions = useMemo(() => {
+    if (roundsCacheRef.current.reportId !== report.id) {
+      roundsCacheRef.current = { reportId: report.id, rounds: [] }
+    }
+    const set = new Set(roundsCacheRef.current.rounds)
+    for (const r of views.rounds) set.add(r)
+    const rank = (tag: string) =>
+      tag === 'overall' ? Number.MAX_SAFE_INTEGER : Number(tag.split(':')[1] ?? Number.MAX_SAFE_INTEGER)
+    const sorted = [...set].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
+    roundsCacheRef.current.rounds = sorted
+    const options: Array<{ value: string; label: string }> = []
+    let hasNumberedRound = false
+    for (const value of sorted) {
+      if (value === 'overall') continue
+      if (value.startsWith('round:')) hasNumberedRound = true
+      options.push({ value, label: roundTagLabel(value) })
+    }
+    if (hasNumberedRound) options.push({ value: SORT_ROUND_LAST, label: '最后一轮' })
+    if (sorted.includes('overall')) {
+      options.push({ value: 'overall', label: roundTagLabel('overall') })
+    }
+    return options
+  }, [report.id, views.rounds])
+
+  /** 默认轮次：有「整体」取整体，否则取第一轮 */
+  const defaultSortRound = useMemo(() => {
+    if (sortRoundOptions.length === 0) return undefined
+    return (sortRoundOptions.find((o) => o.value === 'overall') ?? sortRoundOptions[0]).value
+  }, [sortRoundOptions])
+
+  // 按评估维度排序：默认维度 / 轮次需同步进筛选条件，否则界面回显了但请求未带（后端退回按名称或跨轮平均）
+  useEffect(() => {
+    if (filters.sortBy !== 'metric') return
+    const needMetric = !filters.sortMetric && dimensionCatalog.length > 0
+    const needRound = !filters.sortRound && Boolean(defaultSortRound)
+    if (!needMetric && !needRound) return
+    const fallbackMetric = dimensionCatalog[0]
+    setFilters((prev) => ({
+      ...prev,
+      sortMetric: prev.sortMetric ?? fallbackMetric,
+      sortRound: prev.sortRound ?? defaultSortRound,
+    }))
+  }, [
+    filters.sortBy,
+    filters.sortMetric,
+    filters.sortRound,
+    dimensionCatalog,
+    defaultSortRound,
+    setFilters,
+  ])
+
   /** 分类归属（评估维度三级树 / 标签两级树；只影响展示，不改筛选请求） */
   const taxonomy = useReportFilterTaxonomy(
-    views.baseDimensions,
+    dimensionCatalog,
     report.summary.all_metrics,
     [...(report.summary.all_case_tags ?? []), ...(report.summary.all_tags ?? [])],
     availableTags
@@ -1031,7 +1107,7 @@ export function SpecificCaseComparison({
               </div>
             </div>
             {filters.sortBy === 'metric' && (
-              <div className='grid grid-cols-2 gap-1.5'>
+              <div className='col-span-full grid gap-3 sm:grid-cols-3'>
                 <div>
                   <label className='text-muted-foreground mb-1 block text-xs'>资源</label>
                   <Select
@@ -1057,7 +1133,7 @@ export function SpecificCaseComparison({
                   <label className='text-muted-foreground mb-1 block text-xs'>评估维度</label>
                   {/* 同一三级口径：SelectGroup 分类组头 + 主维度 + 子维度缩进（§3.5.10 消费点） */}
                   <Select
-                    value={filters.sortMetric ?? views.baseDimensions[0] ?? 'all'}
+                    value={filters.sortMetric ?? dimensionCatalog[0] ?? 'all'}
                     onValueChange={(v) =>
                       setFilters({ ...filters, sortMetric: v === 'all' || v === null ? undefined : v })
                     }
@@ -1084,6 +1160,16 @@ export function SpecificCaseComparison({
                     </SelectContent>
                   </Select>
                 </div>
+                {sortRoundOptions.length > 0 && (
+                  <div>
+                    <label className='text-muted-foreground mb-1 block text-xs'>轮次</label>
+                    <SortRoundInput
+                      value={filters.sortRound ?? defaultSortRound ?? sortRoundOptions[0].value}
+                      options={sortRoundOptions}
+                      onChange={(v) => setFilters({ ...filters, sortRound: v })}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

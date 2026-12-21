@@ -6,14 +6,14 @@
  * - 两个下拉弹层带最小宽度（资源 `min-w-64` / 评估维度 `min-w-72`），长名称不被裁切。
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReportCaseItem, ReportDetailData } from '@/domain/models/report'
 import { SpecificCaseComparison } from '@/features/report-view/components/task-report-panel/specific-case-comparison'
 
-const { LONG_RESOURCE, REPORT, CASE_HOOK, PERMISSIONS, ALGO_LABELS } = vi.hoisted(() => {
+const { LONG_RESOURCE, CASES, REPORT, CASE_HOOK, PERMISSIONS, ALGO_LABELS } = vi.hoisted(() => {
   const LONG_RESOURCE = '14-pura90-豆包-拒识回复行为数量（超长资源名防溢出回归）'
   const CASES: ReportCaseItem[] = [
     {
@@ -60,8 +60,8 @@ const { LONG_RESOURCE, REPORT, CASE_HOOK, PERMISSIONS, ALGO_LABELS } = vi.hoiste
   const noop = () => undefined
   const CASE_HOOK = {
     // 排序方式切到「按评估维度」→ 渲染 资源 / 评估维度 两个 Select
-    filters: { sortBy: 'metric' as const },
-    setFilters: noop,
+    filters: { sortBy: 'metric' } as Record<string, unknown>,
+    setFilters: vi.fn(),
     applyFilters: noop,
     resetFilters: noop,
     items: CASES,
@@ -94,6 +94,12 @@ vi.mock('@/application/hooks/use-permissions', () => ({
 vi.mock('@/application/hooks/use-algorithm-options', () => ({
   useAlgorithmLabels: () => ALGO_LABELS,
 }))
+
+beforeEach(() => {
+  CASE_HOOK.filters = { sortBy: 'metric' }
+  CASE_HOOK.items = CASES
+  CASE_HOOK.setFilters.mockClear()
+})
 
 function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -138,5 +144,113 @@ describe('具体用例对比排序 Select 溢出策略（资源/评估维度）'
     // sortBy='metric' → 「按评估维度」；资源未筛选 → 「全部资源(平均)」
     expect(triggers[1]).toHaveTextContent('按评估维度')
     expect(triggers[2]).toHaveTextContent('全部资源(平均)')
+  })
+
+  it('选择按评估维度排序但未指定维度时，自动把默认维度写入筛选条件', async () => {
+    renderPanel()
+    await waitFor(() => expect(CASE_HOOK.setFilters).toHaveBeenCalled())
+    const updater = CASE_HOOK.setFilters.mock.calls[0][0] as (
+      prev: Record<string, unknown>
+    ) => Record<string, unknown>
+    expect(updater({ sortBy: 'metric' })).toMatchObject({
+      sortBy: 'metric',
+      sortMetric: '拒识成功数量',
+    })
+  })
+
+  it('选择按评估维度排序且存在轮次时，自动把默认轮次（整体优先）写入筛选条件', async () => {
+    CASE_HOOK.items = [
+      {
+        ...CASES[0],
+        metrics: {
+          'device-a': {
+            '拒识成功数量@round:1': 1,
+            '拒识成功数量@overall': 1,
+          },
+        },
+      },
+    ]
+    renderPanel()
+    await waitFor(() => expect(CASE_HOOK.setFilters).toHaveBeenCalled())
+    const updater = CASE_HOOK.setFilters.mock.calls[0][0] as (
+      prev: Record<string, unknown>
+    ) => Record<string, unknown>
+    expect(updater({ sortBy: 'metric' })).toMatchObject({
+      sortBy: 'metric',
+      sortMetric: '拒识成功数量',
+      sortRound: 'overall',
+    })
+  })
+
+  it('按评估维度排序时渲染轮次输入，选项含第 N 轮/最后一轮/整体并回显默认整体', async () => {
+    const user = userEvent.setup()
+    CASE_HOOK.items = [
+      {
+        ...CASES[0],
+        metrics: {
+          'device-a': {
+            '拒识成功数量@round:1': 1,
+            '拒识成功数量@round:2': 2,
+            '拒识成功数量@overall': 1.5,
+          },
+        },
+      },
+    ]
+    renderPanel()
+    const triggers = screen.getAllByRole('combobox')
+    expect(triggers.length).toBe(5)
+    const roundInput = screen.getByRole('combobox', { name: '轮次' })
+    expect(roundInput).toHaveValue('整体')
+    await user.click(roundInput)
+    expect(await screen.findByRole('option', { name: '第 1 轮' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '第 2 轮' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '最后一轮' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: '整体' })).toBeInTheDocument()
+  })
+
+  it('轮次支持手填：有效轮次生效，非法轮次报错且不应用', async () => {
+    const user = userEvent.setup()
+    CASE_HOOK.items = [
+      {
+        ...CASES[0],
+        metrics: {
+          'device-a': {
+            '拒识成功数量@round:1': 1,
+            '拒识成功数量@round:2': 2,
+            '拒识成功数量@overall': 1.5,
+          },
+        },
+      },
+    ]
+    renderPanel()
+    const roundInput = screen.getByRole('combobox', { name: '轮次' })
+    CASE_HOOK.setFilters.mockClear()
+
+    await user.clear(roundInput)
+    await user.type(roundInput, '第2轮')
+    await waitFor(() =>
+      expect(CASE_HOOK.setFilters).toHaveBeenCalledWith(
+        expect.objectContaining({ sortRound: 'round:2' })
+      )
+    )
+
+    CASE_HOOK.setFilters.mockClear()
+    await user.clear(roundInput)
+    await user.type(roundInput, '第9轮')
+    await user.tab()
+    expect(await screen.findByRole('alert')).toHaveTextContent('轮次无效')
+    expect(CASE_HOOK.setFilters).not.toHaveBeenCalled()
+  })
+
+  it('按评估维度筛选后，维度选项仍保留报告全量维度而不被筛选结果收窄', async () => {
+    const user = userEvent.setup()
+    CASE_HOOK.filters = { metrics: ['回复时拒识恢复行为数量'] }
+    CASE_HOOK.items = [
+      { ...CASES[0], metrics: { 'device-a': { '回复时拒识恢复行为数量': 1 } } },
+    ]
+    renderPanel()
+    await user.click(screen.getByRole('button', { name: /评估维度/ }))
+    expect(await screen.findByText('拒识成功数量')).toBeInTheDocument()
+    expect(screen.getByText('回复时拒识恢复行为数量')).toBeInTheDocument()
   })
 })

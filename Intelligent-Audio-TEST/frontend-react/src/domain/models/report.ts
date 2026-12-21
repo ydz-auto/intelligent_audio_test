@@ -499,6 +499,8 @@ export interface ReportSearchCasesRequest {
   sort_by?: 'name' | 'category' | 'createdat' | 'metric'
   sort_metric?: string
   sort_resource?: string
+  /** 按评估维度排序的轮次（overall / round:N；缺省聚合所有轮次） */
+  sort_round?: string
   sort_order?: 'asc' | 'desc'
   page: number
   per_page: number
