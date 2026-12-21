@@ -194,9 +194,9 @@ class DeviceCommandService:
             # physical/http_api/websocket_api 之一，与执行路由口径一致）。
             # 此前写死 'phone' 与枚举不符，登记后设备只能按「未知」展示（INT-2643）。
             device['type'] = DeviceType.PHYSICAL.value
-            device['system_version'] = 'Unknown'
-            device['app_name'] = 'Default App'
-            device['app_version'] = '1.0.0'
+            device['system_version'] = device.get('system_version') or 'Unknown'
+            device['app_name'] = device.get('app_name') or 'Default App'
+            device['app_version'] = device.get('app_version') or '1.0.0'
             device['ip'] = device.get('ip', '')
 
         return {

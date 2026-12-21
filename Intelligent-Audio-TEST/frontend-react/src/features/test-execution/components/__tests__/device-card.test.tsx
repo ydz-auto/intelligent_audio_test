@@ -19,6 +19,8 @@ function makeDevice(overrides: Partial<Device> = {}): Device {
     type: 'physical',
     system: 'harmony',
     systemVersion: '1.0.0',
+    appName: 'Default App',
+    appVersion: '1.0.0',
     serialNumber: 'SN-0009',
     ip: null,
     status: 'offline',
@@ -66,5 +68,33 @@ describe('DeviceCard 系统徽章归一（INT-2649）', () => {
     renderCard(makeDevice({ system: null }))
     expect(screen.queryByText('harmony')).not.toBeInTheDocument()
     expect(screen.getAllByText('—').length).toBeGreaterThan(0)
+  })
+})
+
+describe('DeviceCard 描述展示', () => {
+  it('展示 ROM 版本与「应用名 · 应用版本」', () => {
+    renderCard(
+      makeDevice({
+        systemVersion: 'HarmonyOS 5.0.0.130',
+        appName: '小艺通话',
+        appVersion: '12.0.0.300',
+      })
+    )
+    expect(screen.getByText('ROM 版本')).toBeInTheDocument()
+    expect(screen.getByText('HarmonyOS 5.0.0.130')).toBeInTheDocument()
+    expect(screen.getByText('应用')).toBeInTheDocument()
+    expect(screen.getByText('小艺通话 · 12.0.0.300')).toBeInTheDocument()
+  })
+
+  it('展示设备描述（拒识版本等用途说明）', () => {
+    renderCard(makeDevice({ name: 'pura90小艺', description: '拒识版本' }))
+    expect(screen.getByText('描述')).toBeInTheDocument()
+    expect(screen.getByText('拒识版本')).toBeInTheDocument()
+  })
+
+  it('无描述时展示「—」', () => {
+    renderCard(makeDevice({ description: null }))
+    expect(screen.getByText('描述')).toBeInTheDocument()
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1)
   })
 })

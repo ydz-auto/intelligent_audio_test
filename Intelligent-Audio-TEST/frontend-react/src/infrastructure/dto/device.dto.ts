@@ -15,6 +15,8 @@ export interface DeviceItemDto {
   type: DeviceTypeDto | null
   system: string | null
   system_version: string | null
+  app_name?: string | null
+  app_version?: string | null
   serial_number: string | null
   ip: string | null
   status: string | null

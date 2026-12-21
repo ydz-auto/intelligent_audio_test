@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import time
 import shutil
 import subprocess
@@ -439,8 +440,49 @@ class HarmonyDriver(HarmonyCollectionMixin, BaseDeviceDriver):
 
         time.sleep(NORMAL_WAIT)
 
+    # 扫描结果里的「应用名」：已知待测应用包名 → 可读应用名
+    _APP_DISPLAY_NAMES = {
+        'com.huawei.hmos.vassistant': '小艺',
+        'com.larus.nova.hm': '豆包',
+        'com.openai.chatgpt': 'ChatGPT',
+    }
+
+    @staticmethod
+    def _hdc_param_get(serial, name):
+        """通过 hdc 读取鸿蒙设备参数；失败/参数不存在返回 None。"""
+        try:
+            output = subprocess.check_output(
+                ['hdc', '-t', serial, 'shell', 'param', 'get', name],
+                encoding='utf-8', errors='replace', stderr=subprocess.STDOUT,
+                timeout=HDC_TIMEOUT,
+            )
+        except (subprocess.CalledProcessError, FileNotFoundError,
+                subprocess.TimeoutExpired):
+            return None
+        value = (output or '').strip()
+        if not value or 'fail' in value.lower() or value.startswith('Get parameter'):
+            return None
+        return value
+
+    @staticmethod
+    def _hdc_app_version(serial, bundle):
+        """通过 bm dump 读取鸿蒙应用 versionName；未安装/解析不到返回 None。"""
+        if not bundle:
+            return None
+        try:
+            output = subprocess.check_output(
+                ['hdc', '-t', serial, 'shell', 'bm', 'dump', '-n', bundle],
+                encoding='utf-8', errors='replace', stderr=subprocess.STDOUT,
+                timeout=HDC_TIMEOUT,
+            )
+        except (subprocess.CalledProcessError, FileNotFoundError,
+                subprocess.TimeoutExpired):
+            return None
+        match = re.search(r'"versionName":\s*"([^"]+)"', output or '')
+        return match.group(1).strip() if match and match.group(1).strip() else None
+
     def scan(self):
-        """使用 hdc list targets 扫描设备"""
+        """使用 hdc list targets 扫描设备，并回读真实型号 / ROM 版本 / 应用版本"""
         if self._mock_mode:
             return [
                 {
@@ -458,10 +500,25 @@ class HarmonyDriver(HarmonyCollectionMixin, BaseDeviceDriver):
             lines = output.strip().split('\n')
             for line in lines:
                 if line.strip() and '[Empty]' not in line:
+                    serial = line.strip()
+                    model = (self._hdc_param_get(serial, 'const.product.model')
+                             or 'Harmony Device')
+                    system_version = (
+                        self._hdc_param_get(serial, 'const.product.software.version')
+                        or self._hdc_param_get(serial, 'const.ohos.fullname')
+                        or 'Unknown'
+                    )
+                    app_name = self._APP_DISPLAY_NAMES.get(
+                        self.app_name, self.app_name or 'Default App')
+                    app_version = (
+                        self._hdc_app_version(serial, self.app_name) or '1.0.0')
                     devices.append({
-                        "serial": line.strip(),
-                        "model": "Harmony Device",
+                        "serial": serial,
+                        "model": model,
                         "system": "HarmonyOS",
+                        "system_version": system_version,
+                        "app_name": app_name,
+                        "app_version": app_version,
                         "status": "online"
                     })
             self._log(level='INFO', content=f"Found {len(devices)} HarmonyOS device(s) via hdc")

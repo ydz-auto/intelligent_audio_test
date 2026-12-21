@@ -22,6 +22,9 @@ export interface Device {
   type: DeviceType | null
   system: string | null
   systemVersion: string | null
+  /** 应用名 / 应用版本（f96067561 设备信息规范：应用名 + 设备型号 + ROM 版本） */
+  appName: string | null
+  appVersion: string | null
   serialNumber: string | null
   ip: string | null
   status: DeviceStatus | null

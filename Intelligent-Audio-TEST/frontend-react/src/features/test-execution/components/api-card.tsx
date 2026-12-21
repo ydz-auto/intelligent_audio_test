@@ -75,6 +75,11 @@ export function ApiCard({
   // INT-1800：协议与流式性是两维，卡片直接展示两列，不再由 device_type 推断
   // INT-1223：Master URL 移除，端点只取 api_endpoints 首个
   const endpoint = api.endpoints[0]?.endpoint ?? null
+  // 版本写 meta.version（API 编辑弹窗基础页签）；非字符串或空串视为未配置
+  const version =
+    typeof api.meta?.version === 'string' && api.meta.version.trim()
+      ? api.meta.version.trim()
+      : null
 
   return (
     <div
@@ -122,6 +127,14 @@ export function ApiCard({
         </dd>
         <dt className='text-muted-foreground'>最大并发</dt>
         <dd className='tabular-nums'>{api.maxConcurrent}</dd>
+        <dt className='text-muted-foreground'>供应商</dt>
+        <dd className='truncate'>{api.vendor || '—'}</dd>
+        <dt className='text-muted-foreground'>版本</dt>
+        <dd className='truncate'>{version ?? '—'}</dd>
+        <dt className='text-muted-foreground'>描述</dt>
+        <dd className='truncate' title={api.description ?? ''}>
+          {api.description || '—'}
+        </dd>
       </dl>
 
       {/* 两维标识（INT-1800）：协议徽章 + 流式 / 非流式标记，二者独立显示、互不推断 */}

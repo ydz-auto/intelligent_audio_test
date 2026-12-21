@@ -61,6 +61,10 @@ export function DeviceCard({
   const typeLabel = deviceTypeLabel(device.type)
   // 系统归一（INT-2649：与设备管理列表同源，harmony/android → HarmonyOS/Android，不外露原始小写值）
   const systemLabel = deviceSystemLabel(device.system)
+  // 应用展示口径同设备管理列表（test-device-table）：应用名 · 应用版本
+  const appLabel = device.appName
+    ? [device.appName, device.appVersion].filter(Boolean).join(' · ')
+    : null
   // 整卡可点选：仅非观察态且在线时生效（离线禁选口径不变）
   const selectable = !readOnly && online
 
@@ -105,6 +109,18 @@ export function DeviceCard({
           ) : (
             '—'
           )}
+        </dd>
+        <dt className='text-muted-foreground'>ROM 版本</dt>
+        <dd className='truncate' title={device.systemVersion ?? ''}>
+          {device.systemVersion || '—'}
+        </dd>
+        <dt className='text-muted-foreground'>应用</dt>
+        <dd className='truncate' title={appLabel ?? ''}>
+          {appLabel ?? '—'}
+        </dd>
+        <dt className='text-muted-foreground'>描述</dt>
+        <dd className='truncate' title={device.description ?? ''}>
+          {device.description || '—'}
         </dd>
       </dl>
 

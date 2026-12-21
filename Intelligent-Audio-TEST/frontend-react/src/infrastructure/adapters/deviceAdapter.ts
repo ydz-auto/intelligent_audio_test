@@ -21,6 +21,8 @@ export function deviceFromDto(dto: DeviceItemDto): Device {
     type: toDeviceType(dto.type),
     system: dto.system,
     systemVersion: dto.system_version,
+    appName: dto.app_name ?? null,
+    appVersion: dto.app_version ?? null,
     serialNumber: dto.serial_number,
     ip: dto.ip,
     status: toDeviceStatus(dto.status),

@@ -83,8 +83,9 @@ SPECS = [
          fks={'group_id': 'algorithm_groups'}),
     # ── 实验室 / 设备 / API ──
     Spec('laboratories', 'environment', key=('code',)),
-    Spec('devices', 'environment', key=('name',), fks={'lab_id': 'laboratories'}),
-    Spec('apis', 'environment', key=('name',),
+    Spec('devices', 'environment', key=('name', 'keywords'),
+         fks={'lab_id': 'laboratories'}),
+    Spec('apis', 'environment', key=('name', 'vendor'),
          deferred={'rms_spl_mapping_id': 'api_rms_spl_mappings'},
          insert_only=('meta', 'api_endpoints')),
     Spec('api_rms_spl_mappings', 'environment', key=('name',), fks={'api_id': 'apis'}),
