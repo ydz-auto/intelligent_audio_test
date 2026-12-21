@@ -12,13 +12,16 @@ import logging
 from shared.models.common_enums import TaskStatus
 from shared.utils.response import error_response
 from shared.utils.result_data_store import load_full_result_data
+from shared.utils.number_utils import to_finite_float
 
 from report_service.application.services.dimension_body_merge import (
     build_coverage,
     merge_body_into_base,
 )
 from report_service.domain.services.aggregation_strategies import (
+    dimension_value_range,
     extract_raw_fields,
+    is_valid_dimension_value,
     needs_raw_response,
 )
 from report_service.infrastructure.clients.grpc_clients import (
@@ -167,14 +170,14 @@ class ReportDataTaskMixin:
                 if not isinstance(it, dict):
                     continue
                 dim_id = it.get('dimension_id')
-                dim_val = it.get('dimension_value') or 0
+                dim_val = to_finite_float(it.get('dimension_value'))
                 dim_name = it.get('dimension_name') or it.get('name')
 
                 if rid not in dim_results_map:
                     dim_results_map[rid] = []
                 dim_results_map[rid].append(it)
 
-                if dim_id is not None:
+                if dim_id is not None and dim_val is not None:
                     if dim_id not in dim_stats:
                         dim_stats[dim_id] = {
                             "name": dim_name,
@@ -185,6 +188,34 @@ class ReportDataTaskMixin:
                     dim_stats[dim_id]["count"] += 1
 
         return dim_results_map, dim_stats
+
+    @staticmethod
+    def _build_dim_stats(dim_results_map, dimensions):
+        """按维度有效值范围（result_min/result_max）重新汇总 dim_stats。"""
+        dim_range_by_id = {
+            _dim_id(d): dimension_value_range(d)
+            for d in (dimensions or []) if _dim_id(d) is not None
+        }
+        dim_stats = {}
+        for items in (dim_results_map or {}).values():
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                dim_id = it.get('dimension_id')
+                dim_val = to_finite_float(it.get('dimension_value'))
+                dim_name = it.get('dimension_name') or it.get('name')
+                if dim_id is None or not is_valid_dimension_value(
+                        dim_val, value_range=dim_range_by_id.get(dim_id)):
+                    continue
+                if dim_id not in dim_stats:
+                    dim_stats[dim_id] = {
+                        "name": dim_name,
+                        "total_dimension_value": 0,
+                        "count": 0
+                    }
+                dim_stats[dim_id]["total_dimension_value"] += dim_val
+                dim_stats[dim_id]["count"] += 1
+        return dim_stats
 
     @staticmethod
     def _load_raw_field_params(all_dimensions):

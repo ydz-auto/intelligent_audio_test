@@ -4,6 +4,10 @@ from report_service.domain.services.round_caliber import (
     collect_dim_items,
     get_round_value_samples,
 )
+from report_service.domain.services.aggregation_strategies import (
+    dimension_value_range,
+    is_valid_dimension_value,
+)
 from report_service.infrastructure.clients.grpc_clients import (
     _grpc_get_dimension_params,
     _grpc_list_testcases_by_ids,
@@ -112,12 +116,17 @@ class MetricsMixin:
         # 非 average 维度 → 策略聚合 item 收集参数；average 且 agg_denominator='round' → 按轮次取样
         custom_agg_info = {}
         dim_round_mode_info = {}
+        dim_range_by_name = {}
         for dim in all_dimensions:
             _name = _dim_name(dim)
             _id = _dim_id(dim)
             if _name is None or _id is None:
                 continue
-            _info = {'dim_id': _id, 'exclude_rounds': _dim_exclude_rounds(dim)}
+            _range = dimension_value_range(dim)
+            dim_range_by_name[_name] = _range
+            _info = {'dim_id': _id, 'exclude_rounds': _dim_exclude_rounds(dim),
+                     'denominator_mode': _dim_agg_denominator(dim),
+                     'value_range': _range}
             if _name in custom_agg_dims:
                 custom_agg_info[_name] = _info
             elif (_dim_statistic_method(dim) or 'average') == 'average' and _dim_agg_denominator(dim) == 'round':
@@ -257,10 +266,14 @@ class MetricsMixin:
                 if round_info is not None:
                     sample_values = get_round_value_samples(
                         result_id, round_info['dim_id'], dim_results_map,
-                        round_info['exclude_rounds'], score)
+                        round_info['exclude_rounds'], score, round_info.get('value_range'))
                 else:
                     sample_values = [score]
 
+                sample_values = [
+                    v for v in sample_values
+                    if is_valid_dimension_value(v, value_range=dim_range_by_name.get(dim_name))
+                ]
                 for sample_val in sample_values:
                     # Category
                     if dim_name in category_accumulator[category][resource]:
@@ -287,7 +300,8 @@ class MetricsMixin:
                 if dim_name in custom_agg_dims:
                     agg_info = custom_agg_info.get(dim_name)
                     items = collect_dim_items(
-                        result_id, agg_info['dim_id'], dim_results_map, agg_info['exclude_rounds']
+                        result_id, agg_info['dim_id'], dim_results_map, agg_info['exclude_rounds'],
+                        agg_info.get('denominator_mode'), agg_info.get('value_range')
                     ) if agg_info else []
                     if not items and (not dim_results_map or result_id not in dim_results_map):
                         # 无维度结果映射（如对比报告 dim_results_map=None）时回退用例级值 1 个 item

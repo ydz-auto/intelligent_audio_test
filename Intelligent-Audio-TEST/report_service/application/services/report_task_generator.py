@@ -658,6 +658,7 @@ class ReportTaskGenerator:
             return None
 
         all_dimensions_all = _grpc_list_dimensions_all()
+        dim_stats = ReportDataBuilder._build_dim_stats(dim_results_map, all_dimensions_all)
         summary_dim_values = ReportDataBuilder._calculate_summary_dimensions(dim_stats)
 
         # INT-1571：结果引用的维度可能已停用/软删（不在活跃列表里），按 ID 补全历史维度，

@@ -151,6 +151,8 @@ class DimensionDTO:
     statistic_method: Optional[str] = None
     agg_denominator: Optional[str] = None
     exclude_rounds: Optional[Any] = None
+    result_min: Optional[float] = None
+    result_max: Optional[float] = None
     sort_order: Optional[int] = None
     status: Optional[bool] = None
     deleted: Optional[bool] = None

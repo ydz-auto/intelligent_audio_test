@@ -22,6 +22,7 @@ from shared.domain.algorithm_result_builder import (
 from report_service.application.services.report_helpers import (
     ReportHelpers, ReportLookupCache)
 from report_service.application.services.report_utils import ReportUtils
+from report_service.domain.services.aggregation_strategies import is_valid_dimension_value
 from report_service.infrastructure.clients.grpc_clients import (
     _grpc_algo_get_reference_params_for_report,
     _grpc_get_dimension_params,
@@ -278,6 +279,7 @@ class ReportDataCaseMixin:
         resource_metrics_map = {}
         dim_by_id = {_dim_id(d): d for d in all_dimensions if _dim_id(d) is not None}
         dim_id_to_name = {did: _dim_name(d) for did, d in dim_by_id.items()}
+        dim_by_name = {_dim_name(d): d for d in all_dimensions if _dim_name(d) is not None}
         dim_name_set = {_dim_name(d) for d in all_dimensions}
 
         for result in results:
@@ -300,7 +302,8 @@ class ReportDataCaseMixin:
                     continue
                 round_dim_name = _obj_get(dr, 'dimension_name')
                 round_value = to_finite_float(_obj_get(dr, 'dimension_value'))
-                if round_dim_name and round_value is not None:
+                if round_dim_name and round_value is not None and is_valid_dimension_value(
+                        round_value, dim_by_name.get(round_dim_name)):
                     round_values_by_dim.setdefault(round_dim_name, []).append(round_value)
 
             # 从 result_data 补充 eval_data 中的维度值
@@ -334,7 +337,11 @@ class ReportDataCaseMixin:
 
                 dim_obj = dim_by_id.get(_obj_get(dr, 'dimension_id'))
                 if dim_obj is None and dim_name is not None:
-                    dim_obj = next((d for d in all_dimensions if _dim_name(d) == dim_name), None)
+                    dim_obj = dim_by_name.get(dim_name)
+
+                # 超出维度有效值范围（result_min/result_max）按缺失处理
+                if dim_value is not None and not is_valid_dimension_value(dim_value, dim_obj):
+                    dim_value = None
 
                 rn = _obj_get(dr, 'round_number')
                 # 多轮场景：构建带轮次后缀的 metric key
@@ -358,7 +365,9 @@ class ReportDataCaseMixin:
             for dim_name, dim_value in eval_data_dim_values.items():
                 if dim_name in seen_dim_names or dim_value is None:
                     continue
-                dim_obj = next((d for d in all_dimensions if _dim_name(d) == dim_name), None)
+                dim_obj = dim_by_name.get(dim_name)
+                if not is_valid_dimension_value(dim_value, dim_obj):
+                    continue
                 dim_type, parent_dim_id = _dim_type_and_parent(dim_obj) if dim_obj else ('main', None)
                 resource_metrics.append({
                     "id": _dim_id(dim_obj) if dim_obj else None,
@@ -374,10 +383,12 @@ class ReportDataCaseMixin:
             for dim_name, dim_value in aggregated_overall.items():
                 if dim_name not in dim_name_set or dim_value is None:
                     continue
+                dim_obj = dim_by_name.get(dim_name)
+                if not is_valid_dimension_value(dim_value, dim_obj):
+                    continue
                 metric_key = f"{dim_name}@overall" if is_multi_round else dim_name
                 if any(m.get('metric') == metric_key for m in resource_metrics):
                     continue
-                dim_obj = next((d for d in all_dimensions if _dim_name(d) == dim_name), None)
                 dim_type, parent_dim_id = _dim_type_and_parent(dim_obj) if dim_obj else ('main', None)
                 resource_metrics.append({
                     "id": _dim_id(dim_obj) if dim_obj else None,

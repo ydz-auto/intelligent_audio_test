@@ -219,6 +219,8 @@ class EvaluationDimensionRepository(EvaluationDimensionRepositoryABC):
                     'task_type_code': d.task_type_code,
                     'statistic_method': d.statistic_method,
                     'score_unit': d.score_unit,
+                    'result_min': d.result_min,
+                    'result_max': d.result_max,
                     'decimal_places': d.decimal_places,
                     'agg_denominator': d.agg_denominator,
                     'sort_order': d.sort_order,

@@ -16,6 +16,11 @@ from report_service.application.handlers._report_case_filters import (
 )
 from report_service.application.services.report_aggregation.common import _r_get
 from report_service.application.services.report_helpers import ReportHelpers
+from report_service.domain.services.aggregation_strategies import (
+    dimension_value_range,
+    is_valid_dimension_value,
+    needs_raw_response,
+)
 from report_service.infrastructure.clients.grpc_clients import (
     _grpc_list_dimensions_all,
     _grpc_get_dimension_params,
@@ -60,7 +65,6 @@ class _AggregationStatsMixin:
         # 1.6 批量查询维度评估结果（轻量：不含原始响应），作为后续完整性基准
         # INT-1752：存在加权维度（weighted_sum_ratio / weighted_wer）时才进一步拉取
         # api_raw_response —— 分子/分母从原始响应提取，不带则策略无法计算。
-        from report_service.domain.services.aggregation_strategies import needs_raw_response
         need_raw_body = any(
             needs_raw_response(info.get('method')) for info in dim_strategy_info.values()
         )
@@ -175,6 +179,7 @@ class _AggregationStatsMixin:
                 'denominator_mode': _dim_agg_denominator(dim),
                 'exclude_rounds': _dim_exclude_rounds(dim),
                 'dim_id': dim_id,
+                'value_range': dimension_value_range(dim),
                 'output_params': output_params,
             }
         return info
@@ -282,17 +287,20 @@ class _AggregationStatsMixin:
                 if info['method'] != 'average':
                     custom_agg_items.setdefault(dim_name, []).extend(
                         _AggregationStatsMixin._collect_dim_items(
-                            result_id, info['dim_id'], dim_results_map, info['exclude_rounds']
+                            result_id, info['dim_id'], dim_results_map, info['exclude_rounds'],
+                            info.get('denominator_mode'), info.get('value_range')
                         )
                     )
                 elif info['denominator_mode'] == 'round':
                     average_samples.setdefault(dim_name, []).extend(
                         _AggregationStatsMixin._get_round_value_samples(
-                            result_id, info['dim_id'], dim_results_map, info['exclude_rounds'], score
+                            result_id, info['dim_id'], dim_results_map, info['exclude_rounds'], score,
+                            info.get('value_range')
                         )
                     )
                 else:
-                    average_samples.setdefault(dim_name, []).append(score)
+                    if is_valid_dimension_value(score, value_range=info.get('value_range')):
+                        average_samples.setdefault(dim_name, []).append(score)
 
         averages_map = {}
         for dim_name, info in dim_strategy_info.items():
@@ -328,17 +336,20 @@ class _AggregationStatsMixin:
         return averages_map, overall_averages
 
     @staticmethod
-    def _collect_dim_items(result_id, dim_id, dim_results_map: dict, exclude_set: set) -> list:
+    def _collect_dim_items(result_id, dim_id, dim_results_map: dict, exclude_set: set,
+                           denominator_mode: str = None, value_range=None) -> list:
         """收集某用例某维度用于策略聚合的 item 列表（委托共用口径源）。"""
         from report_service.domain.services.round_caliber import collect_dim_items
-        return collect_dim_items(result_id, dim_id, dim_results_map, exclude_set)
+        return collect_dim_items(
+            result_id, dim_id, dim_results_map, exclude_set, denominator_mode, value_range)
 
     @staticmethod
     def _get_round_value_samples(result_id, dim_id, dim_results_map: dict, exclude_set: set,
-                                 fallback_score) -> list:
+                                 fallback_score, value_range=None) -> list:
         """按轮次口径取样本（委托共用口径源）。"""
         from report_service.domain.services.round_caliber import get_round_value_samples
-        return get_round_value_samples(result_id, dim_id, dim_results_map, exclude_set, fallback_score)
+        return get_round_value_samples(
+            result_id, dim_id, dim_results_map, exclude_set, fallback_score, value_range)
 
     @staticmethod
     def _resolve_exclude_rounds(result_id, dim_id, dim_results_map: dict, exclude_set: set) -> set:
@@ -395,12 +406,15 @@ class _AggregationStatsMixin:
                 if info and info['method'] != 'average':
                     bucket['items'].extend(
                         _AggregationStatsMixin._collect_dim_items(
-                            result_id, info['dim_id'], dim_results_map, info['exclude_rounds']
+                            result_id, info['dim_id'], dim_results_map, info['exclude_rounds'],
+                            info.get('denominator_mode'), info.get('value_range')
                         )
                     )
                 else:
-                    bucket['sum'] += score
-                    bucket['count'] += 1
+                    if is_valid_dimension_value(
+                            score, value_range=info.get('value_range') if info else None):
+                        bucket['sum'] += score
+                        bucket['count'] += 1
                 if dim_name in raw_data[resource]:
                     raw_data[resource][dim_name].append(score)
 
@@ -500,12 +514,15 @@ class _AggregationStatsMixin:
                     if info and info['method'] != 'average':
                         if collected_items is None:
                             collected_items = _AggregationStatsMixin._collect_dim_items(
-                                result_id, info['dim_id'], dim_results_map, info['exclude_rounds']
+                                result_id, info['dim_id'], dim_results_map, info['exclude_rounds'],
+                                info.get('denominator_mode'), info.get('value_range')
                             )
                         bucket['items'].extend(collected_items)
                     else:
-                        bucket['sum'] += score
-                        bucket['count'] += 1
+                        if is_valid_dimension_value(
+                                score, value_range=info.get('value_range') if info else None):
+                            bucket['sum'] += score
+                            bucket['count'] += 1
 
     # ------------------------------------------------------------------
     # 子方法：标签×资源平均值

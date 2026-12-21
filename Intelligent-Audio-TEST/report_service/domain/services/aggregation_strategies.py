@@ -19,7 +19,43 @@ from typing import List, Dict, Any, Optional
 import json
 import logging
 
+from shared.utils.number_utils import to_finite_float
+
 logger = logging.getLogger(__name__)
+
+
+def dimension_value_range(dim) -> tuple:
+    """读取维度配置的有效值范围 (result_min, result_max)。
+
+    兼容 dict / DTO / ORM；未配置的边界为 None。存量维度存在
+    result_max <= result_min（如 0/0）的写法，视为未配置上限。
+    """
+    if dim is None:
+        return None, None
+    if isinstance(dim, dict):
+        result_min = to_finite_float(dim.get('result_min'))
+        result_max = to_finite_float(dim.get('result_max'))
+    else:
+        result_min = to_finite_float(getattr(dim, 'result_min', None))
+        result_max = to_finite_float(getattr(dim, 'result_max', None))
+    if result_max is not None and result_max <= (result_min if result_min is not None else 0):
+        result_max = None
+    return result_min, result_max
+
+
+def is_valid_dimension_value(value, dim=None, value_range=None) -> bool:
+    """数值是否落在维度配置的有效值范围内（None/NaN/Inf/不可转均无效）。"""
+    number = to_finite_float(value)
+    if number is None:
+        return False
+    if value_range is None:
+        value_range = dimension_value_range(dim)
+    low, high = value_range
+    if low is not None and number < low:
+        return False
+    if high is not None and number > high:
+        return False
+    return True
 
 
 def _extract_by_path(data: Dict[str, Any], path: str) -> Optional[Any]:
@@ -190,10 +226,12 @@ class SimpleAverageStrategy(AggregationStrategy):
 
     def aggregate(self, items: List[Dict[str, Any]], output_params: List[Dict[str, Any]] = None,
                   denominator_mode: str = None) -> Optional[float]:
-        values = [item['dimension_value'] for item in items if item.get('dimension_value') is not None]
+        valid_items = [item for item in items
+                       if to_finite_float(item.get('dimension_value')) is not None]
+        values = [item['dimension_value'] for item in valid_items]
         if not values:
             return None
-        n_cases, total_rounds = _count_items(items)
+        n_cases, total_rounds = _count_items(valid_items)
         mode = (denominator_mode or 'case').lower()
         if mode == 'round':
             denom = total_rounds if total_rounds > 0 else n_cases

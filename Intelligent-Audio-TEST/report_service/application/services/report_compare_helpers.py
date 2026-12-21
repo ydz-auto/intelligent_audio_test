@@ -31,6 +31,8 @@ import pandas as pd
 
 from report_service.application.services.report_utils import ReportUtils
 from report_service.application.services.report_query_builder import ReportQueryBuilder
+from report_service.domain.services.aggregation_strategies import is_valid_dimension_value
+from shared.utils.number_utils import to_finite_float
 
 # 复用 grpc_clients 中已定义的 gRPC helper，避免重复实现
 from report_service.infrastructure.clients.grpc_clients import (
@@ -128,7 +130,8 @@ class ReportCompareHelpers:
         task_weighted_values = {}
 
         res_ids_all = [r.get('id') if isinstance(r, dict) else r.id for r in results]
-        dim_results_map, _ = ReportQueryBuilder.get_dimension_results_batch(res_ids_all)
+        dim_results_map, _ = ReportQueryBuilder.get_dimension_results_batch(
+            res_ids_all, dimensions=all_dimensions)
 
         for tid in task_ids:
             task_results = [r for r in results if (r.get('task_id') if isinstance(r, dict) else r.task_id) == tid]
@@ -145,8 +148,12 @@ class ReportCompareHelpers:
                 for dr in result_dims:
                     dim_id = dr.get('dimension_id') if isinstance(dr, dict) else getattr(dr, 'dimension_id', None)
                     dim_value = dr.get('dimension_value') if isinstance(dr, dict) else getattr(dr, 'dimension_value', None)
+                    dim_val = to_finite_float(dim_value)
+                    if dim_id is None or not is_valid_dimension_value(
+                            dim_val, dim_map.get(dim_id)):
+                        continue
 
-                    dim_sums[dim_id] = dim_sums.get(dim_id, 0) + (dim_value or 0)
+                    dim_sums[dim_id] = dim_sums.get(dim_id, 0) + dim_val
                     dim_counts[dim_id] = dim_counts.get(dim_id, 0) + 1
 
             weighted_sum = 0
@@ -231,7 +238,8 @@ class ReportCompareHelpers:
             results_by_case[tc_id].append(result)
 
         res_ids_all = [r.get('id') if isinstance(r, dict) else r.id for r in results]
-        dim_results_map, _ = ReportQueryBuilder.get_dimension_results_batch(res_ids_all)
+        dim_results_map, _ = ReportQueryBuilder.get_dimension_results_batch(
+            res_ids_all, dimensions=all_dimensions)
 
         # 生成级只读查询缓存：音频/设备/算法参数按唯一 id 批量预取一次
         ReportLookupCache = _get_lookup_cache_cls()
@@ -415,7 +423,8 @@ class ReportCompareHelpers:
         test_cases_map = _grpc_list_testcases_by_ids(test_case_ids)
 
         res_ids = [r.get('id') if isinstance(r, dict) else r.id for r in results]
-        dim_results_map, _ = ReportQueryBuilder.get_dimension_results_batch(res_ids)
+        dim_results_map, _ = ReportQueryBuilder.get_dimension_results_batch(
+            res_ids, dimensions=all_dimensions)
 
         for res in results:
             res_tc_id = res.get('test_case_id') if isinstance(res, dict) else res.test_case_id
@@ -433,8 +442,8 @@ class ReportCompareHelpers:
             for d in result_dims:
                 dim_id = d.get('dimension_id') if isinstance(d, dict) else getattr(d, 'dimension_id', None)
                 dim_value = d.get('dimension_value') if isinstance(d, dict) else getattr(d, 'dimension_value', None)
-                if dim_id in dim_map:
-                    dim_values[_dim_name(dim_map[dim_id])] = dim_value or 0
+                if dim_id in dim_map and is_valid_dimension_value(dim_value, dim_map[dim_id]):
+                    dim_values[_dim_name(dim_map[dim_id])] = to_finite_float(dim_value)
 
             for dim in all_dimensions:
                 dname = _dim_name(dim)
@@ -687,8 +696,8 @@ class ReportCompareHelpers:
                 else:
                     dim_id = getattr(d, 'dimension_id', None)
                     dim_val = getattr(d, 'dimension_value', None)
-                if dim_id in dim_map:
-                    dim_values[_dim_name(dim_map[dim_id])] = dim_val or 0
+                if dim_id in dim_map and is_valid_dimension_value(dim_val, dim_map[dim_id]):
+                    dim_values[_dim_name(dim_map[dim_id])] = to_finite_float(dim_val)
 
             for dim in all_dimensions:
                 dname = _dim_name(dim)

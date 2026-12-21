@@ -20,6 +20,10 @@ from shared.utils.log_handler import log_not_emit
 from shared.utils.number_utils import to_finite_float
 from report_service.application.services.report_utils import ReportUtils
 from report_service.application.services.report_query_builder import ReportQueryBuilder
+from report_service.domain.services.aggregation_strategies import (
+    dimension_value_range,
+    is_valid_dimension_value,
+)
 
 # 复用 grpc_clients 中已定义的 gRPC helper，避免重复实现
 from report_service.infrastructure.clients.grpc_clients import (
@@ -507,6 +511,7 @@ class ReportHelpers:
 
         # dim_id -> name 映射
         dim_id_to_name = {_dim_id(d): _dim_name(d) for d in all_dimensions}
+        dim_ranges = {_dim_id(d): dimension_value_range(d) for d in all_dimensions}
 
         # 获取维度结果行：优先使用预先查询好的映射表，避免循环内查询数据库
         if dim_results_map is not None:
@@ -518,6 +523,7 @@ class ReportHelpers:
         # 收集各维度的 overall 值和各轮值
         dim_overall = {}   # dim_id -> value
         dim_rounds = {}    # dim_id -> [value, ...]
+        dim_overall_invalid = set()  # 整体值超出有效范围的维度：按用例口径整条剔除
         for dr in result_dims:
             if isinstance(dr, dict):
                 dim_id = dr.get('dimension_id')
@@ -529,20 +535,35 @@ class ReportHelpers:
                 dim_round = getattr(dr, 'round_number', None)
 
             if dim_id and dim_id in dim_id_to_name:
-                # 只丢 None/NaN/Inf，保留合法 0（WER=0、混淆率=0 等）
+                # 只丢 None/NaN/Inf 与超出维度有效值范围的值，保留合法 0（WER=0、混淆率=0 等）
                 finite_value = to_finite_float(dim_val)
                 if finite_value is None:
                     continue
+                valid = is_valid_dimension_value(
+                    finite_value, value_range=dim_ranges.get(dim_id))
                 if dim_round is None:
+                    if not valid:
+                        dim_overall_invalid.add(dim_id)
+                        continue
                     dim_overall[dim_id] = finite_value
-                else:
+                elif valid:
                     dim_rounds.setdefault(dim_id, []).append(finite_value)
 
         for dim_id, dim_name in dim_id_to_name.items():
+            value_range = dim_ranges.get(dim_id)
+            # 整体值超出有效范围：按用例口径从分子分母中剔除，不用轮次值替代
+            if dim_id in dim_overall_invalid:
+                if fill_missing:
+                    dim_values[dim_name] = None
+                continue
+            aggregated_value = to_finite_float(aggregated_values.get(dim_name))
+            if aggregated_value is not None and not is_valid_dimension_value(
+                    aggregated_value, value_range=value_range):
+                aggregated_value = None
             if dim_overall.get(dim_id) is not None:
                 dim_values[dim_name] = dim_overall[dim_id]
-            elif aggregated_values.get(dim_name) is not None:
-                dim_values[dim_name] = aggregated_values[dim_name]
+            elif aggregated_value is not None:
+                dim_values[dim_name] = aggregated_value
             elif dim_rounds.get(dim_id):
                 scores = dim_rounds[dim_id]
                 dim_values[dim_name] = round(sum(scores) / len(scores), 4)

@@ -17,6 +17,8 @@
     --case-ids ...          可选，只处理指定用例
     --limit N               每个任务最多处理 N 条
     --write-wav             额外把重建结果写入 out-dir（默认不写）
+    --apply                 备份旧对象后同名覆盖到 OSS（仅处理有差异用例）
+    --apply-all             与 --apply 连用：无差异用例也覆盖
     --only-affected         报告/落盘只保留与旧轨有差异的用例
     --out-dir PATH          报告与 wav 输出目录
 
@@ -181,18 +183,63 @@ def _load_timeline(session, task_id, case_id):
     return None, None, None
 
 
-def _write_wav(path, payload, rate):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with wave.open(path, 'wb') as writer:
+def _wav_bytes(payload, rate):
+    """PCM → WAV bytes（s16 单声道），供 OSS 上传使用。"""
+    buf = io.BytesIO()
+    with wave.open(buf, 'wb') as writer:
         writer.setnchannels(1)
         writer.setsampwidth(2)
         writer.setframerate(int(rate))
         writer.writeframes(payload)
+    return buf.getvalue()
+
+
+def _write_wav(path, payload, rate):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as fp:
+        fp.write(_wav_bytes(payload, rate))
+
+
+def _split_storage_path(path):
+    """oss://case_result/{key} → (category, key)。"""
+    scheme, _, rest = str(path).partition('://')
+    category, _, key = rest.partition('/')
+    return scheme, category, key
+
+
+def _apply_rebuild(storage, report, new_payload, out_rate, old_path, old_raw):
+    """备份旧对象后同名覆盖；任一步失败不写原 key。"""
+    if not old_path or not old_raw:
+        report['apply_skipped_reason'] = '缺少旧 AI 轨对象，无法备份/覆盖'
+        return
+    scheme, category, key = _split_storage_path(old_path)
+    if scheme != 'oss' or not category or not key:
+        report['apply_skipped_reason'] = f'不支持的对象路径: {old_path}'
+        return
+    if not report.get('bytes_ok') or report.get('length_ok') is False:
+        report['apply_skipped_reason'] = '校验未通过（bytes_ok/length_ok）'
+        return
+    backup_key = (key[:-4] + '.orig.wav') if key.lower().endswith('.wav') \
+        else key + '.orig'
+    backup_path = f'oss://{category}/{backup_key}'
+    try:
+        if storage.exists(backup_path):
+            report['backup_existing'] = True
+        else:
+            storage.save_bytes(old_raw, category, backup_key,
+                               content_type='audio/wav')
+        storage.save_bytes(_wav_bytes(new_payload, out_rate), category, key,
+                           content_type='audio/wav')
+        report['applied'] = True
+        report['uploaded_path'] = old_path
+        report['backup_path'] = backup_path
+    except Exception as exc:
+        report['apply_skipped_reason'] = f'上传失败: {exc}'
 
 
 def _rebuild_case(planner, session, storage, task_id, case_id, write_wav, out_dir,
-                  only_affected=False):
-    """单用例重建 + 校验，返回报告 dict。"""
+                  only_affected=False, apply=False, apply_all=False):
+    """单用例重建 + 校验（apply 时备份旧对象后同名覆盖），返回报告 dict。"""
     started = time.time()
     detail_path = _detail_path(task_id, case_id)
     report = {
@@ -304,12 +351,13 @@ def _rebuild_case(planner, session, storage, task_id, case_id, write_wav, out_di
 
     # 与旧 AI 轨对比（OSS 读取失败不阻塞报告）
     old_payload = b''
+    old_raw = b''
     old_sec = None
     old_path = timeline.get('ai_output_wav')
     if old_path:
         try:
-            raw = storage.load_bytes(old_path)
-            params, old_payload = _wav_payload(raw)
+            old_raw = storage.load_bytes(old_path)
+            params, old_payload = _wav_payload(old_raw)
             if params:
                 old_sec = params['frames'] / float(params['rate'])
                 report['old_ai_duration_sec'] = round(old_sec, 3)
@@ -357,6 +405,12 @@ def _rebuild_case(planner, session, storage, task_id, case_id, write_wav, out_di
         _write_wav(wav_path, new_payload, out_rate)
         report['rebuilt_wav'] = wav_path
 
+    # apply：默认只覆盖“确有差异”的用例，避免无意义改写历史对象
+    if apply and (report['affected'] or apply_all):
+        _apply_rebuild(storage, report, new_payload, out_rate, old_path, old_raw)
+    elif apply:
+        report['apply_skipped_reason'] = '重建轨与旧轨一致，跳过覆盖'
+
     report['elapsed_ms'] = round((time.time() - started) * 1000, 1)
     return report, detail_mtime
 
@@ -376,7 +430,8 @@ def _iter_cases(task_id, case_ids=None, limit=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description='Realtime 时间轴离线重建 dry-run（默认只读，不覆盖任何对象）')
+        description='Realtime 时间轴离线重建（默认 dry-run 只读；'
+                    '--apply 时备份旧对象后同名覆盖并可直接重新评估）')
     parser.add_argument('--task-ids', required=True,
                         help='任务 ID，逗号分隔，例如 547,541')
     parser.add_argument('--case-ids', default='',
@@ -387,6 +442,10 @@ def main(argv=None):
                         help='写出重建 wav（默认只输出报告）')
     parser.add_argument('--only-affected', action='store_true',
                         help='只保留与旧轨有差异的用例')
+    parser.add_argument('--apply', action='store_true',
+                        help='备份旧对象后同名覆盖到 OSS（仅处理有差异用例）')
+    parser.add_argument('--apply-all', action='store_true',
+                        help='与 --apply 连用：无差异用例也覆盖（默认不覆盖）')
     parser.add_argument('--out-dir', default='',
                         help='报告/输出目录（默认 storage 下 timeline_dry_run/<时间戳>）')
     parser.add_argument('--jsonl', default='report.jsonl', help='报告文件名（jsonl）')
@@ -413,7 +472,9 @@ def main(argv=None):
                     report, _ = _rebuild_case(
                         planner, session, storage, task_id, case_id,
                         write_wav=args.write_wav, out_dir=out_dir,
-                        only_affected=args.only_affected)
+                        only_affected=args.only_affected,
+                        apply=args.apply or args.apply_all,
+                        apply_all=args.apply_all)
                 except Exception as exc:
                     report = {'task_id': task_id, 'test_case_id': case_id,
                               'status': 'ERROR', 'notes': [f'未预期异常: {exc}']}
@@ -440,7 +501,8 @@ def main(argv=None):
               'bytes_ok', 'length_ok', 'old_ai_duration_sec',
               'new_ai_duration_sec', 'user_wav_duration_sec',
               'placed_end_ms', 'plan_overlap_ms', 'internal_zero_gaps_ms',
-              'length_delta_ms',
+              'length_delta_ms', 'applied', 'uploaded_path', 'backup_path',
+              'backup_existing', 'apply_skipped_reason',
               'detail_time_shift_min', 'rebuilt_wav', 'notes']
     with open(csv_path, 'w', encoding='utf-8-sig', newline='') as fp:
         writer = csv.DictWriter(fp, fieldnames=fields, extrasaction='ignore')
@@ -458,8 +520,9 @@ def main(argv=None):
     skip = sum(1 for r in reports if r.get('status') == 'SKIP')
     err = sum(1 for r in reports if r.get('status') == 'ERROR')
     affected = sum(1 for r in reports if r.get('affected'))
+    applied = sum(1 for r in reports if r.get('applied'))
     print(f'完成: {total} 条  OK={ok} WARN={warn} SKIP={skip} ERROR={err} '
-          f'affected={affected}')
+          f'affected={affected} applied={applied}')
     print(f'报告: {jsonl_path}')
     print(f'汇总: {csv_path}')
     if args.write_wav:

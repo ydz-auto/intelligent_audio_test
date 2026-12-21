@@ -11,6 +11,13 @@
 
 from typing import List, Optional
 
+from shared.utils.number_utils import to_finite_float
+
+from report_service.domain.services.aggregation_strategies import (
+    dimension_value_range,
+    is_valid_dimension_value,
+)
+
 # 复用 grpc_clients 中已定义的 gRPC helper，避免重复实现
 from report_service.infrastructure.clients.grpc_clients import (
     _grpc_get_dimension_results_by_result_ids as _grpc_get_dim_results,
@@ -23,6 +30,7 @@ from report_service.infrastructure.clients.grpc_clients import (
     _grpc_get_devices_by_ids,
     _grpc_get_apis_by_ids,
     _grpc_get_tags_by_category,
+    _dim_id,
 )
 
 
@@ -122,16 +130,22 @@ class ReportQueryBuilder:
 
     @staticmethod
     def get_dimension_results_batch(
-        result_ids: List[int]
+        result_ids: List[int],
+        dimensions: Optional[List] = None,
     ) -> tuple:
         """返回 (dim_results_map, dim_stats) 元组，保持与原接口兼容。
 
         dim_results_map: {result_id: [item_dict, ...]}
         dim_stats: {dimension_id: {name, total_dimension_value, count}}
+        dimensions 传入维度配置后，dim_stats 只累计落在维度有效值范围内的值。
         """
         if not result_ids:
             return {}, {}
         dim_map = _grpc_get_dim_results(result_ids)
+        dim_range_by_id = {
+            _dim_id(d): dimension_value_range(d)
+            for d in (dimensions or []) if _dim_id(d) is not None
+        }
         # 构建 dim_stats
         dim_stats = {}
         for rid, items in dim_map.items():
@@ -139,9 +153,10 @@ class ReportQueryBuilder:
                 if not isinstance(it, dict):
                     continue
                 dim_id = it.get('dimension_id')
-                dim_val = it.get('dimension_value') or 0
+                dim_val = to_finite_float(it.get('dimension_value'))
                 dim_name = it.get('dimension_name') or it.get('name')
-                if dim_id is None:
+                if dim_id is None or not is_valid_dimension_value(
+                        dim_val, value_range=dim_range_by_id.get(dim_id)):
                     continue
                 if dim_id not in dim_stats:
                     dim_stats[dim_id] = {
