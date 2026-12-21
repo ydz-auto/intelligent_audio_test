@@ -612,7 +612,7 @@ function SegmentLane({
         const range = clip ? { start: clip.start, end: clip.end } : { start: seg.start, end: seg.end }
         const title = `${seg.speaker} ${formatSeconds(seg.start)} - ${formatSeconds(seg.end)}${
           seg.text ? ` ${seg.text}` : ''
-        }${url ? ' · 点击播放该段音频' : ''}`
+        }${url ? '（点击播放该段音频）' : ''}`
         const style = {
           left: `${left}%`,
           width: `${Math.max(0.4, widthPct)}%`,

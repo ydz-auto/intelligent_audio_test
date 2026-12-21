@@ -274,8 +274,8 @@ describe('色条分段与悬浮提示', () => {
       '第1轮 · 正常'
     )
     expect(
-      screen.getByLabelText('user 0.00s - 3.44s · 点击播放该段音频').getAttribute('aria-label')
-    ).toBe('user 0.00s - 3.44s · 点击播放该段音频')
+      screen.getByLabelText('user 0.00s - 3.44s（点击播放该段音频）').getAttribute('aria-label')
+    ).toBe('user 0.00s - 3.44s（点击播放该段音频）')
   })
 })
 
@@ -301,7 +301,7 @@ describe('色条点击交给播放器弹窗', () => {
 
     const segment = screen
       .getAllByRole('button')
-      .find((el) => el.getAttribute('aria-label') === 'user 0.00s - 3.44s · 点击播放该段音频')
+      .find((el) => el.getAttribute('aria-label') === 'user 0.00s - 3.44s（点击播放该段音频）')
     expect(segment).toBeTruthy()
     fireEvent.click(segment as HTMLElement)
 
