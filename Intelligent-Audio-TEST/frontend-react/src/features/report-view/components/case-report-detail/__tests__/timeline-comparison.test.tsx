@@ -191,6 +191,40 @@ describe('voice_llm 轮次条带与点击播放', () => {
     )
   })
 
+  it('输入音频自带连续时间轴时仍按轮次输入窗口落位（第二轮从轮次开始时间显示）', () => {
+    render(
+      <TimelineComparison
+        caseItem={
+          {
+            ...VOICE_CASE,
+            audios: [
+              {
+                audio_id: 9,
+                audio_name: 'DD041_silence_1.wav',
+                timelineStart: 0,
+                timelineEnd: 3.439,
+                duration: 3.439,
+              },
+              {
+                audio_id: 10,
+                audio_name: 'DD041_response_2.wav',
+                timelineStart: 3.439,
+                timelineEnd: 6.878,
+                duration: 3.439,
+              },
+            ],
+          } as unknown as ReportCaseItem
+        }
+        report={REPORT}
+      />
+    )
+    // 第 2 轮 input_start_ms=18000 → 参考段应从 18s 开始，而不是接在第一段后面
+    expect(screen.getByLabelText(/DD041_response_2\.wav/)).toHaveAttribute(
+      'aria-label',
+      expect.stringContaining('18.00s - 21.44s')
+    )
+  })
+
   it('输入音频多于轮次时不画参考轨（无法对齐，避免错位）', () => {
     render(
       <TimelineComparison

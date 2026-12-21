@@ -394,7 +394,7 @@ interface ReferenceAudioClip {
   url?: string
 }
 
-/** 用例输入音频 → 参考段：优先用音频自带时间轴；缺失时按轮次输入窗口对齐，仍缺则不画 */
+/** 用例输入音频 → 参考段：voice_llm 会话按轮次输入窗口对齐，缺失时回退音频自带时间轴 */
 function referenceAudioClips(
   audios: ReportAudioItem[],
   rounds: TimelineRoundMeta[]
@@ -402,6 +402,32 @@ function referenceAudioClips(
   if (audios.length === 0) return []
   // play_order 排序 = 实际播放顺序（第 N 个音频对应第 N 轮输入）
   const ordered = [...audios].sort((a, b) => (a.play_order ?? 0) - (b.play_order ?? 0))
+  // 会话时间轴优先：用例输入音频自带的 timelineStart/End 是连续播放排布，
+  // 不包含轮次间隔；voice_llm 必须按每轮实际 input_start_ms 落位，避免第二轮起看似连续拼接。
+  if (rounds.length >= ordered.length) {
+    const clips: ReferenceAudioClip[] = []
+    for (const [index, item] of ordered.entries()) {
+      const round = rounds[index]
+      const startMs = round?.input_start_ms
+      if (startMs === null || startMs === undefined || !Number.isFinite(startMs)) {
+        clips.length = 0
+        break
+      }
+      const start = startMs / 1000
+      const windowSeconds = Math.max(0, (round.input_end_ms ?? startMs) - startMs) / 1000
+      const duration =
+        Number.isFinite(item.duration) && (item.duration ?? 0) > 0
+          ? Number(item.duration)
+          : windowSeconds
+      clips.push({
+        start,
+        end: start + Math.max(0.05, duration),
+        name: item.audio_name ?? `音频 ${item.audio_id}`,
+        url: item.url,
+      })
+    }
+    if (clips.length === ordered.length) return clips
+  }
   const hasOwnTimeline = ordered.every(
     (item) =>
       Number.isFinite(item.timelineStart) &&
@@ -416,27 +442,7 @@ function referenceAudioClips(
       url: item.url,
     }))
   }
-  // 老报告/执行详情接口不带 timeline_start：用轮次输入窗口定位（含真实轮间静默）
-  if (rounds.length < ordered.length) return []
-  const clips: ReferenceAudioClip[] = []
-  for (const [index, item] of ordered.entries()) {
-    const round = rounds[index]
-    const startMs = round?.input_start_ms
-    if (startMs === null || startMs === undefined || !Number.isFinite(startMs)) return []
-    const start = startMs / 1000
-    const windowSeconds = Math.max(0, (round.input_end_ms ?? startMs) - startMs) / 1000
-    const duration =
-      Number.isFinite(item.duration) && (item.duration ?? 0) > 0
-        ? Number(item.duration)
-        : windowSeconds
-    clips.push({
-      start,
-      end: start + Math.max(0.05, duration),
-      name: item.audio_name ?? `音频 ${item.audio_id}`,
-      url: item.url,
-    })
-  }
-  return clips
+  return []
 }
 
 /** voice_llm 整段拼接：轮次条带 + 参考输入音频轨 + 一条 user 轨 + 一条 ai 轨（同一会话时间轴） */
