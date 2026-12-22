@@ -117,11 +117,14 @@ class TestRegistryContract:
                  if a['adapter_type'] is not None}
         assert types == {VendorAdapterType.API_DRIVER.value,
                          VendorAdapterType.MOCK.value,
-                         VendorAdapterType.OPENAI_REALTIME.value}
+                         VendorAdapterType.OPENAI_REALTIME.value,
+                         VendorAdapterType.DOUBAO_SEED_REALTIME.value}
         keys = {(a['protocol'], a['vendor'])
                 for a in vendor_adapter_registry.list_adapters()}
         assert ('realtime', 'openai') in keys
         assert ('realtime', 'any') in keys
+        assert ('realtime', 'doubao_seed') in keys
+        assert ('websocket', 'any') in keys
 
     def test_resolve_returns_port_subclass(self):
         for t in (VendorAdapterType.API_DRIVER, VendorAdapterType.MOCK,
