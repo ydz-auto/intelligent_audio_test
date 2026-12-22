@@ -64,11 +64,9 @@ from transfer_agent.domain.services.zone_category import TransferCategory
 from transfer_agent.domain.services.zone_route_policy import ZoneRoutePolicy
 
 logger = logging.getLogger(__name__)
+from . import helpers as transfer_helpers
 
 
-def _default_event_sink(event: TransferEvent) -> None:
-    logger.info('transfer_event=%s transfer_id=%s detail=%s',
-                type(event).__name__, event.transfer_id, event)
 
 
 class TransferCommandHandler:
@@ -91,7 +89,7 @@ class TransferCommandHandler:
         self._storage = storage
         self._signature_service = signature_service
         self._route_policy = route_policy
-        self._event_sink = event_sink or _default_event_sink
+        self._event_sink = event_sink or transfer_helpers.default_event_sink
         self._ttl_bounds = ttl_bounds
         self._default_chunk_size = default_chunk_size
         self._max_chunk_bytes = max_chunk_bytes
@@ -175,14 +173,10 @@ class TransferCommandHandler:
 
     def _require_not_expired(self, package: TransferPackage,
                              now: Optional[datetime] = None) -> None:
-        if package.is_expired(now):
-            raise PackageExpiredError(
-                f'transfer {package.transfer_id} 已超过 TTL={package.ttl_seconds}s，'
-                f'expires_at={package.expires_at.isoformat()}'
-            )
+        transfer_helpers.require_not_expired(package, now)
 
     def _require_transferring(self, package: TransferPackage) -> None:
-        package._require(TransferStatus.CREATED, TransferStatus.TRANSFERRING)
+        transfer_helpers.require_transferring(package)
 
     # ================= 命令 =================
     def create_transfer(self, cmd: CreateTransferCommand) -> dict:

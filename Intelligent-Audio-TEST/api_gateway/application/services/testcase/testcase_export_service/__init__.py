@@ -62,6 +62,8 @@ from shared.constants.testcase_transfer import (
 from shared.utils import testcase_helpers as common
 
 logger = logging.getLogger(__name__)
+from . import helpers as testcase_export_helpers
+from .helpers import AUDIO_MANIFEST_KEYS, DEFAULT_AUDIO_TYPE
 
 # 导出产物媒体类型（异步下载端点按同一口径回 Content-Type）
 EXPORT_MEDIA_TYPES = {
@@ -95,11 +97,6 @@ PLAYBACK_DEVICE_PRELOAD_PER_PAGE = 500
 # 音频分块读写的块大小（md5 与流式下载共用口径）
 AUDIO_CHUNK_BYTES = 1024 * 1024
 
-# manifest `audios[]` 条目的键清单（INT-2311 起含 `audio_type`：噪声音频回导不再落成 dry）
-AUDIO_MANIFEST_KEYS = ('id', 'name', 'file', 'md5', 'size', 'format', 'audio_type')
-
-# 音频 `audio_type` 缺失/空串时的回落值（与导入端兜底一致）
-DEFAULT_AUDIO_TYPE = 'dry'
 
 # 音频临时文件名合法扩展名：非白名单一律按 bin，避免格式值里的 `/`、空格、超长让 open() 失败
 _AUDIO_EXT_PATTERN = re.compile(r'^[a-z0-9]{1,10}$')
@@ -471,25 +468,11 @@ class TestCaseExportService:
 
     @staticmethod
     def _case_audio_name_map(tc):
-        """详情里已返回的音频名映射 {audio_id: name}（取不到名的条目不进映射）。"""
-        names = {}
-        for audio in tc.get('audios') or []:
-            if not isinstance(audio, dict):
-                continue
-            audio_id = common.normalize_optional_int(audio.get('audio_id'))
-            name = audio.get('audio_name')
-            if audio_id is not None and name:
-                names[audio_id] = name
-        return names
+        return testcase_export_helpers.case_audio_name_map(tc)
 
     @staticmethod
     def _resolve_audio_name(audio_id, fallback_name, name_map=None):
-        """音频名：详情返回的名称优先，回落配置里的 audio_name。"""
-        audio_name = fallback_name or "未知音频"
-        resolved = (name_map or {}).get(common.normalize_optional_int(audio_id))
-        if resolved:
-            audio_name = resolved
-        return audio_name
+        return testcase_export_helpers.resolve_audio_name(audio_id, fallback_name, name_map)
 
     @staticmethod
     def _load_playback_device_names():
@@ -565,33 +548,11 @@ class TestCaseExportService:
 
     @staticmethod
     def _get_dimension_ids(dim_list):
-        """获取评分维度 ID 列表"""
-        ids = []
-        if not dim_list:
-            return ids
-        for item in dim_list:
-            d_id = None
-            if isinstance(item, dict):
-                d_id = item.get('id') or item.get('dimension_id') or item.get('dimensionId')
-            else:
-                d_id = item
-            if d_id is None:
-                continue
-            try:
-                ids.append(int(d_id))
-            except Exception:
-                continue
-        return ids
+        return testcase_export_helpers.get_dimension_ids(dim_list)
 
     @staticmethod
     def _extract_dim_ids_from_list(dim_list):
-        """从维度列表中提取 ID（兼容 dict / int 两种格式）"""
-        d_ids = []
-        for item in dim_list:
-            d_id = item.get('id') if isinstance(item, dict) else item
-            if d_id:
-                d_ids.append(d_id)
-        return d_ids
+        return testcase_export_helpers.extract_dim_ids_from_list(dim_list)
 
     @staticmethod
     def _fetch_dimension_map(d_ids):
@@ -609,16 +570,7 @@ class TestCaseExportService:
 
     @staticmethod
     def _format_audio_details(audios):
-        """格式化音频详细信息列"""
-        audio_details = []
-        sorted_audios = sorted(audios, key=lambda x: x.get('play_order', 0))
-        for i, audio_item in enumerate(sorted_audios):
-            order = i + 1
-            a_name = audio_item.get('audio_name', '未知音频')
-            a_spl = audio_item.get('spl', '-')
-            a_device = audio_item.get('playback_device_name', '-')
-            audio_details.append(f"[{order}] {a_name}({a_spl}dB, 设备:{a_device})")
-        return audio_details
+        return testcase_export_helpers.format_audio_details(audios)
 
     @staticmethod
     def _collect_noise_info(config):
@@ -697,41 +649,15 @@ class TestCaseExportService:
 
     @staticmethod
     def _build_audio_config_row(item, audio):
-        """构建单个音频配置行"""
-        return {
-            "CASE_ID": item['id'],
-            "CASE_NAME": item['name'],
-            "AUDIO_ID": audio.get('audio_id') or "",
-            "AUDIO_NAME": audio.get('audio_name', ''),
-            "SPL": audio.get('spl', ''),
-            "PLAYBACK_DEVICE_ID": audio.get('playback_device_id') or "",
-            "PLAYBACK_DEVICE_NAME": audio.get('playback_device_name', ''),
-            "PLAY_ORDER": audio.get('play_order', 0),
-        }
+        return testcase_export_helpers.build_audio_config_row(item, audio)
 
     @staticmethod
     def _build_dimension_row(item, dim_id, dim_obj):
-        """构建单个维度行"""
-        dim_name = dim_obj.get('name') if dim_obj else str(dim_id)
-        return {
-            "CASE_ID": item['id'],
-            "CASE_NAME": item['name'],
-            "DIMENSION_ID": dim_id,
-            "DIMENSION_NAME": dim_name,
-            "DIMENSION_DISPLAY_NAME": dim_name,
-            "WEIGHT": dim_obj.get('weight') if dim_obj else 50,
-            "THRESHOLD": 80,
-        }
+        return testcase_export_helpers.build_dimension_row(item, dim_id, dim_obj)
 
     @staticmethod
     def _build_case_tag_row(item, tag_item):
-        """构建单个用例-标签关联行"""
-        return {
-            "CASE_ID": item['id'],
-            "CASE_NAME": item['name'],
-            "TAG_ID": tag_item.get("tag_id") or "",
-            "TAG_NAME": tag_item.get("tag_name") or "",
-        }
+        return testcase_export_helpers.build_case_tag_row(item, tag_item)
 
     @staticmethod
     def _flatten_all_export_data(export_data):
@@ -773,10 +699,7 @@ class TestCaseExportService:
     # ------------------------------------------------------------------
     @staticmethod
     def _format_cell_value(val):
-        """格式化单元格值（NaN → None）"""
-        if val is None or (hasattr(pd, "isna") and pd.isna(val)):
-            return None
-        return val
+        return testcase_export_helpers.format_cell_value(val)
 
     @staticmethod
     def _create_excel_sheet(writer, data_rows, columns, sheet_name):
@@ -891,9 +814,7 @@ class TestCaseExportService:
     # ------------------------------------------------------------------
     @staticmethod
     def _build_export_filename(format_type):
-        """导出文件名，口径与同步接口一致：testcases_export_<yyyyMMdd_HHmmss>.<ext>"""
-        return (f"testcases_export_"
-                f"{datetime.now().strftime('%Y%m%d_%H%M%S')}.{format_type}")
+        return testcase_export_helpers.build_export_filename(format_type)
 
     @staticmethod
     def _pack(spec, export_data, missing_case_ids, sink):
@@ -1179,28 +1100,11 @@ class TestCaseExportService:
 
     @staticmethod
     def _manifest_audio_entry(entry):
-        """组装 manifest.audios[] 单条：固定字段 + 可空的 `source_md5`。
-
-        `md5` 是包内文件的字节 md5（登记用）；`source_md5` 是源库 `audios.md5`
-        （原始上传字节 md5，导入端复用查找用，INT-2314）。源记录无 md5 时
-        省略该键，老导入端不受影响。
-        """
-        item = {key: entry.get(key) for key in AUDIO_MANIFEST_KEYS}
-        item['audio_type'] = (str(entry.get('audio_type') or '').strip()
-                              or DEFAULT_AUDIO_TYPE)
-        if entry.get('source_md5'):
-            item['source_md5'] = entry['source_md5']
-        return item
+        return testcase_export_helpers.manifest_audio_entry(entry)
 
     @staticmethod
     def _normalize_source_md5(record):
-        """源库 `audios.md5` 规整为 32 位小写 hex；空 / 非 hex 返回 None。"""
-        if not isinstance(record, dict):
-            return None
-        value = str(record.get('md5') or '').strip().lower()
-        if re.fullmatch(r'[0-9a-f]{32}', value):
-            return value
-        return None
+        return testcase_export_helpers.normalize_source_md5(record)
 
     def _build_audio_package_entry(audio_id, record):
         """组装单条音频的包内元数据（不含二进制）；查不到 / 无路径返回 None。"""
@@ -1237,27 +1141,7 @@ class TestCaseExportService:
 
     @staticmethod
     def _audio_relative_path(file_path, name, ext):
-        """从源 `file_path` 提取目录段 + 语义文件名，供导入端还原存储结构。
-
-        平铺音频（无子目录，如历史 `audios/import_xxx.wav`）返回空串，
-        manifest 不写 `relative_path`，保持老包/平铺行为。
-        """
-        raw = str(file_path or '').replace('\\', '/')
-        rel = ''
-        for prefix in (f'{AUDIOS_DIR}/', 'oss://audios/', 'local://audios/'):
-            if raw.startswith(prefix):
-                rel = raw[len(prefix):]
-                break
-        if not rel:
-            return ''
-        parts = [p for p in os.path.dirname(rel).split('/')
-                 if p and p not in ('.', '..')]
-        base = os.path.basename(str(name or '').replace('\\', '/')).strip()
-        if not parts or not base:
-            return ''
-        if not os.path.splitext(base)[1]:
-            base = f'{base}.{ext}'
-        return '/'.join(parts + [base])
+        return testcase_export_helpers.audio_relative_path(file_path, name, ext)
 
     @staticmethod
     def _write_audio_entry(zf, entry, tmp_dir):
@@ -1323,16 +1207,7 @@ class TestCaseExportService:
 
     @staticmethod
     def _resolve_audio_extension(record):
-        """音频扩展名：`format` 优先，回落 `file_path` 后缀，兜底 bin。"""
-        pattern = re.compile(r'^[a-z0-9]{1,10}$')
-        fmt = str(record.get('format') or '').strip().lstrip('.').lower()
-        if pattern.match(fmt):
-            return fmt
-        file_path = str(record.get('file_path') or '').split('?', 1)[0]
-        ext = os.path.splitext(file_path)[1].lstrip('.').lower()
-        if pattern.match(ext):
-            return ext
-        return 'bin'
+        return testcase_export_helpers.resolve_audio_extension(record)
 
     @staticmethod
     def _collect_reference_param_files(export_data):

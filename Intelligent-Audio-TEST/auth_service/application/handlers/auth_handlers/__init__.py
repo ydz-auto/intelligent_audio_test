@@ -82,6 +82,9 @@ from auth_service.application.queries.auth_queries import (
     ListUserOAuthBindingsQuery,
 )
 from shared.models.common_enums import AuditEvent, AuthErrorCode
+from .helpers import (
+    ADMIN_PASSWORD_ERR_OUT_OF_RANGE, _raise_if, _validate_admin_password,
+)
 
 _AUDIT_MODULE_USER = 'user_management'
 _AUDIT_MODULE_ROLE = 'role_management'
@@ -93,36 +96,14 @@ _AUDIT_MODULE_OAUTH = 'oauth_provider_management'
 _FIRST_USER_ROLE_NAME = 'admin'
 
 
-def _raise_if(condition: bool, message: str,
-              error_code: AuthErrorCode) -> None:
-    """条件成立时抛 AuthDomainError（减少 if/raise 样板）。"""
-    if condition:
-        raise AuthDomainError(message, error_code)
 
 
 # 用户管理入口密码长度契约（INT-1590）：admin 建号 / admin 改资料带密码时
 # 8–128 位，非空才校验。这是「用户管理」产品面口径，与自助注册
 # （网关 AUTH_PASSWORD_MIN_LENGTH 默认 6）和自助改密（同 6）不同入口，
 # 不要合并；本校验是 gRPC 直连绕过网关时的兜底。
-ADMIN_PASSWORD_ERR_OUT_OF_RANGE = '密码长度需为 {min_len}–{max_len} 位'
 
 
-def _validate_admin_password(password: Optional[str]) -> None:
-    """admin 入口密码长度兜底：非空密码须 8–128 位，否则 INVALID_PARAMS。
-
-    落在应用层而非 infrastructure，避免让调用方收到 bcrypt 对超长输入的
-    原始英文异常（那是字节上限副作用，不是契约）。
-    """
-    if not password:
-        return
-    min_len = int(Config.USER_ADMIN_PASSWORD_MIN_LENGTH)
-    max_len = int(Config.PASSWORD_MAX_LENGTH)
-    _raise_if(
-        not (min_len <= len(password) <= max_len),
-        ADMIN_PASSWORD_ERR_OUT_OF_RANGE.format(min_len=min_len,
-                                               max_len=max_len),
-        AuthErrorCode.INVALID_PARAMS,
-    )
 
 
 class AuthCommandHandler:

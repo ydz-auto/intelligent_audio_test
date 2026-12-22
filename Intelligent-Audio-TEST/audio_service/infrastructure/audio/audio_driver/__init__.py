@@ -25,6 +25,7 @@ from shared.audio_mix.format_adapter import AudioFormatAdapter
 from shared.audio_mix import ffmpeg_decoder
 
 logger = logging.getLogger(__name__)
+from . import helpers as audio_driver_helpers
 
 
 # INT-593 P1 播放启动阻塞优化：增益补偿结果按 (文件路径, mtime, size) 签名缓存。
@@ -149,38 +150,8 @@ class AudioDriver(ABC):
     @staticmethod
     def _gain_from_frame_sq_means(frame_sq_means, target_dbfs, threshold_factor,
                                   abs_floor_dbfs):
-        """由各帧平方均值算补偿增益（INT-2407 口径，wave / pydub 两条路径共用）。
-
-        - `gate = max(max_rms × threshold_factor, full_scale × 10^(abs_floor_db/20))`；
-          静音判定语义为 **OR**：帧 RMS 低于「峰值 RMS × factor」**或**低于绝对底
-          即剔除（gate 取两者较大值，低于 gate 即视为静音）。
-        - `active = frame_rms > gate`（严格大于）；只对活跃帧求 RMS。
-        - 无活跃帧（整段峰值都 ≤ 绝对底）回退整段 RMS。
-        - 空数据 / 全部帧 RMS 为 0 → 不做补偿（返回 1.0）。
-
-        Returns:
-            (gain_compensation, current_rms_db)；退化为 1.0 时 current_rms_db 为 None。
-        """
-        if frame_sq_means.size == 0:
-            return 1.0, None
-        frame_rms = np.sqrt(frame_sq_means)
-        max_rms = float(frame_rms.max())
-        if max_rms <= 0:
-            # 纯数字静音：不做补偿（旧实现会得到≈2.8e48 的虚高增益）
-            return 1.0, None
-
-        abs_floor = _INT16_FULL_SCALE * (10 ** (abs_floor_dbfs / 20.0))
-        gate = max(max_rms * threshold_factor, abs_floor)
-        active = frame_rms > gate
-        if active.any():
-            # 只对活跃帧求 RMS（等长帧：对帧 RMS 平方求均值再开方 ≡ 对活跃样本求 RMS）
-            active_rms = float(np.sqrt(np.mean(np.square(frame_rms[active]))))
-        else:
-            # 无活跃帧：回退整段 RMS（与旧整段口径等值）
-            active_rms = float(np.sqrt(np.mean(np.square(frame_rms))))
-        current_rms_db = 20 * math.log10(max(active_rms, 1e-12) / _INT16_FULL_SCALE)
-        gain_db = target_dbfs - current_rms_db
-        return 10 ** (gain_db / 20), current_rms_db
+        return audio_driver_helpers.gain_from_frame_sq_means(
+            frame_sq_means, target_dbfs, threshold_factor, abs_floor_dbfs)
 
     def _compute_gain_compensation(self, file_path):
         """增益补偿主体（无缓存）。
@@ -289,10 +260,7 @@ class AudioDriver(ABC):
             return resampled
 
     def _gcd(self, a, b):
-        """计算最大公约数"""
-        while b:
-            a, b = b, a % b
-        return a
+        return audio_driver_helpers.gcd(a, b)
 
     @abstractmethod
     def get_devices(self):

@@ -13,6 +13,7 @@ from e2e_test_service.application.services.e2e_executor.finalization_mixin impor
 from e2e_test_service.application.services.e2e_executor.lab_playback_binding import (
     LabPlaybackBindingMixin,
 )
+from . import helpers as e2e_executor_helpers
 # 跨服务调用：通过 ACL 仓储访问 device_service / playback_service / device_result_service
 from e2e_test_service.infrastructure.acl import (
     AlgorithmAclRepositoryImpl,
@@ -78,13 +79,7 @@ class E2EExecutor(PreparationMixin, RoundsLoopMixin, FinalizationMixin,
 
     @staticmethod
     def _empty_case_state():
-        """全新用例上下文（一个用例一份，不复用可变对象）"""
-        return {
-            'playback_timestamps': {},
-            'audio_local_paths': {},
-            'ui_capture_degraded': None,
-            'ui_capture_degraded_note': None,
-        }
+        return e2e_executor_helpers.empty_case_state()
 
     def _case_state(self):
         """当前执行线程的用例上下文（首次访问懒建；__new__ 裸宿主同样可用）"""

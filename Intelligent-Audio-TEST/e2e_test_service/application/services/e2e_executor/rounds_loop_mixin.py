@@ -12,6 +12,7 @@ from e2e_test_service.infrastructure.acl.playback_acl_repository_impl import (
     PlaybackFailedError,
 )
 from shared.utils.dto_utils import dto_to_dict
+from . import helpers as e2e_executor_helpers
 from shared.utils.status_constants import ExecutionStatus
 from shared.models.common_enums import DeviceType
 from e2e_test_service.application.services.e2e_collector import (
@@ -123,14 +124,7 @@ class RoundsLoopMixin:
 
     @staticmethod
     def _as_switch_on(value):
-        """轮次开关参数归一：只认显式真值（bool True / 非零数 / 'true'/'1' 等字符串）。"""
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, (int, float)):
-            return value != 0
-        if isinstance(value, str):
-            return value.strip().lower() in ('true', '1', 'yes', 'y', '是')
-        return False
+        return e2e_executor_helpers.as_switch_on(value)
 
     def _execute_single_round(self, task_id, tc_rel_id, data, case_config, case_name,
                               algorithm_type, test_case_id, rounds,
@@ -327,23 +321,7 @@ class RoundsLoopMixin:
 
     @staticmethod
     def _result_device_key(result, result_ids, sn_map=None):
-        """结果归属设备键：device_id 优先 → device_sn 映射 → 单设备回落唯一键。"""
-        raw_device_id = result.get('device_id')
-        device_key = None
-        if raw_device_id not in (None, ''):
-            try:
-                device_key = int(raw_device_id)
-            except (TypeError, ValueError):
-                device_key = None
-        if device_key in result_ids:
-            return device_key
-        raw_sn = str(result.get('device_sn') or '')
-        mapped = (sn_map or {}).get(raw_sn)
-        if mapped in result_ids:
-            return mapped
-        if len(result_ids) == 1:
-            return next(iter(result_ids))
-        return None
+        return e2e_executor_helpers.result_device_key(result, result_ids, sn_map)
 
     def _group_tagged_results(self, tagged_results, result_ids, sn_map=None):
         """按设备分组本轮采集结果；无法归属设备的结果丢弃并告警。"""
@@ -363,11 +341,7 @@ class RoundsLoopMixin:
 
     @staticmethod
     def _failed_round_data(round_idx, result_ids):
-        """轮次失败占位 round_data：每台设备各一份，保留失败轮在结果时序中的位置。"""
-        if not isinstance(result_ids, dict) or not result_ids:
-            return {}
-        placeholder = {'round': round_idx, 'input': {}, 'output': {}, 'latency': None, 'evaluation': {}}
-        return {device_key: dict(placeholder) for device_key in result_ids}
+        return e2e_executor_helpers.failed_round_data(round_idx, result_ids)
 
     def _build_and_submit_round_data(self, task_id, tc_rel_id, data, case_config, case_name,
                                      algorithm_type, test_case_id, rounds,
