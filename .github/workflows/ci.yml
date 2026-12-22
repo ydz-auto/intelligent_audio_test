@@ -83,6 +83,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # routeTree.gen.ts 是 gitignore 的构建产物：必须先 build 生成，否则全新检出下
+      # createFileRoute 的类型注册为空，typecheck 会在全部路由文件上报 TS2345/TS2339。
+      - name: Build (generates routeTree.gen.ts)
+        run: pnpm build
+
       - name: Typecheck
         run: pnpm typecheck
 
