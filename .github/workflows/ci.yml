@@ -50,6 +50,7 @@ jobs:
             tests/unit/test_reevaluation_helpers.py \
             tests/unit/test_cherry_pick_helpers_queries.py \
             tests/unit/test_report_servicers_split.py \
+            tests/unit/test_service_helpers_batch2.py \
             tests/unit/test_int2453_agent_tools.py \
             tests/unit/test_int339_cherry_pick.py \
             tests/unit/test_int1130_cherry_pick_case_meta.py \
