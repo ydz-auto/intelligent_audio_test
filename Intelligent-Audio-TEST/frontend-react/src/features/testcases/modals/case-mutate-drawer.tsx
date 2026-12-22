@@ -20,7 +20,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -205,9 +204,7 @@ export function CaseMutateDrawer({
   const [overallDims, setOverallDims] = useState<TestCaseDimensionItem[]>([])
   /** 全局背景噪声独立节（config.background_noise 内联承载） */
   const [globalNoise, setGlobalNoise] = useState<TestCaseBackgroundNoiseItem | null>(null)
-  // 用例版本化：是否生成显式版本（用户决定）、版本说明、隐性审计修改说明
-  const [createVersion, setCreateVersion] = useState(false)
-  const [versionNote, setVersionNote] = useState('')
+  // 用例版本化：保存时由按钮决定是否生成显式版本；输入框内容作为审计/版本说明
   const [changeNote, setChangeNote] = useState('')
 
   const groupOptions = [
@@ -322,7 +319,7 @@ export function CaseMutateDrawer({
    * config.rounds 由轮次草稿序列化并与原始轮次合并（音频 P1-1 + 评估 + INT-996 噪声段）；
    * 评估策略节仅在用户操作过时改写。
    */
-  const handleSave = async () => {
+  const handleSave = async (makeVersion = false) => {
     if (!nameValue.trim()) {
       toast.error('请输入用例名称')
       return
@@ -376,8 +373,8 @@ export function CaseMutateDrawer({
       ...(isEdit
         ? {
             changeNote: changeNote.trim() || undefined,
-            createVersion,
-            versionNote: createVersion ? versionNote.trim() || undefined : undefined,
+            createVersion: makeVersion,
+            versionNote: makeVersion ? changeNote.trim() || undefined : undefined,
             baseRevisionNo: caseItem?.currentRevisionNo ?? undefined,
           }
         : {}),
@@ -391,9 +388,9 @@ export function CaseMutateDrawer({
       }
       toast.success(isEdit ? '更新测试用例成功' : '添加测试用例成功', {
         description: isEdit
-          ? createVersion
-            ? '已写入审计修订并生成新版本'
-            : '已写入审计修订（未生成新版本）'
+          ? makeVersion
+            ? '已生成新版本（按当前时间命名）'
+            : '已保存修改并记录审计修订（未生成新版本）'
           : undefined,
       })
       onOpenChange(false)
@@ -442,8 +439,6 @@ export function CaseMutateDrawer({
     setActiveRound(1)
     setStep('算法参数')
     setNewGroupName('')
-    setCreateVersion(false)
-    setVersionNote('')
     setChangeNote('')
     // 两个独立节按存量 config 回填（整体评估维度 / 全局背景噪声）
     const resolved = resolveCaseEvaluationState(caseItem?.config)
@@ -647,41 +642,35 @@ export function CaseMutateDrawer({
         <SheetFooter className='border-t'>
           <div className='flex flex-wrap items-center justify-end gap-2'>
             {isEdit && (
-              <>
-                <Input
-                  value={createVersion ? versionNote : changeNote}
-                  onChange={(e) =>
-                    createVersion
-                      ? setVersionNote(e.target.value)
-                      : setChangeNote(e.target.value)
-                  }
-                  placeholder={
-                    createVersion
-                      ? '版本说明（可选）'
-                      : '修改说明（写入审计记录，可选）'
-                  }
-                  className='h-8 w-56'
-                />
-                <label
-                  className='flex shrink-0 items-center gap-2 whitespace-nowrap text-sm'
-                  title='版本名按当前日期时间命名，精确到分钟'
-                >
-                  <Checkbox
-                    checked={createVersion}
-                    onCheckedChange={(checked) => setCreateVersion(Boolean(checked))}
-                  />
-                  保存并生成新版本
-                </label>
-              </>
+              <Input
+                value={changeNote}
+                onChange={(e) => setChangeNote(e.target.value)}
+                placeholder='修改说明（可选，生成新版本时作为版本说明）'
+                className='h-8 w-64'
+              />
             )}
-            <div className='flex shrink-0 items-center gap-2'>
-              <Button variant='outline' onClick={() => onOpenChange(false)}>
-                取消
+            <Button variant='outline' onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            {isEdit && (
+              <Button
+                variant='outline'
+                title='保存修改并额外生成一个新版本（版本名按当前时间命名，精确到分钟）'
+                onClick={() => void handleSave(true)}
+              >
+                另存为新版本
               </Button>
-              <Button onClick={() => void handleSave()}>
-                保存
-              </Button>
-            </div>
+            )}
+            <Button
+              title={
+                isEdit
+                  ? '保存修改并自动记录审计修订，不生成新版本'
+                  : undefined
+              }
+              onClick={() => void handleSave(false)}
+            >
+              保存
+            </Button>
           </div>
         </SheetFooter>
       </SheetContent>
