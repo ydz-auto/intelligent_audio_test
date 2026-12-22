@@ -16,16 +16,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import type { ReportTimeRange } from '@/domain/models/report'
+import { REPORT_DEVICE_TYPE_META } from '@/domain/models/report'
 import { cn } from '@/lib/utils'
 
 import { TIME_RANGE_OPTIONS } from '@/features/reports/constants'
 
-const DEVICE_TYPE_OPTIONS = [
-  { value: 'smart_speaker', label: '智能音箱' },
-  { value: 'car_voice', label: '车载助手' },
-  { value: 'headphone', label: '耳机' },
-  { value: 'mixed', label: '混合' },
-]
+/** 设备类型选项从领域层唯一事实源派生（报告域四值 smart_speaker/car_voice/headphone/mixed） */
+const DEVICE_TYPE_OPTIONS = Object.entries(REPORT_DEVICE_TYPE_META).map(
+  ([value, label]) => ({ value, label })
+)
 
 const CREATOR_OPTIONS = [
   { value: 'demo_admin', label: 'demo_admin' },

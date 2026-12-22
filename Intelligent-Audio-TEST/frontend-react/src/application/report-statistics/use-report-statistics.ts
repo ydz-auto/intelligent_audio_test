@@ -17,6 +17,7 @@ import { useMemo } from 'react'
 import type { ChartSeriesData } from '@/application/report-view/use-report-charts'
 import { CHART_COLORS, colorArray } from '@/application/report-view/use-report-charts'
 import type { ReportCounts, ReportListItem } from '@/domain/models/report'
+import { reportDeviceTypeLabel } from '@/domain/models/report'
 import type {
   ReportCaseAveragesData,
   ReportCaseAverageMetric,
@@ -67,12 +68,6 @@ export interface ReportStatisticsData {
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-const DEVICE_TYPE_LABELS: Record<string, string> = {
-  smart_speaker: '智能音箱',
-  car_voice: '车载助手',
-  headphone: '耳机',
-}
-
 /** 今日 0 点时间戳 */
 function dayStart(ts: number): number {
   const d = new Date(ts)
@@ -84,7 +79,7 @@ function dayStart(ts: number): number {
 function groupedRows(
   reports: ReportListItem[],
   keyOf: (r: ReportListItem) => string | undefined,
-  labels: Record<string, string>
+  labelOf: (key: string) => string
 ): StatisticTableRow[] {
   const map = new Map<string, number>()
   for (const r of reports) {
@@ -93,7 +88,7 @@ function groupedRows(
   }
   const total = reports.length || 1
   return [...map.entries()].map(([key, value]) => ({
-    dimension: labels[key] ?? key,
+    dimension: key === 'unknown' ? '未知' : labelOf(key),
     value,
     ratio: Math.round((value / total) * 1000) / 10,
     change: 0,
@@ -343,7 +338,7 @@ export function toReportStatisticsData(input: {
       rows = timeRows(reports, range)
       break
     case 'device_type':
-      rows = groupedRows(reports, (r) => r.device_type, DEVICE_TYPE_LABELS)
+      rows = groupedRows(reports, (r) => r.device_type, reportDeviceTypeLabel)
       break
     case 'metric':
       rows = metricRows(averages)

@@ -22,16 +22,24 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import type { DeviceType } from '@/domain/models/device'
+import { DEVICE_TYPE_UNKNOWN_LABEL, toDeviceType } from '@/domain/models/device'
 import type { TaskSnapshot, TaskSnapshotCase } from '@/domain/models/task'
 
-const DEVICE_TYPE_LABELS: Record<string, string> = {
+/**
+ * 用例级执行路由 → 徽章文案（physical/http_api/websocket_api 三值，走 domain 层唯一归一入口）。
+ * INT-2640 残留修复：三值之外（历史 `phone` 等脏值）统一「未知」，不再回显后端原始英文枚举。
+ */
+const ROUTING_DEVICE_TYPE_LABELS: Record<DeviceType, string> = {
   physical: 'E2E',
   http_api: 'API',
   websocket_api: 'API(WS)',
 }
 
-function deviceTypeLabel(dt: string | null | undefined): string {
-  return (dt && DEVICE_TYPE_LABELS[dt]) || dt || ''
+function routingDeviceTypeLabel(dt: string | null | undefined): string {
+  if (!dt) return ''
+  const type = toDeviceType(dt)
+  return type ? ROUTING_DEVICE_TYPE_LABELS[type] : DEVICE_TYPE_UNKNOWN_LABEL
 }
 
 /** 用例轮次数（config.rounds 数组长度；无则隐藏） */
@@ -102,9 +110,9 @@ function CaseItem({ c }: { c: TaskSnapshotCase }) {
                 {c.algorithmType}
               </Badge>
             )}
-            {deviceTypeLabel(c.deviceType) && (
+            {routingDeviceTypeLabel(c.deviceType) && (
               <Badge variant='outline' className='rounded-md px-1.5 text-[11px]'>
-                {deviceTypeLabel(c.deviceType)}
+                {routingDeviceTypeLabel(c.deviceType)}
               </Badge>
             )}
             {rounds > 0 && (
