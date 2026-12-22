@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [V10.11.2, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: Intelligent-Audio-TEST
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: Intelligent-Audio-TEST/requirements.txt
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y portaudio19-dev libsndfile1 ffmpeg
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run backend unit tests
+        env:
+          PYTHONUTF8: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m pytest -q --tb=short \
+            tests/unit/test_refactor_helpers.py \
+            tests/unit/test_int2453_agent_tools.py \
+            tests/unit/test_int339_cherry_pick.py \
+            tests/unit/test_int1130_cherry_pick_case_meta.py \
+            tests/unit/test_int1693_cart_case_meta.py \
+            tests/unit/test_int1714_cherry_pick_source_fields.py \
+            tests/unit/test_int2283_task_time_write_utc.py \
+            tests/unit/test_int577_cherry_pick_upgrade.py \
+            tests/unit/test_int2488_provider_runtime.py \
+            tests/agent_write/test_int2571_approval_batch.py \
+            tests/unit/test_benchmark_ranking_service.py \
+            tests/unit/test_benchmark_baseline_import.py \
+            tests/unit/test_benchmark_report_publish.py
+
+  frontend:
+    name: Frontend typecheck & unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: Intelligent-Audio-TEST/frontend-react
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: Intelligent-Audio-TEST/frontend-react/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run frontend unit tests
+        run: |
+          pnpm vitest run --pool=threads \
+            src/application/agent/__tests__/agent-run-store-patches.test.ts \
+            src/application/agent/__tests__/use-agent-run.test.ts \
+            src/application/agent/__tests__/use-agent-run-auto.test.ts \
+            src/features/test-execution/modals/__tests__/api-edit-dialog-schema.test.ts \
+            src/features/test-execution/modals/__tests__/api-edit-dialog.test.tsx \
+            src/features/test-execution/modals/__tests__/api-edit-dialog-protocol-blocks.test.tsx \
+            src/features/test-execution/modals/__tests__/api-edit-dialog-param-config.test.tsx \
+            src/features/report-view/components/task-report-panel/__tests__/specific-case-comparison.group-toggle.test.tsx \
+            src/features/report-view/components/task-report-panel/__tests__/specific-case-comparison.sort-filter.test.tsx \
+            src/domain/models/__tests__/device-type.test.ts \
+            src/domain/models/__tests__/report-device-type.test.ts \
+            src/features/tasks/components/__tests__/task-snapshot-dialog-device-type.test.tsx \
+            src/features/reports/components/__tests__/report-filter-error-int2447.test.tsx \
+            src/application/report-statistics/__tests__/use-report-statistics.test.ts \
+            src/lib/__tests__/date-time.test.ts

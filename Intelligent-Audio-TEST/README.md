@@ -250,6 +250,13 @@ Intelligent-Audio-TEST/
 └── doc/                    # 功能设计文档（按模块分目录）
 ```
 
+## CI
+
+GitHub Actions 工作流见仓库根 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（push 到 `V10.11.2` / `main` 及 PR 触发）：
+
+- **后端**：Python 3.12 + `requirements.txt`，运行核心单元测试子集（含拆分后纯函数模块的 `tests/unit/test_refactor_helpers.py`）。
+- **前端**：Node 22 + pnpm 11，执行 `pnpm install --frozen-lockfile`、`pnpm typecheck` 与重构相关 vitest 用例（`--pool=threads`）。
+
 ## 相关文档
 
 - [部署与运行指南](docs/部署指南.md)（Docker 栈 / 宿主执行器 / ASR）
