@@ -142,7 +142,10 @@ def _backfill(cur, dry_run=False):
         "SELECT column_name FROM information_schema.columns "
         "WHERE table_name = 'test_cases'"
     )
-    available = {row[0] for row in cur.fetchall()}
+    available = {
+        row['column_name'] if isinstance(row, dict) else row[0]
+        for row in cur.fetchall()
+    }
     select_cols = [c for c in (
         'id', 'name', 'description', 'group_id', 'config', 'algorithm_params',
         'reference_params', 'algorithm_type', 'strategy_id', 'strategy_overrides',
