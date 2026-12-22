@@ -645,36 +645,36 @@ export function CaseMutateDrawer({
         </ScrollArea>
 
         <SheetFooter className='border-t'>
-          <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
-            {isEdit ? (
-              <div className='flex min-w-0 flex-1 flex-col gap-2'>
-                <label className='flex items-center gap-2 text-sm'>
+          <div className='flex flex-wrap items-center justify-end gap-2'>
+            {isEdit && (
+              <>
+                <Input
+                  value={createVersion ? versionNote : changeNote}
+                  onChange={(e) =>
+                    createVersion
+                      ? setVersionNote(e.target.value)
+                      : setChangeNote(e.target.value)
+                  }
+                  placeholder={
+                    createVersion
+                      ? '版本说明（可选）'
+                      : '修改说明（写入审计记录，可选）'
+                  }
+                  className='h-8 w-56'
+                />
+                <label
+                  className='flex shrink-0 items-center gap-2 whitespace-nowrap text-sm'
+                  title='版本名按当前日期时间命名，精确到分钟'
+                >
                   <Checkbox
                     checked={createVersion}
                     onCheckedChange={(checked) => setCreateVersion(Boolean(checked))}
                   />
-                  保存并生成新版本（按当前日期时间命名）
+                  保存并生成新版本
                 </label>
-                {createVersion ? (
-                  <Input
-                    value={versionNote}
-                    onChange={(e) => setVersionNote(e.target.value)}
-                    placeholder='版本说明（可选）'
-                    className='h-8 max-w-md'
-                  />
-                ) : (
-                  <Input
-                    value={changeNote}
-                    onChange={(e) => setChangeNote(e.target.value)}
-                    placeholder='修改说明（写入审计记录，可选）'
-                    className='h-8 max-w-md'
-                  />
-                )}
-              </div>
-            ) : (
-              <span />
+              </>
             )}
-            <div className='flex shrink-0 justify-end gap-2'>
+            <div className='flex shrink-0 items-center gap-2'>
               <Button variant='outline' onClick={() => onOpenChange(false)}>
                 取消
               </Button>
