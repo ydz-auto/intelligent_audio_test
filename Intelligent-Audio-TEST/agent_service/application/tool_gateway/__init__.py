@@ -66,8 +66,8 @@ from shared.agent_tools import report_tools
 from shared.agent_tools import ui_exploration
 from shared.agent_tools.intent_tools import redact_for_audit
 from shared.models.common_enums import ReportStudioSourceType, ReportType
-from agent_service.application import tool_gateway_helpers
-from agent_service.application.tool_gateway_helpers import (
+from . import helpers as tool_gateway_helpers
+from .helpers import (
     PERMISSION_DENIED, INVALID_ARGUMENTS, TOOL_NOT_ENABLED, UNKNOWN_TOOL,
     RESOURCE_NOT_FOUND, UPSTREAM_ERROR, UPSTREAM_UNAVAILABLE,
     TASK_DIAGNOSE, LOG_DIAGNOSE, LOG_DIAGNOSE_ACTION, LOG_READ_PERMISSION,

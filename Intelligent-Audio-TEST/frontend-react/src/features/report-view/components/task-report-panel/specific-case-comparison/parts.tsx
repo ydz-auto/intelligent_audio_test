@@ -14,8 +14,8 @@ import { cn } from '@/lib/utils'
 import {
   matchTargetFilter,
   type TargetFilterValue,
-} from '../case-report-detail/target-filter-bar'
-import type { ReportCaseSubGroup } from './specific-case-grouping'
+} from '../../case-report-detail/target-filter-bar'
+import type { ReportCaseSubGroup } from '../specific-case-grouping'
 
 /** 日志下载进度视图态（§4.10b：进度 Dialog 受控数据，由真实下载流计算） */
 export interface LogDownloadViewState {

@@ -10,7 +10,7 @@ import {
   apiFormSchema,
   computeFormValues,
   endpointKey,
-} from '../api-edit-dialog-schema'
+} from '../api-edit-dialog/schema'
 
 describe('computeFormValues', () => {
   it('新建态返回缺省值并选中全局算法', () => {

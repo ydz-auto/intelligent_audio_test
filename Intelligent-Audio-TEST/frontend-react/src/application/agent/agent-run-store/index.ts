@@ -84,12 +84,12 @@ import {
   appendTimelineEntry,
   applyApprovalToTimeline,
   type AgentTimelineEntry,
-} from './agent-timeline'
+} from '../agent-timeline'
 import {
   autoTerminalKind,
   autoTerminalMessageText,
   isAutoRun,
-} from './auto-progress'
+} from '../auto-progress'
 import {
   applyCircuitBreakPatch,
   applyPausedPatch,
@@ -103,7 +103,7 @@ import {
   toRestoredMessages,
   toTerminalPatch,
   IN_FLIGHT_MESSAGE_STATUSES,
-} from './agent-run-store-patches'
+} from './patches'
 
 /** Run 生命周期阶段（idle 未开始；cancelling 已发取消请求等终态） */
 export const AGENT_RUN_PHASE = {

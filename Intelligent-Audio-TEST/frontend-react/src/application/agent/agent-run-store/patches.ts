@@ -14,7 +14,7 @@ import {
   type AgentToolResultEvent,
   type AgentRunFinishedEvent,
 } from '@/domain/models/agent'
-import { autoTerminalMessageText } from './auto-progress'
+import { autoTerminalMessageText } from '../auto-progress'
 import {
   CHAT_MESSAGE_STATUS,
   type ChatMessage,

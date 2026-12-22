@@ -35,7 +35,7 @@ from shared.utils.status_utils import task_case_not_removed
 from task_service.core.time_utils import local_naive_to_utc_naive, utcnow
 from task_service.infrastructure.persistence.cherry_pick_repository import cherry_pick_repository
 from task_service.infrastructure.persistence.task_repository import task_repository
-from task_service.application.task import cherry_pick_helpers
+from . import helpers as cherry_pick_helpers
 
 logger = logging.getLogger(__name__)
 

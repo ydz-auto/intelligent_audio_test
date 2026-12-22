@@ -100,7 +100,7 @@ import {
   type RequestTemplateDraft,
   type ResponseParserDraft,
   type ResponseParserDraftError,
-} from './api-edit-dialog-model'
+} from '../api-edit-dialog-model'
 
 import {
   AudioFormatFields,
@@ -109,7 +109,7 @@ import {
   ParsePreviewPanel,
   ProtoFieldList,
   SampleJsonImport,
-} from './api-edit-dialog-parts'
+} from './parts'
 import {
   API_TABS,
   APPEND_MODE_OPTIONS,
@@ -126,7 +126,7 @@ import {
   type ApiForm,
   type ApiTab,
   type EndpointFormRow,
-} from './api-edit-dialog-schema'
+} from './schema'
 
 interface ApiEditDialogProps {
   open: boolean

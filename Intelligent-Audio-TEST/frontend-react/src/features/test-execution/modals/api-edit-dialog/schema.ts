@@ -12,8 +12,8 @@ import {
   isApiProtocol,
 } from '@/domain/models/apiProtocol'
 
-import { GRPC_METHOD_KINDS, HTTP_METHOD_OPTIONS } from './api-edit-dialog-model'
-import { UNSET } from './api-edit-dialog-parts'
+import { GRPC_METHOD_KINDS, HTTP_METHOD_OPTIONS } from '../api-edit-dialog-model'
+import { UNSET } from './parts'
 
 export { UNSET }
 

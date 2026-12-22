@@ -1240,5 +1240,5 @@ class ReportServicer(report_grpc.ReportConfigServiceServicer):
             logger.exception("GetSharedReport failed")
             return self._resp(False, str(e), None, 500)
 
-from report_service.interfaces.grpc.benchmark_servicer import BenchmarkServicer
-from report_service.interfaces.grpc.studio_servicer import StudioServicer
+from .benchmark import BenchmarkServicer
+from .studio import StudioServicer

@@ -29,8 +29,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from agent_service.application.approval_service import ApprovalService
-from agent_service.application import orchestrator_helpers
-from agent_service.application.orchestrator_helpers import (
+from . import helpers as orchestrator_helpers
+from .helpers import (
     as_sandbox_tier as _as_sandbox_tier,
     has_permission as _has_permission,
     interval_union_seconds as _interval_union_seconds,

@@ -86,27 +86,27 @@ import {
   groupReportCasesByCategory,
   groupReportCasesByTag,
   type ReportCaseSubGroup,
-} from './specific-case-grouping'
+} from '../specific-case-grouping'
 
-import { getDeviceName, parseMetricKey, roundTagLabel } from '../case-report-detail/case-report-utils'
+import { getDeviceName, parseMetricKey, roundTagLabel } from '../../case-report-detail/case-report-utils'
 import {
   matchTargetFilter,
   type TargetFilterValue,
-} from '../case-report-detail/target-filter-bar'
-import { caseMetricAverages, caseMetricNames } from '../../export/case-metrics'
-import { CaseDetailDialog } from '../modals/case-detail-dialog'
-import { LogDownloadProgressDialog } from '../modals/log-download-progress-dialog'
-import { LogFileSelectDialog } from '../modals/log-file-select-dialog'
-import { ReviewBadge } from '../review/review-badge'
-import { ManualReviewDialog } from '../review/manual-review-dialog'
-import { ReviewHistoryDrawer } from '../review/review-history-drawer'
-import { CaseDisplaySettings } from './case-display-settings'
-import { ExportCaseFilterPanel } from './export-case-filter'
-import { SortRoundInput, SORT_ROUND_LAST } from './sort-round-input'
-import { FilterDimensionTree } from './filter-dimension-tree'
-import { FilterTagTree } from './filter-tag-tree'
-import { MultiSelectFilter, SelectedConditionsBar } from './multi-select-filter'
-import { CaseReportExpanded } from './specific-case-views/case-report-expanded'
+} from '../../case-report-detail/target-filter-bar'
+import { caseMetricAverages, caseMetricNames } from '../../../export/case-metrics'
+import { CaseDetailDialog } from '../../modals/case-detail-dialog'
+import { LogDownloadProgressDialog } from '../../modals/log-download-progress-dialog'
+import { LogFileSelectDialog } from '../../modals/log-file-select-dialog'
+import { ReviewBadge } from '../../review/review-badge'
+import { ManualReviewDialog } from '../../review/manual-review-dialog'
+import { ReviewHistoryDrawer } from '../../review/review-history-drawer'
+import { CaseDisplaySettings } from '../case-display-settings'
+import { ExportCaseFilterPanel } from '../export-case-filter'
+import { SortRoundInput, SORT_ROUND_LAST } from '../sort-round-input'
+import { FilterDimensionTree } from '../filter-dimension-tree'
+import { FilterTagTree } from '../filter-tag-tree'
+import { MultiSelectFilter, SelectedConditionsBar } from '../multi-select-filter'
+import { CaseReportExpanded } from '../specific-case-views/case-report-expanded'
 
 
 import {
@@ -129,7 +129,7 @@ import {
   STATUS_FILTER_ALL,
   StatusDot,
   VIEW_LABELS,
-} from './specific-case-comparison-parts'
+} from './parts'
 export function SpecificCaseComparison({
   report,
   isExporting,

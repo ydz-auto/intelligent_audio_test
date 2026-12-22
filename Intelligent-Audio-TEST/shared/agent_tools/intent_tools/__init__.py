@@ -125,7 +125,7 @@ from shared.models.common_enums import DeviceType
 # ---------------------------------------------------------------- schema 辅助
 
 
-from shared.agent_tools.intent_catalog import (
+from .catalog import (
     ACTION_REQUIRED,
     ALGORITHM_DEFINITIONS_FILTERS,
     ALGORITHM_QUERY_ACTIONS,

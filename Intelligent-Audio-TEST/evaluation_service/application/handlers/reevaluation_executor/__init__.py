@@ -8,7 +8,7 @@ from shared.utils.log_handler import log_and_emit
 from shared.utils.config_manager import config_manager
 from evaluation_service.infrastructure.evaluation_service_host import evaluation_service
 from evaluation_service.domain.services.reevaluation_service import reevaluation_service
-from evaluation_service.application.handlers import reevaluation_helpers
+from . import helpers as reevaluation_helpers
 from shared.utils.result_data_store import load_full_result_data
 from shared.utils.status_constants import (
     TaskStatus, ExecutionStatus, EvaluationStatus, TaskCaseStatus, ACTIVE_EVALUATION_STATUSES,

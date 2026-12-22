@@ -38,7 +38,7 @@ import {
   type AudioFormatDraft,
   type KeyValueRow,
   type ResponseParserDraft,
-} from './api-edit-dialog-model'
+} from '../api-edit-dialog-model'
 
 /** base-ui Select 不接受空串为「未设置」，统一用哨兵值映射草稿里的 '' */
 export const UNSET = '__unset__'
