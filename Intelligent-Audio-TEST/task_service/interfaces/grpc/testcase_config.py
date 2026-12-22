@@ -97,6 +97,85 @@ class TestCaseConfigServiceServicer(task_grpc.TestCaseConfigServiceServicer):
         except Exception as e:
             return task_pb.TestCaseConfigResponse(success=False, message=str(e), data="")
 
+    # ---- 用例版本化 ----
+
+    def CreateTestCaseVersion(self, request, context=None):
+        try:
+            data = _loads(request.data, {}) if request.data else {}
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            return self._resp(testcase_version_service.create_version(
+                request.tc_id,
+                note=data.get('note'),
+                version_name=data.get('version_name') or data.get('versionName'),
+            ))
+        except Exception as e:
+            return task_pb.TestCaseConfigResponse(success=False, message=str(e), data="")
+
+    def ListTestCaseVersions(self, request, context=None):
+        try:
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            return self._resp(testcase_version_service.list_versions(request.tc_id))
+        except Exception as e:
+            return task_pb.TestCaseConfigResponse(success=False, message=str(e), data="")
+
+    def GetTestCaseVersionDetail(self, request, context=None):
+        try:
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            return self._resp(testcase_version_service.get_version_detail(
+                request.tc_id, request.version_id))
+        except Exception as e:
+            return task_pb.TestCaseConfigResponse(success=False, message=str(e), data="")
+
+    def DiffTestCaseVersions(self, request, context=None):
+        try:
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            return self._resp(testcase_version_service.diff_versions(
+                request.tc_id, request.from_version, request.to_version))
+        except Exception as e:
+            return task_pb.TestCaseConfigResponse(success=False, message=str(e), data="")
+
+    def RollbackTestCaseVersion(self, request, context=None):
+        try:
+            data = _loads(request.data, {}) if request.data else {}
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            return self._resp(testcase_version_service.rollback(
+                request.tc_id, request.version_id,
+                note=data.get('note'),
+                create_version=bool(data.get('create_version') or data.get('createVersion')),
+            ))
+        except Exception as e:
+            return task_pb.TestCaseConfigResponse(success=False, message=str(e), data="")
+
+    def ListTestCaseRevisions(self, request, context=None):
+        try:
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            return self._resp(testcase_version_service.list_revisions(
+                request.tc_id, include_snapshot=bool(request.include_snapshot)))
+        except Exception as e:
+            return task_pb.TestCaseConfigResponse(success=False, message=str(e), data="")
+
+    def GetTestCaseRevisionDetail(self, request, context=None):
+        try:
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            return self._resp(testcase_version_service.get_revision_detail(
+                request.tc_id, request.revision_no))
+        except Exception as e:
+            return task_pb.TestCaseConfigResponse(success=False, message=str(e), data="")
+
     # ---- 读操作 ----
 
     def ListTestCases(self, request, context=None):

@@ -48,6 +48,7 @@ import { CaseMutateDrawer } from '@/features/testcases/modals/case-mutate-drawer
 import { ExportDialog } from '@/features/testcases/modals/export-dialog'
 import { ImportDialog } from '@/features/testcases/modals/import-dialog'
 import { GroupMutateDialog } from '@/features/testcases/modals/group-mutate-dialog'
+import { VersionHistoryDialog } from '@/features/testcases/modals/version-history-dialog'
 import { AudioPreviewConfigDialog } from '@/features/testcases/modals/audio-preview-config-dialog'
 import { downloadBlob } from '@/lib/download-blob'
 import {
@@ -75,6 +76,7 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
   // 弹窗状态
   const [mutateCase, setMutateCase] = useState<TestCaseListItem | null>(null)
   const [mutateOpen, setMutateOpen] = useState(false)
+  const [historyCase, setHistoryCase] = useState<TestCaseListItem | null>(null)
   const [presetGroupId, setPresetGroupId] = useState<string | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
@@ -390,6 +392,7 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
         setMutateCase(c)
         setMutateOpen(true)
       },
+      onHistory: (c) => setHistoryCase(c),
       onDelete: (c) => batch.setConfirm({ kind: 'delete', ids: [c.id], name: c.name }),
       onRestore: (c) => batch.setConfirm({ kind: 'restore', ids: [c.id], name: c.name }),
       onPurge: (c) => batch.setConfirm({ kind: 'purge', ids: [c.id], name: c.name }),
@@ -689,6 +692,16 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
         groups={groups}
         presetGroupId={presetGroupId}
         defaultAlgorithmType={algorithmId}
+      />
+      <VersionHistoryDialog
+        open={historyCase != null}
+        onOpenChange={(open) => !open && setHistoryCase(null)}
+        caseId={historyCase?.id ?? null}
+        caseName={historyCase?.name}
+        onChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: ['testcases'] })
+          void queryClient.invalidateQueries({ queryKey: ['testcase-group-cases'] })
+        }}
       />
       <ExportDialog
         open={exportOpen}

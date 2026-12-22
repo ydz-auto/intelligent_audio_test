@@ -170,6 +170,34 @@ class TestCaseConfigAclRepositoryImpl(TestCaseConfigAclRepository):
         from api_gateway.infrastructure.grpc_proxies import testcase_config_service
         return _wrap(testcase_config_service.update_ref_params(tc_id, round_number, data))
 
+    def create_version(self, tc_id, data=None) -> CommandResultDTO:
+        from api_gateway.infrastructure.grpc_proxies import testcase_config_service
+        return _wrap(testcase_config_service.create_version(tc_id, data))
+
+    def list_versions(self, tc_id) -> CommandResultDTO:
+        from api_gateway.infrastructure.grpc_proxies import testcase_config_service
+        return _wrap(testcase_config_service.list_versions(tc_id))
+
+    def get_version_detail(self, tc_id, version_id) -> CommandResultDTO:
+        from api_gateway.infrastructure.grpc_proxies import testcase_config_service
+        return _wrap(testcase_config_service.get_version_detail(tc_id, version_id))
+
+    def diff_versions(self, tc_id, from_version, to_version) -> CommandResultDTO:
+        from api_gateway.infrastructure.grpc_proxies import testcase_config_service
+        return _wrap(testcase_config_service.diff_versions(tc_id, from_version, to_version))
+
+    def rollback_version(self, tc_id, version_id, data=None) -> CommandResultDTO:
+        from api_gateway.infrastructure.grpc_proxies import testcase_config_service
+        return _wrap(testcase_config_service.rollback_version(tc_id, version_id, data))
+
+    def list_revisions(self, tc_id, include_snapshot=False) -> CommandResultDTO:
+        from api_gateway.infrastructure.grpc_proxies import testcase_config_service
+        return _wrap(testcase_config_service.list_revisions(tc_id, include_snapshot))
+
+    def get_revision_detail(self, tc_id, revision_no) -> CommandResultDTO:
+        from api_gateway.infrastructure.grpc_proxies import testcase_config_service
+        return _wrap(testcase_config_service.get_revision_detail(tc_id, revision_no))
+
     def list_testcases(self, **kwargs) -> CommandResultDTO:
         from api_gateway.infrastructure.grpc_proxies import testcase_config_service
         return _wrap(testcase_config_service.list_testcases(**kwargs))

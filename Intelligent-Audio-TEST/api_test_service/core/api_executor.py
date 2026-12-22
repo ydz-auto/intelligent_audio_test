@@ -403,7 +403,7 @@ class APIExecutor(BaseExecutor):
         algorithm_type = data.get('algorithm_type', 'translation')
         case_algorithm_params = data.get('case_algorithm_params')
 
-        case_config = self._load_case_config(test_case_id)
+        case_config = self._load_case_config(test_case_id, data.get('_case_snapshot'))
 
         lane = lane_of(bool(data.get('streaming')))
         if lane is ExecutionLane.STREAMING:
@@ -755,10 +755,16 @@ class APIExecutor(BaseExecutor):
         self._log_case_result(task_id, case_name, result_obj, ref_fields,
                               algorithm_type=algorithm_type, test_case_id=test_case_id)
 
-    def _load_case_config(self, test_case_id):
-        """加载用例配置，注入 algorithm_params 和 reference_params"""
+    def _load_case_config(self, test_case_id, case_snapshot=None):
+        """加载用例配置，注入 algorithm_params 和 reference_params。
+
+        优先使用任务锁定的用例快照（case_snapshot），无快照时回退实时详情。
+        """
         try:
-            case_data = dto_to_dict(_testcase_acl.get_test_case_detail(test_case_id)) or {}
+            if isinstance(case_snapshot, dict) and case_snapshot:
+                case_data = case_snapshot
+            else:
+                case_data = dto_to_dict(_testcase_acl.get_test_case_detail(test_case_id)) or {}
             if not case_data:
                 return {}
             case_config = merge_round_algorithm_params(
@@ -807,13 +813,14 @@ class APIExecutor(BaseExecutor):
         if not task:
             raise ValueError(f"找不到任务，ID: {task_id}")
 
-        # 通过 ACL 仓储查询 TestCase 详情
+        # 用例版本锁定：优先读 TaskCase 冻结快照，历史任务回退实时详情
         tc_rel_test_case_id = tc_rel.get('test_case_id')
-        case = None
-        try:
-            case = dto_to_dict(_testcase_acl.get_test_case_detail(tc_rel_test_case_id)) or {}
-        except Exception as e:
-            self._log(level='WARNING', content=f"查询 TestCase 失败: {e}", task_id=task_id)
+        case = tc_rel.get('case_snapshot') if isinstance(tc_rel.get('case_snapshot'), dict) else None
+        if not case:
+            try:
+                case = dto_to_dict(_testcase_acl.get_test_case_detail(tc_rel_test_case_id)) or {}
+            except Exception as e:
+                self._log(level='WARNING', content=f"查询 TestCase 失败: {e}", task_id=task_id)
         if not case:
             raise ValueError(f"找不到测试用例，ID: {tc_rel_test_case_id}")
 
@@ -855,7 +862,8 @@ class APIExecutor(BaseExecutor):
         case_protocol = getattr(processed_api_configs[0], 'protocol', None) or APIProtocol.HTTP.value
 
         audio_data, total_audio_duration, error_msg = self._get_audio_data(
-            tc_rel_test_case_id, case_device_type, case_name, task_id, tc_rel_id_local
+            tc_rel_test_case_id, case_device_type, case_name, task_id, tc_rel_id_local,
+            case_snapshot=case,
         )
         if error_msg:
             return False, None
@@ -912,6 +920,7 @@ class APIExecutor(BaseExecutor):
             'reference_params_col': (
                 reference_params_col
                 if isinstance(reference_params_col, list) else None),
+            '_case_snapshot': case,
         }
 
     def _get_api_configs(self, task_id, api_id=None):
@@ -1006,14 +1015,18 @@ class APIExecutor(BaseExecutor):
             algorithm_type = 'translation'
         return algorithm_type
 
-    def _get_audio_data(self, test_case_id, device_type, case_name, task_id, tc_rel_id):
+    def _get_audio_data(self, test_case_id, device_type, case_name, task_id, tc_rel_id,
+                        case_snapshot=None):
         """获取音频数据，返回 (audio_data, total_duration, error_msg)
 
-        通过 gRPC 查询 TestCase 配置和 Audio 信息。
+        优先使用任务冻结的用例快照，无快照时通过 gRPC 查询 TestCase 配置。
         """
-        # 通过 ACL 仓储查询 TestCase 配置
+        # 优先读任务锁定的用例快照，历史任务回退 gRPC 实时详情
         try:
-            case = dto_to_dict(_testcase_acl.get_test_case_detail(test_case_id)) or {}
+            if isinstance(case_snapshot, dict) and case_snapshot:
+                case = case_snapshot
+            else:
+                case = dto_to_dict(_testcase_acl.get_test_case_detail(test_case_id)) or {}
             if not case:
                 error_msg = "找不到测试用例"
                 self._log('ERROR', f"API 用例执行失败: {error_msg}", task_id)

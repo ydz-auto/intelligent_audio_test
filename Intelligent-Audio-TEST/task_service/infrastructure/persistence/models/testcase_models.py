@@ -10,7 +10,7 @@ shared/models/models/testcase_models.py 改为从这里 re-export。
 from shared.models.database import Base, utc8now, utcnow
 from sqlalchemy import (
     func, Column, Integer, BigInteger, String, Text, DateTime, Boolean,
-    JSON, ForeignKey, Float,
+    JSON, ForeignKey, Float, UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -114,6 +114,12 @@ class TestCase(Base):
     # 用例建/改后 task_service 需按本列做「取最宽松」聚合，把引用音频可见性经 gRPC 同步
     visibility = Column(String(20), nullable=False, default='shared', server_default='shared',
                         comment='数据可见性（shared/private，INT-423）')
+    # 用例版本化：当前工作副本对应的隐性审计修订号 / 最近一次显性版本
+    current_revision_no = Column(Integer, nullable=True, default=0, server_default='0',
+                                 comment='当前工作副本对应的最新隐性修订号（每次写入+1）')
+    current_version_id = Column(String(50), nullable=True, comment='最近一次显式版本的 ID')
+    current_version_name = Column(String(64), nullable=True, comment='最近一次显式版本名称（精确到分钟的日期时间）')
+    current_version_revision_no = Column(Integer, nullable=True, comment='最近一次显式版本对应的修订号（判断是否存在未打版本修改）')
     updated_by_user_id = Column(BigInteger, nullable=True, comment='最后更新者用户ID')
     created_at = Column(DateTime, default=utc8now, server_default=func.now(), nullable=False, comment='创建时间')
     updated_at = Column(DateTime, default=utc8now, server_default=func.now(), onupdate=utc8now, nullable=False, comment='更新时间')
@@ -140,4 +146,47 @@ class TestCaseTag(Base):
     tag_id = Column(BigInteger, comment='关联标签ID')
     created_by_user_id = Column(BigInteger, nullable=True, index=True, comment='创建者用户ID')
     updated_by_user_id = Column(BigInteger, nullable=True, comment='最后更新者用户ID')
+    created_at = Column(DateTime, default=utc8now, server_default=func.now(), nullable=False, comment='创建时间')
+
+
+class TestCaseRevision(Base):
+    """测试用例隐性审计修订（每次写入自动追加，永不原地修改）。
+
+    快照保存该次写入后的完整用例内容（含标签名），用于审计追溯、任意修订
+    对比与从历史修订恢复。用户不可见，仅审计入口与版本创建引用。
+    """
+    _PK_BIGINT = BigInteger().with_variant(Integer, 'sqlite')
+    __tablename__ = 'test_case_revisions'
+    __table_args__ = (
+        UniqueConstraint('test_case_id', 'revision_no', name='uq_test_case_revision_no'),
+    )
+    id = Column(_PK_BIGINT, primary_key=True, autoincrement=True, comment='修订唯一ID')
+    test_case_id = Column(String(50), nullable=False, index=True, comment='关联测试用例ID')
+    revision_no = Column(Integer, nullable=False, comment='用例内递增修订号（从 1 开始）')
+    snapshot = Column(JSON, nullable=False, comment='该修订的完整用例快照')
+    change_type = Column(String(30), nullable=False, default='update', comment='变更类型：create/update/batch_update/import/copy/rollback/refresh/...')
+    change_source = Column(String(50), nullable=True, comment='具体写入来源（update/batch_action/import/...）')
+    change_note = Column(Text, nullable=True, comment='修改说明')
+    batch_id = Column(String(50), nullable=True, index=True, comment='批量操作批次号')
+    created_by_user_id = Column(BigInteger, nullable=True, comment='操作人用户ID')
+    created_at = Column(DateTime, default=utc8now, server_default=func.now(), nullable=False, comment='创建时间')
+
+
+class TestCaseVersion(Base):
+    """测试用例显式版本（用户主动创建，按日期时间命名精确到分钟）。
+
+    版本内容为创建时刻的完整快照副本，创建后不可修改；任务创建时锁定
+    当前工作副本（含对应修订），版本仅用于查看/对比/回滚/选择执行。
+    """
+    __tablename__ = 'test_case_versions'
+    __table_args__ = (
+        UniqueConstraint('test_case_id', 'version_name', name='uq_test_case_version_name'),
+    )
+    id = Column(String(50), primary_key=True, comment='版本唯一ID')
+    test_case_id = Column(String(50), nullable=False, index=True, comment='关联测试用例ID')
+    version_name = Column(String(64), nullable=False, comment='版本名称：YYYY-MM-DD HH:MM（东八区）')
+    revision_no = Column(Integer, nullable=False, comment='创建版本时对应的隐性修订号')
+    snapshot = Column(JSON, nullable=False, comment='版本完整快照（不可变）')
+    note = Column(Text, nullable=True, comment='版本说明')
+    created_by_user_id = Column(BigInteger, nullable=True, comment='创建人用户ID')
     created_at = Column(DateTime, default=utc8now, server_default=func.now(), nullable=False, comment='创建时间')

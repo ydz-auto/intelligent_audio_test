@@ -67,6 +67,73 @@ export interface TestCaseListItem {
   algorithmParams?: unknown
   /** 参考参数独立列（按轮分组 [{round_number, reference_params_path}]；保存原样回传） */
   referenceParams?: unknown
+  /** 用例版本化：当前工作副本隐性修订号 */
+  currentRevisionNo?: number | null
+  /** 最近一次显式版本 ID */
+  currentVersionId?: string | null
+  /** 最近一次显式版本名称（YYYY-MM-DD HH:MM） */
+  currentVersionName?: string | null
+  /** 当前工作副本相对最近显式版本是否有未打版本的修改 */
+  hasUnversionedChanges?: boolean | null
+}
+
+/** 用例显式版本（用户主动创建，版本名按日期时间精确到分钟） */
+export interface TestCaseVersion {
+  id: string
+  testCaseId: string
+  versionName: string
+  revisionNo: number
+  note: string | null
+  createdByUserId: number | null
+  createdAt: string | null
+  isCurrent: boolean
+  snapshot?: Record<string, unknown> | null
+}
+
+/** 用例版本列表响应 */
+export interface TestCaseVersionList {
+  items: TestCaseVersion[]
+  total: number
+  currentVersionId: string | null
+  currentVersionName: string | null
+  currentRevisionNo: number | null
+  hasUnversionedChanges: boolean
+}
+
+/** 版本快照字段级差异项 */
+export interface TestCaseVersionDiffChange {
+  path: string
+  before: unknown
+  after: unknown
+}
+
+/** 版本对比结果 */
+export interface TestCaseVersionDiff {
+  from: { id: string; versionName: string | null; revisionNo?: number | null }
+  to: { id: string; versionName: string | null; revisionNo?: number | null }
+  changes: TestCaseVersionDiffChange[]
+  hasChanges: boolean
+}
+
+/** 用例隐性审计修订（每次写入自动追加） */
+export interface TestCaseRevision {
+  id: number
+  testCaseId: string
+  revisionNo: number
+  changeType: string
+  changeSource: string | null
+  changeNote: string | null
+  batchId: string | null
+  createdByUserId: number | null
+  createdAt: string | null
+  snapshot?: Record<string, unknown> | null
+}
+
+/** 用例修订列表响应 */
+export interface TestCaseRevisionList {
+  items: TestCaseRevision[]
+  total: number
+  currentRevisionNo: number | null
 }
 
 /** 评估维度简报（testcase.py TestCaseDimensionBrief） */

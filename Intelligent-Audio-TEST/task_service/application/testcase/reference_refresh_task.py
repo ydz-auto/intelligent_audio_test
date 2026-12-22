@@ -150,6 +150,18 @@ class ReferenceRefreshTask:
                 try:
                     refresher(tc)
                     tc.updated_at = datetime.now(_CST)
+                    try:
+                        from task_service.application.testcase.testcase_version_service import (
+                            testcase_version_service,
+                        )
+                        testcase_version_service.record_revision(
+                            tc, change_type='batch_update',
+                            change_source='async_refresh_reference',
+                            change_note='异步刷新参考参数',
+                            batch_id=self.task_id,
+                        )
+                    except Exception:
+                        logger.warning("记录异步刷新修订失败 tc_id=%s", tc.id, exc_info=True)
                     testcase_repository.flush()
                     self.updated_count += 1
 

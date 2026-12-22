@@ -16,7 +16,7 @@
  * - footer 底栏（任务人工/AI 复核入口）、expandedContent 展开详情（报告 CaseReportDetail）。
  * INT-486 用例不分类型口径：不落「类型徽章」（V9.7.10 基准含类型徽章，口径定稿移除）。
  */
-import { Clock3, Copy, Pencil, Play, RotateCcw, Star, Trash2 } from 'lucide-react'
+import { Clock3, Copy, History, Pencil, Play, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
@@ -58,6 +58,10 @@ export interface CaseCardItem {
   createdByUserId?: number | null
   updatedByUserId?: number | null
   audioCount?: number | null
+  /** 用例版本化：当前显式版本名称（YYYY-MM-DD HH:MM）/ 未打版本修改标记 */
+  currentVersionName?: string | null
+  currentRevisionNo?: number | null
+  hasUnversionedChanges?: boolean | null
 }
 
 /** 行内操作五钮回调（11_用例域.md §3.3.2；回收站态换 恢复/彻底删除两钮） */
@@ -69,6 +73,8 @@ export interface CaseCardCallbacks<T extends CaseCardItem = TestCaseListItem> {
   onDelete: (caseItem: T) => void
   onRestore: (caseItem: T) => void
   onPurge: (caseItem: T) => void
+  /** 版本历史入口（可选；未传时不显示版本按钮） */
+  onHistory?: (caseItem: T) => void
 }
 
 export interface CaseCardProps<T extends CaseCardItem> {
@@ -206,6 +212,7 @@ export function CaseCard<T extends CaseCardItem>({
   const hasBadges =
     badgeLeading != null ||
     Boolean(algorithmLabel) ||
+    Boolean(caseItem.currentVersionName) ||
     (caseItem.totalDuration != null && caseItem.totalDuration > 0) ||
     (caseItem.rounds != null && caseItem.rounds > 0)
 
@@ -331,6 +338,12 @@ export function CaseCard<T extends CaseCardItem>({
                           />,
                           () => callbacks.onFavorite(caseItem)
                         )}
+                        {callbacks.onHistory &&
+                          actionBtn(
+                            '版本历史',
+                            <History aria-hidden='true' className='size-4' />,
+                            () => callbacks.onHistory?.(caseItem)
+                          )}
                         {actionBtn(
                           '编辑用例',
                           <Pencil aria-hidden='true' className='size-4' />,
@@ -371,6 +384,20 @@ export function CaseCard<T extends CaseCardItem>({
                   className='rounded-md px-1.5 font-mono text-[11px] tabular-nums'
                 >
                   {caseItem.rounds} 轮
+                </Badge>
+              )}
+              {caseItem.currentVersionName && (
+                <Badge
+                  variant='outline'
+                  className='rounded-md px-1.5 font-mono text-[11px] tabular-nums'
+                  title={
+                    caseItem.hasUnversionedChanges
+                      ? '基于该版本存在未生成新版本的修改'
+                      : '当前显式版本'
+                  }
+                >
+                  版本 {caseItem.currentVersionName}
+                  {caseItem.hasUnversionedChanges ? ' · 有修改' : ''}
                 </Badge>
               )}
             </div>

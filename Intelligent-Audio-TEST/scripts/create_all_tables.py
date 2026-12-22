@@ -28,7 +28,8 @@ import os
 # INT-2551：agent_skill_review（TENANT 级审核链）113 → 114
 # INT-2601：agent_hidden_message（会话内删除消息的隐藏集合）114 → 115
 # LLM 分析：analysis_service.analysis_records 115 → 116
-EXPECTED_TABLE_COUNT = 116
+# 用例版本化：test_case_revisions / test_case_versions 118 → 120
+EXPECTED_TABLE_COUNT = 120
 
 # 确保项目根目录在 sys.path 中
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +46,7 @@ def _import_all_models():
     from task_service.infrastructure.persistence.models import (  # noqa: F401
         Task, TaskTag, TaskCase, TaskDevice, TaskAPI, TaskMergeRelation,
         TestResult, TagCategory, Tag, TestCaseGroup, TestCase, TestCaseTag,
+        TestCaseGroupStats, TestCaseRevision, TestCaseVersion,
         EvaluationStrategy, Log, Favorite, TestResultReview, AiReview,
         DataTransferSourceMap,
     )

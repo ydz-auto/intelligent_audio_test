@@ -125,6 +125,12 @@ class TaskCase(Base):
     device_id = Column(String(50), nullable=True, comment='被测设备ID (physical=设备ID / http_api|websocket_api=api.id)')
     # 实验室扩展：用例级实验室归属（可空=通用任务，随设备选择按实验室过滤）
     lab_id = Column(Integer, nullable=True, index=True, comment='关联实验室ID (实验室扩展)')
+    # 用例版本锁定：建任务时冻结当前工作副本快照，执行/重跑/重评估均读快照，
+    # 用例后续编辑或回滚不影响已创建任务
+    case_revision_no = Column(Integer, nullable=True, comment='建任务时锁定的用例隐性修订号')
+    case_version_id = Column(String(50), nullable=True, comment='建任务时对应的显式版本ID（可空）')
+    case_version_name = Column(String(64), nullable=True, comment='建任务时对应的显式版本名称（日期时间）')
+    case_snapshot = Column(JSON, nullable=True, comment='建任务时冻结的完整用例快照（执行锁定口径）')
 
 
 class TaskDevice(Base):

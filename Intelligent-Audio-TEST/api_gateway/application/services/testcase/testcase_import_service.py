@@ -644,6 +644,10 @@ class TestCaseImportService:
         """按重复策略落库，返回用例 id（覆盖=更新；副本=改名新建）"""
         if existing_tc and on_duplicate == TestCaseDuplicateStrategy.OVERWRITE:
             case_id = existing_tc.get('id')
+            # 用例版本化：导入覆盖记为一条隐性审计修订（默认不自动生成正式版本）
+            tc_payload = dict(tc_payload)
+            tc_payload['change_source'] = 'import'
+            tc_payload.setdefault('change_note', '导入覆盖更新')
             res = _testcase_acl.update(case_id, tc_payload)
             if not res.get('success'):
                 raise Exception(f"覆盖用例失败: {res.get('message')}")
@@ -654,6 +658,9 @@ class TestCaseImportService:
             tc_payload['name'] = TestCaseImportService._build_copy_name(
                 tc_payload['name'], group)
 
+        tc_payload = dict(tc_payload)
+        tc_payload.setdefault('change_source', 'import')
+        tc_payload.setdefault('change_note', '导入创建')
         res = _testcase_acl.create(tc_payload)
         if not res.get('success'):
             raise Exception(f"创建用例失败: {res.get('message')}")

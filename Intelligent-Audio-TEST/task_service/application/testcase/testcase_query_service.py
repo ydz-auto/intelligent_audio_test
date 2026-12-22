@@ -138,6 +138,15 @@ class TestCaseQueryService:
                     # INT-539：lab 归属透出（config JSONB 解析；通用用例 lab_id=null）
                     'lab_id': lab_id,
                     'lab_name': lab_map.get(lab_id) if lab_id else None,
+                    # 用例版本化：当前工作副本修订号 / 最近显式版本（日期时间命名）
+                    'current_revision_no': getattr(tc, 'current_revision_no', None),
+                    'current_version_id': getattr(tc, 'current_version_id', None),
+                    'current_version_name': getattr(tc, 'current_version_name', None),
+                    'has_unversioned_changes': bool(
+                        getattr(tc, 'current_revision_no', None)
+                        and getattr(tc, 'current_revision_no', 0)
+                        != (getattr(tc, 'current_version_revision_no', None) or 0)
+                    ),
                 })
 
             return {
@@ -500,6 +509,15 @@ class TestCaseQueryService:
             'visibility': getattr(tc, 'visibility', 'shared'),
             'created_by_user_id': getattr(tc, 'created_by_user_id', None),
             'updated_by_user_id': getattr(tc, 'updated_by_user_id', None),
+            # 用例版本化：当前工作副本修订号 / 最近显式版本
+            'current_revision_no': getattr(tc, 'current_revision_no', None),
+            'current_version_id': getattr(tc, 'current_version_id', None),
+            'current_version_name': getattr(tc, 'current_version_name', None),
+            'has_unversioned_changes': bool(
+                getattr(tc, 'current_revision_no', None)
+                and getattr(tc, 'current_revision_no', 0)
+                != (getattr(tc, 'current_version_revision_no', None) or 0)
+            ),
         }
 
     def get_testcase_stats(self) -> dict:

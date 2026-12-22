@@ -462,6 +462,15 @@ service TestCaseConfigService {
   rpc BatchActionTestCases(BatchActionTestCasesRequest) returns (TestCaseConfigResponse);
   rpc UpdateTestCaseRefParams(UpdateTestCaseRefParamsRequest) returns (TestCaseConfigResponse);
 
+  // ---- 用例版本化（隐性修订审计 + 显式版本）----
+  rpc CreateTestCaseVersion(CreateTestCaseVersionRequest) returns (TestCaseConfigResponse);
+  rpc ListTestCaseVersions(ListTestCaseVersionsRequest) returns (TestCaseConfigResponse);
+  rpc GetTestCaseVersionDetail(GetTestCaseVersionDetailRequest) returns (TestCaseConfigResponse);
+  rpc DiffTestCaseVersions(DiffTestCaseVersionsRequest) returns (TestCaseConfigResponse);
+  rpc RollbackTestCaseVersion(RollbackTestCaseVersionRequest) returns (TestCaseConfigResponse);
+  rpc ListTestCaseRevisions(ListTestCaseRevisionsRequest) returns (TestCaseConfigResponse);
+  rpc GetTestCaseRevisionDetail(GetTestCaseRevisionDetailRequest) returns (TestCaseConfigResponse);
+
   // ---- 读操作 ----
   rpc ListTestCases(ListTestCasesRequest) returns (TestCaseConfigResponse);
   rpc GetTestCaseDetail(GetTestCaseDetailRequest) returns (TestCaseConfigResponse);
@@ -503,6 +512,35 @@ message UpdateTestCaseRefParamsRequest {
   string tc_id = 1;
   int32 round_number = 2;
   string data = 3;  // JSON: {referenceParams}
+}
+message CreateTestCaseVersionRequest {
+  string tc_id = 1;
+  string data = 2;  // JSON: {note?, version_name?}
+}
+message ListTestCaseVersionsRequest {
+  string tc_id = 1;
+}
+message GetTestCaseVersionDetailRequest {
+  string tc_id = 1;
+  string version_id = 2;  // 版本 ID 或版本名（YYYY-MM-DD HH:MM）
+}
+message DiffTestCaseVersionsRequest {
+  string tc_id = 1;
+  string from_version = 2;  // 版本 ID / 版本名 / 'current'
+  string to_version = 3;
+}
+message RollbackTestCaseVersionRequest {
+  string tc_id = 1;
+  string version_id = 2;
+  string data = 3;  // JSON: {note?, create_version?}
+}
+message ListTestCaseRevisionsRequest {
+  string tc_id = 1;
+  bool include_snapshot = 2;
+}
+message GetTestCaseRevisionDetailRequest {
+  string tc_id = 1;
+  int32 revision_no = 2;
 }
 message ListTestCasesRequest {
   int32 page = 1;

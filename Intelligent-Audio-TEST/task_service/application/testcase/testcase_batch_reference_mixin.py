@@ -150,5 +150,17 @@ class TestCaseReferenceRefreshMixin:
                     updated_count += 1
                 except Exception as e:
                     logger.error(f"[refresh_reference] 处理用例 {tc.id} 失败: {e}")
+            try:
+                from task_service.application.testcase.testcase_version_service import (
+                    testcase_version_service,
+                )
+                for tc in test_cases:
+                    testcase_version_service.record_revision(
+                        tc, change_type='batch_update',
+                        change_source='batch:refresh_reference',
+                        change_note=data.get('change_note') or '批量刷新参考参数',
+                    )
+            except Exception:
+                logger.warning("[refresh_reference] 记录用例修订失败", exc_info=True)
             self.repo.commit()
             return f"已成功刷新 {updated_count} 个用例的参考参数"

@@ -316,6 +316,29 @@ class TestCaseCrudService:
                 except Exception as e:
                     logger.warning(f"刷新参考文本失败: {e}")
 
+                # 用例版本化：创建即记录 r1 隐性修订并生成初始显式版本（日期时间命名）
+                # 版本表缺失/异常时不阻断用例创建（如最小化单测建表集合）
+                _init_version = None
+                try:
+                    from task_service.application.testcase.testcase_version_service import (
+                        testcase_version_service,
+                    )
+                    from shared.models.database import get_db_session
+                    _ver_svc = testcase_version_service
+                    _create_source = data.get('change_source') or 'create'
+                    _ver_svc.record_revision(
+                        new_tc,
+                        change_type='import' if _create_source == 'import' else 'create',
+                        change_source=_create_source,
+                        change_note=data.get('change_note') or '创建用例',
+                    )
+                    _init_version = _ver_svc.create_version_for_case(
+                        get_db_session(), new_tc,
+                        note=data.get('version_note') or '初始版本',
+                    )
+                except Exception as e:
+                    logger.warning(f"创建用例修订/版本记录失败（不阻断保存）: {e}", exc_info=True)
+
                 self.repo.commit()
 
                 # INT-464 数据可见性：用例建后把引用音频 visibility 经 gRPC 同步过来
@@ -337,7 +360,17 @@ class TestCaseCrudService:
                 except Exception:
                     logger.warning("创建测试用例后刷新统计缓存失败", exc_info=True)
 
-                return {'success': True, 'message': '测试用例创建成功', 'data': {'id': tc_id}, 'code': 201}
+                return {
+                    'success': True,
+                    'message': '测试用例创建成功',
+                    'data': {
+                        'id': tc_id,
+                        'revision_no': getattr(new_tc, 'current_revision_no', None),
+                        'version_name': getattr(new_tc, 'current_version_name', None),
+                        'version': _init_version,
+                    },
+                    'code': 201,
+                }
             except Exception:
                 self.repo.rollback()
                 raise
@@ -371,6 +404,32 @@ class TestCaseCrudService:
                 check_object_visible(tc, _uid, _is_admin)
             except PermissionError as e:
                 return {'success': False, 'message': str(e), 'data': None, 'code': 403}
+
+            # 用例版本化：旧数据首次写入前先补基线修订；可选乐观锁校验 base_revision_no
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            _ver_svc = testcase_version_service
+            try:
+                _ver_svc.ensure_baseline(tc, with_version=True)
+            except Exception as e:
+                logger.warning(f"补齐用例基线修订失败（不阻断保存）: {e}", exc_info=True)
+            _base_rev = data.get('base_revision_no')
+            if _base_rev is not None:
+                try:
+                    _base_rev_int = int(_base_rev)
+                except (TypeError, ValueError):
+                    _base_rev_int = None
+                if _base_rev_int is not None and _base_rev_int != (tc.current_revision_no or 0):
+                    return {
+                        'success': False,
+                        'message': '用例已被其他人修改，请刷新后重试',
+                        'data': {
+                            'current_revision_no': tc.current_revision_no,
+                            'current_version_name': getattr(tc, 'current_version_name', None),
+                        },
+                        'code': 409,
+                    }
 
             current_config = tc.config or {}
 
@@ -557,6 +616,28 @@ class TestCaseCrudService:
                 except Exception as e:
                     logger.warning(f"刷新参考文本失败: {e}")
 
+            # 隐性审计修订（每次写入自动追加）；用户显式要求时才生成正式版本
+            _change_note = data.get('change_note')
+            _revision_info = None
+            _created_version = None
+            try:
+                from shared.models.database import get_db_session
+                self.repo.flush()
+                _revision_info = _ver_svc.record_revision(
+                    tc,
+                    change_type='update',
+                    change_source=data.get('change_source') or 'update',
+                    change_note=_change_note,
+                )
+                if data.get('create_version'):
+                    _created_version = _ver_svc.create_version_for_case(
+                        get_db_session(), tc,
+                        note=data.get('version_note') or _change_note,
+                    )
+            except Exception as e:
+                logger.warning(f"用例修订/版本记录失败（不阻断保存）: {e}", exc_info=True)
+                _created_version = None
+
             try:
                 self.repo.commit()
 
@@ -584,7 +665,16 @@ class TestCaseCrudService:
                 except Exception:
                     logger.warning("更新测试用例后刷新统计缓存失败", exc_info=True)
 
-                return {'success': True, 'message': '测试用例更新成功', 'data': None}
+                return {
+                    'success': True,
+                    'message': '测试用例更新成功',
+                    'data': {
+                        'revision_no': getattr(tc, 'current_revision_no', None),
+                        'revision': _revision_info,
+                        'version': _created_version,
+                        'version_name': getattr(tc, 'current_version_name', None),
+                    },
+                }
             except Exception:
                 self.repo.rollback()
                 raise
@@ -674,6 +764,22 @@ class TestCaseCrudService:
                 except Exception as e:
                     logger.warning(f"刷新参考文本失败: {e}")
 
+                # 用例版本化：复制生成新用例 → r1 + 初始版本（表缺失/异常不阻断复制）
+                try:
+                    from task_service.application.testcase.testcase_version_service import (
+                        testcase_version_service,
+                    )
+                    from shared.models.database import get_db_session
+                    testcase_version_service.record_revision(
+                        new_tc, change_type='copy', change_source='copy',
+                        change_note=f'复制自用例 {tc_id}',
+                    )
+                    testcase_version_service.create_version_for_case(
+                        get_db_session(), new_tc, note='初始版本',
+                    )
+                except Exception as e:
+                    logger.warning(f"复制用例修订/版本记录失败（不阻断保存）: {e}", exc_info=True)
+
                 self.repo.commit()
 
                 # INT-464 数据可见性：复制用例同样触发引用音频可见性跟随同步
@@ -758,6 +864,17 @@ class TestCaseCrudService:
             # 只回写独立列，不把路径写回 config.rounds（卡面 §六.4）
             tc.reference_params = upsert_round_ref_path(
                 tc.reference_params, round_number, stored_path)
+            try:
+                from task_service.application.testcase.testcase_version_service import (
+                    testcase_version_service,
+                )
+                testcase_version_service.ensure_baseline(tc, with_version=True)
+                testcase_version_service.record_revision(
+                    tc, change_type='update', change_source='update_ref_params',
+                    change_note=data.get('changeNote') or data.get('change_note'),
+                )
+            except Exception as e:
+                logger.warning(f"参考参数更新记录修订失败（不阻断保存）: {e}", exc_info=True)
             self.repo.commit()
 
             return {

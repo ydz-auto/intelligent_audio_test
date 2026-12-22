@@ -55,16 +55,18 @@ class DbMixin:
         if not task:
             return {'success': False, 'error': "任务不存在"}
 
-        # 通过 gRPC 查询 TestCase 详情
+        # 用例版本锁定：优先使用建任务时冻结在 TaskCase 上的快照，保证执行/重跑
+        # 不受用例后续编辑影响；历史任务（无快照）回退实时详情 gRPC。
         tc_rel_test_case_id = tc_rel.get('test_case_id')
-        case = None
-        try:
-            tc_stub = self._get_task_data_acl()._get_testcase_stub()
-            resp = tc_stub.GetTestCaseDetail(task_pb.GetTestCaseDetailRequest(tc_id=str(tc_rel_test_case_id)))
-            if resp.success:
-                case = _loads(resp.data, {}) or {}
-        except Exception as e:
-            self._log(level='WARNING', content=f"查询 TestCase 失败: {e}", task_id=task_id)
+        case = tc_rel.get('case_snapshot') if isinstance(tc_rel.get('case_snapshot'), dict) else None
+        if not case:
+            try:
+                tc_stub = self._get_task_data_acl()._get_testcase_stub()
+                resp = tc_stub.GetTestCaseDetail(task_pb.GetTestCaseDetailRequest(tc_id=str(tc_rel_test_case_id)))
+                if resp.success:
+                    case = _loads(resp.data, {}) or {}
+            except Exception as e:
+                self._log(level='WARNING', content=f"查询 TestCase 失败: {e}", task_id=task_id)
         if not case:
             return {'success': False, 'error': "找不到测试用例"}
 

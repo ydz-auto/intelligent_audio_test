@@ -5,7 +5,7 @@ import warnings
 
 import task_service_pb2 as task__service__pb2
 
-GRPC_GENERATED_VERSION = '1.83.0'
+GRPC_GENERATED_VERSION = '1.85.3'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -3021,6 +3021,41 @@ class TestCaseConfigServiceStub:
                 request_serializer=task__service__pb2.UpdateTestCaseRefParamsRequest.SerializeToString,
                 response_deserializer=task__service__pb2.TestCaseConfigResponse.FromString,
                 _registered_method=True)
+        self.CreateTestCaseVersion = channel.unary_unary(
+                '/task_service.TestCaseConfigService/CreateTestCaseVersion',
+                request_serializer=task__service__pb2.CreateTestCaseVersionRequest.SerializeToString,
+                response_deserializer=task__service__pb2.TestCaseConfigResponse.FromString,
+                _registered_method=True)
+        self.ListTestCaseVersions = channel.unary_unary(
+                '/task_service.TestCaseConfigService/ListTestCaseVersions',
+                request_serializer=task__service__pb2.ListTestCaseVersionsRequest.SerializeToString,
+                response_deserializer=task__service__pb2.TestCaseConfigResponse.FromString,
+                _registered_method=True)
+        self.GetTestCaseVersionDetail = channel.unary_unary(
+                '/task_service.TestCaseConfigService/GetTestCaseVersionDetail',
+                request_serializer=task__service__pb2.GetTestCaseVersionDetailRequest.SerializeToString,
+                response_deserializer=task__service__pb2.TestCaseConfigResponse.FromString,
+                _registered_method=True)
+        self.DiffTestCaseVersions = channel.unary_unary(
+                '/task_service.TestCaseConfigService/DiffTestCaseVersions',
+                request_serializer=task__service__pb2.DiffTestCaseVersionsRequest.SerializeToString,
+                response_deserializer=task__service__pb2.TestCaseConfigResponse.FromString,
+                _registered_method=True)
+        self.RollbackTestCaseVersion = channel.unary_unary(
+                '/task_service.TestCaseConfigService/RollbackTestCaseVersion',
+                request_serializer=task__service__pb2.RollbackTestCaseVersionRequest.SerializeToString,
+                response_deserializer=task__service__pb2.TestCaseConfigResponse.FromString,
+                _registered_method=True)
+        self.ListTestCaseRevisions = channel.unary_unary(
+                '/task_service.TestCaseConfigService/ListTestCaseRevisions',
+                request_serializer=task__service__pb2.ListTestCaseRevisionsRequest.SerializeToString,
+                response_deserializer=task__service__pb2.TestCaseConfigResponse.FromString,
+                _registered_method=True)
+        self.GetTestCaseRevisionDetail = channel.unary_unary(
+                '/task_service.TestCaseConfigService/GetTestCaseRevisionDetail',
+                request_serializer=task__service__pb2.GetTestCaseRevisionDetailRequest.SerializeToString,
+                response_deserializer=task__service__pb2.TestCaseConfigResponse.FromString,
+                _registered_method=True)
         self.ListTestCases = channel.unary_unary(
                 '/task_service.TestCaseConfigService/ListTestCases',
                 request_serializer=task__service__pb2.ListTestCasesRequest.SerializeToString,
@@ -3119,6 +3154,49 @@ class TestCaseConfigServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def UpdateTestCaseRefParams(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateTestCaseVersion(self, request, context):
+        """---- 用例版本化（隐性修订审计 + 显式版本）----
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListTestCaseVersions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetTestCaseVersionDetail(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DiffTestCaseVersions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RollbackTestCaseVersion(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListTestCaseRevisions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetTestCaseRevisionDetail(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -3231,6 +3309,41 @@ def add_TestCaseConfigServiceServicer_to_server(servicer, server):
             'UpdateTestCaseRefParams': grpc.unary_unary_rpc_method_handler(
                     servicer.UpdateTestCaseRefParams,
                     request_deserializer=task__service__pb2.UpdateTestCaseRefParamsRequest.FromString,
+                    response_serializer=task__service__pb2.TestCaseConfigResponse.SerializeToString,
+            ),
+            'CreateTestCaseVersion': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateTestCaseVersion,
+                    request_deserializer=task__service__pb2.CreateTestCaseVersionRequest.FromString,
+                    response_serializer=task__service__pb2.TestCaseConfigResponse.SerializeToString,
+            ),
+            'ListTestCaseVersions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTestCaseVersions,
+                    request_deserializer=task__service__pb2.ListTestCaseVersionsRequest.FromString,
+                    response_serializer=task__service__pb2.TestCaseConfigResponse.SerializeToString,
+            ),
+            'GetTestCaseVersionDetail': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTestCaseVersionDetail,
+                    request_deserializer=task__service__pb2.GetTestCaseVersionDetailRequest.FromString,
+                    response_serializer=task__service__pb2.TestCaseConfigResponse.SerializeToString,
+            ),
+            'DiffTestCaseVersions': grpc.unary_unary_rpc_method_handler(
+                    servicer.DiffTestCaseVersions,
+                    request_deserializer=task__service__pb2.DiffTestCaseVersionsRequest.FromString,
+                    response_serializer=task__service__pb2.TestCaseConfigResponse.SerializeToString,
+            ),
+            'RollbackTestCaseVersion': grpc.unary_unary_rpc_method_handler(
+                    servicer.RollbackTestCaseVersion,
+                    request_deserializer=task__service__pb2.RollbackTestCaseVersionRequest.FromString,
+                    response_serializer=task__service__pb2.TestCaseConfigResponse.SerializeToString,
+            ),
+            'ListTestCaseRevisions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListTestCaseRevisions,
+                    request_deserializer=task__service__pb2.ListTestCaseRevisionsRequest.FromString,
+                    response_serializer=task__service__pb2.TestCaseConfigResponse.SerializeToString,
+            ),
+            'GetTestCaseRevisionDetail': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTestCaseRevisionDetail,
+                    request_deserializer=task__service__pb2.GetTestCaseRevisionDetailRequest.FromString,
                     response_serializer=task__service__pb2.TestCaseConfigResponse.SerializeToString,
             ),
             'ListTestCases': grpc.unary_unary_rpc_method_handler(
@@ -3456,6 +3569,195 @@ class TestCaseConfigService:
             target,
             '/task_service.TestCaseConfigService/UpdateTestCaseRefParams',
             task__service__pb2.UpdateTestCaseRefParamsRequest.SerializeToString,
+            task__service__pb2.TestCaseConfigResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateTestCaseVersion(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/task_service.TestCaseConfigService/CreateTestCaseVersion',
+            task__service__pb2.CreateTestCaseVersionRequest.SerializeToString,
+            task__service__pb2.TestCaseConfigResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTestCaseVersions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/task_service.TestCaseConfigService/ListTestCaseVersions',
+            task__service__pb2.ListTestCaseVersionsRequest.SerializeToString,
+            task__service__pb2.TestCaseConfigResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTestCaseVersionDetail(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/task_service.TestCaseConfigService/GetTestCaseVersionDetail',
+            task__service__pb2.GetTestCaseVersionDetailRequest.SerializeToString,
+            task__service__pb2.TestCaseConfigResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DiffTestCaseVersions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/task_service.TestCaseConfigService/DiffTestCaseVersions',
+            task__service__pb2.DiffTestCaseVersionsRequest.SerializeToString,
+            task__service__pb2.TestCaseConfigResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RollbackTestCaseVersion(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/task_service.TestCaseConfigService/RollbackTestCaseVersion',
+            task__service__pb2.RollbackTestCaseVersionRequest.SerializeToString,
+            task__service__pb2.TestCaseConfigResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListTestCaseRevisions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/task_service.TestCaseConfigService/ListTestCaseRevisions',
+            task__service__pb2.ListTestCaseRevisionsRequest.SerializeToString,
+            task__service__pb2.TestCaseConfigResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTestCaseRevisionDetail(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/task_service.TestCaseConfigService/GetTestCaseRevisionDetail',
+            task__service__pb2.GetTestCaseRevisionDetailRequest.SerializeToString,
             task__service__pb2.TestCaseConfigResponse.FromString,
             options,
             channel_credentials,

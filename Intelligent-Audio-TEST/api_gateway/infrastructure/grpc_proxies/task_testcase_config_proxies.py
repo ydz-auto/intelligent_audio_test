@@ -603,6 +603,121 @@ class _TestCaseConfigProxy:
             error_msg_prefix='更新参考参数失败',
         )
 
+    # ---- 用例版本化 ----
+
+    def create_version(self, tc_id, data=None):
+        from shared.proto import task_service_pb2 as task_pb
+
+        def _call():
+            stub = get_testcase_config_service_stub()
+            resp = stub.CreateTestCaseVersion(task_pb.CreateTestCaseVersionRequest(
+                tc_id=str(tc_id),
+                data=json.dumps(data or {}, ensure_ascii=False, default=str),
+            ))
+            return self._resp(resp)
+
+        return _grpc_call(
+            _call,
+            default_return=lambda e: {'success': False, 'message': f'创建用例版本失败: {e}', 'data': None, 'code': 500},
+            error_msg_prefix='创建用例版本失败',
+        )
+
+    def list_versions(self, tc_id):
+        from shared.proto import task_service_pb2 as task_pb
+
+        def _call():
+            stub = get_testcase_config_service_stub()
+            resp = stub.ListTestCaseVersions(task_pb.ListTestCaseVersionsRequest(tc_id=str(tc_id)))
+            return self._resp(resp)
+
+        return _grpc_call(
+            _call,
+            default_return=lambda e: {'success': False, 'message': f'查询用例版本失败: {e}', 'data': None, 'code': 500},
+            error_msg_prefix='查询用例版本失败',
+        )
+
+    def get_version_detail(self, tc_id, version_id):
+        from shared.proto import task_service_pb2 as task_pb
+
+        def _call():
+            stub = get_testcase_config_service_stub()
+            resp = stub.GetTestCaseVersionDetail(task_pb.GetTestCaseVersionDetailRequest(
+                tc_id=str(tc_id), version_id=str(version_id),
+            ))
+            return self._resp(resp)
+
+        return _grpc_call(
+            _call,
+            default_return=lambda e: {'success': False, 'message': f'查询用例版本详情失败: {e}', 'data': None, 'code': 500},
+            error_msg_prefix='查询用例版本详情失败',
+        )
+
+    def diff_versions(self, tc_id, from_version, to_version):
+        from shared.proto import task_service_pb2 as task_pb
+
+        def _call():
+            stub = get_testcase_config_service_stub()
+            resp = stub.DiffTestCaseVersions(task_pb.DiffTestCaseVersionsRequest(
+                tc_id=str(tc_id), from_version=str(from_version or ''),
+                to_version=str(to_version or ''),
+            ))
+            return self._resp(resp)
+
+        return _grpc_call(
+            _call,
+            default_return=lambda e: {'success': False, 'message': f'对比用例版本失败: {e}', 'data': None, 'code': 500},
+            error_msg_prefix='对比用例版本失败',
+        )
+
+    def rollback_version(self, tc_id, version_id, data=None):
+        from shared.proto import task_service_pb2 as task_pb
+
+        def _call():
+            stub = get_testcase_config_service_stub()
+            resp = stub.RollbackTestCaseVersion(task_pb.RollbackTestCaseVersionRequest(
+                tc_id=str(tc_id), version_id=str(version_id),
+                data=json.dumps(data or {}, ensure_ascii=False, default=str),
+            ))
+            return self._resp(resp)
+
+        return _grpc_call(
+            _call,
+            default_return=lambda e: {'success': False, 'message': f'回滚用例版本失败: {e}', 'data': None, 'code': 500},
+            error_msg_prefix='回滚用例版本失败',
+        )
+
+    def list_revisions(self, tc_id, include_snapshot=False):
+        from shared.proto import task_service_pb2 as task_pb
+
+        def _call():
+            stub = get_testcase_config_service_stub()
+            resp = stub.ListTestCaseRevisions(task_pb.ListTestCaseRevisionsRequest(
+                tc_id=str(tc_id), include_snapshot=bool(include_snapshot),
+            ))
+            return self._resp(resp)
+
+        return _grpc_call(
+            _call,
+            default_return=lambda e: {'success': False, 'message': f'查询用例修订记录失败: {e}', 'data': None, 'code': 500},
+            error_msg_prefix='查询用例修订记录失败',
+        )
+
+    def get_revision_detail(self, tc_id, revision_no):
+        from shared.proto import task_service_pb2 as task_pb
+
+        def _call():
+            stub = get_testcase_config_service_stub()
+            resp = stub.GetTestCaseRevisionDetail(task_pb.GetTestCaseRevisionDetailRequest(
+                tc_id=str(tc_id), revision_no=int(revision_no),
+            ))
+            return self._resp(resp)
+
+        return _grpc_call(
+            _call,
+            default_return=lambda e: {'success': False, 'message': f'查询用例修订详情失败: {e}', 'data': None, 'code': 500},
+            error_msg_prefix='查询用例修订详情失败',
+        )
+
     # ---- 读操作 ----
 
     def list_testcases(self, page=1, per_page=10, keyword=None, tag=None,

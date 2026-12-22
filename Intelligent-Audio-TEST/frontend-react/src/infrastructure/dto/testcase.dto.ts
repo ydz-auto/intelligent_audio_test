@@ -34,6 +34,59 @@ export interface TestCaseListItemDto {
   algorithm_params?: unknown
   /** 参考参数独立列（test_cases.reference_params；按轮分组 [{round_number, reference_params_path}]） */
   reference_params?: unknown
+  /** 用例版本化字段 */
+  current_revision_no?: number | null
+  current_version_id?: string | null
+  current_version_name?: string | null
+  has_unversioned_changes?: boolean | null
+}
+
+/** 用例显式版本 DTO */
+export interface TestCaseVersionDto {
+  id: string
+  test_case_id?: string
+  version_name: string
+  revision_no: number
+  note?: string | null
+  created_by_user_id?: number | null
+  created_at?: string | null
+  is_current?: boolean
+  snapshot?: Record<string, unknown> | null
+}
+
+export interface TestCaseVersionListDto {
+  items?: TestCaseVersionDto[]
+  total?: number
+  current_version_id?: string | null
+  current_version_name?: string | null
+  current_revision_no?: number | null
+  has_unversioned_changes?: boolean
+}
+
+export interface TestCaseVersionDiffDto {
+  from?: { id?: string; version_name?: string | null; revision_no?: number | null }
+  to?: { id?: string; version_name?: string | null; revision_no?: number | null }
+  changes?: Array<{ path?: string; before?: unknown; after?: unknown }>
+  has_changes?: boolean
+}
+
+export interface TestCaseRevisionDto {
+  id: number
+  test_case_id?: string
+  revision_no: number
+  change_type?: string
+  change_source?: string | null
+  change_note?: string | null
+  batch_id?: string | null
+  created_by_user_id?: number | null
+  created_at?: string | null
+  snapshot?: Record<string, unknown> | null
+}
+
+export interface TestCaseRevisionListDto {
+  items?: TestCaseRevisionDto[]
+  total?: number
+  current_revision_no?: number | null
 }
 
 /** GET /testcases 列表响应（testcase.py TestCaseListData：PaginatedData 信封内 items） */

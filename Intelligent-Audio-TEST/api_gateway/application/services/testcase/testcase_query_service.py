@@ -133,6 +133,10 @@ class TestCaseQueryService:
                     # INT-539：lab 归属透出（config JSONB 解析，task_service 返回）
                     lab_id=item.get('lab_id'),
                     lab_name=item.get('lab_name'),
+                    current_revision_no=item.get('current_revision_no'),
+                    current_version_id=item.get('current_version_id'),
+                    current_version_name=item.get('current_version_name'),
+                    has_unversioned_changes=item.get('has_unversioned_changes'),
                 )
             )
 
@@ -210,6 +214,10 @@ class TestCaseQueryService:
                 # INT-423/466：资源可见性与归属人（read model 透出，此处透传）
                 visibility=item.get('visibility'),
                 created_by_user_id=item.get('created_by_user_id'),
+                current_revision_no=item.get('current_revision_no'),
+                current_version_id=item.get('current_version_id'),
+                current_version_name=item.get('current_version_name'),
+                has_unversioned_changes=item.get('has_unversioned_changes'),
             )
         )
 
@@ -542,4 +550,63 @@ class TestCaseQueryService:
         if not result.get('success'):
             return error_response(result.get('message', '查询失败'))
 
+        return success_response(result.get('data'))
+
+    # ---- 用例版本化查询 ----
+
+    @staticmethod
+    def list_versions(tc_id):
+        result = _testcase_acl.list_versions(tc_id)
+        if not result.get('success'):
+            code = result.get('code', 400)
+            if code == 404:
+                return error_response("未找到测试用例", 404, http_code=404)
+            return error_response(result.get('message', '查询失败'), code=code)
+        return success_response(result.get('data'))
+
+    @staticmethod
+    def get_version_detail(tc_id, version_id):
+        result = _testcase_acl.get_version_detail(tc_id, version_id)
+        if not result.get('success'):
+            code = result.get('code', 400)
+            if code == 404:
+                return error_response(result.get('message', '未找到指定版本'), 404, http_code=404)
+            return error_response(result.get('message', '查询失败'), code=code)
+        return success_response(result.get('data'))
+
+    @staticmethod
+    def diff_versions(tc_id):
+        from api_gateway.infrastructure.request_adapter import request as _req
+        args = _req.args.to_dict() if hasattr(_req, 'args') else {}
+        from_version = (args.get('from') or args.get('from_version') or 'current')
+        to_version = (args.get('to') or args.get('to_version') or 'current')
+        result = _testcase_acl.diff_versions(tc_id, from_version, to_version)
+        if not result.get('success'):
+            code = result.get('code', 400)
+            if code == 404:
+                return error_response(result.get('message', '未找到指定版本'), 404, http_code=404)
+            return error_response(result.get('message', '对比失败'), code=code)
+        return success_response(result.get('data'))
+
+    @staticmethod
+    def list_revisions(tc_id):
+        from api_gateway.infrastructure.request_adapter import request as _req
+        args = _req.args.to_dict() if hasattr(_req, 'args') else {}
+        include_snapshot = str(args.get('include_snapshot', '')).lower() in ('1', 'true', 'yes')
+        result = _testcase_acl.list_revisions(tc_id, include_snapshot=include_snapshot)
+        if not result.get('success'):
+            code = result.get('code', 400)
+            if code == 404:
+                return error_response("未找到测试用例", 404, http_code=404)
+            return error_response(result.get('message', '查询失败'), code=code)
+        return success_response(result.get('data'))
+
+    @staticmethod
+    def get_revision_detail(tc_id, revision_no):
+        result = _testcase_acl.get_revision_detail(tc_id, revision_no)
+        if not result.get('success'):
+            code = result.get('code', 400)
+            if code == 404:
+                return error_response("未找到指定修订", 404, http_code=404)
+            return error_response(result.get('message', '查询失败'), code=code)
         return success_response(result.get('data'))

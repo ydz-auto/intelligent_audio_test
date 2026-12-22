@@ -195,6 +195,48 @@ class TestCaseBatchService(
         except Exception:
             logger.warning("发布用例批量操作事件失败，降级忽略 (action=%s)", action, exc_info=True)
 
+    _REVISION_ACTIONS = {
+        'move_to_group', 'update_algorithm_params', 'update_playback_devices',
+        'update_spl', 'update_dimensions', 'update_noise', 'auto_generate_name',
+        'add_tags', 'remove_tags', 'rename_tag',
+    }
+
+    def _record_batch_revisions(self, action: str, ids, data: dict, common=None) -> int:
+        """为批量操作实际修改到的用例追加隐性修订。"""
+        if action not in self._REVISION_ACTIONS:
+            return 0
+        from task_service.application.testcase.testcase_version_service import (
+            testcase_version_service,
+        )
+        from task_service.application.testcase.testcase_batch_config_update_mixin import (
+            _filter_visible_testcases,
+        )
+        import uuid
+        batch_id = str(uuid.uuid4())
+        # 批量 handler 中部分使用 bulk update（synchronize_session=False），
+        # 过期身份映射后重查，确保快照读到的是数据库最新内容。
+        try:
+            from shared.models.database import get_db_session
+            get_db_session().expire_all()
+        except Exception:
+            pass
+        test_cases = _filter_visible_testcases(self.repo.list_testcases_by_ids(list(ids or [])))
+        note = data.get('change_note') or data.get('version_note') or f'批量操作: {action}'
+        count = 0
+        for tc in test_cases:
+            try:
+                testcase_version_service.record_revision(
+                    tc,
+                    change_type='batch_update',
+                    change_source=f'batch:{action}',
+                    change_note=note,
+                    batch_id=batch_id,
+                )
+                count += 1
+            except Exception:
+                logger.warning("记录用例修订失败 tc_id=%s action=%s", tc.id, action, exc_info=True)
+        return count
+
     def batch_action(self, data: dict) -> dict:
         """批量操作。
 
@@ -270,6 +312,12 @@ class TestCaseBatchService(
                 message = result[0]
             else:
                 message = result
+
+            # 用例版本化：内容变更类批量动作统一追加隐性审计修订（不自动生成正式版本）
+            try:
+                self._record_batch_revisions(action, ids, data, common=common)
+            except Exception:
+                logger.warning("批量操作记录用例修订失败（不阻断操作）action=%s", action, exc_info=True)
 
             self.repo.commit()
 

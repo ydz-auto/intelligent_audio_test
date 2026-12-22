@@ -122,6 +122,42 @@ def preview_import(_: None = require_permission('testcase:import_export')):
     return to_response(TestCaseImportExportService.preview_import())
 
 
+# ---- 用例版本化（隐性修订审计 + 显式版本）----
+@router.get('/{tc_id}/versions')
+def list_versions(tc_id: str, _: None = require_permission('testcase:read')):
+    return to_response(TestCaseQueryService.list_versions(tc_id))
+
+
+@router.post('/{tc_id}/versions')
+def create_version(tc_id: str, _: None = require_permission('testcase:update')):
+    return to_response(TestCaseCommandService.create_version(tc_id))
+
+
+@router.get('/{tc_id}/versions/diff')
+def diff_versions(tc_id: str, _: None = require_permission('testcase:read')):
+    return to_response(TestCaseQueryService.diff_versions(tc_id))
+
+
+@router.get('/{tc_id}/versions/{version_id}')
+def get_version_detail(tc_id: str, version_id: str, _: None = require_permission('testcase:read')):
+    return to_response(TestCaseQueryService.get_version_detail(tc_id, version_id))
+
+
+@router.post('/{tc_id}/versions/{version_id}/rollback')
+def rollback_version(tc_id: str, version_id: str, _: None = require_permission('testcase:update')):
+    return to_response(TestCaseCommandService.rollback_version(tc_id, version_id))
+
+
+@router.get('/{tc_id}/revisions')
+def list_revisions(tc_id: str, _: None = require_permission('testcase:read')):
+    return to_response(TestCaseQueryService.list_revisions(tc_id))
+
+
+@router.get('/{tc_id}/revisions/{revision_no}')
+def get_revision_detail(tc_id: str, revision_no: int, _: None = require_permission('testcase:read')):
+    return to_response(TestCaseQueryService.get_revision_detail(tc_id, revision_no))
+
+
 @router.get('/{tc_id}')
 def get_one(tc_id: str, _: None = require_permission('testcase:read')):
     return to_response(TestCaseQueryService.get_one(tc_id))

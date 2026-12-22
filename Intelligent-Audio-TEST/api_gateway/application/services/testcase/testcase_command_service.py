@@ -161,10 +161,13 @@ class TestCaseCommandService:
             code = result.get('code', 400)
             if code == 404:
                 return error_response("未找到测试用例", 404)
+            if code == 409:
+                return error_response(result.get('message', '用例已被其他人修改'), 409, http_code=409,
+                                      detail=result.get('data'))
             return error_response(result.get('message', '更新失败'), code=code)
 
         maybe_audit_private_write('testcase', tc_id, 'update', pre_data)
-        return success_response(None, result.get('message', '测试用例更新成功'))
+        return success_response(result.get('data'), result.get('message', '测试用例更新成功'))
 
     # 删除测试用例（逻辑删除）
     @staticmethod
@@ -270,3 +273,37 @@ class TestCaseCommandService:
             return error_response(result.get('message', '更新失败'), code=code)
 
         return success_response(result.get('data'), result.get('message', '参考参数更新成功'))
+
+    # ---- 用例版本化 ----
+
+    @staticmethod
+    def create_version(tc_id):
+        from api_gateway.schemas.testcase import TestCaseVersionCreateRequest
+        try:
+            body = TestCaseVersionCreateRequest.model_validate(request.get_json() or {})
+        except Exception as e:
+            return error_response(f"请求数据验证失败: {str(e)}")
+        data = body.model_dump(exclude_none=True)
+        result = _testcase_acl.create_version(tc_id, data)
+        if not result.get('success'):
+            code = result.get('code', 400)
+            if code == 404:
+                return error_response("未找到测试用例", 404, http_code=404)
+            return error_response(result.get('message', '创建用例版本失败'), code=code)
+        return success_response(result.get('data'), result.get('message', '版本创建成功'), http_code=201)
+
+    @staticmethod
+    def rollback_version(tc_id, version_id):
+        from api_gateway.schemas.testcase import TestCaseVersionRollbackRequest
+        try:
+            body = TestCaseVersionRollbackRequest.model_validate(request.get_json() or {})
+        except Exception as e:
+            return error_response(f"请求数据验证失败: {str(e)}")
+        data = body.model_dump(exclude_none=True)
+        result = _testcase_acl.rollback_version(tc_id, version_id, data)
+        if not result.get('success'):
+            code = result.get('code', 400)
+            if code == 404:
+                return error_response(result.get('message', '未找到指定版本'), 404, http_code=404)
+            return error_response(result.get('message', '回滚用例版本失败'), code=code)
+        return success_response(result.get('data'), result.get('message', '回滚成功'))

@@ -80,6 +80,21 @@ class TestCaseCopyMoveMixin:
             _apply_reference_params_to_config(new_tc)
         except Exception:
             logger.warning("复制用例时刷新参考文本失败 tc_id=%s", tc.id, exc_info=True)
+        # 用例版本化：复制产生的新用例记录 r1 + 初始显式版本
+        try:
+            from shared.models.database import get_db_session
+            from task_service.application.testcase.testcase_version_service import (
+                testcase_version_service,
+            )
+            testcase_version_service.record_revision(
+                new_tc, change_type='copy', change_source='batch_copy',
+                change_note=f'复制自用例 {tc.id}',
+            )
+            testcase_version_service.create_version_for_case(
+                get_db_session(), new_tc, note='初始版本',
+            )
+        except Exception:
+            logger.warning("复制用例时记录版本失败 tc_id=%s", new_tc.id, exc_info=True)
         return new_tc
 
     def _row_visible(self, row) -> bool:

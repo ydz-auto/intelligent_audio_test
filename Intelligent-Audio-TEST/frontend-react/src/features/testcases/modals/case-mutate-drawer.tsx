@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -204,6 +205,10 @@ export function CaseMutateDrawer({
   const [overallDims, setOverallDims] = useState<TestCaseDimensionItem[]>([])
   /** 全局背景噪声独立节（config.background_noise 内联承载） */
   const [globalNoise, setGlobalNoise] = useState<TestCaseBackgroundNoiseItem | null>(null)
+  // 用例版本化：是否生成显式版本（用户决定）、版本说明、隐性审计修改说明
+  const [createVersion, setCreateVersion] = useState(false)
+  const [versionNote, setVersionNote] = useState('')
+  const [changeNote, setChangeNote] = useState('')
 
   const groupOptions = [
     ...groups.map((g) => ({ value: g.id, label: g.name })),
@@ -367,6 +372,15 @@ export function CaseMutateDrawer({
       // 后端契约：strategy_id='' 清引用（保留本次写入的 config 快照），
       // 避免存量用例残留的评估策略在保存时反向覆盖本节编辑值。
       strategyId: '',
+      // 用例版本化：每次保存自动写隐性审计修订；是否生成正式版本由用户勾选决定
+      ...(isEdit
+        ? {
+            changeNote: changeNote.trim() || undefined,
+            createVersion,
+            versionNote: createVersion ? versionNote.trim() || undefined : undefined,
+            baseRevisionNo: caseItem?.currentRevisionNo ?? undefined,
+          }
+        : {}),
     }
 
     try {
@@ -375,7 +389,13 @@ export function CaseMutateDrawer({
       } else {
         await createTestCase(payload)
       }
-      toast.success(isEdit ? '更新测试用例成功' : '添加测试用例成功')
+      toast.success(isEdit ? '更新测试用例成功' : '添加测试用例成功', {
+        description: isEdit
+          ? createVersion
+            ? '已写入审计修订并生成新版本'
+            : '已写入审计修订（未生成新版本）'
+          : undefined,
+      })
       onOpenChange(false)
       void queryClient.invalidateQueries({ queryKey: ['testcases'] })
       // 新建标签名（「新建「{词}」」落 chip）后建议候选同步刷新
@@ -422,6 +442,9 @@ export function CaseMutateDrawer({
     setActiveRound(1)
     setStep('算法参数')
     setNewGroupName('')
+    setCreateVersion(false)
+    setVersionNote('')
+    setChangeNote('')
     // 两个独立节按存量 config 回填（整体评估维度 / 全局背景噪声）
     const resolved = resolveCaseEvaluationState(caseItem?.config)
     setOverallDims(resolved.overallDims)
@@ -440,6 +463,18 @@ export function CaseMutateDrawer({
                   ? `正在编辑「${caseItem?.name}」，配置分组、标签与轮次`
                   : '配置用例名称、分组与标签（关联算法跟随顶部全局算法选择器）'}
               </SheetDescription>
+              {isEdit && (
+                <p className='text-muted-foreground mt-1 text-xs'>
+                  当前版本：{caseItem?.currentVersionName || '未生成版本'}
+                  {caseItem?.currentRevisionNo != null
+                    ? `（修订 r${caseItem.currentRevisionNo}）`
+                    : ''}
+                  {caseItem?.hasUnversionedChanges
+                    ? ' · 存在未生成新版本的修改'
+                    : ''}
+                  ；保存会自动记录审计修订，是否生成新版本由下方勾选决定
+                </p>
+              )}
             </div>
           </div>
         </SheetHeader>
@@ -610,13 +645,43 @@ export function CaseMutateDrawer({
         </ScrollArea>
 
         <SheetFooter className='border-t'>
-          <div className='flex justify-end gap-2'>
-            <Button variant='outline' onClick={() => onOpenChange(false)}>
-              取消
-            </Button>
-            <Button onClick={() => void handleSave()}>
-              保存
-            </Button>
+          <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
+            {isEdit ? (
+              <div className='flex min-w-0 flex-1 flex-col gap-2'>
+                <label className='flex items-center gap-2 text-sm'>
+                  <Checkbox
+                    checked={createVersion}
+                    onCheckedChange={(checked) => setCreateVersion(Boolean(checked))}
+                  />
+                  保存并生成新版本（按当前日期时间命名）
+                </label>
+                {createVersion ? (
+                  <Input
+                    value={versionNote}
+                    onChange={(e) => setVersionNote(e.target.value)}
+                    placeholder='版本说明（可选）'
+                    className='h-8 max-w-md'
+                  />
+                ) : (
+                  <Input
+                    value={changeNote}
+                    onChange={(e) => setChangeNote(e.target.value)}
+                    placeholder='修改说明（写入审计记录，可选）'
+                    className='h-8 max-w-md'
+                  />
+                )}
+              </div>
+            ) : (
+              <span />
+            )}
+            <div className='flex shrink-0 justify-end gap-2'>
+              <Button variant='outline' onClick={() => onOpenChange(false)}>
+                取消
+              </Button>
+              <Button onClick={() => void handleSave()}>
+                保存
+              </Button>
+            </div>
           </div>
         </SheetFooter>
       </SheetContent>

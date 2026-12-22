@@ -162,6 +162,11 @@ class TestCaseListItem(APIModel):
     # INT-539：lab 归属透出（config JSONB 解析；空/缺失 = 通用用例 → lab_id=null）
     lab_id: Optional[int] = Field(None)
     lab_name: Optional[str] = Field(None)
+    # 用例版本化：当前隐性修订号 / 最近显式版本（日期时间精确到分钟）
+    current_revision_no: Optional[int] = Field(None)
+    current_version_id: Optional[str] = Field(None)
+    current_version_name: Optional[str] = Field(None)
+    has_unversioned_changes: Optional[bool] = Field(None)
 
 
 class TestCaseListData(PaginatedData[TestCaseListItem]):
@@ -197,6 +202,11 @@ class TestCaseDetailData(APIModel):
     # INT-423/466：资源可见性与归属人（前端徽标 + 路由层 owner 校验）
     visibility: Optional[str] = Field(None)
     created_by_user_id: Optional[int] = Field(None)
+    # 用例版本化
+    current_revision_no: Optional[int] = Field(None)
+    current_version_id: Optional[str] = Field(None)
+    current_version_name: Optional[str] = Field(None)
+    has_unversioned_changes: Optional[bool] = Field(None)
 
 
 class TestCasePreviewData(APIModel):
@@ -488,6 +498,9 @@ class TestCaseCreateSchema(APIModel):
     strategy_overrides: Optional[Dict[str, Any]] = Field(None)
     # INT-566：新建用例可见性（shared/private；None 服务端默认 shared）
     visibility: Optional[str] = Field(None)
+    change_note: Optional[str] = Field(None, validation_alias=AliasChoices('change_note', 'changeNote'))
+    version_note: Optional[str] = Field(None, validation_alias=AliasChoices('version_note', 'versionNote'))
+    change_source: Optional[str] = Field(None, validation_alias=AliasChoices('change_source', 'changeSource'))
 
     @field_validator('algorithm_params', mode='before')
     @classmethod
@@ -637,6 +650,12 @@ class TestCaseUpdateSchema(APIModel):
     strategy_overrides: Optional[Dict[str, Any]] = Field(None)
     # INT-566：更新载荷携带可见性时落库（可见性切换走专用 share 端点）
     visibility: Optional[str] = Field(None)
+    # 用例版本化：change_note 写入隐性审计修订；create_version=true 同时生成显式版本
+    change_note: Optional[str] = Field(None, validation_alias=AliasChoices('change_note', 'changeNote'))
+    create_version: Optional[bool] = Field(None, validation_alias=AliasChoices('create_version', 'createVersion'))
+    version_note: Optional[str] = Field(None, validation_alias=AliasChoices('version_note', 'versionNote'))
+    base_revision_no: Optional[int] = Field(None, validation_alias=AliasChoices('base_revision_no', 'baseRevisionNo'))
+    change_source: Optional[str] = Field(None, validation_alias=AliasChoices('change_source', 'changeSource'))
 
     @field_validator('algorithm_params', mode='before')
     @classmethod
@@ -698,3 +717,13 @@ class TestCaseListQuery(APIModel):
     lab_id: Optional[int] = Field(None, validation_alias=AliasChoices('lab_id', 'labId'))
     # INT-466：可见性筛选（shared/private；空=全部，走服务端行级过滤）
     visibility: Optional[str] = Field(None)
+
+
+class TestCaseVersionCreateRequest(APIModel):
+    note: Optional[str] = Field(None)
+    version_name: Optional[str] = Field(None, validation_alias=AliasChoices('version_name', 'versionName'))
+
+
+class TestCaseVersionRollbackRequest(APIModel):
+    note: Optional[str] = Field(None)
+    create_version: Optional[bool] = Field(None, validation_alias=AliasChoices('create_version', 'createVersion'))

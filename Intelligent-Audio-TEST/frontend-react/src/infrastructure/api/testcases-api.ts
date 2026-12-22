@@ -20,6 +20,11 @@ import type {
   TestCaseImportResult,
   TestCaseListItem,
   TestCasePreview,
+  TestCaseRevision,
+  TestCaseRevisionList,
+  TestCaseVersion,
+  TestCaseVersionDiff,
+  TestCaseVersionList,
 } from '@/domain/models/testCase'
 import {
   testCaseExportJobFromDto,
@@ -27,6 +32,11 @@ import {
   testCaseImportResultFromDto,
   testCaseListItemFromDto,
   testCasePreviewFromDto,
+  testCaseRevisionFromDto,
+  testCaseRevisionListFromDto,
+  testCaseVersionDiffFromDto,
+  testCaseVersionFromDto,
+  testCaseVersionListFromDto,
 } from '@/infrastructure/adapters/testCaseAdapter'
 import type {
   TestCaseExportJobDto,
@@ -34,6 +44,11 @@ import type {
   TestCaseImportResultDto,
   TestCaseListDataDto,
   TestCasePreviewDto,
+  TestCaseRevisionDto,
+  TestCaseRevisionListDto,
+  TestCaseVersionDiffDto,
+  TestCaseVersionDto,
+  TestCaseVersionListDto,
 } from '@/infrastructure/dto/testcase.dto'
 
 export interface TestCaseListQuery {
@@ -217,6 +232,14 @@ export interface TestCaseMutatePayload {
   /** INT-590：评估策略引用（写时物化；后端契约：显式空字符串 '' 清引用，null/缺省沿用既有引用） */
   strategyId?: string | null
   strategyOverrides?: Record<string, unknown> | null
+  /** 用例版本化：写入隐性修订的修改说明 */
+  changeNote?: string | null
+  /** 用例版本化：保存时是否生成新的显式版本（用户决定） */
+  createVersion?: boolean
+  /** 新版本说明（生成版本时写入） */
+  versionNote?: string | null
+  /** 乐观锁：编辑时提交当前看到的修订号，服务端不一致返回 409 */
+  baseRevisionNo?: number | null
 }
 
 /** 写侧 camelCase → snake_case 顶层映射（值内动态结构原样透传，Vue convertTestCaseFormData 口径） */
@@ -227,6 +250,10 @@ const MUTATE_KEY_MAP: Record<string, string> = {
   referenceParams: 'reference_params',
   strategyId: 'strategy_id',
   strategyOverrides: 'strategy_overrides',
+  changeNote: 'change_note',
+  createVersion: 'create_version',
+  versionNote: 'version_note',
+  baseRevisionNo: 'base_revision_no',
 }
 
 function toTestCaseMutateDto(
@@ -698,4 +725,94 @@ export async function downloadTestCaseTemplate(): Promise<TestCaseTemplateResult
     responseType: 'blob',
   })
   return { blob, filename: buildTestCaseTemplateFilename() }
+}
+
+
+// ===== 用例版本化（隐性审计修订 + 显式版本）=====
+
+/** 查询用例显式版本列表 */
+export async function fetchTestCaseVersions(
+  caseId: string
+): Promise<TestCaseVersionList> {
+  const dto = await apiClient.get<TestCaseVersionListDto>(
+    `/testcases/${caseId}/versions`
+  )
+  return testCaseVersionListFromDto(dto ?? {})
+}
+
+/** 创建显式版本（版本名默认后端按东八区当前时间精确到分钟生成） */
+export async function createTestCaseVersion(
+  caseId: string,
+  payload: { note?: string | null; versionName?: string | null } = {}
+): Promise<TestCaseVersion> {
+  const dto = await apiClient.post<TestCaseVersionDto>(
+    `/testcases/${caseId}/versions`,
+    {
+      ...(payload.note ? { note: payload.note } : {}),
+      ...(payload.versionName ? { version_name: payload.versionName } : {}),
+    }
+  )
+  return testCaseVersionFromDto(dto)
+}
+
+/** 查看指定版本快照详情 */
+export async function fetchTestCaseVersionDetail(
+  caseId: string,
+  versionId: string
+): Promise<TestCaseVersion> {
+  const dto = await apiClient.get<TestCaseVersionDto>(
+    `/testcases/${caseId}/versions/${encodeURIComponent(versionId)}`
+  )
+  return testCaseVersionFromDto(dto)
+}
+
+/** 对比两个版本（支持版本 ID、版本名或 current 当前工作副本） */
+export async function fetchTestCaseVersionDiff(
+  caseId: string,
+  fromVersion: string,
+  toVersion: string
+): Promise<TestCaseVersionDiff> {
+  const dto = await apiClient.get<TestCaseVersionDiffDto>(
+    `/testcases/${caseId}/versions/diff`,
+    { params: { from: fromVersion, to: toVersion } }
+  )
+  return testCaseVersionDiffFromDto(dto ?? {})
+}
+
+/** 回滚工作副本到指定版本（默认不生成新版本，可选 createVersion=true 同时生成） */
+export async function rollbackTestCaseVersion(
+  caseId: string,
+  versionId: string,
+  payload: { note?: string | null; createVersion?: boolean } = {}
+): Promise<Record<string, unknown>> {
+  return apiClient.post<Record<string, unknown>>(
+    `/testcases/${caseId}/versions/${encodeURIComponent(versionId)}/rollback`,
+    {
+      ...(payload.note ? { note: payload.note } : {}),
+      ...(payload.createVersion ? { create_version: true } : {}),
+    }
+  )
+}
+
+/** 查询隐性审计修订列表 */
+export async function fetchTestCaseRevisions(
+  caseId: string,
+  includeSnapshot = false
+): Promise<TestCaseRevisionList> {
+  const dto = await apiClient.get<TestCaseRevisionListDto>(
+    `/testcases/${caseId}/revisions`,
+    { params: includeSnapshot ? { include_snapshot: true } : undefined }
+  )
+  return testCaseRevisionListFromDto(dto ?? {})
+}
+
+/** 查看指定修订快照详情 */
+export async function fetchTestCaseRevisionDetail(
+  caseId: string,
+  revisionNo: number
+): Promise<TestCaseRevision> {
+  const dto = await apiClient.get<TestCaseRevisionDto>(
+    `/testcases/${caseId}/revisions/${revisionNo}`
+  )
+  return testCaseRevisionFromDto(dto)
 }

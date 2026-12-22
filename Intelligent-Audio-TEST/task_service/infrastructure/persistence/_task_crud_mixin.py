@@ -177,6 +177,48 @@ class TaskCrudMixin:
         )
 
     @staticmethod
+    def _freeze_case_snapshots(session, case_ids) -> Dict[str, Dict[str, Any]]:
+        """建任务时批量冻结用例当前工作副本（执行锁定口径）。
+
+        返回 {str(case_id): {'snapshot': dict, 'meta': {case_revision_no,
+        case_version_id, case_version_name}}}。用例不存在时返回空 meta（执行期
+        回退实时详情，保持历史兼容）。
+        """
+        from sqlalchemy import inspect as sa_inspect
+        from task_service.infrastructure.persistence.models import TestCase
+        from task_service.application.testcase.testcase_version_service import (
+            testcase_version_service,
+        )
+        unique_ids = list(dict.fromkeys(str(c) for c in (case_ids or []) if c is not None))
+        if not unique_ids:
+            return {}
+        rows = (
+            session.query(TestCase)
+            .filter(TestCase.id.in_(unique_ids))
+            .all()
+        )
+        # 标签表可能不在最小测试建表集合内：存在才纳入快照，缺失时降级 tags=[]
+        has_tag_tables = False
+        try:
+            inspector = sa_inspect(session.get_bind())
+            has_tag_tables = (
+                inspector.has_table('test_case_tags') and inspector.has_table('tags')
+            )
+        except Exception:
+            has_tag_tables = False
+        frozen: Dict[str, Dict[str, Any]] = {}
+        for tc in rows:
+            try:
+                frozen[str(tc.id)] = {
+                    'snapshot': testcase_version_service.freeze_for_task(
+                        tc, include_tags=has_tag_tables),
+                    'meta': testcase_version_service._case_meta(tc),
+                }
+            except Exception:
+                logger.warning('冻结用例快照失败 tc_id=%s', tc.id, exc_info=True)
+        return frozen
+
+    @staticmethod
     def _add_task_relations(session, task_id: int, case_ids: List[str],
                             device_ids: List[int], api_ids: List[int],
                             now: datetime,
@@ -245,6 +287,8 @@ class TaskCrudMixin:
                 (tc_device_id or ''),
             ))
 
+        frozen_cases = TaskCrudMixin._freeze_case_snapshots(session, case_ids)
+
         def _add_case_row(case_id: str, device_type: str,
                           device_id: Optional[str], lab_id: Optional[int]) -> None:
             route_key = (str(case_id),
@@ -253,6 +297,8 @@ class TaskCrudMixin:
             if route_key in existing_routes:
                 return
             existing_routes.add(route_key)
+            frozen = frozen_cases.get(str(case_id)) or {}
+            meta = frozen.get('meta') or {}
             session.add(TaskCase(
                 task_id=task_id,
                 test_case_id=case_id,
@@ -262,6 +308,10 @@ class TaskCrudMixin:
                 device_type=device_type,
                 device_id=str(device_id) if device_id is not None else None,
                 lab_id=lab_id or None,
+                case_revision_no=meta.get('case_revision_no'),
+                case_version_id=meta.get('case_version_id'),
+                case_version_name=meta.get('case_version_name'),
+                case_snapshot=frozen.get('snapshot'),
                 created_at=now,
             ))
 
@@ -649,6 +699,7 @@ class TaskCrudMixin:
                 if case_id is not None:
                     device_map[str(case_id)] = item
 
+            frozen_cases = TaskCrudMixin._freeze_case_snapshots(session, case_ids)
             for case_id in case_ids:
                 entry = device_map.get(str(case_id)) or {}
                 device_type = entry.get('device_type')
@@ -663,6 +714,8 @@ class TaskCrudMixin:
                 ).first()
                 if existing is None:
                     device_id = entry.get('device_id')
+                    frozen = frozen_cases.get(str(case_id)) or {}
+                    meta = frozen.get('meta') or {}
                     session.add(TaskCase(
                         task_id=task_id,
                         test_case_id=case_id,
@@ -672,6 +725,10 @@ class TaskCrudMixin:
                         device_type=device_type,
                         device_id=str(device_id) if device_id is not None else None,
                         lab_id=entry.get('lab_id') or None,
+                        case_revision_no=meta.get('case_revision_no'),
+                        case_version_id=meta.get('case_version_id'),
+                        case_version_name=meta.get('case_version_name'),
+                        case_snapshot=frozen.get('snapshot'),
                         created_at=now,
                     ))
         elif action == 'remove':

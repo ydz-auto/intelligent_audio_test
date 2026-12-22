@@ -27,6 +27,11 @@ import type {
   TestCaseImportResult,
   TestCaseListItem,
   TestCasePreview,
+  TestCaseRevision,
+  TestCaseRevisionList,
+  TestCaseVersion,
+  TestCaseVersionDiff,
+  TestCaseVersionList,
 } from '@/domain/models/testCase'
 import type {
   CaseDetailDto,
@@ -35,6 +40,11 @@ import type {
   TestCaseImportResultDto,
   TestCaseListItemDto,
   TestCasePreviewDto,
+  TestCaseRevisionDto,
+  TestCaseRevisionListDto,
+  TestCaseVersionDto,
+  TestCaseVersionDiffDto,
+  TestCaseVersionListDto,
 } from '@/infrastructure/dto/testcase.dto'
 
 /**
@@ -139,6 +149,80 @@ export function testCaseListItemFromDto(
     config: dto.config ?? null,
     algorithmParams: dto.algorithm_params ?? null,
     referenceParams: dto.reference_params ?? null,
+    currentRevisionNo: dto.current_revision_no ?? null,
+    currentVersionId: dto.current_version_id ?? null,
+    currentVersionName: dto.current_version_name ?? null,
+    hasUnversionedChanges: dto.has_unversioned_changes ?? null,
+  }
+}
+
+/** 版本 DTO → Domain */
+export function testCaseVersionFromDto(dto: TestCaseVersionDto): TestCaseVersion {
+  return {
+    id: dto.id,
+    testCaseId: dto.test_case_id ?? '',
+    versionName: dto.version_name,
+    revisionNo: dto.revision_no,
+    note: dto.note ?? null,
+    createdByUserId: dto.created_by_user_id ?? null,
+    createdAt: dto.created_at ?? null,
+    isCurrent: Boolean(dto.is_current),
+    snapshot: dto.snapshot ?? null,
+  }
+}
+
+export function testCaseVersionListFromDto(dto: TestCaseVersionListDto): TestCaseVersionList {
+  return {
+    items: (dto.items ?? []).map(testCaseVersionFromDto),
+    total: dto.total ?? (dto.items?.length ?? 0),
+    currentVersionId: dto.current_version_id ?? null,
+    currentVersionName: dto.current_version_name ?? null,
+    currentRevisionNo: dto.current_revision_no ?? null,
+    hasUnversionedChanges: Boolean(dto.has_unversioned_changes),
+  }
+}
+
+export function testCaseVersionDiffFromDto(dto: TestCaseVersionDiffDto): TestCaseVersionDiff {
+  return {
+    from: {
+      id: dto.from?.id ?? '',
+      versionName: dto.from?.version_name ?? null,
+      revisionNo: dto.from?.revision_no ?? null,
+    },
+    to: {
+      id: dto.to?.id ?? '',
+      versionName: dto.to?.version_name ?? null,
+      revisionNo: dto.to?.revision_no ?? null,
+    },
+    changes: (dto.changes ?? []).map((c) => ({
+      path: c.path ?? '',
+      before: c.before,
+      after: c.after,
+    })),
+    hasChanges: Boolean(dto.has_changes),
+  }
+}
+
+export function testCaseRevisionFromDto(dto: TestCaseRevisionDto): TestCaseRevision {
+  return {
+    id: dto.id,
+    testCaseId: dto.test_case_id ?? '',
+    revisionNo: dto.revision_no,
+    changeType: dto.change_type ?? 'update',
+    changeSource: dto.change_source ?? null,
+    changeNote: dto.change_note ?? null,
+    batchId: dto.batch_id ?? null,
+    createdByUserId: dto.created_by_user_id ?? null,
+    createdAt: dto.created_at ?? null,
+    snapshot: dto.snapshot ?? null,
+  }
+}
+
+export function testCaseRevisionListFromDto(dto: TestCaseRevisionListDto): TestCaseRevisionList {
+  return {
+    items: (dto.items ?? []).map(testCaseRevisionFromDto),
+    total: dto.total ?? (dto.items?.length ?? 0),
+    currentRevisionNo: dto.current_revision_no ?? null,
   }
 }
 

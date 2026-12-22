@@ -153,6 +153,11 @@ class TaskCaseStatsMixin:
                 'completed_at': tc.completed_at.isoformat() if tc.completed_at else None,
                 'duration': tc.duration,
                 'error_message': tc.error_message,
+                # 用例版本锁定字段（建任务时冻结；执行/重跑/重评估均以此为准）
+                'case_revision_no': getattr(tc, 'case_revision_no', None),
+                'case_version_id': getattr(tc, 'case_version_id', None),
+                'case_version_name': getattr(tc, 'case_version_name', None),
+                'case_snapshot': getattr(tc, 'case_snapshot', None),
             } for tc in tcs]
         finally:
             session.close()
