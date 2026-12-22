@@ -4,7 +4,7 @@
 
 ## 核心特性
 
-- **微服务架构（DDD + CQRS）**：11 个后端微服务（FastAPI + gRPC），按 `interfaces → application → domain → infrastructure` 分层
+- **微服务架构（DDD + CQRS）**：13 个后端微服务（FastAPI + gRPC），按 `interfaces → application → domain → infrastructure` 分层
 - **双测试模式**：端到端测试（E2E，真机自动化）与 API 测试（HTTP/SSE/流式接口，多路并发）
 - **音频引擎**：多音频并行播放、交叠播放、时间戳对齐、声压级（SPL）校准与映射
 - **多设备驱动**：Android（adbutils/uiautomator2）、HarmonyOS（hypium/wda）、环境设备（Modbus/串口）
@@ -13,7 +13,7 @@
 - **算法配置化**：动态表单驱动算法接入，零代码新增被测算法
 - **RBAC 权限**：基于 Redis 的认证/OAuth（本地与华为云模式）+ 角色权限模型
 - **报告对比**：任务级/用例级/标签级多维度对比，时间轴说话人自动匹配，异步生成
-- **桌面端**：Electron 封装，支持本地设备直连
+- **灵犀 Agent**：Agent 对话 / 工具调用 / 审批流（`agent_service`）+ 事件驱动的 LLM 分析（`analysis_service`）
 
 ## 技术栈
 
@@ -35,21 +35,23 @@
 
 | 类别 | 技术 |
 |------|------|
-| 框架 | Vue 3.4 + TypeScript 5.9 |
-| 构建 | Vite 5 |
-| 状态管理 | Pinia |
-| 通信 | Axios + socket.io-client |
-| 图表 | Chart.js + chartjs-plugin-zoom |
-| 桌面端 | Electron 31 |
-| 测试 | Vitest + @vue/test-utils |
+| 框架 | React 19 + TypeScript |
+| 构建 | Rsbuild（dev server 5273，生产由 `docker/deploy_demo_frontends.ps1` 部署到 15173） |
+| 路由 | TanStack Router（文件路由） |
+| 数据与状态 | TanStack Query + Zustand |
+| 表格 / 图表 | TanStack Table + VChart（@visactor/react-vchart）/ chart.js |
+| UI | Base UI（shadcn 风格封装）+ Tailwind CSS 4 + next-themes |
+| 测试 | Vitest + Testing Library + jsdom |
+
+前端开发规范详见 [frontend-react/AGENTS.md](frontend-react/AGENTS.md)。
 
 ## 架构总览
 
 ```
-                      ┌───────────────────────────┐
-                      │ frontend (Vue3 + Electron) │
-                      └────────────┬──────────────┘
-                           HTTP / Socket.IO / SSE（Vite proxy → 5000）
+                      ┌────────────────────────────┐
+                      │ frontend-react (React 19)  │
+                      └────────────┬───────────────┘
+                           HTTP / WebSocket / SSE（→ 5000）
                                    ▼
                        ┌───────────────────────┐
                        │    api_gateway :5000   │
@@ -79,13 +81,16 @@
 | 服务 | HTTP | gRPC | 职责 |
 |------|------|------|------|
 | api_gateway | 5000 | - | HTTP 路由、WebSocket 日志、SSE 事件、服务注册 |
-| task_service | 5001 | 50061 | 任务执行引擎、评测调度、多轮聚合、分布式协调 |
+| task_service | 5001 | 51061 | 任务执行引擎、评测调度、多轮聚合、分布式协调 |
 | e2e_test_service | 5002 | 50051 | 端到端测试、音频引擎、设备驱动、结果采集 |
-| api_test_service | 5003 | 50071 | API 测试、并发控制、会话执行 |
-| evaluation_service | 5004 | 50091 | 评估维度管理、指标计算（WER/DER/LLM Judge 等） |
+| api_test_service | 5003 | 51071 | API 测试、并发控制、会话执行 |
+| evaluation_service | 5004 | 51091 | 评估维度管理、指标计算（WER/DER/LLM Judge 等） |
 | report_service | 5006 | 51068 | 报告生成（异步）与查询、对比分析 |
-| algorithm_service | 5007 | 50067 | 被测算法配置、参考参数生成器 |
+| algorithm_service | 5007 | 51067 | 被测算法配置、参考参数生成器 |
 | auth_service | 5009 | 51069 | 认证 / OAuth / RBAC 角色权限 |
+| transfer_agent | 5010 | 51101 | 跨区传输链路的打包、分片、签名、续传与校验 |
+| agent_service | 5011 | - | Agent Loop 宿主、REST/SSE 端点、工具网关与审批流 |
+| analysis_service | 5012 | - | 订阅执行/评估/任务事件，调用用户模型生成分析结论 |
 | audio_service | - | 50052 | 音频播放（gRPC-only） |
 | device_service | - | 50053 | 播放 / 环境设备驱动（gRPC-only） |
 
@@ -216,7 +221,7 @@ python scripts/seed.py --apply                                     # 写入配�
 - **枚举化 / 配置化**：业务状态一律使用枚举（[shared/models/common_enums.py](shared/models/common_enums.py)），禁止魔法数字 / 魔法字符串
 - **端口集中注册**：[shared/config/service_ports.py](shared/config/service_ports.py)，禁用散落硬编码
 - **gRPC proto** 位于 [shared/proto/](shared/proto/)，修改后需重新生成 Python 桩代码（`grpc_tools.protoc`）
-- **前端域分层**：`views/`（页面）+ `components/`（组件）→ `composables/` + `store/`（编排）→ `domain/model/` + `domain/enums.ts`（领域模型）→ `api/` + `dto/`（基础设施，唯一接触 snake_case 的层）
+- **前端 DDD 分层**（`frontend-react/src/`）：`app/`（装配/路由守卫）→ `components/` + `features/`（展示层，按页组织）→ `application/`（Query hooks 编排）→ `domain/`（零依赖领域模型，camelCase）→ `infrastructure/`（api/adapters/dto/stores，唯一接触 snake_case 的层）
 - **命名规范**：后端模型 `shared/models/`，DTO 命名采用 camelCase；前后端字段经 `keyTransform` 适配
 
 ## 目录导航
@@ -233,13 +238,24 @@ Intelligent-Audio-TEST/
 ├── auth_service/           # 认证 / RBAC
 ├── audio_service/          # 音频播放（gRPC-only）
 ├── device_service/         # 设备驱动（gRPC-only）
-├── frontend/               # Vue3 + Electron
-├── shared/                 # 跨服务共享：models / config / proto / clients
-├── scripts/                # 建表、迁移、Seed 脚本
+├── agent_service/          # 灵犀 Agent Loop / 工具网关 / 审批流
+├── analysis_service/       # LLM 分析编排（事件驱动）
+├── transfer_agent/         # 跨区传输链路
+├── frontend-react/         # React 19 + Rsbuild 前端
+├── shared/                 # 跨服务共享：models / config / proto / clients / agent_tools
+├── scripts/                # 建表、迁移、Seed 脚本、门禁脚本
+├── tests/                  # 单测 / 集成 / 实机验收用例（规范见 tests/README.md）
 ├── docker/                 # Docker 部署编排与镜像
 ├── docs/                   # 系统架构 / DDD / RBAC / OAuth 等设计文档
 └── doc/                    # 功能设计文档（按模块分目录）
 ```
+
+## CI
+
+GitHub Actions 工作流见仓库根 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（push 到 `V10.11.2` / `main` 及 PR 触发）：
+
+- **后端**：Python 3.12 + `requirements.txt`，运行核心单元测试子集（含拆分后纯函数模块的 `tests/unit/test_refactor_helpers.py`）。
+- **前端**：Node 22 + pnpm 11，执行 `pnpm install --frozen-lockfile`、`pnpm typecheck` 与重构相关 vitest 用例（`--pool=threads`）。
 
 ## 相关文档
 
@@ -251,4 +267,6 @@ Intelligent-Audio-TEST/
 - [后端设计文档](doc/总架构/后端设计文档.md) / [分布式部署文档](doc/总架构/分布式部署文档.md)
 - [服务拆分方案](doc/总架构/服务拆分方案.md)
 - [gRPC Proto 接口](shared/proto/README.md)
-- [前端更新日志](frontend/docs/CHANGELOG.md)
+- [口径与集成约定](docs/口径约定.md)（时间戳 / 枚举归一 / 合并与 cherry-pick 验证）
+- [前端开发规范](frontend-react/AGENTS.md)
+- [测试隔离规范](tests/README.md)

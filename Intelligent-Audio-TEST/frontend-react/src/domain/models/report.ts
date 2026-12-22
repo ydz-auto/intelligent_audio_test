@@ -40,6 +40,33 @@ export type ReportSortBy =
 export type ReportSortOrder = 'asc' | 'desc'
 export type ReportTimeRange = 'today' | 'yesterday' | 'week' | 'month' | 'custom'
 
+/**
+ * 报告域设备类型（`device_type` 口径，唯一事实源）：
+ * 与测试设备三值（physical/http_api/websocket_api，见 domain/models/device.ts）是**不同域**，
+ * 报告域取值 smart_speaker/car_voice/headphone/mixed。
+ * 高级搜索选项与统计表分组文案共用本表；未知值统一「未知」，不外露后端原始英文枚举。
+ */
+export const REPORT_DEVICE_TYPE_META = {
+  smart_speaker: '智能音箱',
+  car_voice: '车载助手',
+  headphone: '耳机',
+  mixed: '混合',
+} as const
+
+export type ReportDeviceType = keyof typeof REPORT_DEVICE_TYPE_META
+
+export const REPORT_DEVICE_TYPE_UNKNOWN_LABEL = '未知'
+
+/** 报告域设备类型 → 中文文案；空值返回空串，未知值返回「未知」（不回显原始枚举值） */
+export function reportDeviceTypeLabel(
+  type: string | null | undefined
+): string {
+  if (!type) return ''
+  return type in REPORT_DEVICE_TYPE_META
+    ? REPORT_DEVICE_TYPE_META[type as ReportDeviceType]
+    : REPORT_DEVICE_TYPE_UNKNOWN_LABEL
+}
+
 export interface ReportListItemSummary {
   total_cases: number
   completed_cases: number
