@@ -90,8 +90,13 @@ TASK_CASE_COLUMNS = {
 
 
 def _table_exists(cur, table):
-    cur.execute('SELECT to_regclass(%s)', (table,))
-    return cur.fetchone()[0] is not None
+    cur.execute('SELECT to_regclass(%s) AS regclass', (table,))
+    row = cur.fetchone()
+    if row is None:
+        return False
+    if isinstance(row, dict):
+        return row.get('regclass') is not None
+    return row[0] is not None
 
 
 def _column_exists(cur, table, column):
