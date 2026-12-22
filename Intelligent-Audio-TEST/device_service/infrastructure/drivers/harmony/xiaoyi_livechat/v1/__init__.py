@@ -25,6 +25,7 @@ from shared.utils.time_utils import ms_to_utc8_str, MS_FMT
 from shared.utils.config_manager import config_manager
 from shared.utils.audio_path_utils import wav_duration_seconds
 from shared.utils.timeline_text import build_timeline_text
+from . import helpers
 
 
 @register_driver
@@ -83,18 +84,7 @@ class Xiaoyilivechat(HarmonyDriver):
 
     @staticmethod
     def _as_bool(value):
-        """兼容配置中 snake/camel 的布尔值（与 e2e_aggregator._as_bool 一致）。
-
-        is_interruption 等标记经 kwargs 传入时可能为 int(1/0)/bool/str('true'/'True'/'1')，
-        统一解析，避免聚合层识别为打断轮而驱动层未走打断分支。
-        """
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, (int, float)):
-            return value != 0
-        if isinstance(value, str):
-            return value.strip().lower() in ('true', '1', 'yes', 'y', '是')
-        return False
+        return helpers.as_bool(value)
 
     # 是否启用录屏(小艺=True 保留录屏 wav 作为评估音频源)。
     # Doubao/ChatGPT 在各自子类置 False:无录屏,get_results 跳过录屏拉取,
@@ -214,23 +204,8 @@ class Xiaoyilivechat(HarmonyDriver):
 
         wav_path = os.path.splitext(pcm_path)[0] + '.wav'
         try:
-            frame_size = sample_width * channels
             # 分块读取写入,避免一次性把整个 pcm 读入内存(长音频可到数百 MB)
-            chunk_bytes = sample_rate * frame_size  # 每次读 1 秒
-            with wave.open(wav_path, 'wb') as wf:
-                wf.setnchannels(channels)
-                wf.setsampwidth(sample_width)
-                wf.setframerate(sample_rate)
-                with open(pcm_path, 'rb') as f:
-                    while True:
-                        raw = f.read(chunk_bytes)
-                        if not raw:
-                            break
-                        # 校验数据长度对齐到帧大小, 避免尾部不完整帧导致 wave 写入异常
-                        raw = raw[:len(raw) - (len(raw) % frame_size)]
-                        if not raw:
-                            break
-                        wf.writeframes(raw)
+            helpers.write_pcm_wav(pcm_path, wav_path, sample_rate, channels, sample_width)
             self._log(level='INFO',
                       content=f"pcm转wav成功: {wav_path} (sr={sample_rate} ch={channels} bw={sample_width})",
                       task_id=task_id, test_case_id=test_case_id)
@@ -255,47 +230,17 @@ class Xiaoyilivechat(HarmonyDriver):
             return None
         wav_path = os.path.splitext(pcm_path)[0] + '.wav'
         try:
-            frame_size = sample_width * channels
             # 分块读取 + array 解样本,避免全量 struct.unpack 放大内存
             # (20 分钟 pcm 全量解包成 int 元组峰值可达 ~800 MB, 分块后恒定 ~1 秒样本量)
-            chunk_bytes = sample_rate * frame_size  # 每次读 1 秒
+            helpers.write_pcm_wav(
+                pcm_path, wav_path, sample_rate, channels, sample_width,
+                extract_channel=extract_channel)
             if extract_channel is not None:
-                # 抽单声道: 分块取目标声道(隔 channels 取一),逐块写保持 mono 流
-                with wave.open(wav_path, 'wb') as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(sample_width)
-                    wf.setframerate(sample_rate)
-                    with open(pcm_path, 'rb') as f:
-                        while True:
-                            raw = f.read(chunk_bytes)
-                            if not raw:
-                                break
-                            # 对齐到完整帧, 避免尾部不完整帧干扰声道跨步
-                            raw = raw[:len(raw) - (len(raw) % frame_size)]
-                            if not raw:
-                                break
-                            samples = array.array('h')
-                            samples.frombytes(raw)
-                            mono = samples[extract_channel::channels]
-                            wf.writeframes(mono.tobytes())
                 self._log(level='INFO',
                           content=(f"pcm转wav成功(抽声道{extract_channel}/{channels}): {wav_path} "
                                    f"(sr={sample_rate} mono bw={sample_width})"),
                           task_id=task_id, test_case_id=test_case_id)
             else:
-                with wave.open(wav_path, 'wb') as wf:
-                    wf.setnchannels(channels)
-                    wf.setsampwidth(sample_width)
-                    wf.setframerate(sample_rate)
-                    with open(pcm_path, 'rb') as f:
-                        while True:
-                            raw = f.read(chunk_bytes)
-                            if not raw:
-                                break
-                            raw = raw[:len(raw) - (len(raw) % frame_size)]
-                            if not raw:
-                                break
-                            wf.writeframes(raw)
                 self._log(level='INFO',
                           content=(f"pcm转wav成功(定参): {wav_path} "
                                    f"(sr={sample_rate} ch={channels} bw={sample_width})"),
@@ -307,10 +252,7 @@ class Xiaoyilivechat(HarmonyDriver):
             return None
 
     def _hdc_shell(self, device_sn, *args):
-        return subprocess.run(
-            ['hdc', '-t', device_sn, 'shell'] + list(args),
-            check=False, capture_output=True, text=True, timeout=HDC_TIMEOUT
-        )
+        return helpers.hdc_shell(device_sn, *args)
 
     def _list_device_mp4_set(self, device_sn):
         """获取设备录屏目录下最近 20 分钟内新增的 mp4 文件路径集合。
@@ -565,20 +507,7 @@ class Xiaoyilivechat(HarmonyDriver):
     # 豆包/ChatGPT 在各自子类有同名覆盖(签名略异),此处为小艺基线实现。
     # ------------------------------------------------------------------
     def _parse_pcm_fmt(self, remote):
-        """从 PCM 文件名解析 (sample_rate, channels, sample_width)。
-
-        文件名前缀 <流ID>_<采样率>_<声道>_<位深标志>_;位深标志 1=16bit(width=2)。
-        与 _pcm_to_wav 同源解析逻辑;不可解析返回 None。
-        """
-        base = os.path.basename(remote)
-        parts = re.sub(r'^r\d+_', '', base).split('_')
-        try:
-            sr, ch, bdf = int(parts[1]), int(parts[2]), int(parts[3])
-        except (IndexError, ValueError):
-            return None
-        if bdf != 1:  # 仅支持 16-bit
-            return None
-        return sr, ch, 2
+        return helpers.parse_pcm_fmt(remote)
 
     def _find_ai_pcm_remote(self, device_sn, task_id=None, test_case_id=None):
         """在当前 app(PCM_APP_CONFIG[self._pcm_app]) 缓存目录找 AI 回复 PCM(ai_suffix)。
@@ -822,11 +751,7 @@ class Xiaoyilivechat(HarmonyDriver):
     # ------------------------------------------------------------------
     @staticmethod
     def _classify_hw_params(out):
-        """hw_params 输出分类: True=有参数内容(正在回复); False=closed(回复完成);
-        None=空输出/读取失败(未知)。"""
-        if not out or not out.strip():
-            return None
-        return 'closed' not in out.splitlines()[0].strip().lower()
+        return helpers.classify_hw_params(out)
 
     def _hw_params_replying(self, device_sn):
         """读播放流 hw_params 判断小艺是否正在回复(分类语义见 _classify_hw_params)。"""
@@ -1679,12 +1604,7 @@ class Xiaoyilivechat(HarmonyDriver):
 
     @staticmethod
     def _remove_quietly(path):
-        """删除临时文件（失败仅忽略，不阻断主流程）"""
-        try:
-            if path and os.path.exists(path):
-                os.remove(path)
-        except OSError:
-            pass
+        return helpers.remove_quietly(path)
 
     def _voice_timeline_fields(self, ts) -> dict:
         """生成 VOICE_LLM 说话人时间轴字段（stm_hyp / rttm_hyp）。

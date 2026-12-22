@@ -35,6 +35,7 @@ from shared.utils.status_utils import task_case_not_removed
 from task_service.core.time_utils import local_naive_to_utc_naive, utcnow
 from task_service.infrastructure.persistence.cherry_pick_repository import cherry_pick_repository
 from task_service.infrastructure.persistence.task_repository import task_repository
+from task_service.application.task import cherry_pick_helpers
 
 logger = logging.getLogger(__name__)
 
@@ -514,124 +515,21 @@ class CherryPickService:
 
     @staticmethod
     def _parse_iso_dt(value) -> Optional[datetime]:
-        """ISO 8601 时间串 → 库内 UTC naive（非法值按未传处理，与 candidates 同口径）。
-
-        入参是用户选的本地墙钟，列里存 UTC naive（INT-2283），进 SQL 前归一。
-        """
-        if not value:
-            return None
-        try:
-            return local_naive_to_utc_naive(datetime.fromisoformat(str(value)))
-        except ValueError:
-            return None
+        return cherry_pick_helpers.parse_iso_dt(value)
 
     _STATUS_KEYS = ('completed', 'failed', 'stopped', 'skipped')
 
     @classmethod
     def _blank_node_summary(cls) -> Dict[str, Any]:
-        """节点状态汇总初值（执行状态分布 + 已评估数 + 末条结果时间）。"""
-        return {
-            'execution_status_counts': {k: 0 for k in cls._STATUS_KEYS},
-            'evaluated_count': 0,
-            'last_result_at': None,
-        }
+        return cherry_pick_helpers.blank_node_summary()
 
     @classmethod
     def _merge_node_summary(cls, node: Dict[str, Any], group: Dict[str, Any]) -> None:
-        """把分组行的状态汇总滚加到树节点（任务/用例/设备/result_type 逐层）。"""
-        counts = group.get('execution_status_counts') or {}
-        target = node['execution_status_counts']
-        for key in cls._STATUS_KEYS:
-            target[key] += int(counts.get(key) or 0)
-        node['evaluated_count'] += int(group.get('evaluated_count') or 0)
-        last = group.get('last_result_at')
-        if last and (node['last_result_at'] is None or last > node['last_result_at']):
-            node['last_result_at'] = last
+        cherry_pick_helpers.merge_node_summary(node, group)
 
     @classmethod
     def _assemble_tree(cls, groups: List[Dict[str, Any]]) -> tuple:
-        """把仓储的分组行装配为四层树（只在分组行上做字典归并，与行数无关）。
-
-        每个节点都带状态汇总（`execution_status_counts` / `evaluated_count` /
-        `last_result_at`，叶子→任务逐层滚加），前端按 count 直接渲染父行状态，
-        不再逐节点探测叶明细。
-
-        Returns:
-            (tree, total, case_ids, device_ids, api_ids)——
-            后三者是去重集合（meta 去重表的入参）。
-        """
-        task_map: Dict[int, Dict[str, Any]] = {}
-        case_ids, device_ids, api_ids = set(), set(), set()
-        total = 0
-        for group in groups:
-            count = int(group.get('count') or 0)
-            total += count
-            task_id = group['task_id']
-            case_id = group.get('case_id')
-            if case_id:
-                case_ids.add(case_id)
-            if group.get('device_id') is not None:
-                device_ids.add(group['device_id'])
-            if group.get('api_id') is not None:
-                api_ids.add(group['api_id'])
-
-            task_node = task_map.setdefault(
-                task_id,
-                {'task_id': task_id, 'count': 0, 'cases': {},
-                 **cls._blank_node_summary()})
-            task_node['count'] += count
-            cls._merge_node_summary(task_node, group)
-            case_node = task_node['cases'].setdefault(
-                case_id,
-                {'case_id': case_id, 'count': 0, 'devices': {},
-                 **cls._blank_node_summary()})
-            case_node['count'] += count
-            cls._merge_node_summary(case_node, group)
-            device_key = (group.get('device_id'), group.get('api_id'))
-            device_node = case_node['devices'].setdefault(device_key, {
-                'device_id': group.get('device_id'),
-                'api_id': group.get('api_id'),
-                'count': 0,
-                'result_types': [],
-                **cls._blank_node_summary(),
-            })
-            device_node['count'] += count
-            cls._merge_node_summary(device_node, group)
-            rt_node = {
-                'result_type': group.get('result_type'),
-                'count': count,
-                'result_ids': list(group.get('result_ids') or []),
-                **cls._blank_node_summary(),
-            }
-            cls._merge_node_summary(rt_node, group)
-            device_node['result_types'].append(rt_node)
-
-        tree = []
-        for task_id in sorted(task_map):
-            task_node = task_map[task_id]
-            cases = []
-            for case_id in sorted(task_node['cases'],
-                                  key=lambda c: (c is None, c or '')):
-                case_node = task_node['cases'][case_id]
-                devices = []
-                for key in sorted(case_node['devices'],
-                                  key=lambda k: (k[0] is None, k[0] or 0,
-                                                 k[1] is None, k[1] or 0)):
-                    device_node = case_node['devices'][key]
-                    device_node['result_types'].sort(
-                        key=lambda rt: (rt['result_type'] or ''))
-                    devices.append(device_node)
-                cases.append({'case_id': case_id, 'count': case_node['count'],
-                              'devices': devices,
-                              'execution_status_counts': case_node['execution_status_counts'],
-                              'evaluated_count': case_node['evaluated_count'],
-                              'last_result_at': case_node['last_result_at']})
-            tree.append({'task_id': task_id, 'count': task_node['count'],
-                         'cases': cases,
-                         'execution_status_counts': task_node['execution_status_counts'],
-                         'evaluated_count': task_node['evaluated_count'],
-                         'last_result_at': task_node['last_result_at']})
-        return tree, total, case_ids, device_ids, api_ids
+        return cherry_pick_helpers.assemble_tree(groups)
 
     def _tree_case_meta(self, case_ids) -> List[Dict[str, Any]]:
         """meta.cases 去重表（字段口径同 §8.1 用例元信息；查不到的用例落缺省）。"""
@@ -1091,41 +989,11 @@ class CherryPickService:
 
     @staticmethod
     def _aggregate_case_exec_status(statuses) -> str:
-        """所选结果执行状态 → 容器 TaskCase 执行状态（单条即原值，多条取最差）。
-
-        容器 TaskCase 必须跟随**所选结果**（INT-1715 ②）：源 TaskCase 可能因人工
-        复核只改判结果、未回写用例行而陈旧，继承源行会让容器关联用例区与所选
-        结果状态相反。
-        """
-        present = {s for s in statuses if s}
-        for candidate in _CASE_EXEC_PRECEDENCE:
-            if candidate in present:
-                return candidate
-        return ExecutionStatus.COMPLETED
+        return cherry_pick_helpers.aggregate_case_exec_status(statuses)
 
     @staticmethod
     def _aggregate_case_eval_status(statuses) -> Optional[str]:
-        """所选结果维度行的评估过程状态 → 容器 TaskCase 评估状态（多条取最差）。
-
-        INT-1715 ② 返工：评估侧同样按**所选结果**派生，不再继承可能陈旧的源
-        TaskCase 评估态（实测任务 417/用例 4c42c1d5：结果 5480 维度行全 completed，
-        源用例行却是 failed → 容器用例行被推导成 failed，与所选结果相反）。
-
-        口径与 evaluation_service 收尾（`_check_all_results_completed`）同构：
-        任一维度 evaluation_status=failed 即用例评估失败；仍处评估过渡态
-        （pending/queued/running/calculating）取最靠后者（推导为 evaluating）；
-        全部 completed → completed。
-
-        无维度行（结果从未评估、或投影降级）返回 None，由调用方退回源用例行口径
-        ——此时没有可派生的依据。
-        """
-        present = {s for s in statuses if s}
-        if not present:
-            return None
-        for candidate in _CASE_EVAL_PRECEDENCE:
-            if candidate in present:
-                return candidate
-        return EvaluationStatus.COMPLETED
+        return cherry_pick_helpers.aggregate_case_eval_status(statuses)
 
     def _create_container_task(self, name: str, data: dict,
                                rows: Dict[int, tuple],
@@ -1403,39 +1271,7 @@ class CherryPickService:
 
     @staticmethod
     def _source_result_snapshots(result_ids: List[int]) -> Dict[int, Dict[str, Any]]:
-        """批量取源结果级字段（INT-1714 §11-8 溯源补字段）。
-
-        一次 IN 多列投影：同时得出 missing 判定与 result_type/execution_status/
-        result_created_at/用例·设备·API 归属，不逐行查、不走对象存储。
-        `result_type` 与候选行同源取落库列，缺值输出 `default`（待补充桶）。
-        结果行缺失（已删）不出现在返回 dict 中，调用侧按 missing 处理。
-        """
-        ids = sorted({int(r) for r in (result_ids or [])})
-        if not ids:
-            return {}
-        from task_service.infrastructure.persistence.models import TestResult
-        from shared.models.database import get_db_session
-        session = get_db_session()
-        try:
-            rows = session.query(
-                TestResult.id, TestResult.result_type, TestResult.execution_status,
-                TestResult.created_at, TestResult.test_case_id,
-                TestResult.device_id, TestResult.api_id,
-            ).filter(
-                TestResult.id.in_(ids),
-                TestResult.excluded.is_(False),  # noqa: E712 — 软删结果按缺失处理
-                TestResult.deleted.is_(False),  # noqa: E712 — 已逻辑删除的结果按缺失处理
-            ).all()
-            return {int(r[0]): {
-                'result_type': r[1] or RESULT_TYPE_PENDING,
-                'execution_status': r[2],
-                'result_created_at': r[3].isoformat() if r[3] else None,
-                'test_case_id': r[4],
-                'device_id': r[5],
-                'api_id': r[6],
-            } for r in rows}
-        finally:
-            session.close()
+        return cherry_pick_helpers.source_result_snapshots(result_ids)
 
     # ==================== S4 确认合并 reexecute ====================
 
@@ -1501,37 +1337,7 @@ class CherryPickService:
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
 
     def _inherit_case_devices(self, rows: Dict[int, tuple]) -> List[Dict[str, Any]]:
-        """从源 TaskCase 继承用例级被测设备路由（执行域 P0：device_type 是
-        执行路由唯一依据，NULL 会兜底 physical 误路由）。"""
-        from task_service.infrastructure.persistence.models import TaskCase
-        from shared.models.database import get_db_session
-
-        case_ids = sorted({r.test_case_id for r, _t in rows.values() if r.test_case_id})
-        source_task_ids = sorted({t.id for _r, t in rows.values()})
-        if not case_ids or not source_task_ids:
-            return []
-        session = get_db_session()
-        try:
-            tc_rows = (session.query(TaskCase)
-                       .filter(TaskCase.task_id.in_(source_task_ids),
-                               TaskCase.test_case_id.in_(case_ids),
-                               task_case_not_removed(TaskCase)).all())
-            seen: Dict[str, Dict[str, Any]] = {}
-            for tc in tc_rows:
-                # 同用例多来源取首个完整路由行
-                if tc.test_case_id in seen:
-                    continue
-                if not tc.device_type:
-                    continue
-                seen[tc.test_case_id] = {
-                    'case_id': tc.test_case_id,
-                    'device_type': tc.device_type,
-                    'device_id': tc.device_id,
-                    'lab_id': getattr(tc, 'lab_id', None),
-                }
-            return list(seen.values())
-        finally:
-            session.close()
+        return cherry_pick_helpers.inherit_case_devices(rows)
 
     # ==================== S5 确认合并 reevaluate ====================
 
@@ -1637,102 +1443,11 @@ class CherryPickService:
 
     @staticmethod
     def _case_name_map(case_ids) -> Dict[str, Optional[str]]:
-        """批量查询用例名称（test_cases 为用例目录，id 主键）。"""
-        ids = [str(c) for c in (case_ids or []) if c]
-        if not ids:
-            return {}
-        from task_service.infrastructure.persistence.models import TestCase
-        from shared.models.database import get_db_session
-        session = get_db_session()
-        try:
-            rows = session.query(TestCase.id, TestCase.name).filter(
-                TestCase.id.in_(ids)).all()
-            return {str(r[0]): r[1] for r in rows}
-        except Exception as e:
-            logger.warning(f"批量查询用例名称失败: {e}")
-            return {}
-        finally:
-            session.close()
+        return cherry_pick_helpers.case_name_map(case_ids)
 
     @staticmethod
     def _case_meta_map(case_ids, with_duration: bool = True) -> Dict[str, Dict[str, Any]]:
-        """批量查询用例级元信息（INT-1130 §11-7）：tags/group_id/group_name/duration/rounds。
-
-        与用例管理列表（TestCaseListItem tags/groupId/groupName/totalDuration）同源口径：
-        - tags：test_cases → test_case_tags → tags.name（去重保序，§11-7）
-        - group_id/group_name：test_cases.group_id → test_case_groups（缺分组 None）
-        - duration：collect_audios(config) 逐音频时长累加（同 total_duration 路径，
-          audio_service gRPC 批量查询），无音频/无时长返回 None
-        - rounds：len(config.get('rounds') or [])（轮次数，不返回 rounds 数组本身）
-
-        INT-1693：with_duration=False 时跳过音频收集与 audio gRPC（合并清单只要分组/
-        标签），此时 duration 恒 None，分组/标签口径与候选行完全一致。
-
-        INT-1693 返工：用例软删（deleted=true）与查不到同口径——一律不进 map，
-        调用方落缺省（tags / group_id / group_name = []/null/null），与用例管理页
-        已看不到的用例保持一致；候选侧结果本就由 TestResult.excluded 挡掉，不受影响。
-
-        失败（如表异常 / gRPC 失败）返回空 dict，仅日志告警，不阻断候选查询。
-        """
-        ids = [str(c) for c in (case_ids or []) if c]
-        if not ids:
-            return {}
-        from task_service.infrastructure.persistence.models import TestCase
-        from shared.models.database import get_db_session
-        from sqlalchemy.orm import joinedload
-        from shared.utils import testcase_helpers as common
-        session = get_db_session()
-        try:
-            rows = (session.query(TestCase)
-                    .options(joinedload(TestCase.group), joinedload(TestCase.tags))
-                    .filter(TestCase.id.in_(ids),
-                            TestCase.deleted == False)  # noqa: E712
-                    .all())
-            # duration 同源 total_duration：批量收集引用音频，经 gRPC 一次性查时长
-            audio_ids = set()
-            if with_duration:
-                for tc in rows:
-                    for audio_item in common.collect_audios(tc.config or {}):
-                        aid = audio_item.get('audio_id')
-                        if aid is not None:
-                            audio_ids.add(aid)
-            audio_map = {}
-            if audio_ids:
-                # INT-1625：只取时长窄字段（原 GetAudiosByIds 逐音频查标签+标注，
-                # 真实库 337 个音频实测 22.8s；口径同 RPC 的 audios.deleted 过滤）
-                from task_service.infrastructure.acl.audio_acl_repository import audio_acl_repository
-                durations = audio_acl_repository.get_audio_durations(audio_ids, session=session)
-                audio_map = {aid: {'duration': dur} for aid, dur in durations.items()}
-            out: Dict[str, Dict[str, Any]] = {}
-            for tc in rows:
-                config = tc.config or {}
-                duration = 0.0
-                # INT-1693 返工：with_duration=False 不做音频收集（原来仍逐用例跑
-                # collect_audios 只为算恒为 None 的 duration，纯浪费）
-                if with_duration:
-                    for audio_item in common.collect_audios(config):
-                        audio_id = audio_item.get('audio_id')
-                        if audio_id:
-                            audio = audio_map.get(audio_id)
-                            if audio and audio.get('duration'):
-                                duration += float(audio.get('duration'))
-                out[str(tc.id)] = {
-                    # INT-1510 §8.2.2：候选树 meta.cases 需要用例名与算法类型
-                    # （candidates 只取 tags/group/duration/rounds 四个键，不暴露）
-                    'case_name': tc.name,
-                    'algorithm_type': tc.algorithm_type,
-                    'tags': list(dict.fromkeys(t.name for t in tc.tags)),
-                    'group_id': tc.group_id,
-                    'group_name': tc.group.name if tc.group else None,
-                    'duration': round(duration, 2) if duration > 0 else None,
-                    'rounds': len(config.get('rounds') or []),
-                }
-            return out
-        except Exception as e:
-            logger.warning(f"批量查询用例元信息失败: {e}")
-            return {}
-        finally:
-            session.close()
+        return cherry_pick_helpers.case_meta_map(case_ids, with_duration=with_duration)
 
     def _fetch_api_names(self, api_ids: List[int]) -> Dict[int, Optional[str]]:
         """通过 gRPC 批量获取 API 名称（失败返回空 dict，仅日志告警）。"""

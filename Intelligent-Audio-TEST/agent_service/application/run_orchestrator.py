@@ -29,6 +29,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from agent_service.application.approval_service import ApprovalService
+from agent_service.application import orchestrator_helpers
+from agent_service.application.orchestrator_helpers import (
+    as_sandbox_tier as _as_sandbox_tier,
+    has_permission as _has_permission,
+    interval_union_seconds as _interval_union_seconds,
+    parse_memo as _parse_memo,
+)
 from agent_service.application.auto_mode import (
     COMPLETE_REASON, IDLE_REASON, PAUSE_REASON_BUDGET, PAUSE_REASON_FAILURES,
     PHASE_CONTINUE, PHASE_RESUME, PHASE_STEP, AutoAction, AutoControlState,
@@ -117,74 +124,12 @@ _MEMO_SYSTEM_PROMPT = (
 )
 
 
-def _parse_memo(text: str) -> Optional[Dict]:
-    """解析 L3 备忘 JSON；非 JSON / 结构不符返回 None（调用方回退 L1）。"""
-    raw = (text or '').strip()
-    if not raw:
-        return None
-    if raw.startswith('```'):
-        raw = raw.strip('`')
-        if raw.lower().startswith('json'):
-            raw = raw[4:]
-        raw = raw.strip()
-    try:
-        data = json.loads(raw)
-    except (TypeError, ValueError):
-        start, end = raw.find('{'), raw.rfind('}')
-        if start < 0 or end <= start:
-            return None
-        try:
-            data = json.loads(raw[start:end + 1])
-        except (TypeError, ValueError):
-            return None
-    return data if isinstance(data, dict) else None
 
 
-def _has_permission(granted: Sequence[str],
-                    required: Sequence[str]) -> bool:
-    """权限 OR 语义；``*`` 通配；required 为空表示仅需登录。"""
-    if not required:
-        return True
-    perms = set(granted or ())
-    if '*' in perms:
-        return True
-    return bool(perms & set(required))
 
 
-def _interval_union_seconds(
-        intervals: Sequence[Tuple[float, float]]) -> float:
-    """区间并集总时长（秒）：重叠的等待只算一次（§9.4.1 第 11 条）。
-
-    同一批 N 张审批单覆盖同一段等待，按张累加会把 §9.3 执行时长预算放大 N
-    倍；跨调用并行的审批同理。并集与「逐段不重叠时求和」等价，历史单张口径
-    不变。
-    """
-    if not intervals:
-        return 0.0
-    ordered = sorted(intervals)
-    total = 0.0
-    start, end = ordered[0]
-    for next_start, next_end in ordered[1:]:
-        if next_start <= end:
-            end = max(end, next_end)
-            continue
-        total += max(0.0, end - start)
-        start, end = next_start, next_end
-    total += max(0.0, end - start)
-    return total
 
 
-def _as_sandbox_tier(value) -> Optional[SandboxTier]:
-    """把 descriptor 的沙箱层级收敛成枚举；未知取值返回 ``None``。
-
-    ``None`` 由沙箱分派层按 ``UNSUPPORTED_TIER`` 拒绝执行（不降级成 T0）。
-    """
-    if isinstance(value, SandboxTier):
-        return value
-    try:
-        return SandboxTier(str(value))
-    except ValueError:
-        return None
 
 
 @dataclass
@@ -867,24 +812,8 @@ class RunOrchestrator:
     def _scope_denial(self, name: str, descriptor: Optional[ToolDescriptor],
                       allowed_tools: Optional[frozenset],
                       allow_discovered: bool) -> Optional[tuple]:
-        """执行期工具范围校验（§6.3）。
-
-        意图工具：激活 Skill 时只允许其 ``allowed-tools``；
-        长尾 MCP 工具（descriptor 为 None，tool_search 命中）：仅当未激活
-        Skill，或 Skill 明确声明了 ``tool_search`` 时开放。
-        """
-        if name in ALWAYS_AVAILABLE_TOOLS:
-            return None
-        if descriptor is not None:
-            if allowed_tools is not None and name not in allowed_tools:
-                return ('SKILL_TOOL_DENIED',
-                        f'工具 {name} 未对当前激活 Skill 开放，请改用声明过的工具。',
-                        'deny')
-            return None
-        if not allow_discovered:
-            return ('SKILL_TOOL_DENIED',
-                    '当前激活 Skill 未声明 tool_search，长尾工具未开放。', 'deny')
-        return None
+        return orchestrator_helpers.scope_denial(
+            name, descriptor, allowed_tools, allow_discovered)
 
     def _next_turn(self, run_id: str) -> int:
         """下一轮的轮次号（长 run 取事件尾部，不看前 N 条）。
@@ -1505,12 +1434,7 @@ class RunOrchestrator:
 
     @staticmethod
     def _proposal_message(approvals: Sequence[AgentApproval]) -> str:
-        total = len(approvals)
-        base = '已生成待审批提案（未执行、无副作用）；批准后才会执行。'
-        if total <= 1:
-            return base
-        return (f'已生成待审批提案（未执行、无副作用）：本批 {total} 张单，'
-                '全部批准后才会一次性执行（任一张拒绝或过期则整批不执行）。')
+        return orchestrator_helpers.proposal_message(approvals)
 
     def _excluded_wait_seconds(self, run_id: str) -> float:
         """不计入 §9.3 执行时长预算的等待时长（秒）：人工审批 + Auto 暂停。
@@ -1631,25 +1555,7 @@ class RunOrchestrator:
     @staticmethod
     def _batch_object_label(batch: Sequence[AgentApproval],
                             statuses: set) -> str:
-        """回灌文案里的「被拒 / 过期对象」摘要（§9.4.1：带被拒对象）。"""
-        ids: List[Any] = []
-        kinds = set()
-        hit = 0
-        for item in batch:
-            if item.status not in statuses:
-                continue
-            hit += 1
-            ref = item.object_ref or {}
-            if ref.get('kind'):
-                kinds.add(str(ref['kind']))
-            ids.extend(list(ref.get('ids') or []))
-        parts = [f'本批 {len(batch)} 张审批单，{hit} 张已结算。']
-        if ids:
-            sample = '、'.join(str(value) for value in ids[:10])
-            suffix = '…' if len(ids) > 10 else ''
-            kind = ' / '.join(sorted(kinds)) or '对象'
-            parts.append(f'涉及对象 {kind} 共 {len(ids)} 个（{sample}{suffix}）。')
-        return ''.join(parts)
+        return orchestrator_helpers.batch_object_label(batch, statuses)
 
     def _execute_approved(self, run: AgentRun, record: AgentToolCall,
                           approvals: Sequence[AgentApproval], turn: int,
@@ -1744,26 +1650,7 @@ class RunOrchestrator:
     @staticmethod
     def _approval_audit(approvals: Sequence[AgentApproval], *,
                         statuses: Optional[set] = None) -> Dict[str, Any]:
-        """审计用审批事实（整批）：谁批准 / 何时 / 哪些单（§9.4.1 拆单）。"""
-        items = [item for item in approvals
-                 if statuses is None or item.status in statuses]
-        if not items:
-            items = list(approvals)
-        first = items[0]
-        decided = [item.decided_at for item in items if item.decided_at]
-        actors = {item.decided_by for item in items
-                  if item.decided_by is not None}
-        return {
-            'approval_id': first.id,
-            'approval_ids': [item.id for item in items],
-            'batch_id': first.batch_id,
-            'batch_index': first.batch_index,
-            'batch_total': first.batch_total,
-            # 同一批通常同一审批人；跨人时如实回列表，不挑一个冒充
-            'decided_by': (next(iter(actors)) if len(actors) == 1
-                           else sorted(actors) or None),
-            'decided_at': (max(decided).isoformat() if decided else None),
-        }
+        return orchestrator_helpers.approval_audit(approvals, statuses=statuses)
 
     def _has_unsettled_write(self, run_id: str) -> bool:
         """本 run 是否还有「没有结果」的通用写调用（PENDING / WAITING_APPROVAL）。"""
@@ -1888,26 +1775,16 @@ class RunOrchestrator:
 
     @staticmethod
     def _result_from_record(record: AgentToolCall) -> ToolResult:
-        stored = record.result or {}
-        return ToolResult(
-            tool_call_id=record.tool_call_id, tool=record.tool,
-            ok=bool(stored.get('ok')),
-            content=str(stored.get('content') or ''),
-            error_code=stored.get('error_code'),
-        )
+        return orchestrator_helpers.result_from_record(record)
 
     @staticmethod
     def _idempotency_key(run_id: str, step_id: str, call: ToolCallRequest,
                          args_hash: str) -> str:
-        """幂等键口径（§9.2 演进裁定：并入 tool_call_id，见模型列注释）。"""
-        return (f'{run_id}:{step_id}:{call.tool_call_id}:'
-                f'{call.name}:{args_hash}')[:255]
+        return orchestrator_helpers.idempotency_key(run_id, step_id, call, args_hash)
 
     @staticmethod
     def _args_hash(arguments: Dict) -> str:
-        canonical = json.dumps(arguments or {}, sort_keys=True,
-                               ensure_ascii=False, default=str)
-        return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
+        return orchestrator_helpers.args_hash(arguments)
 
     # ------------------------------------------------------------ finish
 
@@ -1970,17 +1847,7 @@ class RunOrchestrator:
 
     @staticmethod
     def _sandbox_detail_from_record(record: AgentToolCall) -> str:
-        """从落库的 tool_result 还原人读的失败详情（与首次收口文案对齐）。"""
-        stored = record.result or {}
-        try:
-            payload = json.loads(str(stored.get('content') or '{}'))
-        except (TypeError, ValueError):
-            payload = None
-        if isinstance(payload, dict):
-            detail = payload.get('detail')
-            if detail:
-                return str(detail)
-        return record.error or str(stored.get('content') or '')
+        return orchestrator_helpers.sandbox_detail_from_record(record)
 
     def _finish_sandbox_failure(self, run_id: str, step_id: Optional[str],
                                 failure: SandboxFailure) -> None:

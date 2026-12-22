@@ -37,7 +37,6 @@ import {
   AGENT_EVENT_TYPE,
   AGENT_RUN_MODE,
   AGENT_RUN_STATUS,
-  AGENT_TOOL_LABELS,
   agentFailureText,
   isPendingApprovalStatus,
   isTerminalRunStatus,
@@ -57,13 +56,8 @@ import {
 import {
   CHAT_MESSAGE_STATUS,
   type ChatMessage,
-  type ChatMessageStatus,
 } from '@/domain/models/aiChat'
-import type { StudioExportArtifact } from '@/domain/models/report-studio'
-import {
-  AGENT_PROVIDER_NOT_CONFIGURED_CODE,
-  isProviderNotConfiguredError,
-} from '@/domain/models/agentProvider'
+import { isProviderNotConfiguredError } from '@/domain/models/agentProvider'
 import {
   AGENT_STREAM_STATUS,
   cancelAgentRun,
@@ -96,6 +90,20 @@ import {
   autoTerminalMessageText,
   isAutoRun,
 } from './auto-progress'
+import {
+  applyCircuitBreakPatch,
+  applyPausedPatch,
+  applyRunFinishedPatch,
+  applyToolCallPatch,
+  applyToolResultPatch,
+  buildIdempotencyKey,
+  buildLoadingMessage,
+  buildSessionTitle,
+  isAutoPausePlaceholderContent,
+  toRestoredMessages,
+  toTerminalPatch,
+  IN_FLIGHT_MESSAGE_STATUSES,
+} from './agent-run-store-patches'
 
 /** Run 生命周期阶段（idle 未开始；cancelling 已发取消请求等终态） */
 export const AGENT_RUN_PHASE = {
@@ -189,109 +197,6 @@ const AUTO_TERMINAL_POLL_INTERVAL_MS = 5_000
 const AUTO_TERMINAL_POLL_MAX_MS = 30 * 60_000
 /** 连续取快照失败多少次后停止轮询（网络抖动重试，避免永久空转） */
 const AUTO_TERMINAL_POLL_MAX_FAILURES = 4
-
-/**
- * Auto 暂停期间的占位正文（INT-2477 代码审计 P2）：继续 / 终态收口只替换这些，
- * 已流式产出的正文一律保留，终态由 `runStatus` 徽标与进度面板表达。
- */
-const AUTO_PAUSE_PLACEHOLDER_CONTENT: ReadonlySet<string> = new Set([
-  AGENT_AUTO_COPY.phasePendingResume,
-  AGENT_AUTO_COPY.restoredPaused,
-  AGENT_AUTO_COPY.restoredResuming,
-])
-
-/** 气泡正文是否为空或暂停占位（空正文同样可被占位 / 终态文案填充） */
-function isAutoPausePlaceholderContent(content: string | undefined): boolean {
-  return (
-    content === undefined ||
-    content === '' ||
-    AUTO_PAUSE_PLACEHOLDER_CONTENT.has(content)
-  )
-}
-
-/** 会话标题取首条消息前若干字符（后端缺省时也可自行生成，便于会话列表识别） */
-const SESSION_TITLE_MAX_LENGTH = 32
-
-/** 消息补丁时用于判定的「进行中」状态集合（刷新中断的悬挂气泡据它定位） */
-const IN_FLIGHT_MESSAGE_STATUSES: ReadonlySet<ChatMessageStatus> = new Set([
-  CHAT_MESSAGE_STATUS.LOADING,
-  CHAT_MESSAGE_STATUS.STREAMING,
-])
-
-function buildSessionTitle(text: string): string {
-  const normalized = text.trim().replace(/\s+/g, ' ')
-  if (normalized.length <= SESSION_TITLE_MAX_LENGTH) return normalized
-  return `${normalized.slice(0, SESSION_TITLE_MAX_LENGTH)}…`
-}
-
-/** 幂等键（§9.2）：同一轮发送的重试复用同一键，避免后端重复执行写操作 */
-function buildIdempotencyKey(): string {
-  const cryptoApi = globalThis.crypto as Crypto | undefined
-  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
-    return cryptoApi.randomUUID()
-  }
-  return `agent-${Date.now()}-${Math.random().toString(16).slice(2)}`
-}
-
-function buildLoadingMessage(key: string): ChatMessage {
-  const now = Date.now()
-  return {
-    key,
-    from: 'assistant',
-    versions: [{ id: `${key}-v1`, content: '' }],
-    createdAt: now,
-    startedAt: now,
-    status: CHAT_MESSAGE_STATUS.LOADING,
-  }
-}
-
-/** run 终态 → 消息状态补丁（保留已生成正文，仅标终态徽标） */
-function toTerminalPatch(
-  status: AgentRunStatus,
-  startedAt: number | undefined,
-  now: number
-): Partial<ChatMessage> {
-  return {
-    status: CHAT_MESSAGE_STATUS.COMPLETE,
-    runStatus: status,
-    completedAt: now,
-    durationMs: startedAt ? now - startedAt : 0,
-    isReasoningStreaming: false,
-  }
-}
-
-/** 服务端会话历史 → 对话消息（仅在本地消息为空时回填；role 只认 user / assistant） */
-function toRestoredMessages(
-  messages: AgentSessionMessage[],
-  artifacts: StudioExportArtifact[] = []
-): ChatMessage[] {
-  const restored: ChatMessage[] = messages
-    .filter(
-      (message) =>
-        (message.role === 'user' || message.role === 'assistant') &&
-        message.content.trim() !== ''
-    )
-    .map((message, index) => ({
-      key: `restored-${message.id ?? index}`,
-      messageId: message.id,
-      from: message.role === 'user' ? ('user' as const) : ('assistant' as const),
-      versions: [
-        { id: `restored-${message.id ?? index}-v1`, content: message.content },
-      ],
-      status: CHAT_MESSAGE_STATUS.COMPLETE,
-    }))
-  // 服务端历史不含 toolCalls / 导出产物：把本地产物索引补到最后一条回答上，
-  // 否则刷新后对话文字还在、产物卡消失（用户无法再下载/预览）。
-  if (artifacts.length > 0) {
-    for (let index = restored.length - 1; index >= 0; index -= 1) {
-      if (restored[index].from === 'assistant') {
-        restored[index] = { ...restored[index], exportArtifacts: artifacts }
-        break
-      }
-    }
-  }
-  return restored
-}
 
 export interface SendAgentRunOptions {
   /** 是否追加本轮 user 消息（重新生成=原指令已在截断数组内，只补 assistant 占位） */
@@ -880,45 +785,11 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
         // 正文增量不进同步补丁：见 handleEvent 的合帧 / 打字机揭示
         return
       case AGENT_EVENT_TYPE.TOOL_CALL: {
-        patchAssistant((message) => {
-          const existing = message.toolCalls ?? []
-          const call = {
-            id: event.toolCallId,
-            tool: event.tool,
-            label: AGENT_TOOL_LABELS[event.tool] ?? event.tool,
-            status: 'running' as const,
-            summary: event.summary,
-            risk: event.risk,
-          }
-          const next = existing.some((item) => item.id === call.id)
-            ? existing.map((item) =>
-                item.id === call.id ? { ...item, ...call } : item
-              )
-            : [...existing, call]
-          return { ...message, toolCalls: next }
-        })
+        patchAssistant((message) => applyToolCallPatch(message, event))
         return
       }
       case AGENT_EVENT_TYPE.TOOL_RESULT: {
-        patchAssistant((message) => ({
-          ...message,
-          toolCalls: (message.toolCalls ?? []).map((call) =>
-            call.id === event.toolCallId
-              ? {
-                  ...call,
-                  status:
-                    event.status === 'SUCCEEDED'
-                      ? ('completed' as const)
-                      : ('error' as const),
-                  summary: event.summary ?? call.summary,
-                  errorCode: event.errorCode,
-                  sourceRefs: event.sourceRefs ?? call.sourceRefs,
-                  exportArtifact: event.exportArtifact ?? call.exportArtifact,
-                  studioFocus: event.studioFocus ?? call.studioFocus,
-                }
-              : call
-          ),
-        }))
+        patchAssistant((message) => applyToolResultPatch(message, event))
         // 产物单独落本地索引：消息正文/工具卡可由服务端历史恢复，产物不能
         if (event.exportArtifact) session().rememberArtifact(event.exportArtifact)
         return
@@ -939,33 +810,14 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
                 })
               )
             : null
-        patchAssistant((message) => {
-          const terminal = toTerminalPatch(event.status, message.startedAt, now)
-          const withGuidance: Partial<ChatMessage> = providerMissing
-            ? {
-                ...terminal,
-                status: CHAT_MESSAGE_STATUS.ERROR,
-                errorCode: AGENT_PROVIDER_NOT_CONFIGURED_CODE,
-              }
-            : terminal
-          if (message.versions[0]?.content || assistantContent) {
-            return { ...message, ...withGuidance }
-          }
-          return {
-            ...message,
-            ...withGuidance,
-            versions: [
-              {
-                id: message.versions[0]?.id ?? `${message.key}-v1`,
-                content:
-                  autoTerminalText ??
-                  (event.status === AGENT_RUN_STATUS.CANCELLED
-                    ? AGENT_ERROR_COPY.cancelled
-                    : agentFailureText(event.error)),
-              },
-            ],
-          }
-        })
+        patchAssistant((message) =>
+          applyRunFinishedPatch(message, event, {
+            now,
+            hasContent: Boolean(message.versions[0]?.content || assistantContent),
+            providerMissing,
+            autoTerminalText,
+          })
+        )
         assistantKey = null
         // 终态：暂停点不再可操作（进度保留，供收口面板展示最终水位与产物）
         resumeRequested = false
@@ -1002,34 +854,12 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
             },
             autoPause: null,
           })
-          patchAssistant((message) => {
-            const terminal = {
-              ...message,
-              status: CHAT_MESSAGE_STATUS.COMPLETE,
-              runStatus: AGENT_RUN_STATUS.FAILED,
-              isReasoningStreaming: false,
-              completedAt: Date.now(),
-              durationMs: message.startedAt
-                ? Date.now() - message.startedAt
-                : 0,
-            }
-            // 代码审计 P2：已流式产出的正文保留（熔断由 runStatus 徽标 + 面板终态块表达），
-            // 只有正文为空时才用 Auto 熔断文案，避免通用「Agent 运行失败，请重试」（P3-5）。
-            if (message.versions[0]?.content || assistantContent) {
-              return terminal
-            }
-            return {
-              ...terminal,
-              versions: [
-                {
-                  id: message.versions[0]?.id ?? `${message.key}-v1`,
-                  content:
-                    autoTerminalMessageText('circuit_break') ??
-                    AGENT_ERROR_COPY.runFailed,
-                },
-              ],
-            }
-          })
+          patchAssistant((message) =>
+            applyCircuitBreakPatch(message, {
+              now: Date.now(),
+              hasContent: Boolean(message.versions[0]?.content || assistantContent),
+            })
+          )
           assistantKey = null
           finishRun(
             AGENT_RUN_STATUS.FAILED,
@@ -1121,29 +951,7 @@ export function createAgentRunStore(chatSession: AiChatSessionStore) {
         const currentRun = get().run
         // 在途气泡随暂停收口（P3-2）：不再滞留「正在回复...」；暂停不是审批等待，
         // 不挂「等待审批」徽标（P3-1），具体状态由进度面板的「Auto 已暂停」表达
-        patchAssistant((message) => {
-          if (
-            message.status !== CHAT_MESSAGE_STATUS.LOADING &&
-            message.status !== CHAT_MESSAGE_STATUS.STREAMING
-          ) {
-            return message
-          }
-          return {
-            ...message,
-            status: CHAT_MESSAGE_STATUS.COMPLETE,
-            isReasoningStreaming: false,
-            completedAt: Date.now(),
-            durationMs: message.startedAt ? Date.now() - message.startedAt : 0,
-            versions: [
-              {
-                id: message.versions[0]?.id ?? `${message.key}-v1`,
-                content:
-                  message.versions[0]?.content ||
-                  AGENT_AUTO_COPY.phasePendingResume,
-              },
-            ],
-          }
-        })
+        patchAssistant((message) => applyPausedPatch(message, Date.now()))
         set({
           autoPause: event.pause,
           autoProgress:
