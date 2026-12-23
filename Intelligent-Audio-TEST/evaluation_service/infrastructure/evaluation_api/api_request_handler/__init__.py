@@ -12,6 +12,7 @@ from shared.infrastructure.storage import storage
 from shared.models.common_enums import RedisKeyPrefix, EvalTaskStatus, EvalErrorKind
 from evaluation_service.infrastructure.evaluation_mixin import EvaluationLoggerMixin
 from shared.utils.config_manager import config_manager
+from . import helpers as api_request_helpers
 
 logger = logging.getLogger(__name__)
 
@@ -504,32 +505,15 @@ class ApiRequestHandler(EvaluationLoggerMixin):
 
     @staticmethod
     def _connection_error(message):
-        """构造连接级错误响应（INT-107：标注 __error_kind__，供降级路径识别端点不可达）"""
-        return {'__error__': message, '__error_kind__': EvalErrorKind.CONNECTION.value}
+        return api_request_helpers.connection_error(message)
 
     @staticmethod
     def _timeout_error(message):
-        """构造端点超时错误响应（INT-2250：连接已建立但无响应，结果未知，不换端点）"""
-        return {'__error__': message, '__error_kind__': EvalErrorKind.TIMEOUT.value}
+        return api_request_helpers.timeout_error(message)
 
     @staticmethod
     def _classify_request_exception(exc):
-        """把请求异常归入评估错误类别（INT-2250）
-
-        - ConnectTimeout / ConnectionError：连接级失败（端点不可达、DNS、连接被拒）→ connection
-        - 其余 Timeout（ReadTimeout / Timeout）：连接已建立但无响应，评估结果未知 → timeout
-        - 其它异常（序列化、解析等本地错误）：不分类，按未分类错误原样上报
-
-        注意判定顺序：requests 的 ConnectTimeout 同时继承 ConnectionError 与 Timeout，
-        必须先判连接级，否则会被误归为「结果未知」而不触发兜底端点。
-        """
-        if isinstance(exc, requests.exceptions.ConnectTimeout):
-            return EvalErrorKind.CONNECTION.value
-        if isinstance(exc, requests.exceptions.ConnectionError):
-            return EvalErrorKind.CONNECTION.value
-        if isinstance(exc, requests.exceptions.Timeout):
-            return EvalErrorKind.TIMEOUT.value
-        return None
+        return api_request_helpers.classify_request_exception(exc)
 
     def _error_response_for_exception(self, exc, error_message):
         """按异常类别构造响应体（INT-2250）：连接级/超时带 __error_kind__，其余只带 __error__"""
@@ -732,33 +716,7 @@ class ApiRequestHandler(EvaluationLoggerMixin):
 
     @staticmethod
     def _is_file_value(value, is_audio_field=False):
-        """判断字符串值是否可能是文件（data URI、本地路径、存储 key 或音频地址）。
-
-        is_audio_field：当前值是否处于音频上下文（audio_field_names 命中的字段，
-        或嵌套结构中的 audio_path 键）。oss:// 与 http(s):// 音频地址仅在音频
-        上下文识别为文件值；oss:// 在默认直连模式下原值透传（见
-        _extract_files_from_payload 的 allow_oss_passthrough），http(s):// 由本侧
-        下载文件化。非音频字段（如 callback_url）的同形态值原样保留，不尝试下载。
-        """
-        if not isinstance(value, str) or not value:
-            return False
-        if value.startswith('data:') and ',' in value:
-            return True
-        if len(value) >= 4096:
-            return False
-        # 绝对路径（本地文件）
-        if os.path.isabs(value):
-            return os.path.exists(value)
-        # 音频地址（OSS 引用 / presigned URL）：仅音频上下文提取为文件，
-        # 非音频字段原样透传给 eval_server，由其自行处置
-        if value.startswith(('oss://', 'http://', 'https://')):
-            return is_audio_field
-        # 存储路径（兼容裸 OSS key）
-        try:
-            path = value if value.startswith(('oss://', 'local://')) else storage.build_path('audios', value)
-            return storage.exists(path)
-        except Exception:
-            return False
+        return api_request_helpers.is_file_value(value, is_audio_field, storage=storage)
 
     @classmethod
     def _extract_single_file(cls, field_name, value, files, form_fields_fallback=None, fallback_key=None, fallback_value=None):
@@ -942,31 +900,7 @@ class ApiRequestHandler(EvaluationLoggerMixin):
 
     @staticmethod
     def _resolve_relative_path(value):
-        """
-        将相对路径（OSS key）或 oss:// 引用解析为本地文件路径。
-
-        本地已存在（相对路径形态）→ 绝对路径；否则视为存储路径
-        （含 oss:// / local:// scheme），经 storage.load_file 下载到临时文件。
-
-        Returns:
-            (resolved_path, is_temp) 元组：is_temp 标记 resolved_path 是否为
-            下载产生的临时文件（调用方读字节后负责删除）；解析失败返回 (None, False)。
-        """
-        # 本地文件直接返回
-        norm = value.replace('\\', os.sep).replace('/', os.sep)
-        if os.path.exists(norm):
-            return os.path.abspath(norm), False
-
-        # 作为存储路径下载到临时文件
-        try:
-            path = value if value.startswith(('oss://', 'local://')) else storage.build_path('audios', value)
-            return storage.load_file(path), True
-        except Exception:
-            # 降级回原值透传（eval_server 兜底解析）——WARNING 留痕，不静默
-            #（storage 层另有 OSS 告警限频）
-            logger.warning("存储路径 %r 下载失败，音频值降级原值透传（eval_server 兜底）",
-                           value, exc_info=True)
-            return None, False
+        return api_request_helpers.resolve_relative_path(value, storage=storage)
 
     def create_task_upload(self, url, form_fields, files, timeout=None, task_id=None, test_case_id=None):
         """
@@ -1044,11 +978,7 @@ class ApiRequestHandler(EvaluationLoggerMixin):
 
     @staticmethod
     def _poll_request_timeout():
-        try:
-            from shared.infrastructure.config import get_settings
-            return int(getattr(get_settings(), 'eval_poll_request_timeout', 120) or 120)
-        except Exception:
-            return 120
+        return api_request_helpers.poll_request_timeout()
 
     def _get_redis_client(self):
         """获取 Redis 客户端，不可用时返回 None"""

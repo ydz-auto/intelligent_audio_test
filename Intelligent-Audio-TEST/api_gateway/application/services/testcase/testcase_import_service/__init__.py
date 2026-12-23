@@ -42,6 +42,7 @@ from shared.constants.testcase_transfer import (
 from shared.utils import testcase_helpers as common
 
 logger = logging.getLogger(__name__)
+from . import helpers as testcase_import_helpers
 
 _testcase_acl = TestCaseConfigAclRepositoryImpl()
 _audio_acl = AudioAclRepositoryImpl()
@@ -55,15 +56,7 @@ class TestCaseImportService:
     # ------------------------------------------------------------------
     @staticmethod
     def _detect_import_format(filename):
-        """检测文件类型（返回 'json' / 'csv' / 'xlsx' / 'xls' / 'zip' / None）"""
-        file_extension = filename.split('.')[-1].lower()
-        if file_extension == 'json':
-            return 'json'
-        elif file_extension in ('csv', 'xlsx', 'xls'):
-            return file_extension
-        elif file_extension == 'zip':
-            return 'zip'
-        return None
+        return testcase_import_helpers.detect_import_format(filename)
 
     # ------------------------------------------------------------------
     # 解析上传文件（薄编排层）
@@ -265,19 +258,11 @@ class TestCaseImportService:
 
     @staticmethod
     def _parse_int_or_none(val):
-        """安全解析整数，失败返回 None"""
-        try:
-            return int(str(val).strip()) if pd.notna(val) and str(val).strip() else None
-        except Exception:
-            return None
+        return testcase_import_helpers.parse_int_or_none(val)
 
     @staticmethod
     def _normalize_cell(val):
-        """标准化单元格值（NaN → None）"""
-        if val is None or (hasattr(pd, "isna") and pd.isna(val)):
-            return None
-        text = str(val).strip()
-        return text if text else None
+        return testcase_import_helpers.normalize_cell(val)
 
     @staticmethod
     def _build_case_from_row(row, case_tags_by_id, case_tags_by_name):
@@ -460,28 +445,7 @@ class TestCaseImportService:
 
     @staticmethod
     def _collect_referenced_audio_ids(case_data):
-        """收集用例引用的音频 ID（去重保序，跳过空值 / 非数字）。
-
-        引用口径与导出同源（`shared.utils.testcase_helpers.collect_case_audio_references`）：
-        config 内 direct（rounds[].audios[]/interferers[]/顶层 audios[]）+ 各级
-        背景噪音；另加解析期已落好的扁平 `audios[]`（CSV/Excel 的 AUDIO_ID 列）。
-        """
-        direct_ids, noise_ids = common.collect_case_audio_references(
-            case_data.get('config') or {})
-        audio_ids = list(direct_ids)
-        for audio_id in noise_ids:
-            if audio_id not in audio_ids:
-                audio_ids.append(audio_id)
-
-        flat_audios = case_data.get('audios')
-        if isinstance(flat_audios, list):
-            for item in flat_audios:
-                if not isinstance(item, dict):
-                    continue
-                audio_id = TestCaseImportService._parse_int_or_none(item.get('audio_id'))
-                if audio_id is not None and audio_id not in audio_ids:
-                    audio_ids.append(audio_id)
-        return audio_ids
+        return testcase_import_helpers.collect_referenced_audio_ids(case_data)
 
     @staticmethod
     def _find_missing_audio_ids(case_data, allow_missing_audio_ids=None):
@@ -827,43 +791,15 @@ class TestCaseImportService:
 
     @staticmethod
     def _merge_audios_config(merged_config, case_data):
-        """合并音频配置"""
-        if 'audios' not in case_data or not case_data['audios']:
-            return
-        standard_audios = []
-        for audio_item in case_data['audios']:
-            standard_audios.append({
-                'audio_id': audio_item.get('audio_id'),
-                'spl': audio_item.get('spl'),
-                'playback_device_id': common.normalize_optional_int(audio_item.get('playback_device_id')),
-                'play_order': audio_item.get('play_order', 1),
-            })
-        merged_config['audios'] = standard_audios
+        return testcase_import_helpers.merge_audios_config(merged_config, case_data)
 
     @staticmethod
     def _merge_dimensions_config(merged_config, case_data):
-        """合并维度配置（扁平数组格式）"""
-        if 'dimensions' not in case_data or not case_data['dimensions']:
-            return
-        dimensions_data = case_data['dimensions']
-        if isinstance(dimensions_data, list):
-            dimension_ids = [d.get('id') if isinstance(d, dict) else d for d in dimensions_data]
-            merged_config['dimensions'] = dimension_ids
+        return testcase_import_helpers.merge_dimensions_config(merged_config, case_data)
 
     @staticmethod
     def _collect_tag_names(case_data):
-        """收集标签名（CaseTags 关联优先，其次 TAGS 列），去重保序"""
-        names = []
-        for tag_link in case_data.get('tag_links') or []:
-            name = (tag_link.get('tag_name') or '').strip()
-            if name and name not in names:
-                names.append(name)
-        for tag in case_data.get('tags') or []:
-            name = tag.get('name') if isinstance(tag, dict) else str(tag)
-            name = (name or '').strip()
-            if name and name not in names:
-                names.append(name)
-        return names
+        return testcase_import_helpers.collect_tag_names(case_data)
 
     # ------------------------------------------------------------------
     # 生成导入结果报告
@@ -1102,30 +1038,7 @@ class TestCaseImportService:
 
     @staticmethod
     def _normalize_preview_case(row):
-        """把各格式预览行归一为 {id,name,group,group_id}（Excel 列名大写）"""
-        if not isinstance(row, dict):
-            return {}
-
-        def pick(*keys):
-            for key in keys:
-                value = row.get(key)
-                if value is None:
-                    continue
-                try:
-                    if pd.isna(value):
-                        continue
-                except (TypeError, ValueError):
-                    pass
-                if str(value).strip():
-                    return value
-            return None
-
-        return {
-            'id': pick('id', 'ID'),
-            'name': pick('name', 'NAME', '用例名称'),
-            'group': pick('group', 'GROUP_NAME', '分组'),
-            'group_id': pick('group_id', 'GROUP_ID', '分组ID'),
-        }
+        return testcase_import_helpers.normalize_preview_case(row)
 
     @staticmethod
     def _fill_zip_preview(file, preview_result):
