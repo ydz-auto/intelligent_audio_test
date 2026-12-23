@@ -8,8 +8,10 @@ service AuthService {
   rpc GetUser(GetUserRequest) returns (AuthResponse);
   // 按用户名获取用户
   rpc GetUserByUsername(GetUserByUsernameRequest) returns (AuthResponse);
-  // 按 OAuth 提供商 + 外部 ID 获取用户
+  // 按 OAuth 提供商 + 外部 ID 获取用户（含企业统一认证 UUID 查找）
   rpc GetUserByOAuth(GetUserByOAuthRequest) returns (AuthResponse);
+  // 绑定企业统一认证 UUID 并挂载工号登录账号（OAuth 登录链路）
+  rpc AttachEnterpriseIdentity(AttachEnterpriseIdentityRequest) returns (AuthResponse);
   // 创建用户（OAuth 或本地注册），返回新用户 ID
   rpc CreateUser(CreateUserRequest) returns (AuthResponse);
   // 更新最后登录时间/IP
@@ -109,6 +111,15 @@ message CreateUserRequest {
   int32 operator_id = 8; // 操作者用户 ID（审计归因，自注册为 0）
   bool registered = 9;   // true=自助注册（审计事件 AUTH_USER_REGISTERED，INT-51）
   string display_name = 10; // 显示名（可选，空串/未传=不填，落 NULL；与 oauth_nickname 相互独立）
+  string enterprise_uuid = 11; // 企业统一认证用户 UUID（隐藏身份，唯一，可空）
+}
+message AttachEnterpriseIdentityRequest {
+  int32 user_id = 1;
+  string enterprise_uuid = 2; // 企业统一认证 UUID（一人一 UUID）
+  string oauth_provider = 3;  // 兼容存量 users.oauth_provider
+  string oauth_subject = 4;   // 兼容存量 users.oauth_id
+  string account = 5;         // 本次 OAuth 登录携带的工号（挂到该用户名下）
+  int32 operator_id = 6;      // 操作者用户 ID（审计归因）
 }
 message UpdateLastLoginRequest {
   int32 user_id = 1;

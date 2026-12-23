@@ -25,6 +25,14 @@ logger = logging.getLogger(__name__)
 
 # 注册默认角色（按角色名解析，角色由 seed_rbac 管理）
 _REGISTER_DEFAULT_ROLE = 'guest'
+# 注册时允许自助选择的角色（不选默认游客；禁止选择 admin 等高权限角色）
+_REGISTER_SELECTABLE_ROLES = (
+    'tester', 'algo_engineer',
+    'test_manager', 'project_manager', 'dev_manager',
+)
+_REGISTER_ALLOWED_ROLES = frozenset(
+    (_REGISTER_DEFAULT_ROLE,) + _REGISTER_SELECTABLE_ROLES)
+REGISTER_ERR_INVALID_ROLE = '所选角色无效'
 
 # 注册参数缺失文案（INT-186 单一来源：按实际缺失字段区分，替换对缺
 # 密文场景误导的「请输入用户名、邮箱和密码」；测试引用同源断言）
@@ -180,6 +188,11 @@ class UserManagementService:
             # INT-285 口径①：密码最短长度（默认 6 位，与前端 minlength 一致）
             return error_response(REGISTER_ERR_PASSWORD_TOO_SHORT,
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)
+        # 注册角色选择（可选）：仅允许 tester / algo_engineer，未选默认游客
+        role_name = (body.get('role_name') or '').strip() or _REGISTER_DEFAULT_ROLE
+        if role_name not in _REGISTER_ALLOWED_ROLES:
+            return error_response(REGISTER_ERR_INVALID_ROLE,
+                                  code=ErrorCode.INVALID_PARAMS, http_code=400)
         invite_fail = _check_invite_code(body)
         if invite_fail:
             return invite_fail
@@ -187,7 +200,7 @@ class UserManagementService:
             username=username,
             email=email,
             password=password,
-            role_name=_REGISTER_DEFAULT_ROLE,
+            role_name=role_name,
             registered=True,
         ), default_error='注册失败')
         if fail:

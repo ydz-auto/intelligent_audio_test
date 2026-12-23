@@ -37,6 +37,25 @@ class UserRepositoryABC(ABC):
         """按 OAuth 提供商与外部主体 ID（oauth_id）查询用户聚合。"""
 
     @abstractmethod
+    def get_by_enterprise_uuid(self, enterprise_uuid: str) -> Optional['UserAggregate']:
+        """按企业统一认证 UUID 查询用户聚合（一人一 UUID）。"""
+
+    @abstractmethod
+    def attach_enterprise_identity(
+        self,
+        user_id: int,
+        enterprise_uuid: str = '',
+        oauth_provider: str = '',
+        oauth_subject: str = '',
+        account: str = '',
+    ) -> bool:
+        """绑定企业 UUID/兼容 OAuth 字段，并挂载工号登录账号（幂等，仅 flush）。
+
+        已绑定其他企业 UUID 的用户不覆盖；账号已被其他用户占用时不抢占。
+        返回用户是否存在。
+        """
+
+    @abstractmethod
     def save(self, aggregate: 'UserAggregate') -> None:
         """更新既有用户（按 aggregate.id 定位 PO 并回写字段，仅 flush）。"""
 

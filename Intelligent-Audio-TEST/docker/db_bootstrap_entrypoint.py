@@ -477,6 +477,14 @@ BOOTSTRAP_STEPS = [
     #     历史 0/1 原地转 false/true（USING excluded <> 0）。幂等（已是 BOOLEAN
     #     只补 DEFAULT/NOT NULL）；默认 dry-run，引导链必须带 --apply。
     ('python', 'scripts/migrations/202612/convert_test_result_excluded_boolean.py', '--apply'),
+    # ㊾-18 企业统一认证 UUID + 多工号登录账号：users 新增 enterprise_uuid
+    #     唯一列（隐藏身份，一人一 UUID），新增 user_login_accounts 子表保存
+    #     多个工号登录账号（账号/密码哈希），存量用户按 username/password_hash
+    #     回填主账号、存量 OAuth 用户 oauth_id 回填 enterprise_uuid。幂等
+    #     （列/表/索引 IF NOT EXISTS，回填按不存在/ON CONFLICT 幂等）；
+    #     默认 dry-run，引导链必须带 --apply。须排在 seed 与 ㊽ ANALYZE 之前。
+    ('python', 'scripts/migrations/202612/add_enterprise_uuid_login_accounts.py',
+     '--apply'),
     # 统一配置种子（scripts/seed.py + scripts/seed_data.json）：RBAC / 用户 / 算法
     #     定义与参数 / 评估维度与参数 / 参数映射 / 参数策略与绑定 / 系统选项 /
     #     实验室与设备（含逻辑音箱组）——按自然键幂等 upsert，从不 DELETE。
@@ -592,6 +600,8 @@ PROD_DDL_SCRIPTS = frozenset({
     'scripts/migrations/202612/add_test_result_deleted.py',
     # test_results.excluded 统一为 BOOLEAN（原地类型转换，结构口径）
     'scripts/migrations/202612/convert_test_result_excluded_boolean.py',
+    # 企业统一认证 UUID + 多工号登录账号表（纯 DDL + 幂等回填，结构口径）
+    'scripts/migrations/202612/add_enterprise_uuid_login_accounts.py',
     'scripts/migrations/202610/analyze_stale_statistics_int1741.py',
 })
 

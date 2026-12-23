@@ -35,7 +35,7 @@ def _purge_oauth_fixtures():
     purge_oauth_test_fixtures(str(_RUN_TAG))
 from auth_service.infrastructure.persistence.models import (
     Role, Permission, RolePermission, UserPermission, User,
-    CustomOAuthProvider,
+    CustomOAuthProvider, UserLoginAccount,
 )
 from sqlalchemy import BigInteger
 from sqlalchemy.ext.compiler import compiles
@@ -62,7 +62,7 @@ def db():
         bind=engine,
         tables=[Role.__table__, Permission.__table__, RolePermission.__table__,
                 UserPermission.__table__, User.__table__,
-                CustomOAuthProvider.__table__],
+                CustomOAuthProvider.__table__, UserLoginAccount.__table__],
     )
     yield
     remove_db_session()

@@ -86,6 +86,9 @@ class User(Base):
     oauth_unionid = Column(String(255), nullable=True, comment='OAuth 提供商返回的 unionid (如有)')
     oauth_nickname = Column(String(100), nullable=True, comment='OAuth 提供商返回的昵称')
     oauth_avatar_url = Column(String(500), nullable=True, comment='OAuth 提供商返回的头像URL')
+    # 企业统一认证用户 UUID（隐藏身份：一人唯一，可关联多个工号登录账号）
+    enterprise_uuid = Column(String(64), nullable=True, unique=True, index=True,
+                             comment='企业统一认证用户UUID（隐藏身份，唯一）')
     display_name = Column(String(100), nullable=True, comment='显示名（INT-697，可空；空时前端兜底 username）')
     last_login_at = Column(DateTime, nullable=True, comment='最后登录时间')
     last_login_ip = Column(String(50), nullable=True, comment='最后登录IP')
@@ -106,6 +109,29 @@ class User(Base):
             if up.granted and up.permission and (up.permission.name == perm_name or up.permission.name == '*'):
                 return True
         return False
+
+
+class UserLoginAccount(Base):
+    """用户登录账号模型（工号账号）。
+
+    一个用户（按企业 UUID 识别）可关联多个工号登录账号；每个账号独立保存
+    密码哈希（OAuth 自动创建的账号可为空）。登录仍按账号（工号）进行，
+    账号不校验格式（存量/企业工号格式可能不同）。
+    """
+    __tablename__ = 'user_login_accounts'
+    __table_args__ = (
+        UniqueConstraint('account', name='uq_user_login_account_account'),
+        Index('ix_user_login_accounts_user_id', 'user_id'),
+    )
+    id = Column(BigInteger, primary_key=True, autoincrement=True, comment='主键ID')
+    user_id = Column(BigInteger, nullable=False, comment='关联用户ID')
+    account = Column(String(100), nullable=False, comment='登录账号（工号，不校验格式）')
+    password_hash = Column(String(255), nullable=True,
+                           comment='密码哈希值（OAuth 自动创建账号可为空）')
+    created_at = Column(DateTime, default=utc8now, server_default=func.now(),
+                        nullable=False, comment='创建时间')
+    updated_at = Column(DateTime, default=utc8now, server_default=func.now(),
+                        onupdate=utc8now, nullable=False, comment='更新时间')
 
 
 class OAuthClient(Base):

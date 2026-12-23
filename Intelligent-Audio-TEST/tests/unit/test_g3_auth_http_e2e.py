@@ -85,13 +85,14 @@ def svc():
     from shared.models.database import Base
     from auth_service.infrastructure.persistence.models import (
         Role, Permission, RolePermission, UserPermission, User,
-        CustomOAuthProvider,
+        CustomOAuthProvider, UserLoginAccount,
     )
     Base.metadata.create_all(
         bind=engine,
         tables=[Role.__table__, Permission.__table__,
                 RolePermission.__table__, UserPermission.__table__,
-                User.__table__, CustomOAuthProvider.__table__],
+                User.__table__, CustomOAuthProvider.__table__,
+                UserLoginAccount.__table__],
     )
     from auth_service.interfaces.grpc.servicers import AuthServicer
     servicer = AuthServicer()
@@ -117,6 +118,13 @@ def seeded(svc):
         session.add(perm)
         session.flush()
         session.add(RolePermission(role_id=role.id, permission_id=perm.id))
+    for role_name, desc in (('tester', '测试工程师'),
+                            ('algo_engineer', '算法工程师'),
+                            ('test_manager', '测试经理'),
+                            ('project_manager', '项目经理'),
+                            ('dev_manager', '开发经理')):
+        if session.query(Role).filter(Role.name == role_name).count() == 0:
+            session.add(Role(name=role_name, description=desc))
     session.commit()
     return True
 
@@ -254,6 +262,39 @@ class TestRegistrationLoginMeHttp:
         resp = client.get('/api/v1/auth/me', headers=headers)
         assert resp.status_code == 200, resp.text
         assert resp.json()['username'] == username
+
+    def test_register_role_selection_and_default_guest(self, client, seeded):
+        """注册可选角色：tester / algo_engineer；不选默认 guest；admin 拒绝。"""
+        # 先确保已有用户，避免首个注册用户 admin 引导策略覆盖所选角色
+        bootstrap = f'e2e_boot_{_RUN}'
+        assert client.post('/api/v1/auth/register', json={
+            'username': bootstrap, 'password': 'pass123456',
+            'email': f'{bootstrap}@example.com'}).status_code == 201
+
+        for idx, (role_name, expected) in enumerate((
+                ('tester', 'tester'),
+                ('algo_engineer', 'algo_engineer'),
+                ('test_manager', 'test_manager'),
+                ('project_manager', 'project_manager'),
+                ('dev_manager', 'dev_manager'),
+                (None, 'guest'))):
+            username = f'e2e_role_{idx}_{_RUN}'
+            body = {'username': username, 'password': 'pass123456',
+                    'email': f'{username}@example.com'}
+            if role_name:
+                body['role_name'] = role_name
+            resp = client.post('/api/v1/auth/register', json=body)
+            assert resp.status_code == 201, resp.text
+            login = client.post('/api/v1/auth/login', data={
+                'username': username, 'password': 'pass123456'})
+            assert login.status_code == 200, login.text
+            assert login.json()['user']['role_name'] == expected
+
+        invalid = f'e2e_role_bad_{_RUN}'
+        resp = client.post('/api/v1/auth/register', json={
+            'username': invalid, 'password': 'pass123456',
+            'email': f'{invalid}@example.com', 'role_name': 'admin'})
+        assert resp.status_code == 400, resp.text
 
     def test_register_duplicate_username_rejected(self, client, seeded):
         username = f'e2e_dup_{_RUN}'

@@ -116,6 +116,65 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
     })
   })
 
+  it('选择角色（测试工程师）：注册请求携带 roleName', async () => {
+    registerMock.mockResolvedValue({ userId: 42 })
+    const user = userEvent.setup()
+    render(<UserRegisterForm />)
+    await user.type(screen.getByLabelText('用户名'), 'new_user')
+    await user.type(screen.getByLabelText('邮箱'), 'new@example.com')
+    await user.type(screen.getByLabelText('密码'), 'secret1')
+    await user.type(screen.getByLabelText('确认密码'), 'secret1')
+    await user.click(screen.getByRole('combobox', { name: '角色（可选）' }))
+    await user.click(await screen.findByRole('option', { name: '测试工程师' }))
+    await user.click(screen.getByRole('button', { name: '注 册' }))
+    await vi.waitFor(() =>
+      expect(registerMock).toHaveBeenCalledWith({
+        username: 'new_user',
+        email: 'new@example.com',
+        password: 'secret1',
+        roleName: 'tester',
+      })
+    )
+  })
+
+  it('选择角色（算法工程师）：注册请求携带 roleName', async () => {
+    registerMock.mockResolvedValue({ userId: 42 })
+    const user = userEvent.setup()
+    render(<UserRegisterForm />)
+    await user.type(screen.getByLabelText('用户名'), 'new_user')
+    await user.type(screen.getByLabelText('邮箱'), 'new@example.com')
+    await user.type(screen.getByLabelText('密码'), 'secret1')
+    await user.type(screen.getByLabelText('确认密码'), 'secret1')
+    await user.click(screen.getByRole('combobox', { name: '角色（可选）' }))
+    await user.click(
+      await screen.findByRole('option', { name: '算法工程师' })
+    )
+    await user.click(screen.getByRole('button', { name: '注 册' }))
+    await vi.waitFor(() =>
+      expect(registerMock).toHaveBeenCalledWith({
+        username: 'new_user',
+        email: 'new@example.com',
+        password: 'secret1',
+        roleName: 'algo_engineer',
+      })
+    )
+  })
+
+  it('角色下拉包含测试经理/项目经理/开发经理选项', async () => {
+    const user = userEvent.setup()
+    render(<UserRegisterForm />)
+    await user.click(screen.getByRole('combobox', { name: '角色（可选）' }))
+    expect(
+      await screen.findByRole('option', { name: '测试经理' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('option', { name: '项目经理' })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('option', { name: '开发经理' })
+    ).toBeInTheDocument()
+  })
+
   it('403（注册开关关闭）：toast 提示 + 整页切引导态（返回登录）', async () => {
     registerMock.mockRejectedValue(
       apiError(203, 403, '注册未开放', '注册未开放')

@@ -23,6 +23,7 @@ os.environ.setdefault('OSS_SECRET_KEY', 'test')
 from shared.models.database import init_db, get_db_session, get_engine, remove_db_session
 from auth_service.infrastructure.persistence.models import (
     Role, Permission, RolePermission, UserPermission, User,
+    UserLoginAccount,
 )
 from sqlalchemy import BigInteger
 from sqlalchemy.ext.compiler import compiles
@@ -108,7 +109,8 @@ def db():
     Base.metadata.create_all(
         bind=engine,
         tables=[Role.__table__, Permission.__table__, RolePermission.__table__,
-                UserPermission.__table__, User.__table__],
+                UserPermission.__table__, User.__table__,
+                UserLoginAccount.__table__],
     )
     yield
     remove_db_session()

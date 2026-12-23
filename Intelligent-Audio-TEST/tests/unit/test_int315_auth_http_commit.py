@@ -37,7 +37,7 @@ from shared.models.database import (
 )
 
 from auth_service.infrastructure.persistence.models import (
-    Permission, Role, RolePermission, User, UserPermission,
+    Permission, Role, RolePermission, User, UserLoginAccount, UserPermission,
 )
 
 _RUN_TAG = 'int315_' + uuid.uuid4().hex[:8]
@@ -67,7 +67,7 @@ def client():
         bind=engine,
         tables=[Role.__table__, Permission.__table__,
                 RolePermission.__table__, UserPermission.__table__,
-                User.__table__],
+                User.__table__, UserLoginAccount.__table__],
     )
     # guest 角色（注册默认角色解析需存在；resolve 不到也不阻断——role_id=None）
     session = get_db_session()

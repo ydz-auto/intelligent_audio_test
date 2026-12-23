@@ -71,6 +71,7 @@ def _user_to_dict(user, overrides=None) -> dict:
         'permissions': list(user.permissions),
         'oauth_provider': user.oauth_provider,
         'oauth_subject': user.oauth_subject,
+        'enterprise_uuid': getattr(user, 'enterprise_uuid', None),
         'display_name': user.display_name,
         'created_at': _datetime_str(user.created_at),
         'updated_at': _datetime_str(user.updated_at),
@@ -355,6 +356,7 @@ class AuthServicer(auth_grpc.AuthServiceServicer):
                 operator_id=getattr(request, 'operator_id', 0),
                 registered=bool(getattr(request, 'registered', False)),
                 display_name=getattr(request, 'display_name', '') or None,
+                enterprise_uuid=getattr(request, 'enterprise_uuid', '') or '',
             )
             user_id = self.command_handler.handle_create_user(cmd)
             self._commit()
@@ -362,6 +364,28 @@ class AuthServicer(auth_grpc.AuthServiceServicer):
         except Exception as e:
             self._rollback()
             return self._error_response(e, 'CreateUser')
+
+    def AttachEnterpriseIdentity(self, request,
+                                 context=None) -> auth_pb.AuthResponse:
+        """绑定企业统一认证 UUID 并挂载工号登录账号（OAuth 登录链路）"""
+        try:
+            from auth_service.application.commands.auth_commands import (
+                AttachEnterpriseIdentityCommand,
+            )
+            cmd = AttachEnterpriseIdentityCommand(
+                user_id=getattr(request, 'user_id', 0),
+                enterprise_uuid=getattr(request, 'enterprise_uuid', '') or '',
+                oauth_provider=getattr(request, 'oauth_provider', '') or '',
+                oauth_subject=getattr(request, 'oauth_subject', '') or '',
+                account=getattr(request, 'account', '') or '',
+                operator_id=getattr(request, 'operator_id', 0),
+            )
+            self.command_handler.handle_attach_enterprise_identity(cmd)
+            self._commit()
+            return _ok({}, '更新成功')
+        except Exception as e:
+            self._rollback()
+            return self._error_response(e, 'AttachEnterpriseIdentity')
 
     def UpdateUserStatus(self, request, context=None) -> auth_pb.AuthResponse:
         """更新用户状态"""

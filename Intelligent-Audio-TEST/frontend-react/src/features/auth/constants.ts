@@ -18,14 +18,34 @@ export const loginFormSchema = z.object({
 
 export type LoginForm = z.infer<typeof loginFormSchema>
 
+/** 注册可选角色（不选默认游客；禁止自助选择 admin 等高权限角色） */
+export const REGISTER_ROLE_OPTIONS = [
+  { value: 'guest', label: '游客（默认）' },
+  { value: 'tester', label: '测试工程师' },
+  { value: 'algo_engineer', label: '算法工程师' },
+  { value: 'test_manager', label: '测试经理' },
+  { value: 'project_manager', label: '项目经理' },
+  { value: 'dev_manager', label: '开发经理' },
+] as const
+
+export type RegisterRole = (typeof REGISTER_ROLE_OPTIONS)[number]['value']
+
 /** 注册表单（§3.6：四字段 + 确认密码 refine；密码下限 AUTH_PASSWORD_MIN_LENGTH=6 实测；
- * 邀请码选填，站点开启邀请码注册时由表单按策略强制必填） */
+ * 邀请码选填，站点开启邀请码注册时由表单按策略强制必填；角色可选，默认游客） */
 export const registerFormSchema = z
   .object({
     username: z.string().min(1, '请输入用户名'),
     email: z.string().min(1, '请输入邮箱').email('请输入有效的邮箱地址'),
     password: z.string().min(6, '请输入密码（至少 6 位）'),
     confirmPassword: z.string().min(1, '请再次输入密码'),
+    roleName: z.enum([
+      'guest',
+      'tester',
+      'algo_engineer',
+      'test_manager',
+      'project_manager',
+      'dev_manager',
+    ]),
     inviteCode: z.string().optional(),
   })
   .refine((data) => data.password === data.confirmPassword, {

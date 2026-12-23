@@ -9,12 +9,21 @@ import { PasswordInput } from '@/components/password-input'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useRegistrationPolicy } from '@/application/auth/use-registration-policy'
 import { ApiError } from '@/infrastructure/api/api-error'
 import { authApi } from '@/infrastructure/api/authApi'
 import {
+  REGISTER_ROLE_OPTIONS,
   registerFormSchema,
   type RegisterForm,
+  type RegisterRole,
 } from '@/features/auth/constants'
 import { cn } from '@/lib/utils'
 
@@ -41,6 +50,7 @@ export function UserRegisterForm({
       email: '',
       password: '',
       confirmPassword: '',
+      roleName: 'guest',
       inviteCode: '',
     },
   })
@@ -57,6 +67,9 @@ export function UserRegisterForm({
         username: values.username,
         email: values.email,
         password: values.password,
+        ...(values.roleName !== 'guest'
+          ? { roleName: values.roleName }
+          : {}),
         ...(inviteCode ? { inviteCode } : {}),
       })
       toast.success('注册成功，请登录')
@@ -159,6 +172,33 @@ export function UserRegisterForm({
               {form.formState.errors.confirmPassword.message}
             </p>
           )}
+        </div>
+        <div className='grid gap-2'>
+          <Label htmlFor='register-role'>角色（可选）</Label>
+          <Select
+            items={REGISTER_ROLE_OPTIONS.map((option) => ({
+              value: option.value,
+              label: option.label,
+            }))}
+            value={form.watch('roleName')}
+            onValueChange={(value) => {
+              if (value) {
+                form.setValue('roleName', value as RegisterRole)
+              }
+            }}
+          >
+            <SelectTrigger id='register-role' className='w-full'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {REGISTER_ROLE_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className='text-muted-foreground text-xs'>不选择默认为游客</p>
         </div>
         {inviteCodeRequired && (
           <div className='grid gap-2'>

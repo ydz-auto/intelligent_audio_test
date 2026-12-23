@@ -53,13 +53,14 @@ def svc():
     from shared.models.database import Base
     from auth_service.infrastructure.persistence.models import (
         Role, Permission, RolePermission, UserPermission, User,
+        UserLoginAccount,
     )
     engine = get_engine()
     Base.metadata.create_all(
         bind=engine,
         tables=[Role.__table__, Permission.__table__,
                 RolePermission.__table__, UserPermission.__table__,
-                User.__table__],
+                User.__table__, UserLoginAccount.__table__],
     )
     from auth_service.interfaces.grpc.servicers import AuthServicer
     servicer = AuthServicer()

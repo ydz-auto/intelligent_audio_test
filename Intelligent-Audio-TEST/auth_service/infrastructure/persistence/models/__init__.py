@@ -19,6 +19,7 @@ from .user_models import (
     RolePermission,
     UserPermission,
     User,
+    UserLoginAccount,
     OAuthClient,
     OAuthRefreshToken,
     UserOAuthBinding,
@@ -28,6 +29,6 @@ from .access_token_models import AccessToken
 
 __all__ = [
     'Role', 'Permission', 'RolePermission', 'UserPermission',
-    'User', 'OAuthClient', 'OAuthRefreshToken', 'UserOAuthBinding',
+    'User', 'UserLoginAccount', 'OAuthClient', 'OAuthRefreshToken', 'UserOAuthBinding',
     'CustomOAuthProvider', 'AccessToken',
 ]

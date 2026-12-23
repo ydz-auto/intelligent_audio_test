@@ -29,7 +29,8 @@ import os
 # INT-2601：agent_hidden_message（会话内删除消息的隐藏集合）114 → 115
 # LLM 分析：analysis_service.analysis_records 115 → 116
 # 用例版本化：test_case_revisions / test_case_versions 118 → 120
-EXPECTED_TABLE_COUNT = 120
+# 企业 UUID 多工号：auth_service.user_login_accounts 120 → 121
+EXPECTED_TABLE_COUNT = 121
 
 # 确保项目根目录在 sys.path 中
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -80,11 +81,11 @@ def _import_all_models():
     from report_service.infrastructure.persistence.models import (  # noqa: F401
         BenchmarkRanking, BenchmarkMetricMapping, BenchmarkSource, BenchmarkBaseline,
     )
-    # auth_service: 9 张表
+    # auth_service: 10 张表
     from auth_service.infrastructure.persistence.models import (  # noqa: F401
         Role, Permission, RolePermission, UserPermission,
-        User, OAuthClient, UserOAuthBinding, OAuthRefreshToken,
-        AccessToken,
+        User, UserLoginAccount, OAuthClient, UserOAuthBinding,
+        OAuthRefreshToken, AccessToken,
     )
     # audio_service: 7 张表
     from audio_service.infrastructure.persistence.models import (  # noqa: F401

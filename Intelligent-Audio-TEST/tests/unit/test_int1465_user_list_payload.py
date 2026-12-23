@@ -28,7 +28,7 @@ from shared.models.database import (  # noqa: E402
     Base, get_db_session, get_engine, init_db, remove_db_session,
 )
 from auth_service.infrastructure.persistence.models import (  # noqa: E402
-    Permission, Role, RolePermission, User, UserPermission,
+    Permission, Role, RolePermission, User, UserLoginAccount, UserPermission,
 )
 
 _PREFIX = 'int1465_'
@@ -51,7 +51,8 @@ def seeded_db():
     Base.metadata.create_all(
         bind=engine,
         tables=[Role.__table__, Permission.__table__, RolePermission.__table__,
-                UserPermission.__table__, User.__table__],
+                UserPermission.__table__, User.__table__,
+                UserLoginAccount.__table__],
     )
     session = get_db_session()
     role = Role(name=_PREFIX + 'role', description='INT-1465')

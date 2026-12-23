@@ -23,6 +23,7 @@ from auth_service.infrastructure.persistence.models import (
     Role,
     RolePermission,
     User,
+    UserLoginAccount,
     UserPermission,
 )
 from auth_service.domain.entities.user import UserAggregate, UserStatus
@@ -56,6 +57,53 @@ def _hash_password(password: str) -> str:
     import bcrypt
     return bcrypt.hashpw(_bcrypt_input(password),
                          bcrypt.gensalt()).decode('utf-8')
+
+
+def _check_password(password: str, password_hash: Optional[str]) -> bool:
+    """校验明文密码与 bcrypt 哈希（空哈希/损坏哈希一律 False，不抛错）。"""
+    if not password_hash:
+        return False
+    import bcrypt
+    try:
+        return bcrypt.checkpw(
+            _bcrypt_input(password),
+            str(password_hash).encode('utf-8'),
+        )
+    except ValueError:
+        return False
+
+
+def _ensure_primary_login_account(session, po: User) -> Optional[UserLoginAccount]:
+    """确保 users.username 对应的主登录账号行存在（回填存量/直插 PO 场景）。
+
+    若同名账号行已存在且属于其他有效用户，不抢占（返回 None，登录仍可走
+    users.username 兜底）；若为孤儿行（所属用户已不存在），接管到当前用户。
+    """
+    if not po.username:
+        return None
+    existing = (
+        session.query(UserLoginAccount)
+        .filter_by(account=po.username)
+        .first()
+    )
+    if existing is not None:
+        if existing.user_id == po.id:
+            return existing
+        owner = session.query(User).filter_by(id=existing.user_id).first()
+        if owner is None:
+            existing.user_id = po.id
+            existing.password_hash = po.password_hash
+            session.flush()
+            return existing
+        return None
+    row = UserLoginAccount(
+        user_id=po.id,
+        account=po.username,
+        password_hash=po.password_hash,
+    )
+    session.add(row)
+    session.flush()
+    return row
 
 
 # ── PO ↔ Entity 转换函数 ────────────────────────────────────────────
@@ -222,6 +270,7 @@ def _user_po_to_entity(
         deleted=(po.status == UserStatus.DELETED.value),
         oauth_provider=po.oauth_provider,
         oauth_subject=po.oauth_id,
+        enterprise_uuid=po.enterprise_uuid,
         display_name=po.display_name,
         role_name=role_name,
         created_at=po.created_at,
@@ -245,6 +294,7 @@ def _apply_user_to_po(aggregate: UserAggregate, po: User) -> None:
         po.status = aggregate.status
     po.oauth_provider = aggregate.oauth_provider
     po.oauth_id = aggregate.oauth_subject
+    po.enterprise_uuid = aggregate.enterprise_uuid
     po.display_name = _normalize_display_name(aggregate.display_name)
 
 
@@ -288,8 +338,21 @@ class UserRepository(UserRepositoryABC):
         return _user_po_to_entity(po)
 
     def get_by_username(self, username: str) -> Optional[UserAggregate]:
-        """按用户名查询用户聚合（含生效权限）。"""
+        """按登录账号（工号/用户名）查询用户聚合（含生效权限）。
+
+        优先查 user_login_accounts（一人可关联多个工号），未命中再回退
+        users.username（存量/直插 PO 兼容）。
+        """
         session = get_db_session()
+        account = (
+            session.query(UserLoginAccount)
+            .filter_by(account=username)
+            .first()
+        )
+        if account is not None:
+            po = session.query(User).filter_by(id=account.user_id).first()
+            if po is not None:
+                return _user_po_to_entity(po)
         po = session.query(User).filter_by(username=username).first()
         if not po:
             return None
@@ -304,6 +367,70 @@ class UserRepository(UserRepositoryABC):
         if not po:
             return None
         return _user_po_to_entity(po)
+
+    def get_by_enterprise_uuid(
+        self, enterprise_uuid: str
+    ) -> Optional[UserAggregate]:
+        """按企业统一认证 UUID 查询用户聚合（一人一 UUID）。"""
+        uuid = (enterprise_uuid or '').strip()
+        if not uuid:
+            return None
+        session = get_db_session()
+        po = session.query(User).filter_by(enterprise_uuid=uuid).first()
+        if not po:
+            return None
+        return _user_po_to_entity(po)
+
+    def attach_enterprise_identity(
+        self,
+        user_id: int,
+        enterprise_uuid: str = '',
+        oauth_provider: str = '',
+        oauth_subject: str = '',
+        account: str = '',
+    ) -> bool:
+        """绑定企业 UUID/兼容 OAuth 字段，并挂载工号登录账号（幂等，仅 flush）。
+
+        - 仅在该用户尚未绑定企业 UUID / OAuth 字段时写入，不覆盖已有绑定；
+        - account 已被其他有效用户占用时不抢占（仅记录日志）；
+        - 同步补建主账号行（users.username 对应 user_login_accounts 行）。
+        """
+        session = get_db_session()
+        po = session.query(User).filter_by(id=user_id).first()
+        if not po:
+            return False
+        uuid = (enterprise_uuid or '').strip()
+        if uuid and not po.enterprise_uuid:
+            po.enterprise_uuid = uuid
+        if oauth_provider and not po.oauth_provider:
+            po.oauth_provider = oauth_provider
+        if oauth_subject and not po.oauth_id:
+            po.oauth_id = oauth_subject
+        _ensure_primary_login_account(session, po)
+
+        account_name = (account or '').strip()
+        if account_name:
+            existing = (
+                session.query(UserLoginAccount)
+                .filter_by(account=account_name)
+                .first()
+            )
+            if existing is None:
+                session.add(UserLoginAccount(
+                    user_id=po.id, account=account_name))
+            elif existing.user_id != po.id:
+                owner = session.query(User).filter_by(
+                    id=existing.user_id).first()
+                if owner is None:
+                    # 孤儿账号行：接管到当前用户
+                    existing.user_id = po.id
+                else:
+                    logger.warning(
+                        '工号账号 %s 已被其他用户(id=%s)占用，跳过挂载到用户(id=%s)',
+                        account_name, existing.user_id, po.id,
+                    )
+        session.flush()
+        return True
 
     def save(self, aggregate: UserAggregate) -> None:
         """更新既有用户（按 aggregate.id 定位 PO 并回写字段，仅 flush）。"""
@@ -325,6 +452,7 @@ class UserRepository(UserRepositoryABC):
                 聚合根不持有密码；为 None 表示无密码（OAuth 用户）。
         """
         session = get_db_session()
+        password_hash = _hash_password(password) if password else None
         po = User(
             username=aggregate.username,
             email=_normalize_email(aggregate.email),
@@ -332,11 +460,14 @@ class UserRepository(UserRepositoryABC):
             status=UserStatus.DELETED.value if aggregate.deleted else aggregate.status,
             oauth_provider=aggregate.oauth_provider,
             oauth_id=aggregate.oauth_subject,
+            enterprise_uuid=(aggregate.enterprise_uuid or None),
             display_name=_normalize_display_name(aggregate.display_name),
-            password_hash=_hash_password(password) if password else None,
+            password_hash=password_hash,
         )
         session.add(po)
         session.flush()
+        # 主登录账号行（工号账号），存量查询/登录均以 user_login_accounts 为准
+        _ensure_primary_login_account(session, po)
         return po.id
 
     def soft_delete(self, user_id: int) -> bool:
@@ -387,6 +518,8 @@ class UserRepository(UserRepositoryABC):
         po = session.query(User).filter_by(id=user_id).first()
         if not po:
             return False
+        old_username = po.username
+        new_hash = None
         if username is not None:
             po.username = username
         if email is not None:
@@ -394,55 +527,98 @@ class UserRepository(UserRepositoryABC):
         if status is not None:
             po.status = status
         if password is not None:
-            po.password_hash = _hash_password(password)
+            new_hash = _hash_password(password)
+            po.password_hash = new_hash
         if display_name is not None:
             po.display_name = _normalize_display_name(display_name)
+
+        # 同步主登录账号行（工号）：改名/改密/补建
+        primary = None
+        if old_username:
+            primary = (
+                session.query(UserLoginAccount)
+                .filter_by(user_id=po.id, account=old_username)
+                .first()
+            )
+        if primary is not None:
+            if username is not None:
+                # 目标账号名若被孤儿行占用（所属用户已不存在），先清理再改名
+                conflict = (
+                    session.query(UserLoginAccount)
+                    .filter_by(account=username)
+                    .first()
+                )
+                if conflict is not None and conflict.id != primary.id:
+                    owner = session.query(User).filter_by(
+                        id=conflict.user_id).first()
+                    if owner is None:
+                        session.delete(conflict)
+                        session.flush()
+                primary.account = username
+            if new_hash is not None:
+                primary.password_hash = new_hash
+        else:
+            primary = _ensure_primary_login_account(session, po)
+            if primary is not None and new_hash is not None:
+                primary.password_hash = new_hash
         session.flush()
         return True
 
     def verify_password(self, account: str, password: str) -> Optional[UserAggregate]:
-        """校验 账号(用户名或邮箱)+密码（bcrypt），成功返回用户聚合，失败返回 None。
+        """校验 账号(工号/用户名/邮箱)+密码（bcrypt），成功返回用户聚合。
 
-        INT-147 对齐旧库：username 或 email 任一匹配即可登录
-        （单查询 OR 匹配，email 按注册时原值精确比较）。
+        查找顺序：
+        1. user_login_accounts.account（多工号登录账号，含主账号）→ 校验该账号密码；
+        2. users.username 兜底（存量/直插 PO 未生成账号行）；
+        3. users.email（邮箱登录）→ 校验用户主账号密码（users.password_hash 镜像）。
         用户不存在 / 无密码（OAuth 用户）/ 哈希不匹配 一律返回 None
         （不区分失败原因，避免用户名枚举）。
         """
-        import bcrypt
         session = get_db_session()
-        po = session.query(User).filter(
-            or_(User.username == account, User.email == account),
-        ).first()
-        if not po or not po.password_hash:
-            return None
-        try:
-            if not bcrypt.checkpw(
-                    _bcrypt_input(password),
-                    po.password_hash.encode('utf-8')):
+        login_account = (
+            session.query(UserLoginAccount)
+            .filter_by(account=account)
+            .first()
+        )
+        if login_account is not None:
+            po = session.query(User).filter_by(id=login_account.user_id).first()
+            if po is not None:
+                if not _check_password(password, login_account.password_hash):
+                    return None
+                return _user_po_to_entity(po)
+        po = session.query(User).filter_by(username=account).first()
+        if po is not None:
+            if not _check_password(password, po.password_hash):
                 return None
-        except ValueError:
-            return None
-        return _user_po_to_entity(po)
+            return _user_po_to_entity(po)
+        po = session.query(User).filter_by(email=account).first()
+        if po is not None:
+            if not _check_password(password, po.password_hash):
+                return None
+            return _user_po_to_entity(po)
+        return None
 
     def verify_password_by_user_id(self, user_id: int, password: str) -> bool:
         """按用户 ID 校验密码（bcrypt），成功返回 True，失败返回 False。
 
-        INT-794 自助改密原密码校验：用户不存在 / 无本地密码（OAuth 用户）/
-        哈希不匹配 一律 False（与 verify_password 防枚举语义一致，差异仅在
-        按主键定位而非按账号匹配）。
+        INT-794 自助改密原密码校验：校验主登录账号（users.username 对应
+        user_login_accounts 行）密码，缺失时回退 users.password_hash 镜像。
+        用户不存在 / 无本地密码（OAuth 用户）/ 哈希不匹配 一律 False
+        （与 verify_password 防枚举语义一致，差异仅在按主键定位而非按账号匹配）。
         """
-        import bcrypt
         session = get_db_session()
         po = session.query(User).filter_by(id=user_id).first()
-        if not po or not po.password_hash:
+        if not po:
             return False
-        try:
-            return bcrypt.checkpw(
-                _bcrypt_input(password),
-                po.password_hash.encode('utf-8'),
-            )
-        except ValueError:
-            return False
+        password_hash = po.password_hash
+        primary = (
+            session.query(UserLoginAccount)
+            .filter_by(user_id=po.id, account=po.username)
+            .first()
+        )
+        if primary is not None and primary.password_hash:
+            password_hash = primary.password_hash
+        return _check_password(password, password_hash)
 
     def count_all(self) -> int:
         """统计非软删除用户总数（首个注册用户 admin 策略判定，INT-147）。

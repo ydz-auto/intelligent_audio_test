@@ -55,14 +55,14 @@ def svc(rsa_key_path):
     from shared.models.database import Base
     from auth_service.infrastructure.persistence.models import (
         Role, Permission, RolePermission, UserPermission, User,
-        CustomOAuthProvider, UserOAuthBinding,
+        CustomOAuthProvider, UserOAuthBinding, UserLoginAccount,
     )
     Base.metadata.create_all(
         bind=engine,
         tables=[Role.__table__, Permission.__table__,
                 RolePermission.__table__, UserPermission.__table__,
                 User.__table__, CustomOAuthProvider.__table__,
-                UserOAuthBinding.__table__],
+                UserOAuthBinding.__table__, UserLoginAccount.__table__],
     )
     from auth_service.interfaces.grpc.servicers import AuthServicer
     yield AuthServicer()

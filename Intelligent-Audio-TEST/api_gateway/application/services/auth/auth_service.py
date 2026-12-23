@@ -251,22 +251,26 @@ class AuthService:
             PRESET_HUAWEI_SLUG,
         )
 
-        # 1. 按 OAuth 外部 ID 查找
-        if user_info.external_id:
+        # 1. 按 OAuth 外部 ID / 企业统一认证 UUID 查找
+        is_oauth = bool(user_info.external_id)
+        enterprise_uuid = (user_info.external_id or '').strip()
+        if is_oauth:
             resp = stub.GetUserByOAuth(auth_pb.GetUserByOAuthRequest(
-                provider=provider, subject=user_info.external_id,
+                provider=provider, subject=enterprise_uuid,
             ))
             if resp.success and resp.data:
                 data = _loads(resp.data, {}) or {}
                 if data:
+                    AuthService._attach_enterprise_identity(
+                        stub, data.get('id'), enterprise_uuid, provider,
+                        user_info.username)
                     return _to_auth_user(data)
 
-        # 2. 按用户名查找 —— 仅限本地密码登录（凭据已在入口验过）与预置
-        #    huawei（企业受控 IdP，用户名即员工身份，存量账户绑定语义）。
+        # 2. 按用户名（工号）查找 —— 仅限本地密码登录（凭据已在入口验过）与
+        #    预置企业提供方（企业受控 IdP，存量账户绑定语义）。
         #    自定义提供方一律不合并：IdP 用户名可自选，按用户名签发既有
         #    账户 JWT 即同名账户接管（INT-51 审计 P1-1；对齐 newAPI：
         #    新身份一律新账户，仅按 provider+subject 绑定）。
-        is_oauth = bool(user_info.external_id)
         if not is_oauth or provider == PRESET_HUAWEI_SLUG:
             resp = stub.GetUserByUsername(auth_pb.GetUserByUsernameRequest(
                 username=user_info.username,
@@ -274,20 +278,34 @@ class AuthService:
             if resp.success and resp.data:
                 data = _loads(resp.data, {}) or {}
                 if data:
-                    return _to_auth_user(data)
+                    if is_oauth:
+                        existing_uuid = (data.get('enterprise_uuid')
+                                         or '').strip()
+                        if existing_uuid and existing_uuid != enterprise_uuid:
+                            # 同名工号已绑定其他企业 UUID：不合并，走新建/降级
+                            pass
+                        else:
+                            # 存量账号首次企业登录：绑定 UUID 并挂载工号账号
+                            AuthService._attach_enterprise_identity(
+                                stub, data.get('id'), enterprise_uuid,
+                                provider, user_info.username)
+                            return _to_auth_user(data)
+                    else:
+                        return _to_auth_user(data)
 
-        # 3. 自动创建新用户；自定义提供方 OAuth 新身份 username 被既有
+        # 3. 自动创建新用户（带企业 UUID）；OAuth 新身份 username 被既有
         #    账户占用时降级 {slug}_{username} 重试（不合并既有账户）
         create_candidates = [user_info.username]
-        if is_oauth and provider != PRESET_HUAWEI_SLUG:
+        if is_oauth:
             create_candidates.append(f'{provider}_{user_info.username}')
         resp = None
         for created_username in create_candidates:
             resp = stub.CreateUser(auth_pb.CreateUserRequest(
                 username=created_username,
                 email=user_info.email or '',
-                oauth_provider=provider if user_info.external_id else '',
-                oauth_subject=user_info.external_id or '',
+                oauth_provider=provider if is_oauth else '',
+                oauth_subject=enterprise_uuid,
+                enterprise_uuid=enterprise_uuid,
             ))
             if resp.success and resp.data:
                 break
@@ -312,6 +330,35 @@ class AuthService:
             )
 
         raise RuntimeError('用户查找/创建失败')
+
+    @staticmethod
+    def _attach_enterprise_identity(stub, user_id, enterprise_uuid: str,
+                                    provider: str, account: str) -> None:
+        """绑定企业 UUID 并挂载本次登录工号（幂等；失败仅告警不阻断登录）。
+
+        一人一 UUID 可关联多个工号：同一 UUID 用新工号登录时，把新工号挂到
+        同一用户名下（无密码），后续可用任一已设密码的工号登录同一用户。
+        """
+        if not user_id:
+            return
+        try:
+            from shared.proto import auth_service_pb2 as auth_pb
+            resp = stub.AttachEnterpriseIdentity(
+                auth_pb.AttachEnterpriseIdentityRequest(
+                    user_id=int(user_id),
+                    enterprise_uuid=enterprise_uuid or '',
+                    oauth_provider=provider or '',
+                    oauth_subject=enterprise_uuid or '',
+                    account=account or '',
+                ))
+            if not getattr(resp, 'success', False):
+                logger.warning(
+                    'AttachEnterpriseIdentity 未成功（登录继续）: user_id=%s, '
+                    'uuid=%s, msg=%s',
+                    user_id, enterprise_uuid, getattr(resp, 'message', ''))
+        except Exception:
+            logger.warning('AttachEnterpriseIdentity 调用失败（登录继续）',
+                           exc_info=True)
 
 
 def _to_auth_user(data: dict) -> AuthUser:

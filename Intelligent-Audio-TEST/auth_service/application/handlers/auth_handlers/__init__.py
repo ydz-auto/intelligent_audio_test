@@ -64,6 +64,7 @@ from auth_service.application.commands.auth_commands import (
     DeleteOAuthProviderCommand,
     BindOAuthIdentityCommand,
     UnbindOAuthIdentityCommand,
+    AttachEnterpriseIdentityCommand,
 )
 from auth_service.application.queries.auth_queries import (
     GetUserQuery,
@@ -149,6 +150,13 @@ class AuthCommandHandler:
             user_repository.get_by_username(cmd.username) is not None,
             f'用户名已存在: {cmd.username}', AuthErrorCode.USERNAME_DUPLICATED,
         )
+        enterprise_uuid = (cmd.enterprise_uuid or '').strip()
+        if enterprise_uuid:
+            _raise_if(
+                user_repository.get_by_enterprise_uuid(enterprise_uuid) is not None,
+                f'企业UUID已存在: {enterprise_uuid}',
+                AuthErrorCode.ENTERPRISE_UUID_DUPLICATED,
+            )
         role_id = self._resolve_role_id(cmd.role_name, cmd.role_id)
         if ((cmd.registered or (not cmd.role_name and not cmd.role_id))
                 and user_repository.count_all() == 0):
@@ -160,6 +168,7 @@ class AuthCommandHandler:
             email=cmd.email,
             oauth_provider=cmd.oauth_provider,
             oauth_subject=cmd.oauth_subject,
+            enterprise_uuid=enterprise_uuid or None,
             role_id=role_id,
             status='active',
             display_name=cmd.display_name or None,
@@ -177,9 +186,54 @@ class AuthCommandHandler:
                 'has_password': bool(cmd.password),
                 'registered': cmd.registered,
                 'display_name': cmd.display_name or None,
+                'enterprise_uuid': enterprise_uuid or None,
             },
         })
         return user_id
+
+    def handle_attach_enterprise_identity(
+        self, cmd: AttachEnterpriseIdentityCommand
+    ) -> None:
+        """绑定企业 UUID 并挂载工号登录账号（OAuth 登录链路）。
+
+        - 用户不存在 → USER_NOT_FOUND；
+        - 用户已绑定其他企业 UUID，或该 UUID 已被其他用户占用 →
+          ENTERPRISE_UUID_DUPLICATED；
+        - 同 UUID 重复登录幂等；新工号挂载为同一用户下的登录账号（无密码）。
+        """
+        aggregate = user_repository.get_by_id(cmd.user_id)
+        _raise_if(aggregate is None,
+                  f'用户不存在: id={cmd.user_id}', AuthErrorCode.USER_NOT_FOUND)
+        uuid = (cmd.enterprise_uuid or '').strip()
+        if uuid:
+            if aggregate.enterprise_uuid and aggregate.enterprise_uuid != uuid:
+                raise AuthDomainError(
+                    '用户已绑定其他企业UUID',
+                    AuthErrorCode.ENTERPRISE_UUID_DUPLICATED,
+                )
+            holder = user_repository.get_by_enterprise_uuid(uuid)
+            if holder is not None and holder.id != cmd.user_id:
+                raise AuthDomainError(
+                    '企业UUID已被其他用户占用',
+                    AuthErrorCode.ENTERPRISE_UUID_DUPLICATED,
+                )
+        account = (cmd.account or '').strip()
+        user_repository.attach_enterprise_identity(
+            cmd.user_id,
+            enterprise_uuid=uuid,
+            oauth_provider=(cmd.oauth_provider or '').strip(),
+            oauth_subject=(cmd.oauth_subject or '').strip(),
+            account=account,
+        )
+        write_auth_audit(AuditEvent.AUTH_USER_UPDATED, _AUDIT_MODULE_USER, {
+            'operator_id': cmd.operator_id,
+            'target_id': cmd.user_id,
+            'delta': {
+                'enterprise_uuid': uuid or None,
+                'account': account or None,
+                'oauth_provider': cmd.oauth_provider or None,
+            },
+        })
 
     def _resolve_role_id(self, role_name: str,
                          role_id: Optional[int]) -> Optional[int]:
@@ -765,6 +819,10 @@ class AuthQueryHandler:
                         AuthErrorCode.USER_NOT_FOUND,
                     )
                 return bound_user
+        # 企业统一认证 UUID（一人一 UUID，可关联多个工号登录账号）
+        by_uuid = user_repository.get_by_enterprise_uuid(query.subject)
+        if by_uuid is not None:
+            return by_uuid
         return user_repository.get_by_oauth(query.provider, query.subject)
 
     def handle_list_users(

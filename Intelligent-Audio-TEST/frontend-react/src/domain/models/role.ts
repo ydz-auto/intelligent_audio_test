@@ -5,7 +5,15 @@
  * admin 的 `*` 不可移除（role_bp.py:56 实测约束）。
  */
 
-export type RoleCode = 'admin' | 'tester' | 'algo_engineer' | 'device_admin' | 'guest'
+export type RoleCode =
+  | 'admin'
+  | 'tester'
+  | 'algo_engineer'
+  | 'device_admin'
+  | 'guest'
+  | 'test_manager'
+  | 'project_manager'
+  | 'dev_manager'
 
 export type PlatformRole = {
   id: string
@@ -35,6 +43,18 @@ export const ROLE_META: Record<RoleCode, { name: string; description: string }> 
     description: '负责被测设备、播放设备与 SPL 校准管理',
   },
   guest: { name: '游客', description: '只读访问报告与首页统计' },
+  test_manager: {
+    name: '测试经理',
+    description: '负责测试团队管理与测试全流程（权限同测试工程师）',
+  },
+  project_manager: {
+    name: '项目经理',
+    description: '只读查看任务、报告与评估进展',
+  },
+  dev_manager: {
+    name: '开发经理',
+    description: '负责算法配置与报告管理（权限同算法工程师）',
+  },
 }
 
 /** 五系统角色（scripts/seed.py（rbac 段）:174-180 ROLES 全量） */

@@ -5,7 +5,7 @@ import warnings
 
 import auth_service_pb2 as auth__service__pb2
 
-GRPC_GENERATED_VERSION = '1.83.0'
+GRPC_GENERATED_VERSION = '1.85.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -48,6 +48,11 @@ class AuthServiceStub:
         self.GetUserByOAuth = channel.unary_unary(
                 '/auth.AuthService/GetUserByOAuth',
                 request_serializer=auth__service__pb2.GetUserByOAuthRequest.SerializeToString,
+                response_deserializer=auth__service__pb2.AuthResponse.FromString,
+                _registered_method=True)
+        self.AttachEnterpriseIdentity = channel.unary_unary(
+                '/auth.AuthService/AttachEnterpriseIdentity',
+                request_serializer=auth__service__pb2.AttachEnterpriseIdentityRequest.SerializeToString,
                 response_deserializer=auth__service__pb2.AuthResponse.FromString,
                 _registered_method=True)
         self.CreateUser = channel.unary_unary(
@@ -231,7 +236,14 @@ class AuthServiceServicer:
         raise NotImplementedError('Method not implemented!')
 
     def GetUserByOAuth(self, request, context):
-        """按 OAuth 提供商 + 外部 ID 获取用户
+        """按 OAuth 提供商 + 外部 ID 获取用户（含企业统一认证 UUID 查找）
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AttachEnterpriseIdentity(self, request, context):
+        """绑定企业统一认证 UUID 并挂载工号登录账号（OAuth 登录链路）
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -487,6 +499,11 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     request_deserializer=auth__service__pb2.GetUserByOAuthRequest.FromString,
                     response_serializer=auth__service__pb2.AuthResponse.SerializeToString,
             ),
+            'AttachEnterpriseIdentity': grpc.unary_unary_rpc_method_handler(
+                    servicer.AttachEnterpriseIdentity,
+                    request_deserializer=auth__service__pb2.AttachEnterpriseIdentityRequest.FromString,
+                    response_serializer=auth__service__pb2.AuthResponse.SerializeToString,
+            ),
             'CreateUser': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateUser,
                     request_deserializer=auth__service__pb2.CreateUserRequest.FromString,
@@ -729,6 +746,33 @@ class AuthService:
             target,
             '/auth.AuthService/GetUserByOAuth',
             auth__service__pb2.GetUserByOAuthRequest.SerializeToString,
+            auth__service__pb2.AuthResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AttachEnterpriseIdentity(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/auth.AuthService/AttachEnterpriseIdentity',
+            auth__service__pb2.AttachEnterpriseIdentityRequest.SerializeToString,
             auth__service__pb2.AuthResponse.FromString,
             options,
             channel_credentials,

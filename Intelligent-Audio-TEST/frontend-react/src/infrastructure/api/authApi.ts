@@ -137,6 +137,13 @@ export const authApi = {
       password: string
       email: string
       inviteCode?: string
+      /** 注册可选角色；不传默认 guest */
+      roleName?:
+        | 'tester'
+        | 'algo_engineer'
+        | 'test_manager'
+        | 'project_manager'
+        | 'dev_manager'
     },
     options: ApiRequestOptions = {}
   ): Promise<{ userId: number }> {
@@ -147,6 +154,9 @@ export const authApi = {
     }
     if (payload.inviteCode) {
       body.invite_code = payload.inviteCode
+    }
+    if (payload.roleName) {
+      body.role_name = payload.roleName
     }
     if (enc.mode === 'encrypted') {
       body.password_encrypted = enc.passwordEncrypted

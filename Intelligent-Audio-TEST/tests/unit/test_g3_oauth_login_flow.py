@@ -66,7 +66,7 @@ def _install_stub(monkeypatch, responses):
 class TestRegistrationSwitch:
     """自助注册开关：AUTH_REGISTRATION_ENABLED=false → 403。"""
 
-    def _register(self, monkeypatch, enabled, create_ok=True):
+    def _register(self, monkeypatch, enabled, create_ok=True, extra_body=None):
         monkeypatch.setattr(Config, 'AUTH_REGISTRATION_ENABLED', enabled)
         # INT-147：登录密码默认走 RSA 加密传输；本用例验证注册开关语义，
         # 关闭加密开关保持明文注册契约（加密链路由 test_int147_* 覆盖）
@@ -85,7 +85,8 @@ class TestRegistrationSwitch:
         class _FakeState:
             # INT-285：注册邮箱必填，fake body 补 email 走通校验链
             _json_body = {'username': 'new_user', 'password': 'pass123456',
-                          'email': 'new_user@example.com'}
+                          'email': 'new_user@example.com',
+                          **(extra_body or {})}
 
         class _FakeRequest:
             state = _FakeState()
@@ -109,6 +110,36 @@ class TestRegistrationSwitch:
         (payload, http_code), stub = self._register(monkeypatch, False)
         assert http_code == 403
         assert stub.calls == []  # 开关关闭不触达 auth_service
+
+    def test_register_select_tester_role(self, monkeypatch):
+        (payload, http_code), stub = self._register(
+            monkeypatch, True, extra_body={'role_name': 'tester'})
+        assert http_code == 201
+        create_calls = [req for name, req in stub.calls if name == 'CreateUser']
+        assert create_calls[0].role_name == 'tester'
+
+    def test_register_select_algo_engineer_role(self, monkeypatch):
+        (payload, http_code), stub = self._register(
+            monkeypatch, True, extra_body={'role_name': 'algo_engineer'})
+        assert http_code == 201
+        create_calls = [req for name, req in stub.calls if name == 'CreateUser']
+        assert create_calls[0].role_name == 'algo_engineer'
+
+    def test_register_select_manager_roles(self, monkeypatch):
+        for role in ('test_manager', 'project_manager', 'dev_manager'):
+            (payload, http_code), stub = self._register(
+                monkeypatch, True, extra_body={'role_name': role})
+            assert http_code == 201, role
+            create_calls = [req for name, req in stub.calls
+                            if name == 'CreateUser']
+            assert create_calls[0].role_name == role
+
+    def test_register_invalid_role_rejected_400(self, monkeypatch):
+        for role in ('admin', 'device_admin', 'unknown'):
+            (payload, http_code), stub = self._register(
+                monkeypatch, True, extra_body={'role_name': role})
+            assert http_code == 400, role
+            assert stub.calls == [], role
 
 
 class TestPasswordLoginViaGrpc:

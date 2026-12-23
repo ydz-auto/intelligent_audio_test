@@ -67,6 +67,24 @@ class CreateUserCommand:
     operator_id: int = 0
     registered: bool = False  # 自助注册（INT-51）：审计事件区分管理员建号
     display_name: str = ''    # 显示名（INT-697，空串/未传=不填，落 NULL）
+    enterprise_uuid: str = ''  # 企业统一认证用户 UUID（隐藏身份，可空）
+
+
+@dataclass(frozen=True)
+class AttachEnterpriseIdentityCommand:
+    """绑定企业身份并挂载工号登录账号。
+
+    - enterprise_uuid：企业统一认证回调返回的用户 UUID（唯一，一人一 UUID）；
+    - oauth_provider / oauth_subject：兼容存量 users.oauth_* 字段查找；
+    - account：本次 OAuth 登录携带的工号，挂到该用户名下（已有则幂等，
+      已被其他用户占用则不抢占）。
+    """
+    user_id: int
+    enterprise_uuid: str = ''
+    oauth_provider: str = ''
+    oauth_subject: str = ''
+    account: str = ''
+    operator_id: int = 0
 
 
 @dataclass(frozen=True)
