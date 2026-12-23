@@ -55,6 +55,7 @@ jobs:
             tests/unit/test_service_helpers_batch4.py \
             tests/unit/test_service_helpers_batch5.py \
             tests/unit/test_service_helpers_batch6.py \
+            tests/unit/test_service_helpers_batch7.py \
             tests/unit/test_int2453_agent_tools.py \
             tests/unit/test_int339_cherry_pick.py \
             tests/unit/test_int1130_cherry_pick_case_meta.py \
