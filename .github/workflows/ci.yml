@@ -53,6 +53,7 @@ jobs:
             tests/unit/test_service_helpers_batch2.py \
             tests/unit/test_service_helpers_batch3.py \
             tests/unit/test_service_helpers_batch4.py \
+            tests/unit/test_service_helpers_batch5.py \
             tests/unit/test_int2453_agent_tools.py \
             tests/unit/test_int339_cherry_pick.py \
             tests/unit/test_int1130_cherry_pick_case_meta.py \
@@ -118,5 +119,6 @@ jobs:
             src/features/reports/components/__tests__/report-filter-error-int2447.test.tsx \
             src/application/report-statistics/__tests__/use-report-statistics.test.ts \
             src/lib/__tests__/date-time.test.ts \
+            src/features/report-view/components/case-report-detail/__tests__/timeline-comparison-helpers.test.ts \
             src/features/report-view/export/__tests__/html-snapshot.test.ts \
             src/features/report-view/export/__tests__/batch-html-snapshot.test.ts
