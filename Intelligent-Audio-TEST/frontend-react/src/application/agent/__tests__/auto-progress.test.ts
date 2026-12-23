@@ -137,7 +137,7 @@ describe('终态分类（不把超预算 / 熔断展示成成功）', () => {
     ).toBe(AUTO_TERMINAL_KIND.BUDGET_EXCEEDED)
     expect(
       autoTerminalCopy(autoTerminalKind(run({ status: AGENT_RUN_STATUS.BUDGET_EXCEEDED })))
-    ).toMatchObject({ title: 'Auto 超出预算已停止' })
+    ).toMatchObject({ title: '目标模式超出预算已停止' })
   })
 
   it('FAILED + CONSECUTIVE_TOOL_FAILURES → 熔断（不是普通失败）', () => {
@@ -148,7 +148,7 @@ describe('终态分类（不把超预算 / 熔断展示成成功）', () => {
       })
     )
     expect(kind).toBe(AUTO_TERMINAL_KIND.CIRCUIT_BREAK)
-    expect(autoTerminalCopy(kind)?.title).toBe('Auto 已熔断停止')
+    expect(autoTerminalCopy(kind)?.title).toBe('目标模式已熔断停止')
   })
 
   it('其他 FAILED 仍是失败；CANCELLED 是已结束；进行中返回 null', () => {

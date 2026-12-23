@@ -2,8 +2,8 @@
   "version": 1,
   "source": "INT-2465 对外 MCP tools/list 契约快照",
   "note": "本卡未改 shared/agent_tools/mcp_registry.py；快照 = 改造前 = 改造后。新增/改名/改 Schema 必须开卡并同步本文件。",
-  "count": 207,
-  "sha256": "ec3730c20ae4025a28726960fa9f52d98a7712b020d0a318a83161408f40bc53",
+  "count": 208,
+  "sha256": "9b9620ec1940823dc8e454a592a4614b45d2dd3069ac1d903080d2e0a7e8218f",
   "names": [
     "algorithm_bulk_delete",
     "algorithm_case_param_create",
@@ -167,6 +167,7 @@
     "report_statistics_trend",
     "report_studio_create_document",
     "report_studio_export_document",
+    "report_studio_export_raw_report",
     "report_studio_get_document",
     "report_studio_update_document",
     "report_tab_counts",

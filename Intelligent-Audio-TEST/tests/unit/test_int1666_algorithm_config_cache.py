@@ -163,6 +163,7 @@ def _install_repos(monkeypatch, *, algorithms=None, definitions_by_type=None,
         'param_profile_repository': _FakeRepo(
             load_active=_maybe_fail('profiles', ([], {}, {})),
             load_bindings={},
+            load_device_bindings={},
             load_profiles_by_types=_maybe_fail('profiles', []),
         ),
     }
@@ -199,7 +200,8 @@ def test_full_load_uses_one_batch_query_per_table(monkeypatch):
     assert called.count('list_by_dimensions') == 1
     assert called.count('load_active') == 1
     assert called.count('load_bindings') == 1
-    assert _total_calls(repos) == 10
+    assert called.count('load_device_bindings') == 1
+    assert _total_calls(repos) == 11
 
 
 def test_full_load_query_count_does_not_grow_with_algorithm_count(monkeypatch):
@@ -214,8 +216,8 @@ def test_full_load_query_count_does_not_grow_with_algorithm_count(monkeypatch):
 
     cache._load_all_configs()
 
-    # 40 个算法仍是 10 次仓储调用：SQL 条数与算法数量解耦
-    assert _total_calls(repos) == 10
+    # 40 个算法仍是 11 次仓储调用：SQL 条数与算法数量解耦
+    assert _total_calls(repos) == 11
     assert len(cache._config_cache['algorithms']) == 40
 
 

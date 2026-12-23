@@ -38,6 +38,7 @@ SPEC_NAMES = frozenset({
     'algorithm_query', 'algorithm_manage', 'task_query', 'task_run',
     'task_diagnose', 'spl_calibrate', 'device_query', 'device_control',
     'report_query', 'report_generate', 'report_compare', 'report_export',
+    'report_export_raw',
     'log_diagnose', 'driver_propose', 'dashboard_query',
 })
 M1_SKILLS = frozenset({
@@ -45,7 +46,7 @@ M1_SKILLS = frozenset({
     'evaluation-config', 'log-diagnostics', 'report-compare', 'report-studio',
     'spl-calibration', 'tag-group', 'task-operations', 'testcase-authoring',
 })
-MCP_TOTAL = 207
+MCP_TOTAL = 208
 
 #: INT-2467 / INT-2468（M2）：各 Skill 携带的**本域写工具**；其余 allowed-tools
 #: 仍须只读。写工具仍走提案 + 审批，Skill 只负责「什么时候该发起写提案」。
@@ -63,7 +64,7 @@ SKILL_WRITE_TOOLS = {
     # INT-2470 算法写（定义 / 参数 / 参考参数 / 映射 / 导入 / 热重载）
     'algorithm-config': {'algorithm_manage'},
     # INT-2471 报告写 / Studio 编排
-    'report-studio': {'report_generate', 'report_export'},
+    'report-studio': {'report_generate', 'report_export', 'report_export_raw'},
     # INT-2491 onboarding：探索动作（ui_action）+ 驱动提案 + staging 冒烟。
     # 三者都是写路径，仍走提案 + 审批；该 Skill 是唯一同时携带 ui_action 的。
     'app-api-onboarding': {'ui_action', 'driver_propose', 'task_run'},
@@ -93,9 +94,9 @@ def _registry():
 
 # ---------------------------------------------------------------- 31 个名称
 
-def test_intent_registry_is_exactly_the_31_spec_tools():
+def test_intent_registry_is_exactly_the_spec_tools():
     names = [tool.name for tool in intent_tools.INTENT_TOOLS]
-    assert len(names) == 31
+    assert len(names) == 32
     assert len(names) == len(set(names))
     assert set(names) == set(SPEC_NAMES)
     assert frozenset(intent_tools.ENABLED_TOOLS) | frozenset(

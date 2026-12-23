@@ -40,19 +40,9 @@ COMPOSE_PATH = os.path.join(PROJECT_ROOT, 'docker',
                             'docker-compose.dev.yml')
 ENV_EXAMPLE_PATH = os.path.join(PROJECT_ROOT, '.env.example')
 
-# 引导链步骤表里出现 / 需要保持一致的全部维度种子脚本
-SEED_FILES = [
-    'scripts/migrations/202609/seed_env_sound_judge.py',
-    'scripts/migrations/202609/seed_interruption_dimensions.py',
-    'scripts/migrations/202609/seed_llm_judge_dimension.py',
-    'scripts/migrations/202609/seed_noise_latency.py',
-    'scripts/migrations/202609/seed_non_interactive_latency.py',
-    'scripts/migrations/202609/seed_reject_judge.py',
-    'scripts/migrations/202609/seed_xiaoyi_dimensions.py',
-    'scripts/migrations/202610/seed_env_judge.py',
-    'scripts/migrations/202610/seed_interruption_v2.py',
-    'scripts/migrations/202610/seed_turn_eval.py',
-]
+# 2026-12 配置种子已统一为 scripts/seed.py（旧 19 个 seed_*.py 删除）
+UNIFIED_SEED = 'scripts/seed.py'
+SEED_DATA = 'scripts/seed_data.json'
 
 LEGACY_ENDPOINT = '100.70.20.135'
 
@@ -98,31 +88,16 @@ def test_resolve_eval_server_url_env_override_and_fallback():
             == 'http://custom:5000')
 
 
-def test_seed_scripts_have_no_legacy_endpoint_and_use_shared_helper():
-    for rel in SEED_FILES:
-        with open(_seed_path(rel), encoding='utf-8') as fh:
-            source = fh.read()
-        assert LEGACY_ENDPOINT not in source, f'{rel} 仍残留旧端点 {LEGACY_ENDPOINT}'
-        assert 'resolve_eval_server_url()' in source, (
-            f'{rel} 未经 shared/config/eval_endpoint.py 取端点')
-
-
-def test_seed_modules_default_to_compose_endpoint_without_env(monkeypatch):
-    """无 EVAL_SERVER_URL 时，10 个脚本模块级 API_URL 都落到 compose 同源缺省。"""
-    from shared.config.eval_endpoint import DEFAULT_EVAL_SERVER_URL
-
-    monkeypatch.delenv('EVAL_SERVER_URL', raising=False)
-    for idx, rel in enumerate(SEED_FILES):
-        module = _load(_seed_path(rel), f'int2249_seed_unset_{idx}')
-        assert module.API_URL == DEFAULT_EVAL_SERVER_URL, rel
-
-
-def test_seed_module_respects_explicit_env(monkeypatch):
-    """显式 EVAL_SERVER_URL 仍然优先（隔离栈指向本栈 mock 的路径不变）。"""
-    monkeypatch.setenv('EVAL_SERVER_URL', 'http://mock_eval_server_judge:5097')
-    module = _load(_seed_path('scripts/migrations/202610/seed_turn_eval.py'),
-                   'int2249_seed_env_override')
-    assert module.API_URL == 'http://mock_eval_server_judge:5097'
+def test_legacy_seed_scripts_removed_and_unified_seed_in_bootstrap():
+    for rel in ('scripts/migrations/202609/seed_turn_eval.py',
+                'scripts/migrations/202610/seed_turn_eval.py'):
+        assert not os.path.exists(_seed_path(rel)), f'{rel} 应已随统一种子移除'
+    with open(_seed_path(SEED_DATA), encoding='utf-8') as fh:
+        assert LEGACY_ENDPOINT not in fh.read()
+    with open(BOOTSTRAP_PATH, encoding='utf-8') as fh:
+        bootstrap_src = fh.read()
+    assert UNIFIED_SEED in bootstrap_src
+    assert 'seed_turn_eval.py' not in bootstrap_src
 
 
 def test_bootstrap_passes_eval_server_url_to_seed_subprocess(monkeypatch):
@@ -156,5 +131,4 @@ def test_bootstrap_leaves_env_unset_for_seed_script_fallback(monkeypatch):
 def test_env_example_does_not_declare_legacy_default():
     with open(ENV_EXAMPLE_PATH, encoding='utf-8') as fh:
         text = fh.read()
-    assert f'不设则默认 http://{LEGACY_ENDPOINT}:8888' not in text
-    assert 'shared/config/eval_endpoint.py' in text
+    assert LEGACY_ENDPOINT not in text
