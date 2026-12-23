@@ -52,6 +52,7 @@ jobs:
             tests/unit/test_report_servicers_split.py \
             tests/unit/test_service_helpers_batch2.py \
             tests/unit/test_service_helpers_batch3.py \
+            tests/unit/test_service_helpers_batch4.py \
             tests/unit/test_int2453_agent_tools.py \
             tests/unit/test_int339_cherry_pick.py \
             tests/unit/test_int1130_cherry_pick_case_meta.py \
@@ -107,6 +108,7 @@ jobs:
             src/features/test-execution/modals/__tests__/api-edit-dialog.test.tsx \
             src/features/test-execution/modals/__tests__/api-edit-dialog-protocol-blocks.test.tsx \
             src/features/test-execution/modals/__tests__/api-edit-dialog-param-config.test.tsx \
+            src/features/test-execution/modals/__tests__/api-param-config-tab-helpers.test.ts \
             src/features/report-view/components/task-report-panel/__tests__/specific-case-comparison.group-toggle.test.tsx \
             src/features/report-view/components/task-report-panel/__tests__/specific-case-comparison.sort-filter.test.tsx \
             src/features/report-view/components/task-report-panel/__tests__/specific-case-comparison-parts.test.tsx \
