@@ -390,7 +390,7 @@ export function CaseMutateDrawer({
         description: isEdit
           ? makeVersion
             ? '已生成新版本（按当前时间命名）'
-            : '已保存修改并记录审计修订（未生成新版本）'
+            : '已更新原版本并记录审计修订'
           : undefined,
       })
       onOpenChange(false)
@@ -655,21 +655,21 @@ export function CaseMutateDrawer({
             {isEdit && (
               <Button
                 variant='outline'
-                title='保存修改并额外生成一个新版本（版本名按当前时间命名，精确到分钟）'
+                title='保存修改并生成一个新版本（版本名按当前时间命名，精确到分钟）'
                 onClick={() => void handleSave(true)}
               >
-                另存为新版本
+                生成新版本
               </Button>
             )}
             <Button
               title={
                 isEdit
-                  ? '保存修改并自动记录审计修订，不生成新版本'
+                  ? '保存修改到当前版本（不新增版本号），并自动记录审计修订'
                   : undefined
               }
               onClick={() => void handleSave(false)}
             >
-              保存
+              {isEdit ? '更新原版本' : '保存'}
             </Button>
           </div>
         </SheetFooter>
