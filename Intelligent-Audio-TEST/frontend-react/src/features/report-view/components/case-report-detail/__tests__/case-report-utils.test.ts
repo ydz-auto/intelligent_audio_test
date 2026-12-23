@@ -6,14 +6,20 @@ import { describe, expect, it } from 'vitest'
 import type { ReportResourceHeader } from '@/domain/models/report'
 
 import {
+  extractLlmReasoning,
   fieldHasRoundTag,
   filterByRound,
+  findMultiRoundSource,
   formatCaseParamValue,
   formatJson,
   formatResultValue,
   getDeviceName,
   getFieldBaseName,
+  getReferenceTextValue,
+  getResultTextValue,
   isJsonString,
+  normalizeAlgorithmResult,
+  normalizeAlgorithmResults,
   parseFieldRoundTag,
   parseMetricKey,
   resourceColumnLabel,
@@ -114,5 +120,73 @@ describe('值格式化', () => {
     expect(formatJson('{"a":1}')).toBe('{\n  "a": 1\n}')
     expect(formatJson('bad')).toBe('bad')
     expect(formatJson(null)).toBe('')
+  })
+})
+
+
+describe('多轮结果源与 algorithmResults 归一', () => {
+  it('findMultiRoundSource 只为真正的 rounds 源返回', () => {
+    const direct = [{ rounds: [{ r: 1 }], aggregated: { avg_wer: 1 } }]
+    expect(findMultiRoundSource(direct as never)).toEqual({
+      rounds: [{ r: 1 }], aggregated: { avg_wer: 1 } })
+
+    const nested = [{ value: { rounds: [{ r: 2 }], aggregated: { avg_wer: 2 } } }]
+    expect(findMultiRoundSource(nested as never)?.rounds).toEqual([{ r: 2 }])
+
+    expect(findMultiRoundSource(undefined)).toBeNull()
+    expect(findMultiRoundSource([{ rounds: [] }] as never)).toBeNull()
+    expect(findMultiRoundSource([{ value: [{ r: 1 }] }] as never)).toBeNull()
+    expect(findMultiRoundSource([
+      { rounds: [] },
+      { value: { rounds: [{ r: 3 }] } },
+    ] as never)?.rounds).toEqual([{ r: 3 }])
+  })
+
+  it('normalizeAlgorithmResult(s) camel/snake 兼容并按引用缓存', () => {
+    const item = {
+      paramCode: 'wer', paramType: 'number', roundNumber: 2,
+      dimensionName: '准确率', device: 'dev1', value: 0.5,
+    }
+    const one = normalizeAlgorithmResult(item as never)
+    expect(one).toMatchObject({
+      param_code: 'wer', param_type: 'number', round_number: 2,
+      dimension_name: '准确率', device: 'dev1',
+    })
+    expect(normalizeAlgorithmResults(undefined)).toEqual([])
+    expect(normalizeAlgorithmResults([])).toEqual([])
+    const arr = [item] as never
+    const first = normalizeAlgorithmResults(arr)
+    expect(normalizeAlgorithmResults(arr)).toBe(first)
+  })
+
+  it('getResultTextValue 对比/单设备/缺失/格式化', () => {
+    const results = [
+      { paramCode: 'wer', paramType: 'number', device: 'Device-A', value: 1.5 },
+      { paramCode: 'wer', paramType: 'number', device: 'Device-B', value: 2 },
+      { paramCode: 'text', value: 'hello' },
+      { paramCode: 'empty', value: null },
+    ] as never
+    expect(getResultTextValue('Device-B', 'wer', results, true)).toBe('2')
+    expect(getResultTextValue('device-a', 'wer', results, true)).toBe('1.50')
+    expect(getResultTextValue('Device-C', 'wer', results, true)).toBe('无数据')
+    expect(getResultTextValue('default', 'wer', results, true)).toBe('1.50')
+    expect(getResultTextValue(undefined, 'text', results, false)).toBe('hello')
+    expect(getResultTextValue(undefined, 'empty', results, false)).toBe('无数据')
+    expect(getResultTextValue(undefined, 'missing', results, false)).toBe('无数据')
+  })
+
+  it('getReferenceTextValue / extractLlmReasoning', () => {
+    expect(getReferenceTextValue('missing', {})).toBe('')
+    expect(getReferenceTextValue('a', { a: 'plain' } as never)).toBe('plain')
+    expect(getReferenceTextValue('b', { b: { text: 'txt', value: 'v' } } as never)).toBe('txt')
+    expect(getReferenceTextValue('c', { c: { value: 'v' } } as never)).toBe('v')
+
+    expect(extractLlmReasoning(undefined)).toBe('')
+    expect(extractLlmReasoning({ reasoning: '原因' })).toBe('原因')
+    expect(extractLlmReasoning({ raw_response: '{"reasoning":"原始原因"}' })).toBe('原始原因')
+    expect(extractLlmReasoning({ raw_response: '{"analysis":"分析"}' })).toBe('分析')
+    expect(extractLlmReasoning({ raw_response: { reasoning: '对象原因' } })).toBe('对象原因')
+    expect(extractLlmReasoning({ raw_response: 'not-json' })).toBe('')
+    expect(extractLlmReasoning({ raw_response: '{"x":1}' })).toBe('')
   })
 })
