@@ -18,10 +18,11 @@ os.environ.setdefault('OSS_SECRET_KEY', 'test')
 
 import pytest
 
-from agent_service.application import orchestrator_helpers as oh
-from agent_service.application import tool_gateway_helpers as tgh
-from shared.agent_tools import intent_catalog, intent_tools
-from task_service.application.task import cherry_pick_helpers as cph
+from agent_service.application.run_orchestrator import helpers as oh
+from agent_service.application.tool_gateway import helpers as tgh
+from shared.agent_tools import intent_tools
+from shared.agent_tools.intent_tools import catalog as intent_catalog
+from task_service.application.task.cherry_pick_service import helpers as cph
 from device_service.infrastructure.drivers.harmony.xiaoyi_livechat.v1 import helpers as xyh
 
 
@@ -276,3 +277,44 @@ def test_xiaoyi_write_pcm_wav_and_remove_quietly(tmp_path):
     assert not out.exists()
     xyh.remove_quietly(str(out))  # 不存在不报错
     xyh.remove_quietly(None)
+
+
+def test_tool_gateway_remaining_branch_helpers():
+    assert tgh._is_staging_smoke('task_run', {'mode': 'smoke'}) is True
+    assert tgh._is_staging_smoke('task_run', {'mode': 'full'}) is False
+    assert tgh._is_staging_smoke('task_query', {'mode': 'SMOKE'}) is False
+    result = SimpleNamespace(payload={'message': '  上游未找到  '})
+    assert tgh._upstream_message(result) == '上游未找到'
+    assert tgh._upstream_message(SimpleNamespace(payload={'message': '  '})) is None
+    assert tgh._upstream_message(SimpleNamespace(payload=None)) is None
+    long_text = 'x' * 600
+    assert len(tgh._plain_upstream_text(long_text)) == 500
+
+
+def test_orchestrator_result_from_record_roundtrip():
+    from agent_service.domain.model.entities import ToolResult
+    record = SimpleNamespace(
+        tool_call_id='tc1', tool='task_query',
+        result={'ok': True, 'content': 'done', 'error_code': 'OK'},
+    )
+    out = oh.result_from_record(record)
+    assert isinstance(out, ToolResult)
+    assert out.tool_call_id == 'tc1' and out.tool == 'task_query'
+    assert out.ok is True and out.content == 'done' and out.error_code == 'OK'
+
+
+def test_xiaoyi_write_pcm_wav_extract_channel(tmp_path):
+    # 2ch 立体声交织：L=1,2,3,4；R=10,11,12,13（int16）
+    import array
+    samples = array.array('h', [1, 10, 2, 11, 3, 12, 4, 13])
+    pcm = tmp_path / '100188_8000_2_1_cap.pcm'
+    pcm.write_bytes(samples.tobytes())
+    out = tmp_path / 'mono.wav'
+    xyh.write_pcm_wav(str(pcm), str(out), 8000, 2, 2, extract_channel=1)
+    with wave.open(str(out), 'rb') as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getnframes() == 4
+        data = wf.readframes(wf.getnframes())
+    got = array.array('h')
+    got.frombytes(data)
+    assert list(got) == [10, 11, 12, 13]

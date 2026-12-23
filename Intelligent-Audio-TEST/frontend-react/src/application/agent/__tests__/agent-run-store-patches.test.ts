@@ -28,7 +28,7 @@ import {
   isAutoPausePlaceholderContent,
   toRestoredMessages,
   toTerminalPatch,
-} from '../agent-run-store-patches'
+} from '../agent-run-store/patches'
 
 const base = {
   runId: 'run-1',

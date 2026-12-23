@@ -47,6 +47,12 @@ jobs:
         run: |
           python -m pytest -q --tb=short \
             tests/unit/test_refactor_helpers.py \
+            tests/unit/test_reevaluation_helpers.py \
+            tests/unit/test_cherry_pick_helpers_queries.py \
+            tests/unit/test_report_servicers_split.py \
+            tests/unit/test_service_helpers_batch2.py \
+            tests/unit/test_service_helpers_batch3.py \
+            tests/unit/test_service_helpers_batch4.py \
             tests/unit/test_int2453_agent_tools.py \
             tests/unit/test_int339_cherry_pick.py \
             tests/unit/test_int1130_cherry_pick_case_meta.py \
@@ -83,6 +89,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # routeTree.gen.ts 是 gitignore 的构建产物：必须先 build 生成，否则全新检出下
+      # createFileRoute 的类型注册为空，typecheck 会在全部路由文件上报 TS2345/TS2339。
+      - name: Build (generates routeTree.gen.ts)
+        run: pnpm build
+
       - name: Typecheck
         run: pnpm typecheck
 
@@ -93,14 +104,19 @@ jobs:
             src/application/agent/__tests__/use-agent-run.test.ts \
             src/application/agent/__tests__/use-agent-run-auto.test.ts \
             src/features/test-execution/modals/__tests__/api-edit-dialog-schema.test.ts \
+            src/features/test-execution/modals/__tests__/api-edit-dialog-parts.test.tsx \
             src/features/test-execution/modals/__tests__/api-edit-dialog.test.tsx \
             src/features/test-execution/modals/__tests__/api-edit-dialog-protocol-blocks.test.tsx \
             src/features/test-execution/modals/__tests__/api-edit-dialog-param-config.test.tsx \
+            src/features/test-execution/modals/__tests__/api-param-config-tab-helpers.test.ts \
             src/features/report-view/components/task-report-panel/__tests__/specific-case-comparison.group-toggle.test.tsx \
             src/features/report-view/components/task-report-panel/__tests__/specific-case-comparison.sort-filter.test.tsx \
+            src/features/report-view/components/task-report-panel/__tests__/specific-case-comparison-parts.test.tsx \
             src/domain/models/__tests__/device-type.test.ts \
             src/domain/models/__tests__/report-device-type.test.ts \
             src/features/tasks/components/__tests__/task-snapshot-dialog-device-type.test.tsx \
             src/features/reports/components/__tests__/report-filter-error-int2447.test.tsx \
             src/application/report-statistics/__tests__/use-report-statistics.test.ts \
-            src/lib/__tests__/date-time.test.ts
+            src/lib/__tests__/date-time.test.ts \
+            src/features/report-view/export/__tests__/html-snapshot.test.ts \
+            src/features/report-view/export/__tests__/batch-html-snapshot.test.ts
