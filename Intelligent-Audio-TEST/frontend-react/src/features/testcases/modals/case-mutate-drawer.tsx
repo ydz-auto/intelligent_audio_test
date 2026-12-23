@@ -389,7 +389,7 @@ export function CaseMutateDrawer({
       toast.success(isEdit ? '更新测试用例成功' : '添加测试用例成功', {
         description: isEdit
           ? makeVersion
-            ? '已生成新版本（按当前时间命名）'
+            ? '已保存为新版本（按当前时间命名）'
             : '已更新原版本并记录审计修订'
           : undefined,
       })
@@ -465,9 +465,9 @@ export function CaseMutateDrawer({
                     ? `（修订 r${caseItem.currentRevisionNo}）`
                     : ''}
                   {caseItem?.hasUnversionedChanges
-                    ? ' · 存在未生成新版本的修改'
+                    ? ' · 存在未保存为新版本的修改'
                     : ''}
-                  ；保存会自动记录审计修订，是否生成新版本由下方勾选决定
+                  ；保存会自动记录审计修订，是否保存为新版本由下方按钮决定
                 </p>
               )}
             </div>
@@ -645,7 +645,7 @@ export function CaseMutateDrawer({
               <Input
                 value={changeNote}
                 onChange={(e) => setChangeNote(e.target.value)}
-                placeholder='修改说明（可选，生成新版本时作为版本说明）'
+                placeholder='修改说明（可选，保存为新版本时作为版本说明）'
                 className='h-8 w-64'
               />
             )}
@@ -655,10 +655,10 @@ export function CaseMutateDrawer({
             {isEdit && (
               <Button
                 variant='outline'
-                title='保存修改并生成一个新版本（版本名按当前时间命名，精确到分钟）'
+                title='保存当前修改为新版本（版本名按当前时间命名，精确到分钟）'
                 onClick={() => void handleSave(true)}
               >
-                生成新版本
+                保存为新版本
               </Button>
             )}
             <Button

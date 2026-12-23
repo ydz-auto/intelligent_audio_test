@@ -145,12 +145,12 @@ export function VersionHistoryDialog({
       const created = await createTestCaseVersion(caseId, {
         note: newVersionNote.trim() || undefined,
       })
-      toast.success(`已生成新版本 ${created.versionName}`)
+      toast.success(`已保存为新版本 ${created.versionName}`)
       setNewVersionNote('')
       await loadAll()
       onChanged?.()
     } catch (error) {
-      toast.error('生成新版本失败', {
+      toast.error('保存为新版本失败', {
         description: error instanceof Error ? error.message : '请稍后重试',
       })
     } finally {
@@ -195,7 +195,7 @@ export function VersionHistoryDialog({
         createVersion: rollbackCreateVersion,
       })
       toast.success(`已回滚到版本 ${rollbackTarget.versionName}`, {
-        description: rollbackCreateVersion ? '并已生成新版本' : '已记录审计修订，未生成新版本',
+        description: rollbackCreateVersion ? '并已保存为新版本' : '已记录审计修订，未生成新版本',
       })
       setRollbackTarget(null)
       setRollbackNote('')
@@ -270,7 +270,7 @@ export function VersionHistoryDialog({
                   className='h-8 flex-1'
                 />
                 <Button size='sm' disabled={busy} onClick={() => void handleCreateVersion()}>
-                  生成新版本
+                  保存为新版本
                 </Button>
               </div>
 
@@ -401,7 +401,7 @@ export function VersionHistoryDialog({
                 checked={rollbackCreateVersion}
                 onCheckedChange={(c) => setRollbackCreateVersion(Boolean(c))}
               />
-              回滚后同时生成一个新版本
+              回滚后同时保存为新版本
             </label>
             <div className='flex justify-end gap-2'>
               <Button size='sm' variant='outline' onClick={() => setRollbackTarget(null)}>

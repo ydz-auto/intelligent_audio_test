@@ -392,7 +392,7 @@ export function CaseCard<T extends CaseCardItem>({
                   className='rounded-md px-1.5 font-mono text-[11px] tabular-nums'
                   title={
                     caseItem.hasUnversionedChanges
-                      ? '基于该版本存在未生成新版本的修改'
+                      ? '基于该版本存在未保存为新版本的修改'
                       : '当前显式版本'
                   }
                 >
