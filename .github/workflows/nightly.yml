@@ -1,0 +1,104 @@
+name: Nightly Full Tests
+
+on:
+  schedule:
+    # 每日 18:00 UTC（北京时间 02:00）跑全量单测与覆盖率
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend-nightly:
+    name: Nightly backend full unit tests + coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: Intelligent-Audio-TEST
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: Intelligent-Audio-TEST/requirements.txt
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y portaudio19-dev libsndfile1 ffmpeg
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest-cov
+
+      # 全量 tests/unit 存在既有基线失败（过时断言/环境差异），夜间任务不阻断合并，
+      # 但结果与覆盖率会作为 artifact 留存供次日排查。
+      - name: Run full backend unit tests with coverage
+        continue-on-error: true
+        env:
+          PYTHONUTF8: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m pytest tests/unit -q --tb=short \
+            -n 8 --dist loadgroup \
+            --cov --cov-report=term --cov-report=xml:coverage.xml
+
+      - name: Upload backend coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: Intelligent-Audio-TEST/coverage.xml
+          if-no-files-found: ignore
+
+  frontend-nightly:
+    name: Nightly frontend full tests + coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: Intelligent-Audio-TEST/frontend-react
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: Intelligent-Audio-TEST/frontend-react/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build (generates routeTree.gen.ts)
+        run: pnpm build
+
+      - name: Run full frontend tests with coverage
+        continue-on-error: true
+        run: |
+          pnpm vitest run --pool=threads \
+            --coverage \
+            --coverage.reporter=text \
+            --coverage.reporter=json-summary
+
+      - name: Upload frontend coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: Intelligent-Audio-TEST/frontend-react/coverage
+          if-no-files-found: ignore
