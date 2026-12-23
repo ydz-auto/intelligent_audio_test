@@ -44,39 +44,19 @@ from api_test_service.infrastructure.persistence.api_test_repository import api_
 from api_test_service.infrastructure.persistence.api_rms_spl_repository import ApiRmsSplRepositoryImpl
 
 logger = logging.getLogger(__name__)
+from . import helpers as api_crud_helpers
 
 # audio_config 目标采样率合法取值（01_UseCase总览.md §0.4）
 _AUDIO_SAMPLE_RATES = (8000, 16000, 24000, 48000)
 # 位深数字与枚举别名对应（UC-0901 用数字 16，08_混音与SPL映射.md §2.2 用 s16）
 _BIT_DEPTH_ALIASES = {16: AudioBitDepth.S16, 24: AudioBitDepth.S24, 32: AudioBitDepth.S32}
 # 密钥池上限（INT-1177 审计 D1/D2，endpoint 级沿用 INT-1230 审计 D1'）
-_MAX_API_KEYS = 20
 # `meta.sse` 允许键与取值范围（A2 / INT-1790，A0 §3.5 ④ + A2 补充两项）
-_SSE_CONFIG_KEYS = (
-    'event_name_field',
-    'idle_timeout_ms',
-    'retry_ms',
-    'reconnect_enabled',
-    'max_reconnect_attempts',
-    'max_duration_ms',
-    'params',
-)
 # 超时上限 1 小时（毫秒）、重试退避上限 60s、重连次数上限 10：
 # 常量定义在 domain/value_objects/sse_policy.py，执行侧（sse_client 的线缆
 # retry 限幅）引用同一组口径，避免两处魔法数字漂移
 
 
-def _validate_ms_field(sse: dict, key: str, maximum: int, minimum: int = 0) -> str:
-    """毫秒字段校验（int 且落在 [minimum, maximum]）；未提交视为不校验。"""
-    value = sse.get(key)
-    if value is None:
-        return ''
-    if isinstance(value, bool) or not isinstance(value, int):
-        return f"SSE 配置 {key} (meta.sse.{key}) 必须为整数毫秒"
-    if value < minimum or value > maximum:
-        return (f"SSE 配置 {key} (meta.sse.{key}) 必须在 "
-                f"{minimum}-{maximum} 毫秒之间")
-    return ''
 
 
 class APICrudService:
@@ -158,60 +138,7 @@ class APICrudService:
 
     @staticmethod
     def _validate_sse_config(meta) -> str:
-        """校验 `meta.sse`（SSE 协议子对象）：未知键、非法超时一律 400。
-
-        允许键（A0 §3.5 ④ + A2 补充）：
-        `event_name_field` / `idle_timeout_ms` / `retry_ms` / `reconnect_enabled` /
-        `max_reconnect_attempts` / `max_duration_ms` / `params`。
-        未知键显式拒绝——防止把 WS 的会话配置（pacing / barge_in 等）写进 SSE
-        而执行侧静默忽略。
-
-        显式 `null` 与「键未提交」同义（不 400），执行侧一律回落默认值
-        （A2 终审 F1：两侧口径必须一致，不允许「可存不可用」）。
-        """
-        if not isinstance(meta, dict) or meta.get('sse') is None:
-            return None
-        sse = meta.get('sse')
-        if not isinstance(sse, dict):
-            return "SSE 配置 (meta.sse) 必须是一个 JSON 对象"
-        invalid = sorted(set(sse) - set(_SSE_CONFIG_KEYS))
-        if invalid:
-            return (f"非法的 SSE 配置键 (meta.sse): {', '.join(invalid)}，"
-                    f"仅支持: {', '.join(_SSE_CONFIG_KEYS)}")
-
-        event_name_field = sse.get('event_name_field')
-        if event_name_field is not None and (
-                not isinstance(event_name_field, str) or not event_name_field.strip()):
-            return "SSE 事件名键 (meta.sse.event_name_field) 必须为非空字符串"
-
-        timeout_error = _validate_ms_field(
-            sse, 'idle_timeout_ms', _SSE_MAX_MS, minimum=1)
-        if timeout_error:
-            return timeout_error
-        timeout_error = _validate_ms_field(
-            sse, 'max_duration_ms', _SSE_MAX_MS, minimum=1)
-        if timeout_error:
-            return timeout_error
-        timeout_error = _validate_ms_field(
-            sse, 'retry_ms', _SSE_MAX_RETRY_MS, minimum=0)
-        if timeout_error:
-            return timeout_error
-
-        reconnect = sse.get('reconnect_enabled')
-        if reconnect is not None and not isinstance(reconnect, bool):
-            return "SSE 重连开关 (meta.sse.reconnect_enabled) 必须为布尔值"
-
-        attempts = sse.get('max_reconnect_attempts')
-        if attempts is not None and (
-                not isinstance(attempts, int) or isinstance(attempts, bool)
-                or attempts < 0 or attempts > _SSE_MAX_RECONNECT_ATTEMPTS):
-            return (f"SSE 重连次数上限 (meta.sse.max_reconnect_attempts) 必须在 "
-                    f"0-{_SSE_MAX_RECONNECT_ATTEMPTS} 之间")
-
-        params = sse.get('params')
-        if params is not None and not isinstance(params, dict):
-            return "SSE 请求参数 (meta.sse.params) 必须是一个 JSON 对象"
-        return None
+        return api_crud_helpers.validate_sse_config(meta)
 
     @staticmethod
     def _validate_grpc_meta(meta, protocol=None) -> str:
@@ -225,43 +152,11 @@ class APICrudService:
 
     @staticmethod
     def _validate_lane_combo(protocol, streaming):
-        """协议 × 流式性可用矩阵校验（INT-1799 / B0 裁定 §3.2.3）。
-
-        只放行已实现执行器的组合（A1 起 grpc 两种、A2 起 sse / http 流式、
-        A4（INT-2079）起 websocket+false 请求-响应式；矩阵见
-        `shared.models.common_enums.AVAILABLE_PROTOCOL_STREAMING`）；
-        其余组合显式拒绝，文案固定，不静默降级。
-        protocol 需已归一为规范值。
-        """
-        try:
-            normalized = normalize_protocol(protocol)
-        except ValueError as e:
-            return str(e)
-        if not isinstance(streaming, bool):
-            return "流式性 (streaming) 必须为布尔值"
-        if not is_protocol_streaming_available(normalized, streaming):
-            return (f"协议 {normalized} 与流式性 streaming={str(bool(streaming)).lower()} "
-                    f"的组合实现未上线")
-        return None
+        return api_crud_helpers.validate_lane_combo(protocol, streaming)
 
     @staticmethod
     def _validate_api_keys(api_keys, label='api_keys') -> str:
-        """校验端点级密钥池 api_keys（INT-1177 审计 D1/D2，INT-1230 审计 D1'）：
-        必须为字符串数组、元素非空、去重、上限 ≤20。返回错误信息或 None。
-        label 用于错误提示（端点级默认 api_keys）。"""
-        if not isinstance(api_keys, list):
-            return f"密钥池 ({label}) 必须是字符串数组"
-        if len(api_keys) > _MAX_API_KEYS:
-            return f"密钥池 ({label}) 最多支持 {_MAX_API_KEYS} 个密钥"
-        seen = set()
-        for key in api_keys:
-            if not isinstance(key, str) or not str(key).strip():
-                return f"密钥池 ({label}) 元素必须为非空字符串"
-            stripped = str(key).strip()
-            if stripped in seen:
-                return f"密钥池 ({label}) 元素不能重复"
-            seen.add(stripped)
-        return None
+        return api_crud_helpers.validate_api_keys(api_keys, label)
 
     # audio_config 分向子对象（INT-1771：下发格式与回传格式可以不同）
     _AUDIO_DIRECTIONS = ('input', 'output')
@@ -316,40 +211,7 @@ class APICrudService:
 
     @staticmethod
     def _validate_endpoint_data(data):
-        """验证 API 链接数据"""
-        endpoint = data.get('endpoint')
-        if endpoint:
-            try:
-                result = urlparse(endpoint)
-                if not all([result.scheme, result.netloc]):
-                    return "无效的接口地址 (endpoint)，必须包含协议 (http/https/ws/wss)"
-                allowed_schemes = ['http', 'https', 'ws', 'wss']
-                if result.scheme not in allowed_schemes:
-                    return f"无效的协议 {result.scheme}，仅支持 http, https, ws, wss"
-            except Exception:
-                return "无效的接口地址 (endpoint)"
-
-        if 'max_process' in data:
-            val = data['max_process']
-            if not isinstance(val, int) or val < 1 or val > 100:
-                return "最大并发数 (max_process) 必须在 1-100 之间"
-
-        if 'max_timeout' in data:
-            val = data['max_timeout']
-            if not isinstance(val, int) or val < 1 or val > 300:
-                return "最大超时时间 (max_timeout) 必须在 1-300 之间"
-
-        if 'max_audio_duration' in data:
-            val = data['max_audio_duration']
-            if not isinstance(val, int) or val < 1 or val > 3600:
-                return "最大音频时长 (max_audio_duration) 必须在 1-3600 之间"
-
-        if 'priority' in data:
-            val = data['priority']
-            if not isinstance(val, int) or val < 0:
-                return "优先级 (priority) 必须为非负整数"
-
-        return None
+        return api_crud_helpers.validate_endpoint_data(data)
 
     @staticmethod
     def _build_endpoints_list(endpoints_data, default_max_process, default_max_timeout, default_max_audio_duration):
