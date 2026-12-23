@@ -57,6 +57,29 @@ describe('auth.dto 角色名映射（INT-1226）', () => {
       })
       expect(user.roleName).toBe('')
     })
+
+    it('display_name 优先作为 displayName，空则兜底 username', () => {
+      const named = toAuthUser({
+        id: 5,
+        username: 'y30013820',
+        display_name: '张三',
+        role_id: 2,
+        role_name: 'tester',
+        permissions: [],
+      })
+      expect(named.username).toBe('y30013820')
+      expect(named.displayName).toBe('张三')
+
+      const fallback = toAuthUser({
+        id: 6,
+        username: 'y30013820',
+        display_name: '   ',
+        role_id: 2,
+        role_name: 'tester',
+        permissions: [],
+      })
+      expect(fallback.displayName).toBe('y30013820')
+    })
   })
 
   describe('toAuthUserFromMe（/auth/me 会话恢复）', () => {
@@ -85,6 +108,21 @@ describe('auth.dto 角色名映射（INT-1226）', () => {
         permissions: ['home:read'],
       })
       expect(user.roleName).toBe('')
+    })
+
+    it('/auth/me 返回 display_name 时优先映射为 displayName', () => {
+      const user = toAuthUserFromMe(
+        {
+          user_id: 374,
+          username: 'y30013820',
+          display_name: '张三',
+          role_id: 2,
+          permissions: [],
+        },
+        'tester'
+      )
+      expect(user.username).toBe('y30013820')
+      expect(user.displayName).toBe('张三')
     })
   })
 })

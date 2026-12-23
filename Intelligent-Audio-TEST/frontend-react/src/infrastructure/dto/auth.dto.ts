@@ -12,6 +12,7 @@ import type { OAuthProvider, RegistrationPolicy } from '@/domain/models/auth'
 export interface AuthUserDto {
   id: number
   username: string
+  display_name?: string | null
   role_id: number | null
   role_name: string
   permissions: string[]
@@ -26,6 +27,7 @@ export interface AuthLoginResultDto {
 export interface AuthMeResultDto {
   user_id: number | null
   username: string
+  display_name?: string | null
   role_id: number | null
   permissions: string[]
 }
@@ -79,12 +81,12 @@ function toRoleName(roleCode: string): string {
   return ROLE_META[roleCode as RoleCode]?.name ?? roleCode
 }
 
-/** 登录响应内嵌用户 → Domain AuthUser（displayName 后端无字段，兜底 username） */
+/** 登录响应内嵌用户 → Domain AuthUser（display_name 优先，空则兜底 username） */
 export function toAuthUser(raw: AuthUserDto): AuthUser {
   return {
     id: String(raw.id),
     username: raw.username ?? '',
-    displayName: raw.username ?? '',
+    displayName: raw.display_name?.trim() || raw.username || '',
     roleName: toRoleName(raw.role_name ?? ''),
     permissions: raw.permissions ?? [],
   }
@@ -103,7 +105,7 @@ export function toAuthLoginResult(
 /**
  * GET /auth/me 响应 → AuthUser（/auth/me 契约无 role_name——INT-1226 兜底口径：
  * roleName 由调用方传入会话缓存角色码，照 ROLE_META 映射中文名，不因缺字段清空；
- * displayName 兜底 username）。
+ * display_name 优先，空则兜底 username）。
  */
 export function toAuthUserFromMe(
   raw: AuthMeResultDto,
@@ -112,7 +114,7 @@ export function toAuthUserFromMe(
   return {
     id: raw.user_id != null ? String(raw.user_id) : '',
     username: raw.username ?? '',
-    displayName: raw.username ?? '',
+    displayName: raw.display_name?.trim() || raw.username || '',
     roleName: toRoleName(fallbackRoleName),
     permissions: raw.permissions ?? [],
   }

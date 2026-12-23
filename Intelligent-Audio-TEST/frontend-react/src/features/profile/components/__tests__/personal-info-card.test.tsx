@@ -31,6 +31,7 @@ describe('PersonalInfoCard', () => {
 
     expect(screen.getByText('个人信息')).toBeInTheDocument()
     expect(screen.getByText('账号基础信息与权限概览')).toBeInTheDocument()
+    expect(screen.getByText('演示管理员')).toBeInTheDocument()
     expect(screen.getByText('@demo_admin')).toBeInTheDocument()
     expect(screen.getByText('超级管理员')).toBeInTheDocument()
     expect(screen.getByText('user-001')).toBeInTheDocument()

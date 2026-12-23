@@ -288,16 +288,16 @@ export function ProfileHeader() {
       <div className='flex items-center gap-3 px-4 py-4 sm:px-6 sm:py-5'>
         <Avatar className='size-12 shrink-0 rounded-xl ring-2 ring-background sm:size-16 sm:rounded-2xl sm:ring-4'>
           <AvatarFallback
-            style={getUserAvatarStyle(user.username)}
+            style={getUserAvatarStyle(user.displayName || user.username)}
             className='text-lg font-semibold text-white sm:text-xl'
           >
-            {getUserAvatarFallback(user.username)}
+            {getUserAvatarFallback(user.displayName || user.username)}
           </AvatarFallback>
         </Avatar>
         <div className='grid min-w-0 flex-1 gap-1'>
           <div className='flex min-w-0 flex-wrap items-center gap-2'>
             <h2 className='min-w-0 truncate text-xl font-semibold tracking-tight sm:text-2xl'>
-              {user.username}
+              {user.displayName || user.username}
             </h2>
             {user.roleName && (
               <Badge className='bg-muted text-muted-foreground'>

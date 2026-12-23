@@ -129,6 +129,7 @@ class AuthService:
         result = {
             'user_id': user_id,
             'username': getattr(request_state, 'username', ''),
+            'display_name': '',
             'role_id': getattr(request_state, 'role_id', None),
             'permissions': permissions,
             'email': '',
@@ -146,8 +147,11 @@ class AuthService:
                 email = data.get('email')
                 if email:
                     result['email'] = email
+                display_name = data.get('display_name')
+                if display_name:
+                    result['display_name'] = display_name
         except Exception:
-            logger.warning('GetUser 获取 email 失败，回退 request.state',
+            logger.warning('GetUser 获取用户资料失败，回退 request.state',
                            exc_info=True)
         return result
 
@@ -228,6 +232,7 @@ class AuthService:
             'user': {
                 'id': user.id,
                 'username': user.username,
+                'display_name': user.display_name,
                 'role_id': user.role_id,
                 'role_name': user.role_name,
                 'permissions': user.permissions,
@@ -366,6 +371,7 @@ def _to_auth_user(data: dict) -> AuthUser:
     return AuthUser(
         id=data.get('id', 0),
         username=data.get('username', ''),
+        display_name=data.get('display_name') or '',
         role_id=data.get('role_id'),
         role_name=data.get('role_name', ''),
         permissions=data.get('permissions', []),

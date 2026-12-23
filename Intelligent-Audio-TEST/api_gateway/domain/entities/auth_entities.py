@@ -17,6 +17,7 @@ class AuthUser:
     """
     id: int
     username: str
+    display_name: str = ''
     role_id: Optional[int] = None
     role_name: str = ''
     permissions: List[str] = field(default_factory=list)

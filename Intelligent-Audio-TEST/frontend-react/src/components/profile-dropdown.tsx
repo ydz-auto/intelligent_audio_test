@@ -63,10 +63,14 @@ export function ProfileDropdown() {
         >
           <Avatar className='size-6'>
             <AvatarFallback
-              style={user ? getUserAvatarStyle(user.username) : undefined}
+              style={
+                user
+                  ? getUserAvatarStyle(user.displayName || user.username)
+                  : undefined
+              }
               className='text-xs'
             >
-              {user ? getUserAvatarFallback(user.username) : '?'}
+              {user ? getUserAvatarFallback(user.displayName || user.username) : '?'}
             </AvatarFallback>
           </Avatar>
         </DropdownMenuTrigger>
@@ -75,10 +79,14 @@ export function ProfileDropdown() {
           <div className='flex items-center gap-2 px-1.5 py-1.5'>
             <Avatar className='size-8'>
               <AvatarFallback
-                style={user ? getUserAvatarStyle(user.username) : undefined}
+                style={
+                  user
+                    ? getUserAvatarStyle(user.displayName || user.username)
+                    : undefined
+                }
                 className='text-sm'
               >
-                {user ? getUserAvatarFallback(user.username) : '?'}
+                {user ? getUserAvatarFallback(user.displayName || user.username) : '?'}
               </AvatarFallback>
             </Avatar>
             <div className='grid min-w-0 flex-1 text-start leading-tight'>

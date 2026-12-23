@@ -140,8 +140,11 @@ export function PersonalInfoCard() {
       description={PERSONAL_INFO_DESCRIPTION}
     >
       <div className='grid'>
-        <InfoRow label='用户名' note='用户名创建后不可修改，如需变更请联系管理员'>
-          @{user?.username ?? '—'}
+        <InfoRow label='用户名' note='如需变更请联系管理员'>
+          {user?.displayName || user?.username || '—'}
+        </InfoRow>
+        <InfoRow label='登录账号'>
+          {user?.username ? `@${user.username}` : '—'}
         </InfoRow>
         <InfoRow label='角色'>
           {user?.roleName ? (

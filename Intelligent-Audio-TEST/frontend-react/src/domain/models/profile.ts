@@ -12,6 +12,8 @@
 export type ProfileUserInfo = {
   id: string
   username: string
+  /** 显示名（后端 display_name，空则兜底 username） */
+  displayName: string
   /** 角色中文名；取前端 auth store 会话缓存，取不到显示「—」 */
   roleName: string
   /** 权限码集合；'*' 为超级通配 */

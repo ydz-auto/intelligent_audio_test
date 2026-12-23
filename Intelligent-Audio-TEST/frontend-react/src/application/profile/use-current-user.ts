@@ -15,6 +15,7 @@ export function useCurrentUser(): { user: ProfileUserInfo | null } {
     ? {
         id: authUser.id,
         username: authUser.username,
+        displayName: authUser.displayName || authUser.username,
         roleName: authUser.roleName,
         permissions: authUser.permissions,
       }
