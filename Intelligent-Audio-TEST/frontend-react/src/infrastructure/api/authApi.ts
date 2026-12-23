@@ -10,6 +10,7 @@
 import type { OAuthProvider, RegistrationPolicy } from '@/domain/models/auth'
 import type { AuthUser } from '@/domain/models/user'
 import { request, type ApiRequestOptions } from '@/infrastructure/api/client'
+import { withBasePath } from '@/lib/base-path'
 import type {
   AuthLoginResultDto,
   AuthMeResultDto,
@@ -233,7 +234,9 @@ export const authApi = {
    * intent=bind 绑定流程归个人中心卡 INT-358，登录页只用 login）。
    */
   getOAuthAuthorizeUrl(slug: string, intent: 'login' | 'bind' = 'login'): string {
-    const base = `/api/v1/auth/oauth/${encodeURIComponent(slug)}/authorize`
+    const base = withBasePath(
+      `/api/v1/auth/oauth/${encodeURIComponent(slug)}/authorize`
+    )
     return intent === 'bind' ? `${base}?intent=bind` : base
   },
 

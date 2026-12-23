@@ -8,6 +8,7 @@ import { SignIn } from '@/features/auth/sign-in'
 import { useOAuthCallback } from '@/application/auth/use-oauth-callback'
 import { sanitizeAuthRedirect } from '@/domain/lib/auth-redirect'
 import { OAUTH_PROCESSING_TEXT } from '@/features/auth/constants'
+import { toRouterPath } from '@/lib/base-path'
 
 const loginSearchSchema = z.object({
   redirect: z.string().optional(),
@@ -27,9 +28,10 @@ export const Route = createFileRoute('/_public/login')({
   validateSearch: loginSearchSchema,
   beforeLoad: ({ search }) => {
     if (useAuthStore.getState().user) {
-      const target =
+      const target = toRouterPath(
         sanitizeAuthRedirect(search.redirect, window.location.origin) ??
-        '/dashboard'
+          '/dashboard'
+      )
       throw redirect({ to: target })
     }
   },

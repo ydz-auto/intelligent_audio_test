@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { LogItem } from '@/domain/models/log'
 import { toLogFromWs, type LogWsTaskLogDto } from '@/infrastructure/dto/log.dto'
 import { authTokenStore } from '@/infrastructure/storage/auth-token'
+import { withBasePath } from '@/lib/base-path'
 
 /** WS 主通道连接状态（application 层据此切 WS/轮询兜底） */
 export type LogRealtimeWsStatus = 'idle' | 'connecting' | 'connected' | 'error'
@@ -90,7 +91,7 @@ export function useLogRealtimeWs(options: UseLogRealtimeWsOptions): LogRealtimeW
 
     const token = authTokenStore.get()
     const socket = io('/ws/logs', {
-      path: '/socket.io',
+      path: withBasePath('/socket.io'),
       transports: ['websocket'],
       timeout: 5_000, // 握手超时 5s 内判 WS 不可用 → application 层降级轮询兜底
       reconnection: true,

@@ -4,6 +4,7 @@ import {
   fetchSiteStatus,
   type SiteStatusDto,
 } from '@/infrastructure/api/statusApi'
+import { withBasePath } from '@/lib/base-path'
 
 /**
  * API 根地址解析纯函数（07_文档.md §7 application/status/useApiBaseUrl.ts）。
@@ -13,7 +14,7 @@ import {
  * 展开口径：{{API_BASE_URL}} = `{apiBaseUrl}/v1` = 站点根 + `/api/v1`（§2 映射表）。
  */
 export function resolveApiBaseUrl(status: SiteStatusDto): string {
-  const fallback = `${window.location.origin}/api`
+  const fallback = `${window.location.origin}${withBasePath('/api')}`
   const candidate = status.apiBaseUrl || status.serverAddress
   if (typeof candidate !== 'string' || !candidate.trim()) return fallback
 

@@ -20,6 +20,7 @@ from api_gateway.application.services.auth.oauth_provider_service import (
 )
 from api_gateway.config.config import Config
 from api_gateway.routes._response import to_response
+from shared.utils.base_path import with_base_path_url
 
 router = APIRouter()
 
@@ -31,9 +32,18 @@ _FRONTEND_BIND_REDIRECT = '{base}/#/AccountSettings?bind_ticket={ticket}'
 _FRONTEND_BIND_ERROR = '{base}/#/AccountSettings?bind_error={error}'
 
 
+def _frontend_base() -> str:
+    """前端/回调对外基址：OAUTH_REDIRECT_BASE + 上下文根前缀（幂等）。"""
+    from shared.utils.base_path import configured_base_path
+
+    base_path = configured_base_path() or getattr(Config, 'BASE_PATH', '')
+    base = with_base_path_url(Config.OAUTH_REDIRECT_BASE, base_path)
+    return base.rstrip('/')
+
+
 def _callback_redirect_uri(slug: str) -> str:
-    """提供方回调地址（OAUTH_REDIRECT_BASE + slug 拼接）。"""
-    return f'{Config.OAUTH_REDIRECT_BASE.rstrip("/")}/api/v1/auth/oauth/{slug}/callback'
+    """提供方回调地址（OAUTH_REDIRECT_BASE + 部署前缀 + slug 拼接）。"""
+    return f'{_frontend_base()}/api/v1/auth/oauth/{slug}/callback'
 
 
 # ---- 公开端点（AuthMiddleware 白名单 /api/v1/auth/oauth 前缀） ----
@@ -55,7 +65,7 @@ def oauth_authorize(slug: str, intent: str = Query('login')):
     config = OAuthProviderService.get_provider_config(slug)
     if config is None:
         return RedirectResponse(url=_FRONTEND_OAUTH_ERROR.format(
-            base=Config.OAUTH_REDIRECT_BASE.rstrip('/'),
+            base=_frontend_base(),
             error=quote(f'OAuth 提供方不存在或未启用: {slug}')))
     authorize_url = OAuthProviderService.build_authorize_url(
         config, _callback_redirect_uri(slug), intent=intent)
@@ -71,7 +81,7 @@ def oauth_callback(slug: str, code: str = Query(...),
     绑定票据到账号设置页，由前端携登录态完成绑定落库。
     """
     from api_gateway.application.services.auth.auth_service import AuthService
-    base = Config.OAUTH_REDIRECT_BASE.rstrip('/')
+    base = _frontend_base()
     try:
         intent = OAuthProviderService.verify_state_intent(state, slug)
         if intent == 'bind':

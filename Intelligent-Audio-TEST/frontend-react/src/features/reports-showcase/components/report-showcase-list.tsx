@@ -21,6 +21,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusBadge } from '@/features/dashboard/components/ui/status-badge'
 import type { ReportListItem } from '@/domain/models/report'
+import { withBasePath } from '@/lib/base-path'
 
 import {
   formatDateTime,
@@ -88,7 +89,9 @@ export function ReportShowcaseList({
   }
 
   const handleCopyLink = (report: ReportListItem) => {
-    void navigator.clipboard?.writeText(`${window.location.origin}/report/${report.id}`)
+    void navigator.clipboard?.writeText(
+      `${window.location.origin}${withBasePath(`/report/${report.id}`)}`
+    )
     toast.success('链接已复制')
   }
 

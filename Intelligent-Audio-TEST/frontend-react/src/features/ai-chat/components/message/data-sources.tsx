@@ -10,6 +10,7 @@ import {
   SourcesContent,
   SourcesTrigger,
 } from '@/components/ai-elements/sources'
+import { withBasePath } from '@/lib/base-path'
 import type { ChatSourceRef } from '@/domain/models/aiChat'
 
 type DataSourcesProps = {
@@ -26,7 +27,7 @@ export function DataSources({ refs, className }: DataSourcesProps) {
       <SourcesContent>
         {refs.map((ref, index) => (
           <Source
-            href={`/reports/${ref.reportId}`}
+            href={withBasePath(`/reports/${ref.reportId}`)}
             key={`${ref.reportId}-${ref.metricId ?? index}`}
           >
             <span className='flex items-center gap-2'>

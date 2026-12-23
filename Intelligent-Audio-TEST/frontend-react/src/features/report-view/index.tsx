@@ -27,6 +27,7 @@ import { PublishReportDialog, RegenerateReportDialog } from '@/features/reports/
 import { ReportRenameDialog } from '@/features/reports/components/modals/report-rename-dialog'
 import { ReportProgressDialog } from '@/features/reports/components/modals/report-progress-dialog'
 import { ReportShareDialog } from './components/modals/report-share-dialog'
+import { withBasePath } from '@/lib/base-path'
 
 import { ReportReadingNav, type ReadingNavSection } from './components/report-reading-nav'
 import { ReportAiAnalysis } from './components/report-ai-analysis'
@@ -302,7 +303,9 @@ export function ReportViewPage() {
           onExport: () => setExportOpen(true),
           onRegenerate: () => setRegenerateOpen(true),
           onCopyLink: () => {
-            void navigator.clipboard?.writeText(`${window.location.origin}/report/${report.id}`)
+            void navigator.clipboard?.writeText(
+              `${window.location.origin}${withBasePath(`/report/${report.id}`)}`
+            )
             toast.success('链接已复制')
           },
           onShare: () => share.openShare('link'),

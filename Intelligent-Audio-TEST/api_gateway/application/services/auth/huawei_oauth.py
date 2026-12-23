@@ -18,11 +18,22 @@ class HuaweiOAuthProvider:
     """华为云 OAuth 2.0 授权码模式"""
 
     @staticmethod
+    def _redirect_uri() -> str:
+        """预置回调地址（带上下文根前缀，幂等）。"""
+        from shared.utils.base_path import (
+            configured_base_path, with_base_path_url,
+        )
+
+        return with_base_path_url(
+            Config.HW_OAUTH_REDIRECT_URI,
+            configured_base_path() or getattr(Config, 'BASE_PATH', ''))
+
+    @staticmethod
     def get_login_url(state: str = '') -> str:
         """生成华为云授权页 URL"""
         params = {
             'client_id': Config.HW_OAUTH_CLIENT_ID,
-            'redirect_uri': Config.HW_OAUTH_REDIRECT_URI,
+            'redirect_uri': HuaweiOAuthProvider._redirect_uri(),
             'response_type': 'code',
             'state': state or 'auth',
         }
@@ -38,7 +49,7 @@ class HuaweiOAuthProvider:
             'code': code,
             'client_id': Config.HW_OAUTH_CLIENT_ID,
             'client_secret': Config.HW_OAUTH_CLIENT_SECRET,
-            'redirect_uri': Config.HW_OAUTH_REDIRECT_URI,
+            'redirect_uri': HuaweiOAuthProvider._redirect_uri(),
         }
         resp = httpx.post(Config.HW_OAUTH_TOKEN_URL, data=data, timeout=10)
         resp.raise_for_status()

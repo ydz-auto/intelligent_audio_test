@@ -11,6 +11,7 @@
 import { ApiError } from './api-error'
 import { apiClient } from './client'
 import { resolvePlayableUrl } from './audio-playable-url'
+import { withBasePath } from '@/lib/base-path'
 import type {
   PreviewPlaybackMode,
   TestCaseDuplicateStrategy,
@@ -647,7 +648,7 @@ export async function fetchExportJobDownloadUrl(
   downloadUrl: string,
   options: { signal?: AbortSignal } = {}
 ): Promise<Blob> {
-  const response = await fetch(downloadUrl, { signal: options.signal })
+  const response = await fetch(withBasePath(downloadUrl), { signal: options.signal })
   if (!response.ok) {
     throw new ApiError({
       httpStatus: response.status,

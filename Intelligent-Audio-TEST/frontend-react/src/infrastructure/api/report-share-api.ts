@@ -10,6 +10,7 @@
  */
 import type { ShareAccess, ShareExpiry } from '@/domain/models/report-share'
 import { request } from './client'
+import { withBasePath } from '@/lib/base-path'
 
 /** 生成分享链接入参（权限/有效期/密码/指定访问人） */
 export interface ReportShareCreateInput {
@@ -126,10 +127,10 @@ function buildShareUrl(reportId: number, token: string, backendUrl?: string): st
   if (backendUrl) {
     try {
       const url = new URL(backendUrl)
-      return `${origin}${url.pathname}${url.search}`
+      return `${origin}${withBasePath(`${url.pathname}${url.search}`)}`
     } catch {
       // 非标准 URL → 走前端路由形态兜底
     }
   }
-  return `${origin}/report/${reportId}?share=${token}`
+  return `${origin}${withBasePath(`/report/${reportId}?share=${token}`)}`
 }

@@ -2,6 +2,7 @@ import { createRouter } from '@tanstack/react-router'
 
 import { routeTree } from '../routeTree.gen'
 import { ROUTE_PENDING_OPTIONS } from './router-pending'
+import { APP_BASE_PATH } from '@/lib/base-path'
 
 /**
  * TanStack Router 实例（文件式路由，routeTree.gen.ts 由 router-plugin 生成）。
@@ -13,6 +14,8 @@ import { ROUTE_PENDING_OPTIONS } from './router-pending'
  */
 export const router = createRouter({
   routeTree,
+  // 上下文根部署：BASE_PATH 非空时路由统一挂到该前缀下（根部署不传，保持默认）
+  ...(APP_BASE_PATH ? { basepath: APP_BASE_PATH } : {}),
   defaultPreload: 'intent',
   ...ROUTE_PENDING_OPTIONS,
 })

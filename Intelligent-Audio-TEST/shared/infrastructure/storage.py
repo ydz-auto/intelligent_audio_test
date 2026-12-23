@@ -976,11 +976,12 @@ class Storage:
         音频由服务器从桶内网读取后转发，计服务器出流量、不计桶公网下行。
         """
         from shared.infrastructure.media_token import sign_media_token
+        from shared.utils.base_path import with_base_path
 
-        return '/api/v1/audios/download?' + urllib.parse.urlencode({
+        return with_base_path('/api/v1/audios/download?' + urllib.parse.urlencode({
             'path': file_path,
             'token': sign_media_token(file_path),
-        })
+        }))
 
     @staticmethod
     def build_key(task_id, case_id, device_sn, filename) -> str:

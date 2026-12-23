@@ -78,6 +78,7 @@ def _build_share_url(report_id: int, token: str) -> str:
     """
     from api_gateway.infrastructure.request_adapter import get_current_request
     from api_gateway.config.config import Config
+    from shared.utils.base_path import request_base_path, with_base_path_url
 
     origin = None
     req = get_current_request()
@@ -88,7 +89,10 @@ def _build_share_url(report_id: int, token: str) -> str:
             origin = None
     if not origin:
         origin = (getattr(Config, 'PUBLIC_ORIGIN', '') or 'http://localhost:5000').rstrip('/')
-    return f"{origin}/report/{report_id}?share={token}"
+    origin = with_base_path_url(
+        origin,
+        request_base_path(req, getattr(Config, 'BASE_PATH', '')))
+    return f"{origin.rstrip('/')}/report/{report_id}?share={token}"
 
 
 class ReportCommandService:

@@ -41,10 +41,26 @@ class AuthService:
         return normalize_auth_mode(Config.AUTH_MODE)
 
     @staticmethod
+    def _hw_oauth_redirect_uri() -> str:
+        """华为云预置回调地址（带上下文根前缀，幂等）。"""
+        from shared.utils.base_path import (
+            configured_base_path, with_base_path_url,
+        )
+
+        return with_base_path_url(
+            Config.HW_OAUTH_REDIRECT_URI,
+            configured_base_path() or getattr(Config, 'BASE_PATH', ''))
+
+    @staticmethod
     def get_login_entry() -> str:
         """返回登录入口 URL（dev: 前端登录页; prod: 预置提供方授权 URL）"""
+        from shared.utils.base_path import configured_base_path, with_base_path
+
+        login_path = with_base_path(
+            '/#/login',
+            configured_base_path() or getattr(Config, 'BASE_PATH', ''))
         if Config.AUTH_MODE == 'dev':
-            return '/#/login'  # 前端 Vue 登录页路由
+            return login_path  # 前端登录页路由（hash 兼容入口）
         # 生产模式：华为云预置提供方（DB 优先，无记录回退环境配置）
         from api_gateway.application.services.auth.oauth_provider_service import (
             OAuthProviderService,
@@ -52,10 +68,10 @@ class AuthService:
         config = OAuthProviderService.get_provider_config('huawei')
         if config is not None:
             return OAuthProviderService.build_authorize_url(
-                config, Config.HW_OAUTH_REDIRECT_URI)
+                config, AuthService._hw_oauth_redirect_uri())
         # 禁用/未配置不回退旧硬编码授权页 —— 禁用开关必须生效（INT-51
         # 审计 P1-2，事件响应切断 SSO 的手段）；账号密码登录仍可用
-        return '/#/login'
+        return login_path
 
     @staticmethod
     def login_with_password(username: str, password: str) -> dict:
@@ -77,7 +93,7 @@ class AuthService:
         from api_gateway.application.services.auth.oauth_provider_service import (
             OAuthProviderService, OAuthProviderError,
         )
-        redirect_uri = Config.HW_OAUTH_REDIRECT_URI
+        redirect_uri = AuthService._hw_oauth_redirect_uri()
         try:
             user_info = OAuthProviderService.handle_callback(
                 'huawei', code, state, redirect_uri)

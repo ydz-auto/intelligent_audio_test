@@ -22,6 +22,7 @@ import {
   type LoginForm,
 } from '@/features/auth/constants'
 import { sanitizeAuthRedirect } from '@/domain/lib/auth-redirect'
+import { toRouterPath } from '@/lib/base-path'
 import { cn } from '@/lib/utils'
 
 import { AuthAlert, AuthAlertTitle } from '../../components/auth-alert'
@@ -57,9 +58,12 @@ export function UserAuthForm({
       // 真实登录：RSA 加密（authApi 内做）→ POST /auth/login → token/user 落库
       await useAuthStore.getState().login(values)
       toast.success('欢迎回来！')
-      const target = redirectTo
-        ? (sanitizeAuthRedirect(redirectTo, window.location.origin) ?? '/dashboard')
-        : '/dashboard'
+      const target = toRouterPath(
+        redirectTo
+          ? (sanitizeAuthRedirect(redirectTo, window.location.origin) ??
+            '/dashboard')
+          : '/dashboard'
+      )
       await navigate({ to: target })
     } catch (error) {
       if (error instanceof PasswordEncryptionUnavailableError) {

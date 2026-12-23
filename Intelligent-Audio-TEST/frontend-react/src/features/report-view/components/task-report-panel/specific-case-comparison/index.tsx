@@ -71,6 +71,7 @@ import type { ReportCaseItem, ReportDetailData, ReportLogFile } from '@/domain/m
 import type { CaseResultForReview } from '@/domain/models/review'
 import { toAiReviewDimensionIds } from '@/domain/models/review'
 import type { TagItem } from '@/domain/models/testTag'
+import { withBasePath } from '@/lib/base-path'
 import { cn } from '@/lib/utils'
 import { fetchCaseResults } from '@/infrastructure/api/reviewApi'
 import { AiReviewSessionDialog } from '@/features/ai-review/ai-review-session-dialog'
@@ -510,7 +511,7 @@ export function SpecificCaseComparison({
         // INT-1116：OSS 可用时网关回 presigned JSON 信封，浏览器直连 OSS 预签名 URL
         // 下载（跨源导航，无 CORS 约束；rustfs 需暴露浏览器可达地址）。
         const a = document.createElement('a')
-        a.href = result.downloadUrl
+        a.href = withBasePath(result.downloadUrl)
         a.download = `case_${target.id}_logs.zip`
         document.body.appendChild(a)
         a.click()

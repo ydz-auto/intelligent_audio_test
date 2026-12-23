@@ -186,9 +186,15 @@ services:
       # 缺这组变量时回落 127.0.0.1:51061，容器内连接被拒（预热失败）
       - TASK_SERVICE_HOST=task_service
       - TASK_SERVICE_GRPC_PORT=51061
+      # 算法参数 ACL（标注落库剥离用例参数字段 / 批量标注后刷新关联用例参数）：
+      # 缺这组变量时回落 localhost:51067，容器内连接被拒导致参数查询恒为空、刷新静默跳过
+      - ALGORITHM_SERVICE_HOST=algorithm_service
+      - ALGORITHM_SERVICE_GRPC_PORT=51067
       # 数据面：初始化 DB / 软删清理 / 标签预热，不初始化 PyAudio
       - AUDIO_ROLE=server
       - LOG_ARCHIVE_THRESHOLD=${LOG_ARCHIVE_THRESHOLD:-300000}
+      # 上下文根部署：audio 取流相对地址补上前缀（与前端/网关同值）
+      - BASE_PATH=${BASE_PATH:-}
     volumes:
       - service_logs:/app/logs
       # 本地静态资源（audios / case_result / ref_params）只读共享
@@ -312,6 +318,11 @@ services:
       # INT-2476：GET /api/v1/agent/skill 的平台包按 skills/ 生成（与
       # agent_service 同一批 Skill 资产）。只读挂载，任何容器内写入都是缺陷。
       - AGENT_SKILLS_ROOT=/app/skills
+      # 上下文根 / 子路径部署：留空 = 根路径（默认）；/agent = 平台挂在该前缀下
+      # （外层 nginx 剥离前缀转发，网关用此值生成 OAuth 跳转/分享/skill/音频等对外链接）
+      - BASE_PATH=${BASE_PATH:-}
+      - OAUTH_REDIRECT_BASE=${OAUTH_REDIRECT_BASE:-}
+      - PUBLIC_ORIGIN=${PUBLIC_ORIGIN:-}
     volumes:
       # 与 task_service 共享：数据导入/导出 ZIP 中转（INT-25），两容器必须挂同一卷
       - data_transfer_tmp:/app/storage/data_transfer
@@ -414,6 +425,8 @@ services:
       # source_map.source_server。A/B 两侧须各自不同、换机 / 换容器都不能变；留空回落
       # task_service-<容器 hostname>，容器重建即变 → 跨机增量回导断链；部署须在 .env 显式指定。
       - DATA_TRANSFER_SERVER_ID=${DATA_TRANSFER_SERVER_ID:-}
+      # 上下文根部署：任务结果里的音频取流相对地址补上前缀
+      - BASE_PATH=${BASE_PATH:-}
     volumes:
       # 与 api_gateway 共享：数据导入/导出 ZIP 中转（INT-25），两容器必须挂同一卷
       - data_transfer_tmp:/app/storage/data_transfer
@@ -625,6 +638,8 @@ services:
       # 「同一时刻单块在途」的 300MB 内存约束；大内存机器在 docker/.env 调大
       # 并发可显著缩短大任务报告生成时间。
       - REPORT_DIM_RESULT_BODY_CHUNK_SIZE=${REPORT_DIM_RESULT_BODY_CHUNK_SIZE:-1}
+      # 上下文根部署：报告文档/导出下载引用补上前缀
+      - BASE_PATH=${BASE_PATH:-}
       - REPORT_DIM_RESULT_BODY_CONCURRENCY=${REPORT_DIM_RESULT_BODY_CONCURRENCY:-1}
       # 报告级灵犀分析（用户勾选时）：报告落库后异步调 analysis_service 渲染 HTML
       - ANALYSIS_SERVICE_URL=${ANALYSIS_SERVICE_URL:-http://analysis_service:5012}
@@ -1101,7 +1116,12 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.frontend
+      # 上下文根部署：BASE_PATH=/agent 时前端挂 /agent/，构建期注入同值前缀
+      args:
+        BASE_PATH: ${BASE_PATH:-}
       # 认证模式由前端运行时 GET /auth/mode 读取（INT-180），不再有构建期 VITE_AUTH_MODE 入参。
+    environment:
+      - BASE_PATH=${BASE_PATH:-}
     ports:
       - "${FRONTEND_PORT:-8080}:80"
     depends_on:

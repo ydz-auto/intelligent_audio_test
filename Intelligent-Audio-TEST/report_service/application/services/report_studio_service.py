@@ -44,6 +44,7 @@ from report_service.application.services.raw_report_renderer import (
     render_raw_report,
 )
 from report_service.config.config import Config
+from shared.utils.base_path import configured_base_path, with_base_path
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +173,9 @@ class ReportStudioService:
             'reused': False,
             # 上传件（html/pptx）的鉴权下载引用，前端按沙箱 iframe/下载打开
             'source_download_ref': (
-                f'/api/v1/report-studio/documents/{doc.doc_id}/source'
+                with_base_path(
+                    f'/api/v1/report-studio/documents/{doc.doc_id}/source',
+                    configured_base_path() or getattr(Config, 'BASE_PATH', ''))
                 if doc.source_file_path else None),
         }
         if include_content:
@@ -1006,7 +1009,9 @@ class ReportStudioService:
             'created_at': job.created_at,
             'updated_at': job.updated_at,
             # 下载引用：网关层据此拼接鉴权下载路径
-            'download_ref': f'/api/v1/report-studio/exports/{job.export_id}/download',
+            'download_ref': with_base_path(
+                f'/api/v1/report-studio/exports/{job.export_id}/download',
+                configured_base_path() or getattr(Config, 'BASE_PATH', '')),
             # 本次创建是否复用了同文档版本 + 同格式 + 同主题的已有作业（INT-2471）
             'reused': False,
         }

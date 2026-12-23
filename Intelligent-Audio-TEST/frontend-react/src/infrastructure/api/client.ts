@@ -19,9 +19,11 @@ import { ApiError } from './api-error'
 import { ApiErrorCode, HttpStatus } from '@/domain/models/api'
 import { sanitizeAuthRedirect } from '@/domain/lib/auth-redirect'
 import { authTokenStore } from '@/infrastructure/storage/auth-token'
+import { APP_BASE_PATH, toRouterPath, withBasePath } from '@/lib/base-path'
 
-/** 网关统一挂载前缀（api_gateway/app.py 全路由 /api/v1/*；dev 经代理到 localhost:5000） */
-export const API_BASE_URL = '/api/v1'
+/** 网关统一挂载前缀（api_gateway/app.py 全路由 /api/v1/*；dev 经代理到 localhost:5000）。
+ *  上下文根部署时自动带 BASE_PATH（如 /agent/api/v1）。 */
+export const API_BASE_URL = withBasePath('/api/v1')
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   /** query 参数（任意方法生效；undefined/null 值剔除） */
@@ -73,7 +75,8 @@ export function setSessionExpiredHandler(
 
 function sessionExpired(): void {
   authTokenStore.clear()
-  const current = `${window.location.pathname}${window.location.search}`
+  // redirect 参数存路由相对路径（不带部署前缀），登录后由 router basepath 统一拼接
+  const current = `${toRouterPath(window.location.pathname)}${window.location.search}`
   const redirectTo = `/login?redirect=${encodeURIComponent(current)}`
   for (const listener of sessionExpiredListeners) {
     try {
@@ -90,15 +93,17 @@ function sessionExpired(): void {
   // 仅在无 handler 注册时兜底，redirect 经 sanitizeAuthRedirect 校验防注入
   const safeRedirect = sanitizeAuthRedirect(redirectTo, window.location.origin)
   if (safeRedirect) {
-    window.location.assign(safeRedirect)
+    window.location.assign(withBasePath(safeRedirect))
   }
 }
 
 // ===== URL / 请求体 / 请求头 =====
 
 function buildUrl(path: string, options: ApiRequestOptions): string {
-  // INT-672：basePath 覆盖网关统一前缀；rootPath 简写固定根级 /api；默认 API_BASE_URL（/api/v1）
-  const base = options.basePath ?? (options.rootPath ? '/api' : API_BASE_URL)
+  // INT-672：basePath 覆盖网关统一前缀；rootPath 简写固定根级 /api；默认 /api/v1。
+  // 上下文根部署：无论 basePath 为何值都统一带 BASE_PATH（空 basePath 即根级路径）。
+  const rawBase = options.basePath ?? (options.rootPath ? '/api' : '/api/v1')
+  const base = rawBase ? withBasePath(rawBase) : APP_BASE_PATH
   let url = `${base}${path.startsWith('/') ? path : `/${path}`}`
   if (options.params) {
     const query = new URLSearchParams(

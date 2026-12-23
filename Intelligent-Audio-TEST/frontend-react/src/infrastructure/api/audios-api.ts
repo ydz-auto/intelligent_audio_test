@@ -35,6 +35,7 @@ import type {
   AudioQuality,
 } from '@/domain/models/audio'
 import { request } from '@/infrastructure/api/client'
+import { stripBasePath } from '@/lib/base-path'
 import { resolvePlayableUrl } from '@/infrastructure/api/audio-playable-url'
 import { ApiError } from '@/infrastructure/api/api-error'
 import {
@@ -207,7 +208,7 @@ export async function downloadAudio(id: number): Promise<Blob> {
     if (!resp.ok) throw new ApiError({ message: `下载音频失败: ${resp.status}` })
     return await resp.blob()
   }
-  const relative = url.replace(/^\/api\/v1\//i, '')
+  const relative = stripBasePath(url).replace(/^\/api\/v1\//i, '')
   const data = await request<Blob>('GET', relative, undefined, {
     responseType: 'blob',
   })

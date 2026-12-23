@@ -12,6 +12,7 @@ client.ts API_BASE_URL='/api/v1' 及文档页「示例地址 = 站点根 + /api/
 import logging
 
 from api_gateway.utils.response import error_response, success_response
+from shared.utils.base_path import request_base_path
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,10 @@ class SiteStatusService:
                     or headers.get('host')
                     or getattr(request.url, 'netloc', '') or '')
             server_address = f'{scheme}://{host}'
-            api_base_url = f'{server_address}{API_PREFIX}'
+            from api_gateway.config.config import Config
+            base_path = request_base_path(
+                request, getattr(Config, 'BASE_PATH', ''))
+            api_base_url = f'{server_address}{base_path}{API_PREFIX}'
             return success_response(data={
                 'api_base_url': api_base_url,
                 'server_address': server_address,

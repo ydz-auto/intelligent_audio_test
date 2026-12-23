@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 
 import { useAuthStore } from '@/infrastructure/stores/auth-store'
 import { sanitizeAuthRedirect } from '@/domain/lib/auth-redirect'
+import { toRouterPath } from '@/lib/base-path'
 
 export function useOAuthCallback(params: {
   oauthToken?: string
@@ -35,10 +36,14 @@ export function useOAuthCallback(params: {
       try {
         await useAuthStore.getState().loginWithToken(params.oauthToken)
         toast.success('登录成功')
-        const target = params.redirectTo
-          ? (sanitizeAuthRedirect(params.redirectTo, window.location.origin) ??
-            '/dashboard')
-          : '/dashboard'
+        const target = toRouterPath(
+          params.redirectTo
+            ? (sanitizeAuthRedirect(
+                params.redirectTo,
+                window.location.origin
+              ) ?? '/dashboard')
+            : '/dashboard'
+        )
         await navigate({ to: target, replace: true })
       } catch {
         // token 无效/过期：client 侧已清登录态；提示后停留登录页重试

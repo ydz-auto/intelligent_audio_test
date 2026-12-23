@@ -104,7 +104,14 @@ def _inject_base_url(template: str, base_url: str) -> str:
 
 
 def resolve_base_url(request) -> str:
-    """base_url 解析：?base_url= → Origin 头 → Host 头（X-Forwarded-Proto 兜底协议）。"""
+    """base_url 解析：?base_url= → Origin 头 → Host 头（X-Forwarded-Proto 兜底协议）。
+
+    上下文根部署（BASE_PATH / X-Forwarded-Prefix）：补上部署前缀（幂等，
+    已是带前缀地址时不重复拼接）。
+    """
+    from shared.utils.base_path import request_base_path, with_base_path_url
+    from api_gateway.config.config import Config
+
     query = getattr(request, 'query_params', None)
     base_url = ''
     if query is not None:
@@ -119,6 +126,11 @@ def resolve_base_url(request) -> str:
             scheme = ('https' if request.headers.get('X-Forwarded-Proto', 'http')
                       == 'https' else 'http') if hasattr(request, 'headers') else 'http'
             base_url = f'{scheme}://{host.strip()}'
+    if not base_url:
+        return ''
+    base_url = with_base_path_url(
+        base_url,
+        request_base_path(request, getattr(Config, 'BASE_PATH', '')))
     return base_url.rstrip('/') if base_url else ''
 
 

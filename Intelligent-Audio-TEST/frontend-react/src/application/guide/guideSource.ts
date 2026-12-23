@@ -1,6 +1,7 @@
 import { lexer } from 'marked'
 
 import type { GuideEntry } from '@/domain/models/guide'
+import { withBasePath } from '@/lib/base-path'
 
 /** 锚点解码：非法 `%` 转义时原样返回，避免 URIError 使目录提取崩溃。 */
 function safeDecodeURIComponent(encoded: string): string {
@@ -41,13 +42,13 @@ export function replaceGuidePlaceholders(
     .replaceAll('{{API_ROOT}}', apiBaseUrl)
 }
 
-/** 正文链接改写：仓库内相对链接换成站内目标（07_文档.md §1.3-3）。 */
+/** 正文链接改写：仓库内相对链接换成站内目标（07_文档.md §1.3-3；带部署前缀）。 */
 export function rewriteGuideLinks(guideBody: string): string {
   return guideBody
     .replaceAll('(./README.md)', '(#目录)')
-    .replaceAll('(./about.md)', '(/about)')
-    .replaceAll('(./api-guide.md)', '(/user-guide-api)')
-    .replaceAll('(./user-guide.md)', '(/user-guide)')
+    .replaceAll('(./about.md)', `(${withBasePath('/about')})`)
+    .replaceAll('(./api-guide.md)', `(${withBasePath('/user-guide-api')})`)
+    .replaceAll('(./user-guide.md)', `(${withBasePath('/user-guide')})`)
 }
 
 /**

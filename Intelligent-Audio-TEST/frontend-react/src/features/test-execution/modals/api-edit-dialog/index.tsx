@@ -62,6 +62,7 @@ import {
   streamingLabel,
   unavailableCombinationReason,
 } from '@/domain/models/apiProtocol'
+import { withBasePath } from '@/lib/base-path'
 import { cn } from '@/lib/utils'
 import { evaluateAdapterCapability } from '@/domain/models/adapterSpec'
 import type { ApiConfigSnapshot, ApiScopeOverridesInput } from '@/domain/models/paramProfile'
@@ -1207,7 +1208,7 @@ export function ApiEditDialog({ open, onOpenChange, api }: ApiEditDialogProps) {
                         <Label>gRPC 协议配置（meta.grpc）</Label>
                         <p className='text-muted-foreground text-xs'>
                           协议文件上传接口（
-                          <code className='font-mono'>POST /api/v1/apis/proto</code>，INT-1952）
+                          <code className='font-mono'>POST {withBasePath('/api/v1/apis/proto')}</code>，INT-1952）
                           尚未上线（已交付、未部署）：上传暂不可用，下列 proto 键可手填。
                         </p>
                       </div>

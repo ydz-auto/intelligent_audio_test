@@ -32,6 +32,7 @@ import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { usePermissions } from '@/application/hooks/use-permissions'
 import type { SetupStep } from '@/application/dashboard/use-setup-guide'
 import type { HomeStatsDetails } from '@/domain/models/home'
+import { withBasePath } from '@/lib/base-path'
 import { MOTION_TRANSITION } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
@@ -82,7 +83,7 @@ function buildCurlCommand(taskId: number | null): string {
   // 最近任务 id 就绪前显示占位符（模板示例，非裸 mock id）
   const idPath = taskId != null ? String(taskId) : '{taskId}'
   return [
-    `curl "${origin}/api/v1/tasks/${idPath}/progress" \\`,
+    `curl "${origin}${withBasePath(`/api/v1/tasks/${idPath}/progress`)}" \\`,
     '  -H "Authorization: Bearer <ACCESS_TOKEN>"',
   ].join('\n')
 }

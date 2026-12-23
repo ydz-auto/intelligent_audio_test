@@ -24,8 +24,10 @@ from api_gateway.schemas.report import (
     GenerateStatisticsReportRequest,
 )
 from api_gateway.infrastructure.grpc_proxies import report_config_service
+from api_gateway.config.config import Config
 from shared.proto import report_service_pb2 as report_pb
 from shared.utils.grpc_json import loads as _loads, dumps as _dumps
+from shared.utils.base_path import configured_base_path, with_base_path
 
 logger = logging.getLogger(__name__)
 
@@ -549,11 +551,13 @@ class ReportQueryService:
             # INT-1116 返工（审计 P1）：内容下载一律收敛在 report:download_log。
             # 对全部条目统一补回退下载 URL（logs/download?files= 经下载端点校验权限）；
             # 即使服务端带回直链也覆盖为回退 URL，防止越权回归。
+            base_path = configured_base_path() or getattr(Config, 'BASE_PATH', '')
             for item in items:
                 files_json = json.dumps([item.get('name', '')], ensure_ascii=False)
-                item['download_url'] = (
+                item['download_url'] = with_base_path(
                     f'/api/v1/reports/{report_id}/cases/{case_id}/logs/download'
-                    f'?files={quote(files_json, safe="")}')
+                    f'?files={quote(files_json, safe="")}',
+                    base_path)
             data['items'] = items
             return success_response(data)
         except Exception as e:

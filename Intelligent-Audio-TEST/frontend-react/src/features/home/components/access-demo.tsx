@@ -1,5 +1,6 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CopyButton } from '@/components/copy-button'
+import { withBasePath } from '@/lib/base-path'
 import { cn } from '@/lib/utils'
 
 import { TEST_OBJECT_ACCESS } from '../constants'
@@ -53,16 +54,23 @@ export function AccessDemo({ className }: { className?: string }) {
               {tab.method === '—' ? tab.group : tab.method}
             </span>
             <code className='text-muted-foreground min-w-0 flex-1 truncate text-xs'>
-              {tab.endpoint}
+              {tab.endpoint.startsWith('/api/')
+                ? withBasePath(tab.endpoint)
+                : tab.endpoint}
             </code>
             <CopyButton
-              value={tab.code}
+              value={tab.code.replaceAll(
+                '/api/v1/',
+                withBasePath('/api/v1/')
+              )}
               aria-label='复制代码'
               className='size-7'
             />
           </div>
           <pre className='bg-[#101c30] text-blue-100 h-80 overflow-auto p-5 font-mono text-xs leading-7 sm:text-[13px]'>
-            <code>{tab.code}</code>
+            <code>
+              {tab.code.replaceAll('/api/v1/', withBasePath('/api/v1/'))}
+            </code>
           </pre>
         </TabsContent>
       ))}

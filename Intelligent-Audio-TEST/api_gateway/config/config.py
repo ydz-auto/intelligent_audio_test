@@ -6,6 +6,7 @@ from shared.agent_access import (
 )
 from shared.config.service_ports import AGENT_SERVICE_HTTP_PORT
 from shared.infrastructure.config import BaseConfig, _get_int
+from shared.utils.base_path import configured_base_path
 
 # 项目根目录（仓内 ``Intelligent-Audio-TEST/``）：本文件位于 api_gateway/config/
 _PROJECT_DIR = os.path.dirname(os.path.dirname(
@@ -67,9 +68,15 @@ class Config(BaseConfig):
                 os.path.abspath(__file__)))),
             'data', 'auth_key_fallback.pem'))
 
+    # ===== 上下文根 / 子路径部署 =====
+    # 空 = 根路径部署（默认）；/agent = 平台挂在该前缀下。外层 nginx 剥离
+    # 前缀后转发，本配置只用于生成对外链接（OAuth 跳转、分享、skill 包地址等）。
+    BASE_PATH = configured_base_path()
+
     # 自定义 OAuth 提供方回调基址（authorize redirect_uri 由它 + slug 拼接）
+    # 留空时回落缺省值；前缀由 BASE_PATH 统一补齐（见 oauth_bp._frontend_base）。
     OAUTH_REDIRECT_BASE = os.environ.get(
-        'OAUTH_REDIRECT_BASE', 'http://localhost:8000')
+        'OAUTH_REDIRECT_BASE') or 'http://localhost:8000'
 
     # 用户管理建号 / 改资料带密码的长度边界（INT-1590）：admin 入口显式
     # 8–128 位。这是「用户管理」产品面的契约，与自助注册
@@ -122,7 +129,7 @@ class Config(BaseConfig):
     # ===== 报告分享（INT-971）=====
     # 分享链接拼接用公开 origin（请求 base URL 不可用时回退；
     # 形态与前端路由 /report/:reportId?share= 一致）
-    PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN', 'http://localhost:5000')
+    PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN') or 'http://localhost:5000'
 
     # ===== MCP 自转发基址（INT-1150）=====
     # MCP tools/call 把调用转发回网关自身 REST 端点时使用的内部基址。

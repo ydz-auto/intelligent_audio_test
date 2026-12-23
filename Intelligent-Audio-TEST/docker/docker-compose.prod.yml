@@ -51,6 +51,10 @@ x-backend-env: &backend-env
   INTERNAL_EVAL_CONFIG_TOKEN: ${INTERNAL_EVAL_CONFIG_TOKEN}
   PLATFORM_INTERNAL_URL: http://api_gateway:5000
   LOCAL_STORAGE_ROOT: /app/storage/static
+  # 上下文根 / 子路径部署（留空 = 根路径，默认）：/agent 时前后端与对外链接统一带前缀
+  BASE_PATH: ${BASE_PATH:-}
+  OAUTH_REDIRECT_BASE: ${OAUTH_REDIRECT_BASE:-}
+  PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
   # 认证与运行档位（生产 .env 必须显式设置；缺省保持现网 dev 以零行为变化）
   AUTH_MODE: ${AUTH_MODE:-dev}
   JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}

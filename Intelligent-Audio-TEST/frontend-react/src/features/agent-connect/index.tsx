@@ -19,6 +19,7 @@ import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+import { appBaseUrl } from '@/lib/base-path'
 import {
   AGENT_CONNECT_DOWNLOAD_ARIA,
   AGENT_CONNECT_DOWNLOAD_BUTTON,
@@ -42,8 +43,7 @@ import {
 const URL_PATTERN = /^https?:\/\/.+/i
 
 function defaultBaseUrl(): string {
-  const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  return origin || ''
+  return appBaseUrl()
 }
 
 export function AgentConnectPage() {

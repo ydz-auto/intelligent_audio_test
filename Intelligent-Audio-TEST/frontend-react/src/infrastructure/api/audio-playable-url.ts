@@ -11,6 +11,7 @@
  */
 import { request } from '@/infrastructure/api/client'
 import { ApiError } from '@/infrastructure/api/api-error'
+import { stripBasePath, withBasePath } from '@/lib/base-path'
 
 /** 缓存上限（条）：试听场景同时存活的音频数远小于此值 */
 const PLAYBACK_URL_CACHE_LIMIT = 50
@@ -22,10 +23,12 @@ const playbackUrlCache = new Map<string, string>()
 export async function resolvePlayableUrl(url: string): Promise<string> {
   if (!url || /^(https?:|blob:|data:)/i.test(url)) return url
   // 网关取流地址已内嵌签名 token：直接流式播放，不整包取 blob（否则要等全量下载）
-  if (/[?&]token=/i.test(url)) return url
+  // 上下文根部署：相对地址补上 BASE_PATH 前缀（幂等）。
+  if (/[?&]token=/i.test(url)) return withBasePath(url)
 
   // /api/v1/audios/{id}/stream 是 JSON 预签名端点（非裸字节流），须先取 data.url 再播放
-  const streamIdMatch = url
+  const normalized = stripBasePath(url)
+  const streamIdMatch = normalized
     .replace(/^\/api\/v1\//i, '')
     .match(/^audios\/(\d+)\/stream$/i)
   if (streamIdMatch) {
@@ -41,7 +44,7 @@ export async function resolvePlayableUrl(url: string): Promise<string> {
   const cached = playbackUrlCache.get(url)
   if (cached) return cached
 
-  const relative = url.replace(/^\/api\/v1\//i, '')
+  const relative = normalized.replace(/^\/api\/v1\//i, '')
   const data = await request<Blob>('GET', relative, undefined, {
     responseType: 'blob',
   })

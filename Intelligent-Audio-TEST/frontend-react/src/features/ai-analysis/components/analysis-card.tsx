@@ -12,6 +12,7 @@ import {
 } from '@/domain/models/aiAnalysis'
 import { AiButton } from '@/components/common/ai-button'
 import { Button } from '@/components/ui/button'
+import { withBasePath } from '@/lib/base-path'
 import { formatDateTime } from '@/lib/date-time'
 import { cn } from '@/lib/utils'
 
@@ -181,7 +182,7 @@ function RecordBlock(props: {
             {record.errorCode === 'PROVIDER_NOT_CONFIGURED' ? (
               <>
                 本次执行人未配置模型，无法分析。请先到
-                <a className='underline' href='/agent-providers'>模型供应商</a>
+                <a className='underline' href={withBasePath('/agent-providers')}>模型供应商</a>
                 配置默认模型后重试。
               </>
             ) : (
