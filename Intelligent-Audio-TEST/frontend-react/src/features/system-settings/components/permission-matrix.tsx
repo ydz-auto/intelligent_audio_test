@@ -1,6 +1,6 @@
 /**
  * 权限矩阵（interfaces 层，对位 newAPI permission-matrix 实测形态）：
- * 22 模块分组 Collapsible（默认全展开），每组头「模块名 + 已选 x/y Badge + 全选/清空」；
+ * 22 模块分组 Collapsible（默认收起，点击模块头展开），每组头「模块名 + 已选 x/y Badge + 全选/清空」；
  * 资源行 = 权限点 Checkbox + Tooltip（权限码 + 中文描述）；通配 * 行禁用 +
  * Tooltip「通配权限不可单独授予或收回」（WILDCARD_FORBIDDEN 实测约束）。
  * 角色详情/用户抽屉共用本组件；admin 角色特例整块禁用。
@@ -87,20 +87,18 @@ export function PermissionMatrix(props: PermissionMatrixProps) {
               props.value.includes(code)
             ).length
             return (
-              <Collapsible
-                key={module.id}
-                defaultOpen
-                className='group/module'
-                disabled={props.disabled}
-              >
+              <Collapsible key={module.id} className='group/module'>
                 <div
                   className={cn(
                     'border-border/70 hover:bg-muted/50 flex w-full items-center gap-2 rounded-lg border px-3 py-2',
                     props.disabled && 'cursor-not-allowed'
                   )}
                 >
-                  <CollapsibleTrigger className='group/trigger flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left'>
-                    <ChevronRight className='size-4 shrink-0 transition-transform duration-200 group-data-[panel-open]/module:rotate-90' />
+                  <CollapsibleTrigger className='group/module group/trigger flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left'>
+                    <ChevronRight
+                      aria-hidden='true'
+                      className='size-4 shrink-0 transition-transform duration-200 group-data-[panel-open]/module:rotate-90'
+                    />
                     <span className='min-w-0 flex-1 truncate text-sm font-medium'>
                       {module.name}
                     </span>
