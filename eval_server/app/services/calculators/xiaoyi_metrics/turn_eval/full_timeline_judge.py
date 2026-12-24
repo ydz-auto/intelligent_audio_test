@@ -112,15 +112,16 @@ def apply_backchannel_case_metrics(result, turns, feedback):
 
 def _validate_backchannel_form(words):
     """Local form gate for the whole backchannel response span."""
-    # Chinese rule counts CJK chars; non-CJK/empty text falls back to duration.
+    # 与 prompt 一致：中文短反馈 字数<=6 或 整体时长<=1.5s 满足其一即可；
+    # 非中文/空文本按整体时长判定。
     text = ''.join(word.get('text') or '' for word in words).strip()
     chinese_chars = sum('\u4e00' <= char <= '\u9fff' for char in text)
     duration = words[-1]['end'] - words[0]['start']
-    form_ok = (
-        len(text) <= BACKCHANNEL_MAX_CHARS
-        if chinese_chars
-        else duration <= BACKCHANNEL_MAX_DURATION_S
-    )
+    if chinese_chars:
+        form_ok = (chinese_chars <= BACKCHANNEL_MAX_CHARS
+                   or duration <= BACKCHANNEL_MAX_DURATION_S)
+    else:
+        form_ok = duration <= BACKCHANNEL_MAX_DURATION_S
     if form_ok:
         return
     raise ValueError('Backchannel must be <=6 Chinese chars or <=1.5s')
