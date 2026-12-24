@@ -74,7 +74,7 @@ function renderForm(redirectTo?: string) {
 async function fillAndSubmit(username: string, password: string) {
   const user = userEvent.setup()
   renderForm()
-  await user.type(screen.getByLabelText('用户名或电子邮件'), username)
+  await user.type(screen.getByLabelText('账号或电子邮件'), username)
   await user.type(screen.getByLabelText('密码'), password)
   await user.click(screen.getByRole('button', { name: '登 录' }))
   return user
@@ -99,7 +99,7 @@ describe('UserAuthForm（认证接线真实登录）', () => {
     const user = userEvent.setup()
     renderForm()
     await user.click(screen.getByRole('button', { name: '登 录' }))
-    expect(await screen.findByText('请输入用户名或邮箱')).toBeInTheDocument()
+    expect(await screen.findByText('请输入账号或邮箱')).toBeInTheDocument()
     expect(await screen.findByText('请输入密码')).toBeInTheDocument()
     expect(loginMock).not.toHaveBeenCalled()
     expect(navigateMock).not.toHaveBeenCalled()
@@ -139,7 +139,7 @@ describe('UserAuthForm（认证接线真实登录）', () => {
     })
     const user = userEvent.setup()
     renderForm('/tasks')
-    await user.type(screen.getByLabelText('用户名或电子邮件'), 'admin')
+    await user.type(screen.getByLabelText('账号或电子邮件'), 'admin')
     await user.type(screen.getByLabelText('密码'), 'secret')
     await user.click(screen.getByRole('button', { name: '登 录' }))
     await vi.waitFor(() =>

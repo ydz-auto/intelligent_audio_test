@@ -46,6 +46,7 @@ export function UserRegisterForm({
   const form = useForm<RegisterForm>({
     resolver: zodResolver(registerFormSchema),
     defaultValues: {
+      displayName: '',
       username: '',
       email: '',
       password: '',
@@ -64,6 +65,7 @@ export function UserRegisterForm({
     try {
       // 真实注册：密码 RSA 加密同登录链；POST /auth/register（JSON）
       await authApi.register({
+        displayName: values.displayName,
         username: values.username,
         email: values.email,
         password: values.password,
@@ -117,10 +119,24 @@ export function UserRegisterForm({
         noValidate
       >
         <div className='grid gap-2'>
-          <Label htmlFor='register-username'>用户名</Label>
+          <Label htmlFor='register-display-name'>用户名</Label>
+          <Input
+            id='register-display-name'
+            placeholder='请输入用户名'
+            autoComplete='name'
+            {...form.register('displayName')}
+          />
+          {form.formState.errors.displayName && (
+            <p className='text-destructive text-sm'>
+              {form.formState.errors.displayName.message}
+            </p>
+          )}
+        </div>
+        <div className='grid gap-2'>
+          <Label htmlFor='register-username'>账号</Label>
           <Input
             id='register-username'
-            placeholder='请输入用户名'
+            placeholder='请输入账号（工号）'
             autoComplete='username'
             {...form.register('username')}
           />

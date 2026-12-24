@@ -133,6 +133,7 @@ export const authApi = {
    */
   async register(
     payload: {
+      displayName?: string
       username: string
       password: string
       email: string
@@ -151,6 +152,9 @@ export const authApi = {
     const body: Record<string, unknown> = {
       username: payload.username,
       email: payload.email.trim(),
+    }
+    if (payload.displayName) {
+      body.display_name = payload.displayName.trim()
     }
     if (payload.inviteCode) {
       body.invite_code = payload.inviteCode

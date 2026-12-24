@@ -217,12 +217,13 @@ describe('authApi 真实接口', () => {
       })
     })
 
-    it('注册可选角色：body 携带 role_name', async () => {
+    it('注册可选角色与用户名：body 携带 role_name/display_name', async () => {
       queueResponses(
         jsonResponse(ENCRYPTION_KEY_PAYLOAD),
         jsonResponse({ success: true, code: 0, data: { user_id: 43 } })
       )
       await authApi.register({
+        displayName: '张三',
         username: 'new_user',
         email: 'new@example.com',
         password: 'secret1',
@@ -231,6 +232,7 @@ describe('authApi 真实接口', () => {
       const registerCall = fetchMock.mock.calls[1] as [string, RequestInit]
       const body = JSON.parse(String(registerCall[1].body)) as Record<string, string>
       expect(body.role_name).toBe('algo_engineer')
+      expect(body.display_name).toBe('张三')
     })
 
     it('加密禁用：回退明文字段 password', async () => {

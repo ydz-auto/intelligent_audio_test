@@ -183,7 +183,7 @@ describe('client 统一 fetch 封装', () => {
     }).catch((e: unknown) => e)
     const apiError = error as ApiError
     expect(apiError.code).toBe(ApiErrorCode.AUTH_CREDENTIALS_INVALID)
-    expect(apiError.userMessage).toBe('登录失败：用户名或密码错误')
+    expect(apiError.userMessage).toBe('登录失败：账号或密码错误')
   })
 
   it('401 + skipAuthRedirect：抛错且不触发会话过期/不清理 token', async () => {

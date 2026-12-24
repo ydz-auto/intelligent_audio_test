@@ -200,6 +200,7 @@ class UserManagementService:
             username=username,
             email=email,
             password=password,
+            display_name=(body.get('display_name') or '').strip(),
             role_name=role_name,
             registered=True,
         ), default_error='注册失败')

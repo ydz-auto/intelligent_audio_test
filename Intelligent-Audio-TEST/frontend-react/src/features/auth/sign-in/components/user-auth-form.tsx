@@ -109,10 +109,10 @@ export function UserAuthForm({
       >
         <OAuthProviders disabled={form.formState.isSubmitting} />
         <div className='grid gap-2'>
-          <Label htmlFor='username'>用户名或电子邮件</Label>
+          <Label htmlFor='username'>账号或电子邮件</Label>
           <Input
             id='username'
-            placeholder='请输入用户名或邮箱'
+            placeholder='请输入账号或邮箱'
             autoComplete='username'
             {...form.register('username')}
           />

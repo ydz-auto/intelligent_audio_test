@@ -12,7 +12,7 @@ import {
  */
 
 export const loginFormSchema = z.object({
-  username: z.string().min(1, '请输入用户名或邮箱'),
+  username: z.string().min(1, '请输入账号或邮箱'),
   password: z.string().min(1, '请输入密码'),
 })
 
@@ -30,11 +30,13 @@ export const REGISTER_ROLE_OPTIONS = [
 
 export type RegisterRole = (typeof REGISTER_ROLE_OPTIONS)[number]['value']
 
-/** 注册表单（§3.6：四字段 + 确认密码 refine；密码下限 AUTH_PASSWORD_MIN_LENGTH=6 实测；
- * 邀请码选填，站点开启邀请码注册时由表单按策略强制必填；角色可选，默认游客） */
+/** 注册表单（§3.6：用户名(display_name) + 账号(username) + 密码 + 确认密码 refine；密码下限
+ * AUTH_PASSWORD_MIN_LENGTH=6 实测；邀请码选填，站点开启邀请码注册时由表单按策略强制必填；
+ * 角色可选，默认游客） */
 export const registerFormSchema = z
   .object({
-    username: z.string().min(1, '请输入用户名'),
+    displayName: z.string().min(1, '请输入用户名'),
+    username: z.string().min(1, '请输入账号'),
     email: z.string().min(1, '请输入邮箱').email('请输入有效的邮箱地址'),
     password: z.string().min(6, '请输入密码（至少 6 位）'),
     confirmPassword: z.string().min(1, '请再次输入密码'),

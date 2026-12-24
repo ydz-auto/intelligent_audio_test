@@ -150,23 +150,23 @@ export function UserMutateDrawer(props: UserMutateDrawerProps) {
           <SideDrawerSection>
             <SideDrawerSectionHeader
               title='基本信息'
-              description='用户名创建后不可修改'
+              description='账号创建后不可修改'
             />
             <div className='grid gap-3'>
               <div className='grid gap-1.5'>
                 <label className='text-sm font-medium' htmlFor='user-username'>
-                  用户名 <span className='text-destructive'>*</span>
+                  账号 <span className='text-destructive'>*</span>
                 </label>
                 <Input
                   id='user-username'
-                  placeholder='输入用户名'
+                  placeholder='输入账号'
                   disabled={!isCreate}
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                 />
                 {!isCreate && (
                   <p className='text-muted-foreground text-xs'>
-                    用户名创建后不可修改
+                    账号创建后不可修改
                   </p>
                 )}
               </div>
@@ -175,11 +175,11 @@ export function UserMutateDrawer(props: UserMutateDrawerProps) {
                   className='text-sm font-medium'
                   htmlFor='user-display-name'
                 >
-                  显示名
+                  用户名
                 </label>
                 <Input
                   id='user-display-name'
-                  placeholder='留空则使用用户名'
+                  placeholder='留空则使用账号'
                   value={displayName}
                   onChange={(event) => setDisplayName(event.target.value)}
                 />

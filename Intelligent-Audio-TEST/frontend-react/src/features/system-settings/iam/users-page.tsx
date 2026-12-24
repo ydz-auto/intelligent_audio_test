@@ -325,9 +325,11 @@ export function UsersPage() {
                         />
                       </td>
                       <td className='max-w-[200px] px-3 py-3'>
-                        <div className='truncate font-medium'>{user.username}</div>
+                        <div className='truncate font-medium'>
+                          {user.displayName || user.username}
+                        </div>
                         <div className='text-muted-foreground truncate text-xs'>
-                          {user.displayName}
+                          @{user.username}
                         </div>
                       </td>
                       <td className='px-3 py-3'>

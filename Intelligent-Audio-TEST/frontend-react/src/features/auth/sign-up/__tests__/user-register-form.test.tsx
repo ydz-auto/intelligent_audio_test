@@ -49,6 +49,7 @@ afterEach(() => {
 
 async function fillAndSubmit(overrides: Partial<Record<string, string>> = {}) {
   const values = {
+    displayName: '新用户',
     username: 'new_user',
     email: 'new@example.com',
     password: 'secret1',
@@ -57,7 +58,8 @@ async function fillAndSubmit(overrides: Partial<Record<string, string>> = {}) {
   }
   const user = userEvent.setup()
   render(<UserRegisterForm />)
-  await user.type(screen.getByLabelText('用户名'), values.username)
+  await user.type(screen.getByLabelText('用户名'), values.displayName)
+  await user.type(screen.getByLabelText('账号'), values.username)
   await user.type(screen.getByLabelText('邮箱'), values.email)
   await user.type(screen.getByLabelText('密码'), values.password)
   await user.type(screen.getByLabelText('确认密码'), values.confirm)
@@ -80,6 +82,7 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
     render(<UserRegisterForm />)
     await user.click(screen.getByRole('button', { name: '注 册' }))
     expect(await screen.findByText('请输入用户名')).toBeInTheDocument()
+    expect(await screen.findByText('请输入账号')).toBeInTheDocument()
     expect(await screen.findByText('请输入邮箱')).toBeInTheDocument()
     expect(await screen.findByText('请输入密码（至少 6 位）')).toBeInTheDocument()
     expect(await screen.findByText('请再次输入密码')).toBeInTheDocument()
@@ -90,7 +93,8 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
   it('两次输入的密码不一致：字段级 refine 错误', async () => {
     const user = userEvent.setup()
     render(<UserRegisterForm />)
-    await user.type(screen.getByLabelText('用户名'), 'new_user')
+    await user.type(screen.getByLabelText('用户名'), '新用户')
+    await user.type(screen.getByLabelText('账号'), 'new_user')
     await user.type(screen.getByLabelText('邮箱'), 'new@example.com')
     await user.type(screen.getByLabelText('密码'), 'secret1')
     await user.type(screen.getByLabelText('确认密码'), 'secret2')
@@ -106,6 +110,7 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
       expect(toast.success).toHaveBeenCalledWith('注册成功，请登录')
     )
     expect(registerMock).toHaveBeenCalledWith({
+      displayName: '新用户',
       username: 'new_user',
       email: 'new@example.com',
       password: 'secret1',
@@ -120,7 +125,8 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
     registerMock.mockResolvedValue({ userId: 42 })
     const user = userEvent.setup()
     render(<UserRegisterForm />)
-    await user.type(screen.getByLabelText('用户名'), 'new_user')
+    await user.type(screen.getByLabelText('用户名'), '新用户')
+    await user.type(screen.getByLabelText('账号'), 'new_user')
     await user.type(screen.getByLabelText('邮箱'), 'new@example.com')
     await user.type(screen.getByLabelText('密码'), 'secret1')
     await user.type(screen.getByLabelText('确认密码'), 'secret1')
@@ -129,6 +135,7 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
     await user.click(screen.getByRole('button', { name: '注 册' }))
     await vi.waitFor(() =>
       expect(registerMock).toHaveBeenCalledWith({
+        displayName: '新用户',
         username: 'new_user',
         email: 'new@example.com',
         password: 'secret1',
@@ -141,7 +148,8 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
     registerMock.mockResolvedValue({ userId: 42 })
     const user = userEvent.setup()
     render(<UserRegisterForm />)
-    await user.type(screen.getByLabelText('用户名'), 'new_user')
+    await user.type(screen.getByLabelText('用户名'), '新用户')
+    await user.type(screen.getByLabelText('账号'), 'new_user')
     await user.type(screen.getByLabelText('邮箱'), 'new@example.com')
     await user.type(screen.getByLabelText('密码'), 'secret1')
     await user.type(screen.getByLabelText('确认密码'), 'secret1')
@@ -152,6 +160,7 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
     await user.click(screen.getByRole('button', { name: '注 册' }))
     await vi.waitFor(() =>
       expect(registerMock).toHaveBeenCalledWith({
+        displayName: '新用户',
         username: 'new_user',
         email: 'new@example.com',
         password: 'secret1',
@@ -213,7 +222,8 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
     render(<UserRegisterForm />)
     expect(await screen.findByLabelText('邀请码')).toBeInTheDocument()
 
-    await user.type(screen.getByLabelText('用户名'), 'new_user')
+    await user.type(screen.getByLabelText('用户名'), '新用户')
+    await user.type(screen.getByLabelText('账号'), 'new_user')
     await user.type(screen.getByLabelText('邮箱'), 'new@example.com')
     await user.type(screen.getByLabelText('密码'), 'secret1')
     await user.type(screen.getByLabelText('确认密码'), 'secret1')
@@ -229,7 +239,8 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
     const user = userEvent.setup()
     render(<UserRegisterForm />)
 
-    await user.type(screen.getByLabelText('用户名'), 'new_user')
+    await user.type(screen.getByLabelText('用户名'), '新用户')
+    await user.type(screen.getByLabelText('账号'), 'new_user')
     await user.type(screen.getByLabelText('邮箱'), 'new@example.com')
     await user.type(screen.getByLabelText('密码'), 'secret1')
     await user.type(screen.getByLabelText('确认密码'), 'secret1')
@@ -238,6 +249,7 @@ describe('UserRegisterForm（认证接线真实注册）', () => {
 
     await vi.waitFor(() =>
       expect(registerMock).toHaveBeenCalledWith({
+        displayName: '新用户',
         username: 'new_user',
         email: 'new@example.com',
         password: 'secret1',

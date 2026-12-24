@@ -64,7 +64,7 @@ export const API_ERROR_COPY: Partial<Record<ApiErrorCode, string>> = {
   [ApiErrorCode.UNAUTHORIZED]: '登录已过期，请重新登录',
   [ApiErrorCode.FORBIDDEN]: '无权限执行此操作',
   [ApiErrorCode.AUTH_ENCRYPTION_INVALID]: '登录加密校验失败，请刷新页面重试',
-  [ApiErrorCode.AUTH_CREDENTIALS_INVALID]: '登录失败：用户名或密码错误',
+  [ApiErrorCode.AUTH_CREDENTIALS_INVALID]: '登录失败：账号或密码错误',
   [ApiErrorCode.NOT_FOUND]: '请求的资源不存在',
   [ApiErrorCode.ALREADY_EXISTS]: '资源已存在，请勿重复创建',
   [ApiErrorCode.OPERATION_FAILED]: '操作失败，请稍后重试',

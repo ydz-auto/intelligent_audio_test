@@ -13,7 +13,7 @@ export enum AuthErrorCode {
 /** 错误码 → 呈现方式映射（§3.4：105 走卡内 Alert、106 走 sonner toast） */
 export const AUTH_ERROR_COPY: Record<AuthErrorCode, string> = {
   [AuthErrorCode.ENCRYPTION_INVALID]: '登录加密校验失败，请刷新页面重试',
-  [AuthErrorCode.CREDENTIALS_INVALID]: '登录失败：用户名或密码错误',
+  [AuthErrorCode.CREDENTIALS_INVALID]: '登录失败：账号或密码错误',
 }
 
 /** 加密初始化失败（前端拿不到公钥，不发起登录请求）——同走卡内 Alert */

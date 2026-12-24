@@ -263,6 +263,25 @@ class TestRegistrationLoginMeHttp:
         assert resp.status_code == 200, resp.text
         assert resp.json()['username'] == username
 
+    def test_register_display_name_stored_and_returned(self, client, seeded):
+        """注册携带 display_name（用户名），登录与 /auth/me 均返回。"""
+        username = f'e2e_regname_{_RUN}'
+        resp = client.post('/api/v1/auth/register', json={
+            'display_name': '李四', 'username': username,
+            'password': 'pass123456',
+            'email': f'{username}@example.com'})
+        assert resp.status_code == 201, resp.text
+        login = client.post('/api/v1/auth/login', data={
+            'username': username, 'password': 'pass123456'})
+        assert login.status_code == 200, login.text
+        body = login.json()
+        assert body['user']['username'] == username
+        assert body['user']['display_name'] == '李四'
+        me = client.get('/api/v1/auth/me', headers={
+            'Authorization': f"Bearer {body['access_token']}"})
+        assert me.status_code == 200, me.text
+        assert me.json()['display_name'] == '李四'
+
     def test_login_and_me_return_display_name(self, client, seeded, svc):
         """登录响应与 /auth/me 返回 display_name（展示名优先于账号）。"""
         from shared.proto import auth_service_pb2 as auth_pb
