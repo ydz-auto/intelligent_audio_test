@@ -97,14 +97,14 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Prefix ${BASE_PATH};
+        proxy_set_header X-Forwarded-Prefix ${BASE_PATH}/;
     }
 
     location ${BASE_PATH}/health {
         rewrite ^${BASE_PATH}(/.*)$ $1 break;
         proxy_pass $api_gateway;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Prefix ${BASE_PATH};
+        proxy_set_header X-Forwarded-Prefix ${BASE_PATH}/;
     }
 
     # WebSocket（socket.io 日志实时推送）
@@ -115,7 +115,7 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Prefix ${BASE_PATH};
+        proxy_set_header X-Forwarded-Prefix ${BASE_PATH}/;
     }
 
     location ${BASE_PATH}/ws {
@@ -125,6 +125,6 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Prefix ${BASE_PATH};
+        proxy_set_header X-Forwarded-Prefix ${BASE_PATH}/;
     }
 }
