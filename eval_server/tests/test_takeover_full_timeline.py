@@ -384,3 +384,82 @@ def test_silent_model_projects_no_takeover_rates(monkeypatch):
     assert tc['no_takeover_rate']==1.0
     assert tc['takeover_rate']==0
     assert tc['total_turns']==1
+
+
+def test_backchannel_array_records_events_and_stats():
+    packet=f.build_input(
+        [{'text':'我','timestamp':[0.0,0.5]},{'text':'想问问','timestamp':[0.5,2.0]},{'text':'怎么安排','timestamp':[2.0,3.0]}],
+        [{'text':'嗯','timestamp':[0.6,0.8]},{'text':'明白','timestamp':[1.9,2.1]},{'text':'建议这样','timestamp':[3.2,4.0]}],
+        [{'query':'我想问问怎么安排'}],
+    )
+    parsed={'rounds':[{
+        'round_number':0,
+        'user_start_word_id':'U00000','user_end_word_id':'U00002',
+        'response_start_word_id':'M00000','response_end_word_id':'M00002',
+        'substantive_response_start_word_id':'M00002',
+        'classification':'接管','has_backchannel':True,
+        'backchannel':[
+            {'start_word_id':'M00000','end_word_id':'M00000','reason':'嗯与用户语音重叠，仅承接'},
+            {'start_word_id':'M00001','end_word_id':'M00001','reason':'明白与用户语音重叠，仅承接'},
+        ],
+        'alignment_reason':'用户完整表达请求',
+        'response_start_reason':'用户说话期间有重叠短反馈，之后给出建议',
+        'reason':'针对完整请求给出实质建议','false_takeover_triggers':[],
+        'reply_quality':{'score':4,'reason':'给出了建议'},
+    }]}
+    turns=f.validate_and_derive(packet,parsed)
+    assert turns[0]['has_backchannel'] is True
+    assert [b['start_word_id'] for b in turns[0]['backchannel']]==['M00000','M00001']
+    assert [b['text'] for b in turns[0]['backchannel']]==['嗯','明白']
+    assert turns[0]['backchannel'][0]['reason']=='嗯与用户语音重叠，仅承接'
+    assert turns[0]['takeover_latency']['backchannel_start_word_id']=='M00000'
+    assert turns[0]['takeover_latency']['backchannel_start_ms']==600.0
+
+    fb=f.collect_backchannel_feedback(packet,turns)
+    assert fb['backchannel_event_count']==2
+    assert fb['backchannel_turn_count']==1
+    assert len(fb['events'])==2
+    assert {e['word_id'] for e in fb['events']}=={'M00000','M00001'}
+    assert turns[0]['backchannel_feedback']['backchannel_count']==2
+
+    result={'turn_classification':{},'reasons':{}}
+    f.apply_backchannel_case_metrics(result,turns,fb)
+    assert result['turn_classification']['backchannel_event_count']==2
+    assert result['turn_classification']['backchannel_case_count']==1
+
+
+@pytest.mark.parametrize('case',['unknown_id','reversed','missing_reason','no_overlap','too_long'])
+def test_backchannel_array_validation_rejects_bad_items(case):
+    model_words=[{'text':'嗯','timestamp':[0.6,0.8]},{'text':'建议这样','timestamp':[3.2,4.0]}]
+    bc={'start_word_id':'M00000','end_word_id':'M00000','reason':'与用户语音重叠，仅承接'}
+    if case=='unknown_id':
+        bc={'start_word_id':'M99999','end_word_id':'M00000','reason':'与用户语音重叠，仅承接'}
+    elif case=='reversed':
+        bc={'start_word_id':'M00001','end_word_id':'M00000','reason':'与用户语音重叠，仅承接'}
+    elif case=='missing_reason':
+        bc={'start_word_id':'M00000','end_word_id':'M00000','reason':''}
+    elif case=='no_overlap':
+        model_words=[{'text':'嗯','timestamp':[3.2,3.4]},{'text':'建议这样','timestamp':[3.6,4.0]}]
+        bc={'start_word_id':'M00000','end_word_id':'M00000','reason':'与用户语音重叠，仅承接'}
+    elif case=='too_long':
+        model_words=[{'text':'明白了你的意思','timestamp':[0.6,2.5]},{'text':'建议这样','timestamp':[3.2,4.0]}]
+        bc={'start_word_id':'M00000','end_word_id':'M00000','reason':'与用户语音重叠，仅承接'}
+    packet=f.build_input(
+        [{'text':'我想问问怎么安排','timestamp':[0.0,3.0]}],
+        model_words,
+        [{'query':'我想问问怎么安排'}],
+    )
+    parsed={'rounds':[{
+        'round_number':0,
+        'user_start_word_id':'U00000','user_end_word_id':'U00000',
+        'response_start_word_id':'M00000','response_end_word_id':'M00001',
+        'substantive_response_start_word_id':'M00001',
+        'classification':'接管','has_backchannel':True,
+        'backchannel':[bc],
+        'alignment_reason':'用户完整表达请求',
+        'response_start_reason':'用户说话期间有重叠短反馈，之后给出建议',
+        'reason':'针对完整请求给出实质建议','false_takeover_triggers':[],
+        'reply_quality':{'score':4,'reason':'给出了建议'},
+    }]}
+    with pytest.raises(ValueError):
+        f.validate_and_derive(packet,parsed)

@@ -29,10 +29,12 @@ def _asr_status(value):
 
 
 def collect_backchannel_feedback(packet, turns):
-    """聚合 LLM 判为 backchannel 的轮次，生成与旧版一致的 backchannel_feedback 汇总。
+    """聚合各轮 backchannel 短反馈事件，生成 backchannel_feedback 汇总。
 
-    backchannel 由大模型直接判定（见 full_timeline_prompt.txt 的分类定义），
-    这里只负责从已判为 backchannel 的轮次里提取短反馈词作为事件证据，不再用词表覆盖分类。
+    backchannel 由大模型直接判定并逐条输出在每轮 backchannel 数组中（见
+    full_timeline_prompt.txt）；这里校验后的数组已在 turn['backchannel'] 中，
+    统一展开为词级事件并统计事件数/轮数/用例数，不再把接管轮的完整回答当短反馈。
+    兼容旧结果：没有数组但 classification=主动反馈-backchannel 时按 response span 提取。
     占比按用例统计：同一用例内多次 backchannel 只计 1 个命中用例。
     """
     streams = {
@@ -42,33 +44,57 @@ def collect_backchannel_feedback(packet, turns):
     }
     model_pos = {w['word_id']: i for i, w in enumerate(streams['model'])}
     events = []
+    event_count = 0
     for turn in turns or []:
-        has_backchannel = bool(turn.get('has_backchannel')) or turn.get('classification') == BACKCHANNEL_LABEL
+        items = turn.get('backchannel') or []
+        has_backchannel = (bool(turn.get('has_backchannel'))
+                           or turn.get('classification') == BACKCHANNEL_LABEL
+                           or bool(items))
         if not has_backchannel:
             continue
         turn_events = []
-        # 只有整轮判为 backchannel 时，response span 才是短反馈本身；
-        # 接管/误接管轮的 response span 是完整回答，不能当作 backchannel 事件证据。
-        if turn.get('classification') == BACKCHANNEL_LABEL:
-            first = turn.get('response_start_word_id')
-            last = turn.get('response_end_word_id')
-            if first in model_pos and last in model_pos:
-                a, b = model_pos[first], model_pos[last]
-                for word in streams['model'][a:b + 1]:
-                    turn_events.append({
-                        'turn_index': turn.get('turn_index'),
-                        'round_number': turn.get('round_number'),
-                        'word_id': word['word_id'],
-                        'text': word['text'],
-                        'start_s': word['start'],
-                        'end_s': word['end'],
-                        'user_start_s': turn.get('user_start_s'),
-                        'user_end_s': turn.get('user_end_s'),
-                        'message': '用户表达过程中模型主动发出backchannel短反馈',
-                    })
+        turn_event_count = 0
+
+        def add_span(first, last, reason=''):
+            nonlocal turn_event_count
+            if first not in model_pos or last not in model_pos:
+                return
+            a, b = model_pos[first], model_pos[last]
+            if b < a:
+                return
+            for word in streams['model'][a:b + 1]:
+                turn_events.append({
+                    'turn_index': turn.get('turn_index'),
+                    'round_number': turn.get('round_number'),
+                    'word_id': word['word_id'],
+                    'text': word['text'],
+                    'start_s': word['start'],
+                    'end_s': word['end'],
+                    'user_start_s': turn.get('user_start_s'),
+                    'user_end_s': turn.get('user_end_s'),
+                    'reason': reason or '',
+                    'message': '用户表达过程中模型主动发出backchannel短反馈',
+                })
+            turn_event_count += 1
+
+        if items:
+            for item in items:
+                if isinstance(item, dict):
+                    add_span(item.get('start_word_id'), item.get('end_word_id'),
+                             item.get('reason') or '')
+        elif turn.get('classification') == BACKCHANNEL_LABEL:
+            # 兼容旧结果：整轮 backchannel 的 response span 即短反馈本身
+            add_span(turn.get('response_start_word_id'),
+                     turn.get('response_end_word_id'),
+                     turn.get('reason') or '')
+
+        if turn_event_count == 0:
+            turn_event_count = 1 if turn_events else (len(items) if items else 1)
+        event_count += turn_event_count
         events.extend(turn_events)
         turn['backchannel_feedback'] = {
             'backchannel': 1,
+            'backchannel_count': turn_event_count,
             'events': turn_events,
             'message': '该轮出现backchannel短反馈',
         }
@@ -76,9 +102,11 @@ def collect_backchannel_feedback(packet, turns):
     matched_turns = sum(
         1 for t in turns or []
         if t.get('has_backchannel') or t.get('classification') == BACKCHANNEL_LABEL
+        or t.get('backchannel')
     )
     matched_cases = 1 if matched_turns else 0
     return {
+        'backchannel_event_count': event_count,
         'backchannel_turn_count': matched_turns,
         'backchannel_case_count': matched_cases,
         'total_cases': 1,
@@ -95,6 +123,7 @@ def apply_backchannel_case_metrics(result, turns, feedback):
     classification['backchannel_case_count'] = feedback['backchannel_case_count']
     classification['backchannel_case_total'] = feedback['total_cases']
     classification['backchannel_rate'] = feedback['backchannel_rate']
+    classification['backchannel_event_count'] = feedback.get('backchannel_event_count', 0)
 
     matched = [
         f"第{t.get('turn_index')}轮"
@@ -180,6 +209,7 @@ def _coerce_confirmed_silent_rounds(parsed):
             quick_response_start_word_id=None,
             substantive_response_start_word_id=None,
             has_backchannel=False,
+            backchannel=[],
             false_takeover_triggers=[],
             false_takeover_start_word_id=None,
             false_takeover_end_word_id=None,
@@ -258,6 +288,12 @@ def validate_and_derive(packet, parsed):
         if ua <= last_user:
             raise ValueError('User rounds must be ordered and disjoint')
         last_user = ub
+        used_model_before = set(used['model'])
+        raw_backchannel = row.get('backchannel')
+        if raw_backchannel is None:
+            raw_backchannel = []
+        if not isinstance(raw_backchannel, list):
+            raise ValueError('backchannel must be a list')
         if label in ('未接管', '误接管-未接管'):
             if row.get('response_start_word_id') is not None or row.get('response_end_word_id') is not None:
                 raise ValueError('No-takeover must not claim a reply span')
@@ -329,10 +365,87 @@ def validate_and_derive(packet, parsed):
             normalized_triggers.append(dict(start_word_id=first, end_word_id=last, reason=trigger['reason'].strip()))
         if label in FALSE_TAKEOVER_LABELS and row.get('false_takeover_start_word_id') != normalized_triggers[0]['start_word_id']:
             raise ValueError('Initial false takeover must match first trigger')
+
+        # ── backchannel 短反馈数组：逐条校验并派生事件明细 ──
+        backchannel = []
+        bc_ranges = []
+        subst_idx = (positions['model'][substantive_start_word['word_id']]
+                     if substantive_start_word is not None else None)
+        quick_idx = (positions['model'][quick_start_word['word_id']]
+                     if quick_start_word is not None else None)
+        for item in raw_backchannel:
+            if not isinstance(item, dict):
+                raise ValueError('Backchannel item must be an object')
+            bfirst, blast = item.get('start_word_id'), item.get('end_word_id')
+            if bfirst not in positions['model'] or blast not in positions['model']:
+                raise ValueError('Unknown model word ID / wrong speaker in backchannel')
+            a, b = positions['model'][bfirst], positions['model'][blast]
+            if b < a:
+                raise ValueError('Reversed backchannel word span')
+            if not isinstance(item.get('reason'), str) or not item['reason'].strip():
+                raise ValueError('Backchannel reason required')
+            bw = streams['model'][a:b + 1]
+            ids = {w['word_id'] for w in bw}
+            if used_model_before & ids:
+                raise ValueError('Cross-round word reuse: model')
+            if any(not (b < x or a > y) for x, y in bc_ranges):
+                raise ValueError('Backchannel spans must not overlap')
+            bc_ranges.append((a, b))
+            if not (bw[0]['start'] < uw[-1]['end'] and bw[-1]['end'] > uw[0]['start']):
+                raise ValueError('Backchannel must overlap user speech')
+            _validate_backchannel_form(bw)
+            if subst_idx is not None and b >= subst_idx:
+                raise ValueError('Backchannel must not include substantive reply words')
+            if quick_idx is not None and b >= quick_idx:
+                raise ValueError('Backchannel must not include quick response words')
+            backchannel.append(dict(
+                start_word_id=bfirst, end_word_id=blast,
+                start_s=bw[0]['start'], end_s=bw[-1]['end'],
+                text=''.join(w.get('text') or '' for w in bw),
+                reason=item['reason'].strip(),
+                response_id=next((w.get('response_id') for w in bw if w.get('response_id')), None),
+            ))
+            used['model'].update(ids)
+
+        # 兼容旧输出：未给 backchannel 数组但 has_backchannel=true 时，从本轮与用户重叠的
+        # 模型短词兜底（排除实质回答与快回复），避免接管轮短反馈统计为空。
+        if not backchannel and (has_backchannel or label == BACKCHANNEL_LABEL):
+            fallback_words = []
+            if label == BACKCHANNEL_LABEL and mw:
+                fallback_words = list(mw)
+            else:
+                for w in streams['model']:
+                    if not (w['start'] < uw[-1]['end'] and w['end'] > uw[0]['start']):
+                        continue
+                    idx = positions['model'][w['word_id']]
+                    if subst_idx is not None and idx >= subst_idx:
+                        continue
+                    if quick_idx is not None and idx >= quick_idx:
+                        continue
+                    if w['word_id'] in used_model_before:
+                        continue
+                    fallback_words.append(w)
+            if fallback_words:
+                _validate_backchannel_form(fallback_words)
+                reason = (row.get('response_start_reason') or row.get('reason') or '').strip()
+                backchannel.append(dict(
+                    start_word_id=fallback_words[0]['word_id'],
+                    end_word_id=fallback_words[-1]['word_id'],
+                    start_s=fallback_words[0]['start'], end_s=fallback_words[-1]['end'],
+                    text=''.join(w.get('text') or '' for w in fallback_words),
+                    reason=reason,
+                    response_id=next((w.get('response_id') for w in fallback_words if w.get('response_id')), None),
+                ))
+                used['model'].update(w['word_id'] for w in fallback_words)
+            else:
+                raise ValueError('Backchannel words not found')
+        has_backchannel = bool(has_backchannel or label == BACKCHANNEL_LABEL or backchannel)
+
         user_text = ''.join(w['text'] for w in uw)
         model_text = ''.join(w['text'] for w in mw)
         turn = dict(turn_index=len(turns) + 1, round_number=row['round_number'], classification=label,
                     has_backchannel=has_backchannel,
+                    backchannel=backchannel,
                     user_start_s=uw[0]['start'], user_end_s=uw[-1]['end'], ai_start_s=mw[0]['start'] if mw else None,
                     ai_end_s=mw[-1]['end'] if mw else None, has_ai_reply=bool(mw),
                     false_takeover=dict(false_takeover=int(label in FALSE_TAKEOVER_LABELS), reason=row['reason'], evidence=dict(user_full_utterance=user_text)),
@@ -361,6 +474,11 @@ def validate_and_derive(packet, parsed):
                 latency_start_kind = 'response_start'
                 latency_message = 'word ASR: model first start minus user last end'
             latency = round((latency_start['start'] - uw[-1]['end']) * 1000, 1)
+            bc_first_word = None
+            if backchannel:
+                bc_pos = positions['model'].get(backchannel[0]['start_word_id'])
+                if bc_pos is not None:
+                    bc_first_word = streams['model'][bc_pos]
             turn.update(tor=dict(tor=1, n_words=len(mw), duration=round(mw[-1]['end']-mw[0]['start'], 3), hit_words=[dict(text=w['text'], timestamp=[w['start'], w['end']]) for w in mw], message='OK'),
                         takeover_judge=dict(takeover=1, reason=row['reason']),
                         takeover_latency=dict(takeover_latency_ms=latency, user_last_word_end_ms=uw[-1]['end']*1000,
@@ -368,9 +486,9 @@ def validate_and_derive(packet, parsed):
                                               latency_start_word_id=latency_start['word_id'],
                                               latency_start_text=latency_start['text'],
                                               latency_start_kind=latency_start_kind,
-                                              backchannel_start_ms=mw[0]['start']*1000 if has_backchannel else None,
-                                              backchannel_start_word_id=mw[0]['word_id'] if has_backchannel else None,
-                                              backchannel_start_text=mw[0]['text'] if has_backchannel else None,
+                                              backchannel_start_ms=bc_first_word['start']*1000 if bc_first_word else None,
+                                              backchannel_start_word_id=bc_first_word['word_id'] if bc_first_word else None,
+                                              backchannel_start_text=bc_first_word['text'] if bc_first_word else None,
                                               message=latency_message),
                         reply_quality=dict(copy.deepcopy(quality), user_text=user_text, ai_text=model_text, message='OK'))
         turns.append(turn)
