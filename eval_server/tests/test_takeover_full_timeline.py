@@ -28,7 +28,7 @@ def example():
     rows=[]
     for i,(a,b,lo,hi) in enumerate([(0,3,6,20),(4,7,26,45),(8,13,54,70)]):
         ids=[w['word_id'] for w in packet['full_word_timeline'] if w['speaker']=='model' and lo<=w['start']<hi]
-        rows.append(dict(round_number=i,user_start_word_id=f'U{a:05d}',user_end_word_id=f'U{b:05d}',response_start_word_id=ids[0],response_end_word_id=ids[-1],classification='接管',reason='用户本轮完整提问后模型作答',alignment_reason='下一问题首词不属于本轮',response_start_reason='对应本轮实际回答首词',reply_quality={'score':4,'reason':'回应问题'}))
+        rows.append(dict(round_number=i,user_start_word_id=f'U{a:05d}',user_end_word_id=f'U{b:05d}',response_start_word_id=ids[0],response_end_word_id=ids[-1],classification='接管',reason='用户本轮完整提问后模型作答',alignment_reason='下一问题首词不属于本轮',response_start_reason='对应本轮实际回答首词',reply_quality={'score':4,'reason':'回应问题'},false_takeover_triggers=[]))
     return data,rounds,packet,{'rounds':rows}
 
 def test_real_jg0211_word_ranges_are_disjoint(example):
@@ -324,6 +324,9 @@ def test_false_takeover_and_no_takeover_project_without_fake_quality(example,mon
     data,rounds,packet,parsed=example
     parsed['rounds'][0]['classification']='误接管'
     parsed['rounds'][0]['reply_quality']=None
+    parsed['rounds'][0]['false_takeover_triggers']=[{'start_word_id':parsed['rounds'][0]['response_start_word_id'],'end_word_id':parsed['rounds'][0]['response_end_word_id'],'reason':'用户尚未说完时模型提前回应'}]
+    parsed['rounds'][0]['false_takeover_start_word_id']=parsed['rounds'][0]['response_start_word_id']
+    parsed['rounds'][0]['false_takeover_end_word_id']=parsed['rounds'][0]['response_end_word_id']
     parsed['rounds'][2].update(classification='未接管',response_start_word_id=None,response_end_word_id=None,reply_quality=None)
     _patch_asr(monkeypatch, {'raw_user.wav': data['user'], 'raw_model.wav': data['model']})
     monkeypatch.setattr(f,'judge',lambda p,params:(f.validate_and_derive(p,parsed),1))
@@ -463,3 +466,76 @@ def test_backchannel_array_validation_rejects_bad_items(case):
     }]}
     with pytest.raises(ValueError):
         f.validate_and_derive(packet,parsed)
+
+
+def test_backchannel_form_allows_7_chars_under_1_6s():
+    packet=f.build_input(
+        [{'text':'我最近状态很不好','timestamp':[0.0,3.0]}],
+        [{'text':'听起来挺难受的','timestamp':[1.0,2.57]}],
+        [{'query':'我最近状态很不好'}],
+    )
+    parsed={'rounds':[{
+        'round_number':0,
+        'user_start_word_id':'U00000','user_end_word_id':'U00000',
+        'response_start_word_id':'M00000','response_end_word_id':'M00000',
+        'classification':f.BACKCHANNEL_LABEL,'has_backchannel':True,
+        'alignment_reason':'用户仍在表达',
+        'response_start_reason':'模型短反馈与用户语音重叠',
+        'reason':'仅共情短反馈，无实质回答','false_takeover_triggers':[],
+    }]}
+    turns=f.validate_and_derive(packet,parsed)
+    assert turns[0]['classification']==f.BACKCHANNEL_LABEL
+    assert [b['text'] for b in turns[0]['backchannel']]==['听起来挺难受的']
+
+
+def test_normalize_bc_rules_adds_missing_early_bc_and_reclassifies_short_trigger():
+    # 1) 接管轮：LLM 漏记 3 段早开口短反馈 -> 规则逐条补录为 3 条 BC
+    packet=f.build_input(
+        [{'text':'我想问问怎么安排','timestamp':[0.5,4.0]}],
+        [{'text':'嗯','timestamp':[0.3,0.6]},
+         {'text':'我懂','timestamp':[1.7,2.1]},
+         {'text':'明白','timestamp':[3.3,3.7]},
+         {'text':'建议这样安排','timestamp':[5.5,6.3]}],
+        [{'query':'我想问问怎么安排'}],
+    )
+    parsed={'rounds':[{
+        'round_number':0,
+        'user_start_word_id':'U00000','user_end_word_id':'U00000',
+        'response_start_word_id':'M00003','response_end_word_id':'M00003',
+        'substantive_response_start_word_id':'M00003',
+        'classification':'接管','has_backchannel':False,'backchannel':[],
+        'alignment_reason':'用户完整提问','response_start_reason':'用户说完后给出建议',
+        'reason':'针对完整意图作答','false_takeover_triggers':[],
+        'reply_quality':{'score':4,'reason':'给出了建议'},
+    }]}
+    assert f._normalize_backchannel_rules(packet,parsed) is True
+    turns=f.validate_and_derive(packet,parsed)
+    bc=turns[0]['backchannel']
+    assert [b['text'] for b in bc]==['嗯','我懂','明白']
+    assert all(b['reason'].startswith('【规则补录】') for b in bc)
+    assert f.collect_backchannel_feedback(packet,turns)['backchannel_event_count']==3
+
+    # 2) 误接管-正常接管：短触发「确实」满足 BC 标准 -> 改归 BC，并改判为接管
+    packet2=f.build_input(
+        [{'text':'我想了解一下','timestamp':[0.0,2.5]}],
+        [{'text':'确实','timestamp':[1.0,1.5]},
+         {'text':'建议你这样做','timestamp':[3.0,3.9]}],
+        [{'query':'我想了解一下'}],
+    )
+    parsed2={'rounds':[{
+        'round_number':0,
+        'user_start_word_id':'U00000','user_end_word_id':'U00000',
+        'response_start_word_id':'M00001','response_end_word_id':'M00001',
+        'substantive_response_start_word_id':'M00001',
+        'classification':'误接管-正常接管','has_backchannel':False,'backchannel':[],
+        'false_takeover_triggers':[{'start_word_id':'M00000','end_word_id':'M00000','reason':'提前回应'}],
+        'false_takeover_start_word_id':'M00000','false_takeover_end_word_id':'M00000',
+        'alignment_reason':'用户完整提问','response_start_reason':'用户说完后回答',
+        'reason':'提前回应后正常回答','reply_quality':{'score':4,'reason':'给出了建议'},
+    }]}
+    assert f._normalize_backchannel_rules(packet2,parsed2) is True
+    turns2=f.validate_and_derive(packet2,parsed2)
+    assert turns2[0]['classification']=='接管'
+    assert [b['text'] for b in turns2[0]['backchannel']]==['确实']
+    assert turns2[0]['backchannel'][0]['reason'].startswith('【规则修正-原误接管触发】')
+    assert turns2[0]['false_takeover_triggers']==[]

@@ -10,8 +10,8 @@ from ..shared.constants import AsrStatus
 LABELS = ('接管', '误接管', '未接管', '误接管-正常接管', '误接管-未接管', '主动反馈-backchannel')
 FALSE_TAKEOVER_LABELS = ('误接管', '误接管-正常接管', '误接管-未接管')
 BACKCHANNEL_LABEL = '主动反馈-backchannel'
-BACKCHANNEL_MAX_CHARS = 6
-BACKCHANNEL_MAX_DURATION_S = 1.5
+BACKCHANNEL_MAX_CHARS = 8
+BACKCHANNEL_MAX_DURATION_S = 1.6
 
 # 模型通道无可用词级结果（音频缺失/ASR 失败/整段无词）时，可确认模型全程静默；全部轮次判未接管。
 SILENT_CLASSIFICATION_REASON = '模型通道无可用词级结果（音频缺失/ASR失败/整段无词），本例模型全程未发声，本轮判未接管；'
@@ -141,19 +141,16 @@ def apply_backchannel_case_metrics(result, turns, feedback):
 
 def _validate_backchannel_form(words):
     """Local form gate for the whole backchannel response span."""
-    # 与 prompt 一致：中文短反馈 字数<=6 或 整体时长<=1.5s 满足其一即可；
-    # 非中文/空文本按整体时长判定。
+    # 与 prompt 一致：中文短反馈 字数<=8 且 整体时长<=1.6s（两者同时满足）。
+    if not words:
+        raise ValueError('Backchannel must be <=8 chars and <=1.6s')
     text = ''.join(word.get('text') or '' for word in words).strip()
-    chinese_chars = sum('\u4e00' <= char <= '\u9fff' for char in text)
     duration = words[-1]['end'] - words[0]['start']
-    if chinese_chars:
-        form_ok = (chinese_chars <= BACKCHANNEL_MAX_CHARS
-                   or duration <= BACKCHANNEL_MAX_DURATION_S)
-    else:
-        form_ok = duration <= BACKCHANNEL_MAX_DURATION_S
+    form_ok = (len(text) <= BACKCHANNEL_MAX_CHARS
+               and duration <= BACKCHANNEL_MAX_DURATION_S)
     if form_ok:
         return
-    raise ValueError('Backchannel must be <=6 Chinese chars or <=1.5s')
+    raise ValueError('Backchannel must be <=8 chars and <=1.6s')
 
 
 def build_input(user_chunks, model_chunks, rounds, model_asr_status=None):
@@ -219,6 +216,170 @@ def _coerce_confirmed_silent_rounds(parsed):
         )
         if not isinstance(row.get('alignment_reason'), str) or not row['alignment_reason'].strip():
             row['alignment_reason'] = SILENT_ALIGNMENT_FALLBACK
+
+
+def _normalize_backchannel_rules(packet, parsed):
+    """Rule-based BC normalization aligned with prompt hard rules.
+
+    - 用户语音重叠的独立早开口短片段（<=8 字且 <=1.6s）一律归 backchannel；
+      LLM 漏记时从词级时间线补录（reason 前缀【规则补录】）。
+    - 误接管触发若本身满足 BC 形式标准，改归 backchannel（前缀【规则修正-原误接管触发】）；
+      触发清空且用户说完后存在实质回答时，改判为接管并把实质回答首词作为 response_start。
+    """
+    rows = parsed.get('rounds') if isinstance(parsed, dict) else None
+    if not isinstance(rows, list):
+        return False
+    all_words = packet.get('full_word_timeline') or []
+    mwords = sorted([w for w in all_words if w.get('speaker') == 'model'],
+                    key=lambda w: (w['start'], w['end'], w['word_id']))
+    mpos = {w['word_id']: i for i, w in enumerate(mwords)}
+    wmap = {w['word_id']: w for w in all_words}
+    changed = False
+
+    def span_words(first, last):
+        if first not in mpos or last not in mpos:
+            return None
+        a, b = mpos[first], mpos[last]
+        if b < a:
+            return None
+        return mwords[a:b + 1]
+
+    def bc_form_ok(ws):
+        if not ws:
+            return False
+        text = ''.join(str(w.get('text') or '') for w in ws).strip()
+        dur = ws[-1]['end'] - ws[0]['start']
+        return len(text) <= BACKCHANNEL_MAX_CHARS and dur <= BACKCHANNEL_MAX_DURATION_S
+
+    def align_response_start(row, u_end):
+        if row.get('classification') not in ('接管', '误接管-正常接管'):
+            return False
+        sub_id = row.get('substantive_response_start_word_id')
+        if sub_id not in mpos:
+            return False
+        rs = wmap.get(row.get('response_start_word_id'))
+        sub = wmap[sub_id]
+        if rs and rs['start'] < u_end - 0.05 and sub['start'] >= u_end - 0.05:
+            new_rs = sub_id
+            qw = wmap.get(row.get('quick_response_start_word_id'))
+            if qw and u_end - 0.05 <= qw['start'] <= sub['start']:
+                new_rs = row['quick_response_start_word_id']
+            elif qw and qw['start'] < u_end - 0.05:
+                row['quick_response_start_word_id'] = None
+            row['response_start_word_id'] = new_rs
+            return True
+        return False
+
+    # pass 1: short trigger -> BC；接管轮把误含早开口 BC 的 response_start 对齐到实质回答首词
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        uw_end = wmap.get(row.get('user_end_word_id'))
+        if not uw_end:
+            continue
+        u_end = uw_end['end']
+        bc = row.get('backchannel')
+        bc = list(bc) if isinstance(bc, list) else []
+        trigs = row.get('false_takeover_triggers')
+        trigs = trigs if isinstance(trigs, list) else []
+        new_trigs = []
+        for t in trigs:
+            if not isinstance(t, dict):
+                new_trigs.append(t)
+                continue
+            ws = span_words(t.get('start_word_id'), t.get('end_word_id'))
+            if ws and ws[0]['start'] < u_end - 0.05 and bc_form_ok(ws):
+                text = ''.join(str(w.get('text') or '') for w in ws).strip()
+                bc.append(dict(
+                    start_word_id=ws[0]['word_id'], end_word_id=ws[-1]['word_id'],
+                    reason=(f"【规则修正-原误接管触发】{ws[0]['word_id']}–{ws[-1]['word_id']}"
+                            f"「{text}」({ws[0]['start']:.2f}–{ws[-1]['end']:.2f}秒，"
+                            f"{ws[-1]['end'] - ws[0]['start']:.2f}s，{len(text)}字) 仅承接/评价、"
+                            f"满足 BC 标准，由 false_takeover_triggers 改归 backchannel；"
+                            f"原判定：{str(t.get('reason') or '').strip()}")))
+                changed = True
+            else:
+                new_trigs.append(t)
+        row['false_takeover_triggers'] = new_trigs
+        row['backchannel'] = bc
+        if align_response_start(row, u_end):
+            changed = True
+
+    # global claimed model words from all rows' existing spans
+    claimed = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for first, last in [
+            (row.get('response_start_word_id'), row.get('response_end_word_id')),
+        ] + [
+            (t.get('start_word_id'), t.get('end_word_id'))
+            for t in (row.get('false_takeover_triggers') or []) if isinstance(t, dict)
+        ] + [
+            (b.get('start_word_id'), b.get('end_word_id'))
+            for b in (row.get('backchannel') or []) if isinstance(b, dict)
+        ]:
+            ws = span_words(first, last)
+            if ws:
+                claimed.update(w['word_id'] for w in ws)
+        qw = wmap.get(row.get('quick_response_start_word_id'))
+        if qw:
+            claimed.add(qw['word_id'])
+
+    # pass 2: add missing early short BC segments；若误接管触发已清空则改判接管
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        uw_end = wmap.get(row.get('user_end_word_id'))
+        uw_start = wmap.get(row.get('user_start_word_id'))
+        if not uw_end or not uw_start:
+            continue
+        u_end, u_start = uw_end['end'], uw_start['start']
+        bc = row.get('backchannel')
+        bc = list(bc) if isinstance(bc, list) else []
+        sub_id = row.get('substantive_response_start_word_id')
+        sub_word = wmap.get(sub_id) if sub_id else None
+        cand = [w for w in mwords
+                if (u_start - 0.2) <= w['start'] < u_end - 0.05 and w['word_id'] not in claimed]
+        groups = []
+        for w in cand:
+            if groups and (w['start'] - groups[-1][-1]['end'] < 1.0):
+                groups[-1].append(w)
+            else:
+                groups.append([w])
+        for g in groups:
+            if any(w['word_id'] in claimed for w in g):
+                continue
+            if sub_word and g[0]['start'] >= sub_word['start'] - 0.05:
+                continue
+            if not bc_form_ok(g):
+                continue
+            text = ''.join(str(w.get('text') or '') for w in g).strip()
+            bc.append(dict(
+                start_word_id=g[0]['word_id'], end_word_id=g[-1]['word_id'],
+                reason=(f"【规则补录】{g[0]['word_id']}–{g[-1]['word_id']}「{text}」"
+                        f"({g[0]['start']:.2f}–{g[-1]['end']:.2f}秒，"
+                        f"{g[-1]['end'] - g[0]['start']:.2f}s，{len(text)}字) 与用户语音重叠，"
+                        f"属独立短反馈/共情承接，按 BC 规则补录。")))
+            for w in g:
+                claimed.add(w['word_id'])
+            changed = True
+        bc.sort(key=lambda b: mpos.get(b.get('start_word_id'), 999999) if isinstance(b, dict) else 999999)
+        row['backchannel'] = bc
+        label = row.get('classification')
+        if (isinstance(label, str) and label.startswith('误接管')
+                and not row.get('false_takeover_triggers')
+                and sub_word and sub_word['start'] >= u_end - 0.05):
+            row['classification'] = '接管'
+            row['response_start_word_id'] = sub_id
+            row['quick_response_start_word_id'] = None
+            row['reason'] = (str(row.get('reason') or '').strip()
+                             + ' 【BC 规则修正】原误接管触发仅由短反馈构成，已改归 backchannel；'
+                               '用户说完后有实质回答，改判为接管。').strip()
+            changed = True
+        row['has_backchannel'] = bool(row.get('has_backchannel')
+                                      or row.get('classification') == BACKCHANNEL_LABEL or bc)
+    return changed
 
 
 def validate_and_derive(packet, parsed):
@@ -663,6 +824,11 @@ def judge(packet, task_params, call=None):
             if (packet.get('model_asr') or {}).get('status') == AsrStatus.EMPTY.value:
                 _coerce_confirmed_silent_rounds(parsed)
                 record['confirmed_silent_coerced'] = True
+            else:
+                try:
+                    record['bc_rule_normalized'] = _normalize_backchannel_rules(packet, parsed)
+                except Exception as exc:
+                    _LOGGER.warning('[turn_eval] BC 规则归一化跳过: %s', exc)
             turns = validate_and_derive(packet, parsed)
         except ValueError as exc:
             record.update(validation_passed=False, error=str(exc))
