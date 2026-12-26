@@ -19,6 +19,7 @@ from device_service.config.config import Config
 from shared.infrastructure.storage import storage
 from shared.utils.time_utils import ms_to_utc8_str, MS_FMT
 from shared.utils.config_manager import config_manager
+from shared.utils.status_constants import RESULT_TYPE_REAL_TIME
 from shared.utils.audio_path_utils import wav_duration_seconds
 from shared.utils.timeline_text import build_timeline_text
 
@@ -405,6 +406,7 @@ class XiaoyilivechatV2(HarmonyDriver):
                       task_id=task_id, test_case_id=test_case_id)
             return [{
                 'success': True,
+                'result_type': RESULT_TYPE_REAL_TIME,
                 'message': '模型未回复',
                 'record_path': '',
                 'wav_path': '',
@@ -448,6 +450,7 @@ class XiaoyilivechatV2(HarmonyDriver):
                           task_id=task_id, test_case_id=test_case_id)
                 return [{
                     'success': False,
+                    'result_type': RESULT_TYPE_REAL_TIME,
                     'message': f'录屏文件拉取失败: {recv_result.stderr}',
                     'record_path': '',
                     'wav_path': '',
@@ -475,6 +478,7 @@ class XiaoyilivechatV2(HarmonyDriver):
             wav_oss_key = f'{oss_key_prefix}/{os.path.basename(wav_path)}' if wav_path else ''
             return [{
                 'success': True,
+                'result_type': RESULT_TYPE_REAL_TIME,
                 'message': 'Success',
                 'record_path': storage.build_path('case_result', record_oss_key),
                 'wav_path': storage.build_path('case_result', wav_oss_key) if wav_oss_key else '',
@@ -505,6 +509,7 @@ class XiaoyilivechatV2(HarmonyDriver):
                       task_id=task_id, test_case_id=test_case_id)
             return [{
                 'success': False,
+                'result_type': RESULT_TYPE_REAL_TIME,
                 'message': (f"获取录屏文件失败: {e} | "
                             f"device_path={device_path!r} | "
                             f"query_stdout={query_out!r} | "

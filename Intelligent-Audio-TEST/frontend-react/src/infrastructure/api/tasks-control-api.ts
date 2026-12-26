@@ -43,6 +43,8 @@ export async function reevaluateTask(
     caseIds?: string[]
     /** 空数组 = 全选（不过滤），仅显式子集时下发（对齐 ReexecuteOptionsModal INT-302 口径） */
     dimensionIds?: number[]
+    /** 结果类型子集（实时/非实时等）；空数组 = 全选（不过滤） */
+    resultTypes?: string[]
     reextractDeviceOutput?: boolean
   }
 ): Promise<TaskReevaluateResult> {
@@ -52,6 +54,7 @@ export async function reevaluateTask(
     reextract_device_output: payload.reextractDeviceOutput ?? false,
     case_ids: payload.mode === 'selected' ? (payload.caseIds ?? []) : [],
     dimension_ids: payload.dimensionIds ?? [],
+    result_types: payload.resultTypes ?? [],
     mode: payload.mode,
   })
   return toTaskReevaluateResult(dto)

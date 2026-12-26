@@ -49,6 +49,7 @@ import {
   retryTask,
   type ReexecuteScopeMode,
 } from '@/infrastructure/api/tasks-control-api'
+import { taskResultTypeLabel } from '@/domain/lib/task-result-type'
 import { updateTask } from '@/infrastructure/api/tasks-actions-api'
 import { cn } from '@/lib/utils'
 import {
@@ -156,6 +157,7 @@ export function ReexecuteScopeDialog({
   /** 标签/分组视图的展开组（默认全部收起，组头可展开；照任务详情「关联用例」口径） */
   const [openGroupKeys, setOpenGroupKeys] = useState<Set<string>>(new Set())
   const [selectedDimensionIds, setSelectedDimensionIds] = useState<number[]>([])
+  const [selectedResultTypes, setSelectedResultTypes] = useState<string[]>([])
   const [reextractDeviceOutput, setReextractDeviceOutput] = useState(false)
   /** 执行前逐目标并行/串行（仅重新执行；与任务已有 config.target_modes 同源） */
   const [targetModes, setTargetModes] = useState<Record<string, ExecutionMode>>({})
@@ -163,6 +165,8 @@ export function ReexecuteScopeDialog({
   const [submitting, setSubmitting] = useState(false)
   /** 维度候选集每次弹窗打开只初始化一次默认全选（用户后续改动不被覆盖） */
   const dimInitRef = useRef(false)
+  /** 结果类型候选集默认全选，同样只在每次弹窗打开初始化一次 */
+  const resultTypeInitRef = useRef(false)
 
   const isReevaluate = actionType === 'reevaluate'
   const reviewCount = detail?.reviewCount ?? 0
@@ -246,8 +250,25 @@ export function ReexecuteScopeDialog({
     return Array.from(dimMap, ([id, name]) => ({ id, name }))
   }, [taskCases, isReevaluate])
 
+  /** 重评估结果类型候选集 = 本任务用例聚合（task.cases[].resultTypes 去重保序） */
+  const resultTypeOptions = useMemo(() => {
+    if (!isReevaluate) return []
+    const typeSet = new Set<string>()
+    taskCases.forEach((tc) => {
+      ;(tc.resultTypes ?? []).forEach((rt) => {
+        const value = String(rt ?? '').trim()
+        if (value) typeSet.add(value)
+      })
+    })
+    return Array.from(typeSet)
+  }, [taskCases, isReevaluate])
+
   const selectedCaseSet = useMemo(() => new Set(selectedCaseIds.map(String)), [selectedCaseIds])
   const selectedDimensionSet = useMemo(() => new Set(selectedDimensionIds), [selectedDimensionIds])
+  const selectedResultTypeSet = useMemo(
+    () => new Set(selectedResultTypes),
+    [selectedResultTypes]
+  )
 
   // 弹窗每次打开重置选择域（默认「仅失败用例」、勾选/过滤/维度/提取开关清空）：
   // 选择域只属于当前打开的任务，上一任务的 scope/caseIds 不得残留到下一任务（代码审计 P2-1）。
@@ -261,6 +282,7 @@ export function ReexecuteScopeDialog({
     setCaseStatus('all')
     setOpenGroupKeys(new Set())
     setSelectedDimensionIds([])
+    setSelectedResultTypes([])
     setReextractDeviceOutput(false)
   }, [open])
 
@@ -282,6 +304,18 @@ export function ReexecuteScopeDialog({
     }
   }, [open, isReevaluate, dimensionOptions])
 
+  // 重评估结果类型默认全选（候选集就绪后初始化一次，用户改动不被后续渲染覆盖）
+  useEffect(() => {
+    if (!open) {
+      resultTypeInitRef.current = false
+      return
+    }
+    if (isReevaluate && resultTypeOptions.length > 0 && !resultTypeInitRef.current) {
+      setSelectedResultTypes(resultTypeOptions)
+      resultTypeInitRef.current = true
+    }
+  }, [open, isReevaluate, resultTypeOptions])
+
   const selectedFilteredCount = filteredCases.filter((tc) =>
     selectedCaseSet.has(String(tc.caseId))
   ).length
@@ -294,6 +328,10 @@ export function ReexecuteScopeDialog({
       // 空 dimensionIds 后端语义为「不过滤=全量重评」，与「全部取消勾选」界面意图相反，禁止该组合下发
       return false
     }
+    if (isReevaluate && resultTypeOptions.length > 0 && selectedResultTypes.length === 0) {
+      // 空 resultTypes 后端语义为「不过滤=全部结果类型」，禁止「全部取消勾选」下发
+      return false
+    }
     if (scope !== SCOPE_SELECTED) return true
     return selectedCaseIds.length > 0
   })()
@@ -301,10 +339,18 @@ export function ReexecuteScopeDialog({
   const confirmCountText = (() => {
     if (scope === SCOPE_SELECTED) {
       const n = selectedCaseIds.length
-      const dimSuffix =
-        isReevaluate && selectedDimensionIds.length < dimensionOptions.length
-          ? ` / ${selectedDimensionIds.length} 个维度`
-          : ''
+      const parts: string[] = []
+      if (isReevaluate && selectedDimensionIds.length < dimensionOptions.length) {
+        parts.push(`${selectedDimensionIds.length} 个维度`)
+      }
+      if (
+        isReevaluate &&
+        resultTypeOptions.length > 0 &&
+        selectedResultTypes.length < resultTypeOptions.length
+      ) {
+        parts.push(`${selectedResultTypes.length} 个结果类型`)
+      }
+      const dimSuffix = parts.length > 0 ? ` / ${parts.join(' / ')}` : ''
       return `（已选 ${n} 个用例${dimSuffix}）`
     }
     return ''
@@ -410,6 +456,14 @@ export function ReexecuteScopeDialog({
     )
   }
 
+  const toggleResultType = (resultType: string) => {
+    setSelectedResultTypes((prev) =>
+      prev.includes(resultType)
+        ? prev.filter((value) => value !== resultType)
+        : [...prev, resultType]
+    )
+  }
+
   /** 确认：有复核结果先弹硬确认层（§5.7），否则直发 */
   const handleConfirmClick = () => {
     if (!canConfirm) return
@@ -435,9 +489,12 @@ export function ReexecuteScopeDialog({
         // 空数组 = 全选（不过滤），仅显式子集时下发
         const dimensionIds =
           selectedDimensionIds.length === dimensionOptions.length ? [] : selectedDimensionIds
+        const resultTypes =
+          selectedResultTypes.length === resultTypeOptions.length ? [] : selectedResultTypes
         const result = await reevaluateTask(taskId, {
           ...payload,
           dimensionIds,
+          resultTypes,
           reextractDeviceOutput,
         })
         toast.success(result.message || '已发起重新评估')
@@ -698,41 +755,76 @@ export function ReexecuteScopeDialog({
               </div>
             )}
 
-            {/* 重评估追加：维度勾选网格 + 重新提取设备输出（§5.7） */}
-            {isReevaluate && dimensionOptions.length > 0 && (
-              <div className='flex flex-col gap-2 rounded-lg border bg-muted/30 p-3'>
-                <p className='text-sm font-medium'>评估维度（默认全选）</p>
-                <div className='grid gap-1.5 sm:grid-cols-2'>
-                  {dimensionOptions.map((dim) => {
-                    const checked = selectedDimensionSet.has(dim.id)
-                    return (
-                      <label
-                        key={dim.id}
-                        className={cn(
-                          'flex cursor-pointer items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-sm transition-colors',
-                          checked && 'bg-accent/40'
-                        )}
-                      >
-                        <Checkbox
-                          checked={checked}
-                          onCheckedChange={() => toggleDimension(dim.id)}
-                        />
-                        <span className='truncate'>{dim.name}</span>
-                      </label>
-                    )
-                  })}
+            {/* 重评估追加：结果类型勾选 + 维度勾选网格 + 重新提取设备输出（§5.7） */}
+            {isReevaluate && (dimensionOptions.length > 0 || resultTypeOptions.length > 0) && (
+              <>
+                {resultTypeOptions.length > 0 && (
+                  <div className='flex flex-col gap-2 rounded-lg border bg-muted/30 p-3'>
+                    <p className='text-sm font-medium'>结果类型（默认全选）</p>
+                    <p className='text-muted-foreground text-xs leading-relaxed'>
+                      仅重新评估勾选的结果类型，未勾选的结果类型保留原有评估结果
+                    </p>
+                    <div className='grid gap-1.5 sm:grid-cols-2'>
+                      {resultTypeOptions.map((resultType) => {
+                        const checked = selectedResultTypeSet.has(resultType)
+                        return (
+                          <label
+                            key={resultType}
+                            title={resultType}
+                            className={cn(
+                              'flex cursor-pointer items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-sm transition-colors',
+                              checked && 'bg-accent/40'
+                            )}
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={() => toggleResultType(resultType)}
+                            />
+                            <span className='truncate'>{taskResultTypeLabel(resultType)}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className='flex flex-col gap-2 rounded-lg border bg-muted/30 p-3'>
+                  {dimensionOptions.length > 0 && (
+                    <>
+                      <p className='text-sm font-medium'>评估维度（默认全选）</p>
+                      <div className='grid gap-1.5 sm:grid-cols-2'>
+                        {dimensionOptions.map((dim) => {
+                          const checked = selectedDimensionSet.has(dim.id)
+                          return (
+                            <label
+                              key={dim.id}
+                              className={cn(
+                                'flex cursor-pointer items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-sm transition-colors',
+                                checked && 'bg-accent/40'
+                              )}
+                            >
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={() => toggleDimension(dim.id)}
+                              />
+                              <span className='truncate'>{dim.name}</span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </>
+                  )}
+                  <label className='mt-1 flex cursor-pointer items-center gap-2 text-sm'>
+                    <Checkbox
+                      checked={reextractDeviceOutput}
+                      onCheckedChange={(v) => setReextractDeviceOutput(!!v)}
+                    />
+                    重新提取设备输出（从存档日志）
+                  </label>
+                  <span className='text-muted-foreground ml-6 text-xs'>
+                    从文件资源管理器中的存档日志重新提取设备输出数据
+                  </span>
                 </div>
-                <label className='mt-1 flex cursor-pointer items-center gap-2 text-sm'>
-                  <Checkbox
-                    checked={reextractDeviceOutput}
-                    onCheckedChange={(v) => setReextractDeviceOutput(!!v)}
-                  />
-                  重新提取设备输出（从存档日志）
-                </label>
-                <span className='text-muted-foreground ml-6 text-xs'>
-                  从文件资源管理器中的存档日志重新提取设备输出数据
-                </span>
-              </div>
+              </>
             )}
           </div>
 

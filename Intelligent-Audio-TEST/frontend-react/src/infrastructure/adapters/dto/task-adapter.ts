@@ -109,6 +109,7 @@ function toTaskCaseBrief(dto: TaskCaseBriefDto): TaskCaseBrief {
     groupName: dto.group_name,
     tags: dto.tags ?? [],
     evaluationDimensions: dto.evaluation_dimensions ?? [],
+    resultTypes: dto.result_types ?? [],
     reviewed: dto.reviewed ?? false,
     targetCount: dto.target_count ?? null,
     targets: (dto.targets ?? []).map(toTaskCaseTarget),

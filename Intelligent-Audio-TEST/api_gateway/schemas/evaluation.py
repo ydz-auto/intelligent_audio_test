@@ -191,6 +191,9 @@ class TaskReevaluateInput(APIModel):
     # INT-302：按用例+按维度选择（camelCase 直收；snake_case 由 APIModel 兼容）
     case_ids: Optional[List[str]] = Field(None, validation_alias=AliasChoices('caseIds', 'case_ids'))
     dimension_ids: Optional[List[int]] = Field(None, validation_alias=AliasChoices('dimensionIds', 'dimension_ids'))
+    # 按结果类型过滤（实时 real-time / 非实时 non-real-time 等；缺省=全部）
+    result_types: Optional[List[str]] = Field(
+        None, validation_alias=AliasChoices('resultTypes', 'result_types'))
     mode: Optional[str] = Field(None, validation_alias=AliasChoices('mode'))
 
 

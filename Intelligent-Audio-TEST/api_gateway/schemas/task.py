@@ -134,6 +134,8 @@ class TaskCaseBrief(APIModel):
     tags: List[str] = Field(default_factory=list)
     # INT-302/F3：本任务用例聚合的评估维度 [{id, name}]（重评估维度勾选候选集）
     evaluation_dimensions: List[Dict[str, Any]] = Field(default_factory=list)
+    # 本任务用例的结果类型（重评估结果类型勾选候选集，如 real-time/non-real-time）
+    result_types: List[str] = Field(default_factory=list)
     # INT-340：该用例下是否存在人工复核结果（任务详情「人工复核」标记）
     # INT-734：DB 复核表无记录时上游可能透传 null，网关容错（缺省按 False/未复核）
     # INT-755：历史任务（reviewed 字段落地前创建）上游可能缺省该键 → None，

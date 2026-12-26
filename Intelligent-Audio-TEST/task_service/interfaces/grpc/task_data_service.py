@@ -225,6 +225,7 @@ class TaskDataServiceServicer(task_grpc.TaskDataServiceServicer):
                 response_time=request.response_time,
                 error_message=request.error_message or None,
                 result_data_path=request.result_data_path or None,
+                result_type=request.result_type or None,
             )
             if not ok:
                 return self._resp(False, f'TestResult {request.result_id} not found')

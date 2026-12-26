@@ -231,6 +231,7 @@ class TaskQueryService:
                     group_name=c.get('group_name'),
                     tags=c.get('tags', []),
                     evaluation_dimensions=c.get('evaluation_dimensions', []),
+                    result_types=c.get('result_types') or [],
                     # INT-340：该用例下是否存在人工复核结果（read model 已计算，透传）
                     # INT-734：上游缺省/null 容错为 False（未复核）
                     # INT-755：历史任务上游可能缺省该键 → None，归一 False 保持 bool 契约

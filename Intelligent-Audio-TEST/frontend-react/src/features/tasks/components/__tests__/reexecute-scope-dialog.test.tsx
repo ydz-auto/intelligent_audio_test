@@ -150,4 +150,84 @@ describe('ReexecuteScopeDialog', () => {
     expect(reevaluateTaskMock.mock.calls[0][1].mode).toBe('failed_only')
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['tasks'] })
   })
+
+  it('重新评估展示任务结果类型（实时/非实时）并默认全选下发空数组', async () => {
+    useTaskDetailMock.mockReturnValue({
+      data: {
+        cases: [
+          {
+            caseId: 'case-1',
+            name: '用例1',
+            status: 'completed',
+            executionStatus: 'completed',
+            evaluationStatus: 'completed',
+            groupName: null,
+            tags: [],
+            evaluationDimensions: [],
+            resultTypes: ['real-time', 'non-real-time'],
+          },
+        ],
+        reviewCount: 0,
+      },
+      isLoading: false,
+      isError: false,
+    })
+    renderDialog('reevaluate')
+
+    expect(await screen.findByText('结果类型（默认全选）')).toBeInTheDocument()
+    const realtime = screen.getByRole('checkbox', { name: '实时' })
+    const nonRealtime = screen.getByRole('checkbox', { name: '非实时' })
+    expect(realtime).toBeChecked()
+    expect(nonRealtime).toBeChecked()
+
+    await userEvent.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => {
+      expect(reevaluateTaskMock).toHaveBeenCalledTimes(1)
+    })
+    // 全选 = 不过滤，空数组下发
+    expect(reevaluateTaskMock.mock.calls[0][1].resultTypes).toEqual([])
+  })
+
+  it('取消勾选结果类型后仅下发勾选子集，全部取消时禁用确认', async () => {
+    useTaskDetailMock.mockReturnValue({
+      data: {
+        cases: [
+          {
+            caseId: 'case-1',
+            name: '用例1',
+            status: 'completed',
+            executionStatus: 'completed',
+            evaluationStatus: 'completed',
+            groupName: null,
+            tags: [],
+            evaluationDimensions: [],
+            resultTypes: ['real-time', 'non-real-time'],
+          },
+        ],
+        reviewCount: 0,
+      },
+      isLoading: false,
+      isError: false,
+    })
+    renderDialog('reevaluate')
+
+    const realtime = await screen.findByRole('checkbox', { name: '实时' })
+    const nonRealtime = screen.getByRole('checkbox', { name: '非实时' })
+
+    await userEvent.click(realtime)
+    expect(realtime).not.toBeChecked()
+    expect(nonRealtime).toBeChecked()
+
+    await userEvent.click(screen.getByRole('button', { name: '确认' }))
+    await waitFor(() => {
+      expect(reevaluateTaskMock).toHaveBeenCalledTimes(1)
+    })
+    expect(reevaluateTaskMock.mock.calls[0][1].resultTypes).toEqual(['non-real-time'])
+
+    // 全部取消勾选：空数组语义为「不过滤」与界面意图相反，禁止提交
+    reevaluateTaskMock.mockClear()
+    await userEvent.click(nonRealtime)
+    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled()
+    expect(reevaluateTaskMock).not.toHaveBeenCalled()
+  })
 })

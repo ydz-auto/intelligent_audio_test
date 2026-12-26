@@ -11,7 +11,9 @@ P0-2 DDD 改造：从 application/handlers/reevaluation_executor.py 下沉的业
 纯业务逻辑，不依赖 infrastructure 层。ACL 访问由 Application 层编排时注入。
 """
 from typing import Any, Dict, List, Optional
-from shared.utils.status_constants import ExecutionStatus, EvaluationStatus
+from shared.utils.status_constants import (
+    ExecutionStatus, EvaluationStatus, normalize_result_type,
+)
 from shared.utils.json_utils import deserialize_algorithm_result
 from shared.utils.testcase_helpers import (
     select_adjusted_reference_params,
@@ -28,11 +30,32 @@ class ReevaluationService:
         return deserialize_algorithm_result(raw)
 
     @staticmethod
+    def normalize_result_type_set(result_types: Optional[List[str]]) -> Optional[set]:
+        """重评结果类型过滤集（None/空 = 不过滤；实时历史写法归一到 real-time）。"""
+        if not result_types:
+            return None
+        values = {
+            normalize_result_type(rt)
+            for rt in result_types
+            if str(rt or '').strip()
+        }
+        return values or None
+
+    @staticmethod
+    def effective_result_type(result: Any, full_data: Optional[dict] = None) -> str:
+        """结果行的有效结果类型：优先落库列（INT-1510 物化），旧数据回退 result_data。"""
+        raw = getattr(result, 'result_type', None)
+        if not raw and isinstance(full_data, dict):
+            raw = full_data.get('result_type')
+        return normalize_result_type(raw)
+
+    @staticmethod
     def collect_cases_all(
         test_results: List[Any],
         full_data_map: Dict[str, dict],
         task_case_map: Dict[str, Any],
         reextract_device_output: bool,
+        result_types: Optional[List[str]] = None,
     ) -> List[dict]:
         """收集所有需要重新评估的用例（all 类型）。
 
@@ -42,12 +65,16 @@ class ReevaluationService:
         执行未成功的用例（TaskCase.execution_status != completed）不参与重评：
         重评只修正评估结论，不重跑执行，执行失败的用例没有可修正的有效产出。
 
+        result_types 非空时只收集结果类型命中的结果行（None/空 = 全量）。
+
         Args:
             test_results: TestResultDTO 列表
             full_data_map: {test_case_id: full_data} 预加载的结果数据
             task_case_map: {test_case_id: tc_rel} 预加载的 TaskCaseDTO
             reextract_device_output: 是否重新提取了设备输出
+            result_types: 结果类型过滤集（如 ['real-time']）
         """
+        allowed_types = ReevaluationService.normalize_result_type_set(result_types)
         cases = []
         for result in test_results:
             if result.execution_status != ExecutionStatus.COMPLETED:
@@ -65,7 +92,11 @@ class ReevaluationService:
             # 取自身数据，避免后采集的类型覆盖先采集的参考参数。
             full_data = (full_data_map.get(str(getattr(result, 'id', '')))
                          or full_data_map.get(str(test_case_id), {}))
-            result_type = full_data.get('result_type') if full_data else None
+            if (allowed_types and ReevaluationService.effective_result_type(result, full_data)
+                    not in allowed_types):
+                continue
+            result_type = ((full_data.get('result_type') if full_data else None)
+                           or getattr(result, 'result_type', None))
 
             case_info = ReevaluationService._build_case_info(
                 result, algo_result, full_data, reextract_device_output, tc_rel, result_type
@@ -79,12 +110,15 @@ class ReevaluationService:
         full_data_map: Dict[str, dict],
         task_case_map: Dict[str, Any],
         reextract_device_output: bool,
+        result_types: Optional[List[str]] = None,
     ) -> List[dict]:
         """收集评估失败的用例（failed 类型）。
 
         纯业务逻辑：execution_status == completed 且 evaluation_status == failed。
         执行未成功的用例同样不参与重评（口径同 collect_cases_all）。
+        result_types 非空时只收集结果类型命中的结果行（None/空 = 全量）。
         """
+        allowed_types = ReevaluationService.normalize_result_type_set(result_types)
         cases = []
         for result in test_results:
             if result.execution_status != ExecutionStatus.COMPLETED:
@@ -103,7 +137,12 @@ class ReevaluationService:
             # 口径同 collect_cases_all：按 result.id 优先取本结果自身数据
             full_data = (full_data_map.get(str(getattr(result, 'id', '')))
                          or full_data_map.get(str(test_case_id), {}))
-            result_type = full_data.get('result_type', 'unknown') if full_data else 'unknown'
+            if (allowed_types and ReevaluationService.effective_result_type(result, full_data)
+                    not in allowed_types):
+                continue
+            result_type = ((full_data.get('result_type') if full_data else None)
+                           or getattr(result, 'result_type', None)
+                           or 'unknown')
 
             case_info = ReevaluationService._build_case_info(
                 result, algo_result, full_data, reextract_device_output, tc_rel, result_type

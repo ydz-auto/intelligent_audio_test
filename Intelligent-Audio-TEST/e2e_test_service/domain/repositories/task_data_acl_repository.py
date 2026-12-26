@@ -52,8 +52,9 @@ class TaskDataAclRepository(ABC):
                                    execution_status: Optional[str] = None,
                                    response_time: Optional[int] = None,
                                    error_message: Optional[str] = None,
-                                   result_data_path: Optional[str] = None) -> bool:
-        """一次性更新 TestResult 终态字段（algorithm_result/execution_status/response_time/error_message/result_data_path）"""
+                                   result_data_path: Optional[str] = None,
+                                   result_type: Optional[str] = None) -> bool:
+        """一次性更新 TestResult 终态字段（algorithm_result/execution_status/response_time/error_message/result_data_path/result_type）"""
 
     @abstractmethod
     def get_task_case_by_ids(self, task_id: str,

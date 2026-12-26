@@ -156,7 +156,8 @@ class TaskDataAclRepositoryImpl(TaskDataAclRepository):
                                    execution_status: Optional[str] = None,
                                    response_time: Optional[int] = None,
                                    error_message: Optional[str] = None,
-                                   result_data_path: Optional[str] = None) -> bool:
+                                   result_data_path: Optional[str] = None,
+                                   result_type: Optional[str] = None) -> bool:
         """一次性更新 TestResult 终态字段（等价单条 UPDATE）"""
         from shared.clients.grpc_clients import get_task_data_service_stub
         from shared.proto import task_service_pb2 as task_pb
@@ -170,6 +171,7 @@ class TaskDataAclRepositoryImpl(TaskDataAclRepository):
                     response_time=int(response_time) if response_time is not None else 0,
                     error_message=error_message or '',
                     result_data_path=result_data_path or '',
+                    result_type=result_type or '',
                 )
             )
             if not resp.success:

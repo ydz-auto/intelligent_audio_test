@@ -805,11 +805,12 @@ class DeviceResultServiceServicer(e2e_grpc.DeviceResultServiceServicer):
             execution_status = reextract_config.get('execution_status', ExecutionStatus.COMPLETED)
             evaluation_status = reextract_config.get('evaluation_status')
             case_ids = reextract_config.get('case_ids') or []
+            result_types = reextract_config.get('result_types') or None
 
             reextractor = get_device_result_reextractor()
             result = reextractor.reextract_for_task(
                 task_id, execution_status=execution_status, evaluation_status=evaluation_status,
-                case_ids=case_ids,
+                case_ids=case_ids, result_types=result_types,
             )
             return e2e_pb.ReextractResultResponse(
                 success=True, message="ok", data=_dumps(result)

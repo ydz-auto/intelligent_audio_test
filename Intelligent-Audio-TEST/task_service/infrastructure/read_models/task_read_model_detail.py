@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import logging
 from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import selectinload
@@ -20,6 +21,8 @@ from task_service.domain.services.task_case_stats import (
     case_level_counts,
 )
 from task_service.infrastructure.persistence.models import Task, TaskCase
+
+logger = logging.getLogger(__name__)
 
 
 class TaskDetailReadModelMixin:
@@ -54,6 +57,24 @@ class TaskDetailReadModelMixin:
                 if isinstance(ev, dict):
                     _collect(ev.get('dimensions'))
         return list(seen.values())
+
+    @staticmethod
+    def group_result_types_by_case(rows) -> Dict[str, list]:
+        """按用例聚合结果类型（重评估「结果类型」候选集，去重保序）。
+
+        rows 为 (test_case_id, result_type) 二元组序列；NULL/空串归一缺值哨兵
+        ``default``，实时历史写法归一 ``real-time``（与评估侧过滤口径一致）。
+        """
+        from shared.utils.status_constants import normalize_result_type
+
+        grouped: Dict[str, list] = {}
+        for case_id, raw_type in rows:
+            key = str(case_id)
+            value = normalize_result_type(raw_type)
+            bucket = grouped.setdefault(key, [])
+            if value not in bucket:
+                bucket.append(value)
+        return grouped
 
     @staticmethod
     def extract_case_rounds_count(config) -> int:
@@ -158,6 +179,35 @@ class TaskDetailReadModelMixin:
                 case_reviewed[cid] = True
 
         cases = []
+        # 按用例聚合结果类型（重评估按结果类型筛选的候选集）：仅已完成执行、
+        # 未排除/未逻辑删除的结果行参与（与重评收集口径一致）。
+        # 候选集是详情增强字段，读取失败（如精简表结构/历史库）降级为空，不阻断详情；
+        # 用 savepoint 包住可选查询，失败只回滚该段，不污染外层详情事务。
+        task_id_value = task.id
+        result_types_by_case: Dict[str, list] = {}
+        try:
+            from shared.utils.status_constants import ExecutionStatus
+            from task_service.infrastructure.persistence.models import TaskCherryPickRelation
+            with session.begin_nested():
+                container_ids = [
+                    row[0] for row in session.query(TaskCherryPickRelation.result_id).filter(
+                        TaskCherryPickRelation.cherry_pick_task_id == task_id_value,
+                    ).all() if row[0] is not None
+                ]
+                rt_filter = (
+                    TestResult.id.in_(container_ids) if container_ids
+                    else TestResult.task_id == task_id_value
+                )
+                rt_rows = session.query(TestResult.test_case_id, TestResult.result_type).filter(
+                    rt_filter,
+                    TestResult.excluded.is_(False),
+                    TestResult.deleted.is_(False),
+                    TestResult.execution_status == ExecutionStatus.COMPLETED,
+                ).order_by(TestResult.id).all()
+                result_types_by_case = self.group_result_types_by_case(rt_rows)
+        except Exception as e:
+            logger.warning('聚合任务详情结果类型候选集失败（降级为空）: task_id=%s, err=%s',
+                           task_id_value, e)
         # INT-305：移除留痕行（error_message = '用例已被移除'）从详情剔除
         task_cases = session.query(TaskCase).filter(
             TaskCase.task_id == task.id,
@@ -199,6 +249,8 @@ class TaskDetailReadModelMixin:
                 # INT-302/F3：本任务用例聚合的评估维度（重评估维度勾选候选集）
                 'evaluation_dimensions': self.extract_case_evaluation_dimensions(
                     case_info.config if case_info else None),
+                # 本任务用例的结果类型（重评估结果类型勾选候选集）
+                'result_types': result_types_by_case.get(str(case_id), []),
                 # INT-340：该用例下是否存在人工复核结果（任务详情「人工复核」标记）
                 'reviewed': bool(case_reviewed.get(case_id)),
                 # 用例级执行目标（API/设备）明细：详情内可逐目标对比

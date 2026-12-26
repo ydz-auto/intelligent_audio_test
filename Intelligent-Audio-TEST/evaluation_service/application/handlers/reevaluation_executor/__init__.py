@@ -151,6 +151,9 @@ class ReevaluationExecutor:
                 'options': {
                     'case_ids': [str(c) for c in (options.get('case_ids') or [])],
                     'dimension_ids': [int(d) for d in (options.get('dimension_ids') or [])],
+                    # 结果类型过滤（实时/非实时等）：空列表 = 不过滤（全量）
+                    'result_types': [str(t).strip() for t in (options.get('result_types') or [])
+                                     if str(t).strip()],
                     'mode': options.get('mode') or REEVALUATE_SCOPE_ALL,
                     'explicit_case_ids': explicit_case_ids,
                     'manage_task_status': manage_task_status,
@@ -248,6 +251,8 @@ class ReevaluationExecutor:
         reeval_options = reeval_options or {}
         scope_case_ids = [str(c) for c in (reeval_options.get('case_ids') or [])]
         scope_dimension_ids = [int(d) for d in (reeval_options.get('dimension_ids') or [])]
+        scope_result_types = [str(t).strip() for t in (reeval_options.get('result_types') or [])
+                              if str(t).strip()]
         explicit_case_ids = [str(c) for c in (reeval_options.get('explicit_case_ids') or [])]
         manage_task_status = reeval_options.get('manage_task_status', True) is not False
         success = False
@@ -268,9 +273,11 @@ class ReevaluationExecutor:
 
             # 1. 重新提取设备输出（如果需要）
             if reextract_device_output:
-                # INT-302：selected 范围把 case_ids 透传到设备重提取，避免整任务重提
+                # INT-302：selected 范围把 case_ids 透传到设备重提取，避免整任务重提；
+                # result_types 同样透传，未选结果类型保留原结果与评估
                 test_results = self._reextract_device_output(
-                    task_id, reevaluate_type, scope_case_ids)
+                    task_id, reevaluate_type, scope_case_ids,
+                    result_types=scope_result_types)
             else:
                 # P1.4: 通过 gRPC 读 TestResult
                 test_results = task_acl_repository.get_test_results_by_task_and_case(task_id=task_id)
@@ -289,11 +296,13 @@ class ReevaluationExecutor:
                 )
             elif reevaluate_type == REEVALUATE_TYPE_ALL:
                 cases_to_reevaluate = self._collect_reevaluation_cases_all(
-                    task_id, test_results, reextract_device_output
+                    task_id, test_results, reextract_device_output,
+                    result_types=scope_result_types,
                 )
             elif reevaluate_type == REEVALUATE_TYPE_FAILED:
                 cases_to_reevaluate = self._collect_reevaluation_cases_failed(
-                    task_id, test_results, reextract_device_output
+                    task_id, test_results, reextract_device_output,
+                    result_types=scope_result_types,
                 )
             else:
                 cases_to_reevaluate = []
@@ -356,10 +365,12 @@ class ReevaluationExecutor:
             self._on_complete(task_id, success, submitted_cases=submitted_count,
                               manage_task_status=manage_task_status)
 
-    def _reextract_device_output(self, task_id, reevaluate_type, case_ids=None):
-        """通过 ACL 仓储重新提取设备输出（case_ids 非空时仅重提选中用例）"""
+    def _reextract_device_output(self, task_id, reevaluate_type, case_ids=None, result_types=None):
+        """通过 ACL 仓储重新提取设备输出（case_ids 非空时仅重提选中用例；
+        result_types 非空时仅重提选中结果类型）"""
         reextract_result = device_result_acl_repository.reextract_result(
-            task_id, reevaluate_type, case_ids=case_ids or None)
+            task_id, reevaluate_type, case_ids=case_ids or None,
+            result_types=result_types or None)
 
         if not reextract_result.get('success'):
             log_and_emit('WARNING', 'reevaluator',
@@ -374,11 +385,13 @@ class ReevaluationExecutor:
         test_results = task_acl_repository.get_test_results_by_task_and_case(task_id=task_id)
         return test_results
 
-    def _collect_reevaluation_cases_all(self, task_id, test_results, reextract_device_output):
+    def _collect_reevaluation_cases_all(self, task_id, test_results, reextract_device_output,
+                                        result_types=None):
         """收集所有需要重新评估的用例（all 类型）— Application 层编排。
 
         P0-2 DDD: 业务规则下沉到 domain/services/reevaluation_service.py。
         Application 只负责：预加载数据（full_data、TaskCase）+ 调用 Domain Service。
+        result_types 非空时按结果类型过滤（实时/非实时等）。
         """
         # 1. 预加载 full_data 和 TaskCase（基础设施访问）
         full_data_map = {}
@@ -403,13 +416,16 @@ class ReevaluationExecutor:
 
         # 2. 调用 Domain Service 做业务判断（纯逻辑）
         return reevaluation_service.collect_cases_all(
-            test_results, full_data_map, task_case_map, reextract_device_output
+            test_results, full_data_map, task_case_map, reextract_device_output,
+            result_types=result_types,
         )
 
-    def _collect_reevaluation_cases_failed(self, task_id, test_results, reextract_device_output):
+    def _collect_reevaluation_cases_failed(self, task_id, test_results, reextract_device_output,
+                                           result_types=None):
         """收集评估失败的用例（failed 类型）— Application 层编排。
 
         P0-2 DDD: 业务规则下沉到 domain/services/reevaluation_service.py。
+        result_types 非空时按结果类型过滤（实时/非实时等）。
         """
         # 1. 预加载 full_data 和 TaskCase
         full_data_map = {}
@@ -433,7 +449,8 @@ class ReevaluationExecutor:
 
         # 2. 调用 Domain Service
         return reevaluation_service.collect_cases_failed(
-            test_results, full_data_map, task_case_map, reextract_device_output
+            test_results, full_data_map, task_case_map, reextract_device_output,
+            result_types=result_types,
         )
 
     def _collect_cases_explicit(self, task_id, test_results, case_ids, reextract_device_output):

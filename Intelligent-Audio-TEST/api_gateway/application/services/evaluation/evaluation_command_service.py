@@ -573,6 +573,11 @@ class EvaluationCommandService:
             reeval_options['case_ids'] = [str(c) for c in req.case_ids]
         if req.dimension_ids:
             reeval_options['dimension_ids'] = [int(d) for d in req.dimension_ids]
+        # 按结果类型过滤（实时/非实时等）：仅显式携带非空集时下发，缺省全量
+        if req.result_types:
+            cleaned_result_types = [str(t).strip() for t in req.result_types if str(t).strip()]
+            if cleaned_result_types:
+                reeval_options['result_types'] = cleaned_result_types
 
         # 通过 task_config_service 获取任务信息（替代 get_db_session().get(Task, task_id)）
         task_result = _task_acl.get_task_detail(task_id)

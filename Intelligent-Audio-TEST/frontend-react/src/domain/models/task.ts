@@ -148,6 +148,8 @@ export interface TaskCaseBrief {
   groupName: string | null
   tags: string[]
   evaluationDimensions: Array<{ id: number | string; name: string }>
+  /** 本任务用例的结果类型（重评估结果类型勾选候选集，如 real-time/non-real-time） */
+  resultTypes?: string[]
   /** INT-734：该用例下是否存在人工复核结果（驱动「人工复核」Badge 显隐，19 规范 §3.5） */
   reviewed: boolean
   /** 用例级执行目标数（一个用例 × 多 API/设备；执行行已合并进 targets） */

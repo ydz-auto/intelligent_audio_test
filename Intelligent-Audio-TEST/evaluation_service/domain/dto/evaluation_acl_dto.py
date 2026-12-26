@@ -24,6 +24,8 @@ class TestResultDTO:
     algorithm_type: Optional[str] = None
     algorithm_result: Any = None
     result_data: Any = None
+    # 结果类型（realtime/final/real-time/non-real-time…；NULL=待补充桶）
+    result_type: Optional[str] = None
     execution_status: Optional[str] = None
     evaluation_status: Optional[str] = None
     response_time: Optional[float] = None

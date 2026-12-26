@@ -144,7 +144,8 @@ class E2EAggregator:
                 logger.warning("聚合回填失败告警发送失败（忽略）: %s", alert_err, exc_info=True)
 
     def update_test_result(self, result_id, algo_result, execution_status, response_time=0,
-                           error_message=None, task_id=None, result_data_path=None):
+                           error_message=None, task_id=None, result_data_path=None,
+                           result_type=None):
         """更新已存在的 TestResult 记录"""
         # DEBUG: 记录写入前的 algo_result 状态
         _rounds_dbg = algo_result.get('rounds', []) if isinstance(algo_result, dict) else []
@@ -156,7 +157,7 @@ class E2EAggregator:
             task_id=task_id
         )
         # 通过 ACL 仓储一次性更新终态字段（等价 V9.7.10 的单条 UPDATE：
-        # algorithm_result / execution_status / response_time / error_message / result_data_path）
+        # algorithm_result / execution_status / response_time / error_message / result_data_path / result_type）
         self._task_data_repo.update_test_result_outcome(
             int(result_id),
             algorithm_result=_dumps(algo_result) if algo_result else None,
@@ -164,6 +165,7 @@ class E2EAggregator:
             response_time=int(response_time or 0),
             error_message=error_message,
             result_data_path=result_data_path,
+            result_type=result_type,
         )
 
     def process_results(self, task_id, case_name, tc_rel_id, test_case_id, all_results, case_config=None,

@@ -54,11 +54,12 @@ class DeviceResultAclRepository:
             return all_results
 
     def reextract_result(self, task_id: str, reevaluate_type: str = 'all',
-                         case_ids=None) -> Dict[str, Any]:
+                         case_ids=None, result_types=None) -> Dict[str, Any]:
         """重新提取设备输出
 
         case_ids 非空时只重提取选中用例（设备侧按其圈定范围且忽略执行/评估状态过滤），
         避免选择用例重评退化为整任务重提取。
+        result_types 非空时只重提取指定结果类型（如 real-time），其余类型结果保留不动。
         """
         from shared.proto import device_service_pb2
         from shared.utils.status_constants import EvaluationStatus
@@ -68,6 +69,8 @@ class DeviceResultAclRepository:
             }
             if case_ids:
                 config['case_ids'] = [str(c) for c in case_ids]
+            if result_types:
+                config['result_types'] = [str(t).strip() for t in result_types if str(t).strip()]
             resp = self._get_stub().ReextractResult(
                 device_service_pb2.ReextractResultRequest(
                     task_id=str(task_id),

@@ -459,10 +459,12 @@ class TestReevaluateDimensionSelection:
                       options={'case_ids': ['c1', 'c2'], 'dimension_ids': [7], 'mode': 'selected'})
             ex.submit(2, reextract_device_output=False, reevaluate_type='all')
         assert ex.reevaluation_queue[0]['options'] == {
-            'case_ids': ['c1', 'c2'], 'dimension_ids': [7], 'mode': 'selected',
+            'case_ids': ['c1', 'c2'], 'dimension_ids': [7], 'result_types': [],
+            'mode': 'selected',
             'explicit_case_ids': [], 'manage_task_status': True}
         assert ex.reevaluation_queue[1]['options'] == {
-            'case_ids': [], 'dimension_ids': [], 'mode': 'all',
+            'case_ids': [], 'dimension_ids': [], 'result_types': [],
+            'mode': 'all',
             'explicit_case_ids': [], 'manage_task_status': True}
 
     def test_submit_selected_empty_case_ids_rejected(self):

@@ -116,6 +116,21 @@ def is_real_time_result_type(value) -> bool:
     """结果类型是否为实时（兼容 real_time/realtime 历史写法）。"""
     return str(value or '').strip().lower() in _REAL_TIME_RESULT_TYPE_ALIASES
 
+
+def normalize_result_type(value) -> str:
+    """结果类型规范化（产品口径仅三类：real-time / non-real-time / default）。
+
+    - real-time / realtime / real_time → ``real-time``；
+    - ``non-real-time`` → ``non-real-time``；
+    - 其余（空值、NULL、api/e2e/final 等非结果类型通道标记）→ ``default``。
+    """
+    text = str(value or '').strip().lower()
+    if text in _REAL_TIME_RESULT_TYPE_ALIASES:
+        return RESULT_TYPE_REAL_TIME
+    if text == RESULT_TYPE_NON_REAL_TIME:
+        return RESULT_TYPE_NON_REAL_TIME
+    return RESULT_TYPE_PENDING
+
 # 执行终态状态集合（completed/failed；ExecutionStatus 无 SKIPPED）
 FINISHED_EXECUTION_STATUSES = frozenset({ExecutionStatus.COMPLETED, ExecutionStatus.FAILED})
 

@@ -5,6 +5,7 @@ from shared.utils.status_constants import (
     RESULT_TYPE_E2E,
     ExecutionStatus,
     EvaluationStatus,
+    normalize_result_type,
 )
 
 logger = logging.getLogger(__name__)
@@ -165,7 +166,7 @@ class DeviceResultReextractor:
     """
 
     def reextract_for_task(self, task_id, execution_status=ExecutionStatus.COMPLETED, evaluation_status=None,
-                           case_ids=None):
+                           case_ids=None, result_types=None):
         """重新提取任务的设备输出
 
         Args:
@@ -173,6 +174,7 @@ class DeviceResultReextractor:
             execution_status: 用例执行状态筛选 (默认: 'completed')；显式指定 case_ids 时忽略
             evaluation_status: 评估状态筛选 (可选: 'failed', 'passed', 等)；显式指定 case_ids 时忽略
             case_ids: 单选用例重提取范围；为空表示整任务
+            result_types: 指定结果类型（如 ['real-time']）；为空表示全部类型
 
         Returns:
             dict: {
@@ -204,7 +206,8 @@ class DeviceResultReextractor:
 
             reextracted_cases = []
             for tc_rel in tc_relations:
-                case_result = self._reextract_single_case(task_id, tc_rel, device_map)
+                case_result = self._reextract_single_case(
+                    task_id, tc_rel, device_map, result_types=result_types)
                 if case_result:
                     reextracted_cases.append(case_result)
 
@@ -281,10 +284,17 @@ class DeviceResultReextractor:
             filtered.append(tc)
         return filtered
 
-    def _reextract_single_case(self, task_id, tc_rel, device_map):
-        """重新提取单个用例的所有设备结果"""
+    def _reextract_single_case(self, task_id, tc_rel, device_map, result_types=None):
+        """重新提取单个用例的所有设备结果（result_types 非空时仅替换指定结果类型）"""
         from device_service.infrastructure.acl.task_data_acl_repository import task_data_acl_repository
         from device_service.infrastructure.acl.testcase_acl_repository import testcase_acl_repository
+
+        # 结果类型过滤集（None/空 = 全部类型）
+        allowed_types = None
+        if result_types:
+            allowed_types = {
+                normalize_result_type(t) for t in result_types if str(t or '').strip()
+            } or None
 
         # tc_rel 现在是 dict（来自 ACL 仓储 GetTaskCaseByIds）
         test_case_id = tc_rel.get('test_case_id')
@@ -328,18 +338,30 @@ class DeviceResultReextractor:
             new_result_ids = self._process_extracted_results(
                 task_id, test_case_id, device_id, algorithm_type,
                 extracted_results, driver_type, original_reference_params,
-                (adjusted_reference_params or {}).get(device_id)
+                (adjusted_reference_params or {}).get(device_id),
+                allowed_types=allowed_types,
             )
 
-            old_ids = [r.get('id') for r in existing_result_map.get(device_id, [])]
+            # 仅清退被替换类型对应的旧结果；未选类型的结果保留不动
+            old_ids = [
+                r.get('id') for r in existing_result_map.get(device_id, [])
+                if allowed_types is None or self._result_dict_type(r) in allowed_types
+            ]
             # 原子替换：仅当本次确实产出新结果时才清退旧结果并把用例评估状态置 pending；
             # 提取失败/无成功结果时保留旧结果，避免一次失败的重提取把有效结果清空。
             if new_result_ids:
                 self._replace_old_results(old_ids, tc_rel, task_id, test_case_id, device_id)
+                replaced_types = [
+                    er.get('result_type') for er in extracted_results
+                    if er and er.get('success') and (
+                        allowed_types is None
+                        or normalize_result_type(er.get('result_type')) in allowed_types
+                    )
+                ]
                 case_result = {
                     'test_case_id': test_case_id,
                     'device_id': device_id,
-                    'result_types': [er.get('result_type') for er in extracted_results if er and er.get('success')],
+                    'result_types': replaced_types,
                     'old_result_ids': old_ids,
                     'new_result_ids': new_result_ids
                 }
@@ -356,6 +378,14 @@ class DeviceResultReextractor:
             if did:
                 result_map.setdefault(did, []).append(result)
         return result_map
+
+    @staticmethod
+    def _result_dict_type(result):
+        """已有结果 dict 的有效结果类型（优先落库列，旧数据回退 result_data）。"""
+        raw = result.get('result_type')
+        if not raw and isinstance(result.get('result_data'), dict):
+            raw = result.get('result_data').get('result_type')
+        return normalize_result_type(raw)
 
     def _extract_adjusted_reference_params(self, existing_results):
         """从已有结果中提取 adjusted_reference_params（按设备分组，避免多设备参考互串）"""
@@ -389,14 +419,18 @@ class DeviceResultReextractor:
 
     def _process_extracted_results(self, task_id, test_case_id, device_id, algorithm_type,
                                    extracted_results, driver_type,
-                                   original_reference_params, adjusted_reference_params):
-        """处理提取结果列表，返回 new_result_ids"""
+                                   original_reference_params, adjusted_reference_params,
+                                   allowed_types=None):
+        """处理提取结果列表，返回 new_result_ids（allowed_types 非空时只保留选中类型）"""
         new_result_ids = []
         for extracted_result in extracted_results:
             if not extracted_result or not extracted_result.get('success'):
                 continue
 
             result_type = extracted_result.get('result_type', 'unknown')
+            if (allowed_types is not None
+                    and normalize_result_type(result_type) not in allowed_types):
+                continue
             converted_result = _convert_device_output_to_algorithm_result(
                 algorithm_type, extracted_result, driver_type
             )

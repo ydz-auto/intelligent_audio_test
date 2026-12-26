@@ -139,6 +139,7 @@ class FinalizationMixin:
                 error_message=None if device_success else "多轮测试存在失败轮次",
                 task_id=task_id,
                 result_data_path=result_data_path or None,
+                result_type=result_type,
             )
             _final_out = final_algo_result.get('rounds', [{}])[0].get('output', {})
             self._log(

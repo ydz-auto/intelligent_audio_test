@@ -1083,6 +1083,7 @@ message UpdateTestResultOutcomeRequest {
   int32 response_time = 4;      // 响应时间 (ms)
   string error_message = 5;     // 错误信息（可为空）
   string result_data_path = 6;  // 结果数据文件路径（为空则不更新该列）
+  string result_type = 7;       // 结果类型（real-time/non-real-time…；为空则不更新该列）
 }
 message UpdateTaskStatusRequest {
   int32 task_id = 1;

@@ -126,6 +126,7 @@ const detailDto: TaskDetailDto = {
       group_name: '分组A',
       tags: ['回归'],
       evaluation_dimensions: [{ id: 72, name: '逐轮话轮评估' }],
+      result_types: ['real-time', 'non-real-time'],
       reviewed: true,
       target_count: 1,
       targets: [
@@ -233,6 +234,7 @@ describe('toTaskDetail', () => {
     expect(brief.roundsCount).toBe(2)
     expect(brief.groupName).toBe('分组A')
     expect(brief.evaluationDimensions).toEqual([{ id: 72, name: '逐轮话轮评估' }])
+    expect(brief.resultTypes).toEqual(['real-time', 'non-real-time'])
     expect(brief.reviewed).toBe(true)
     expect(brief.targetCount).toBe(1)
 

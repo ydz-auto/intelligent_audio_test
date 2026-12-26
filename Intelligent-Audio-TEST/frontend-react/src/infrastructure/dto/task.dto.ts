@@ -152,6 +152,8 @@ export interface TaskCaseBriefDto {
   group_name: string | null
   tags: string[]
   evaluation_dimensions: Array<{ id: number | string; name: string }>
+  /** 本任务用例的结果类型（重评估结果类型勾选候选集，如 real-time/non-real-time；可缺省） */
+  result_types?: string[]
   /** INT-734/755：该用例下是否存在人工复核结果（上游可缺省 → 容错 false） */
   reviewed?: boolean | null
   /** 用例级执行目标数 + 目标明细（后端按用例合并，执行行不再重复出条） */

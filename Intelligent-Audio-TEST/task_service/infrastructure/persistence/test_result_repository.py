@@ -294,12 +294,13 @@ class TestResultRepository(TestResultRepositoryABC):
         response_time: Optional[int] = None,
         error_message: Optional[str] = None,
         result_data_path: Optional[str] = None,
+        result_type: Optional[str] = None,
     ) -> bool:
         """一次性更新 TestResult 的终态字段（outcome 字段集）。
 
         与 V9.7.10 e2e_aggregator 的单条 UPDATE 等价：
         algorithm_result / execution_status / response_time / error_message 总是写入（None → NULL），
-        result_data_path 仅在非 None 时写入。
+        result_data_path / result_type 仅在非 None 时写入。
         """
         session = get_db_session()
         try:
@@ -312,6 +313,8 @@ class TestResultRepository(TestResultRepositoryABC):
             po.error_message = error_message
             if result_data_path is not None:
                 po.result_data_path = result_data_path
+            if result_type is not None:
+                po.result_type = result_type
             session.flush()
             session.commit()
             return True
