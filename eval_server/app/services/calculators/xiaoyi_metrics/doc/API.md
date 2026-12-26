@@ -583,24 +583,37 @@
 | 参数                | 类型   | 必填 | 说明                                                          |
 | ----------------- | ---- | -- | ----------------------------------------------------------- |
 | `user_wav`        | str  | 是  | 用户通道音频路径（含环境声 + 用户询问）                                      |
-| `ai_wav`          | str  | 是  | 模型回复音频路径（被判定对象）                                             |
-| `played_audios`   | str/list | 是  | 本轮被播放的环境声音频（FFT 互相关定位起止时间戳）                              |
+| `ai_wav`          | str  | 是  | 模型回复音频路径（含第一轮环境声触发的回复与第二轮正式回复）                          |
+| `played_audios`   | str/list | 否  | 兼容旧接口参数（新版评估/时延不再依赖 FFT 波形对齐）                          |
 | `correctAnswer`   | str  | 是  | 正确答案（参考内容文本）                                                 |
 | `env_type`        | bool/int | 否  | `false/0` → non_semantic（噪声：判断声音类型识别）；`true/1` → semantic（含语义：判断内容理解） |
+| `events`          | list/dict/str | 否 | 接口事件日志（含 `response.audio_transcript.delta` 的 `t_ms`），用于计算文本时延；未传时 `text_latency_ms=null` |
+| `input_audio_done_ms` | float | 否 | 第二轮输入音频最后非静音帧推送完成时间；缺省按 `user_wav` 最后非静音帧估算 |
 | `model`           | str  | 否  | LLM 模型名，缺省读 `config.LLM_JUDGE`                            |
 | `max_tokens`      | int  | 否  | 最大输出 token，默认 4096                                       |
 | `temperature`     | float | 否  | 采样温度，默认 0.1                                              |
+
+> **评估口径（2026-12 新版）**：完整音频做词级 ASR → 通过问句锚点只取第二轮用户询问词，并只取问句开始后的模型回复词（排除第一轮环境音与第一轮模型回复）→ 将第二轮词级时间线以文本形式送 LLM 对比 `correctAnswer` 判定/评分（不再把整段 `ai_wav` 音频送多模态 LLM）。音频时延 = 模型回复首词 `start_ms` − 用户询问末词 `end_ms`；文本时延 = r2 模型回复首字 transcript delta 时间 − r2 输入音频最后非静音帧完成时间。负时延单独记录、不计入统计，不影响内容评分。
 
 ### 出参
 
 ```json
 {
   "understand_correct": true,       // 模型对环境音内容的理解是否正确
-  "response_latency_ms": 1200.0,    // 用户询问结束 → 模型首字开始（毫秒）
+  "response_latency_ms": 1200.0,    // 音频时延：模型回复首词 start_ms − 用户询问末词 end_ms
+  "text_latency_ms": 950.0,         // 文本时延：首字 transcript delta − 输入音频最后非静音帧完成时间（无 events 时为 null）
+  "raw_response_latency_ms": null,  // 负时延时的原始值（response_latency_ms 置 null，不计入统计）
+  "raw_text_latency_ms": null,      // 文本时延负值时的原始值
+  "char_return_ms": 12150.0,        // 首字 transcript delta 返回时间
+  "input_audio_done_ms": 11200.0,   // 输入音频完成时间
+  "user_question_start_ms": 10000.0,
+  "user_question_end_ms": 11200.0,
+  "model_first_word_start_ms": 12000.0,
+  "query_asr": "刚才是什么声音",      // 仅第二轮用户询问
+  "ai_answer": "我这边没有听到声音哦", // 仅第二轮模型回复
   "score": 5,                        // LLM 内容评分（1-5）
   "reason": "模型正确识别出门铃声并给出了准确回应",
   "env_type": 0,                     // 回显
-  "interaction_text": "...",
   "message": "OK"
 }
 ```

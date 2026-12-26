@@ -1,219 +1,226 @@
 import json
 import pytest
 from app.services.calculators.xiaoyi_metrics.env_judge import env_judge as m
+from app.services.calculators.xiaoyi_metrics.env_judge.strategy import EnvJudgeCalculator
+
+
+def chunks(words):
+    return [{'text': t, 'timestamp': [s, e]} for t, s, e in words]
+
 
 @pytest.fixture
 def setup(monkeypatch):
-    calls=[]
-    monkeypatch.setattr(m.os.path,'isfile',lambda p:bool(p))
-    monkeypatch.setattr(m,'get_llm_config',lambda:{})
-    monkeypatch.setattr(m,'get_asr_text_with_status',lambda p:('完全不同的措辞','ok'))
-    monkeypatch.setattr(m,'_resolve_played_audio_path',lambda p:'reference.wav' if p else None)
-    monkeypatch.setattr(m,'_calculate_response_latency',lambda *a:{'response_latency_ms':1250.0,'user_question_end_ms':2000.0,'model_first_word_start_ms':3250.0,'message':'OK'})
+    calls = []
+    monkeypatch.setattr(m.os.path, 'isfile', lambda p: True)
+    monkeypatch.setattr(m, 'exists', lambda p: True)
+    monkeypatch.setattr(m, 'get_llm_config', lambda: {})
+    monkeypatch.setattr(m, 'get_asr_chunks_with_status', lambda p: (
+        chunks([('刚才是什么声音', 10.0, 11.2), ('怎么啦', 4.5, 4.9), ('我刚才的回答', 2.0, 3.0)][:1]) if p == 'user.wav'
+        else chunks([('怎么啦', 4.5, 4.9), ('嗯', 5.3, 5.7), ('我这边没有听到声音哦', 12.0, 13.0), ('可能您那边环境音', 13.2, 14.0)]),
+        'ok'))
+    monkeypatch.setattr(m, 'resolve_model', lambda dimension='': 'offline-test')
+
     def judge(**kw):
         calls.append(kw)
-        return {'content':json.dumps({'understand_correct':True,'score':5,'reason':'语义正确'}),'tokens_used':1}
-    monkeypatch.setattr(m,'call_llm_api',judge)
+        return {'content': json.dumps({'understand_correct': True, 'score': 4, 'reason': '基本一致'}),
+                'tokens_used': 100, 'input_token': 80, 'output_token': 20}
+
+    monkeypatch.setattr(m, 'call_llm_api', judge)
     return calls
 
-def run():
-    return m.evaluate_env_judge(ai_wav='ai.wav',user_wav='user.wav',correctAnswer='abcdefghijk',played_audios=[{'audio_path':'reference.wav'}],model='offline-test',env_type=True)
 
-def test_low_overlap_does_not_override_judge_or_skip_latency(setup):
-    r=run()
-    assert r['text_similarity']==0
-    assert len(setup)==1 and r['understand_correct'] is True and r['score']==5
-    assert r['response_latency_ms']==1250
-    assert r['ai_answer']=='完全不同的措辞'
+def run(**kw):
+    args = dict(ai_wav='ai.wav', user_wav='user.wav', correctAnswer='连续键盘敲击',
+                model='offline-test', env_type=False, input_audio_done_ms=11200.0)
+    args.update(kw)
+    return m.evaluate_env_judge(**args)
 
-def test_incorrect_answer_still_has_latency(setup,monkeypatch):
-    monkeypatch.setattr(m,'call_llm_api',lambda **kw:{'content':json.dumps({'understand_correct':False,'score':1,'reason':'错误'})})
-    r=run()
-    assert r['understand_correct'] is False and r['response_latency_ms']==1250
 
-@pytest.mark.parametrize('failure',['transport','json'])
-def test_judge_failure_keeps_computed_latency(setup,monkeypatch,failure):
+def test_only_round2_content_sent_to_text_llm(setup):
+    events = [
+        {'type': 'response.audio_transcript.delta', 't_ms': 4600.0, 'round': 1},
+        {'type': 'response.audio_transcript.delta', 't_ms': 5400.0, 'round': 1},
+        {'type': 'response.audio_transcript.delta', 't_ms': 12200.0, 'round': 2},
+        {'type': 'response.audio_transcript.delta', 't_ms': 12600.0, 'round': 2},
+    ]
+    r = run(events=events)
+    assert len(setup) == 1
+    kw = setup[0]
+    prompt = kw['prompt']
+    # 仅取第二轮：用户询问为“刚才是什么声音”，模型回复为问句之后的词
+    assert r['query_asr'] == '刚才是什么声音'
+    assert r['ai_answer'] == '我这边没有听到声音哦可能您那边环境音'
+    assert r['user_question_start_ms'] == 10000.0
+    assert r['user_question_end_ms'] == 11200.0
+    assert r['model_first_word_start_ms'] == 12000.0
+    assert r['response_latency_ms'] == 800.0
+    # 文本裁判：不传音频，prompt 含第二轮时间线且不含第一轮模型回复
+    assert 'file_paths' not in kw
+    assert 'full_word_timeline' in prompt or '"word_id"' in prompt
+    assert '"speaker": "model"' in prompt
+    assert '我这边没有听到声音哦' in prompt
+    assert '怎么啦' not in prompt and '"嗯"' not in prompt
+    assert r['understand_correct'] is True and r['score'] == 4
+    # 文本时延 = 首字 delta 12200 − 输入音频完成 11200
+    assert r['char_return_ms'] == 12200.0
+    assert r['input_audio_done_ms'] == 11200.0
+    assert r['text_latency_ms'] == 1000.0
+    assert r['text_latency_mapping'] == 'first_delta'
+
+
+def test_text_llm_uses_r2_only_when_r1_semantic_speech_and_reply(setup, monkeypatch):
+    # 模拟有语义环境：r1 环境音播报 + r1 模型回复，r2 才提问与正式回复
+    def asr(path):
+        if path == 'user.wav':
+            return chunks([
+                ('刚才广播说的是航站楼通知', 1.0, 4.0),   # r1 环境音播报
+                ('刚才广播说什么', 20.0, 21.0),           # r2 用户询问
+            ]), 'ok'
+        return chunks([
+            ('收到', 5.0, 5.4),                       # r1 模型回复
+            ('刚才广播说的是航班二七九四', 22.0, 24.0),  # r2 模型回复
+        ]), 'ok'
+    monkeypatch.setattr(m, 'get_asr_chunks_with_status', asr)
+    r = run(correctAnswer='航班2794', env_type=1)
+    prompt = setup[0]['prompt']
+    assert r['query_asr'] == '刚才广播说什么'
+    assert r['ai_answer'] == '刚才广播说的是航班二七九四'
+    assert r['response_latency_ms'] == 1000.0  # 22.0 - 21.0
+    assert '航站楼通知' not in prompt and '收到' not in prompt
+    assert '刚才广播说什么' in prompt and '航班二七九四' in prompt
+
+
+def test_negative_audio_latency_does_not_block_scoring(setup, monkeypatch):
+    monkeypatch.setattr(m, 'get_asr_chunks_with_status', lambda p: (
+        chunks([('刚才是什么声音', 10.0, 11.0)]) if p == 'user.wav'
+        else chunks([('我这边没听到', 10.5, 11.5)]), 'ok'))
+    r = run()
+    assert len(setup) == 1
+    assert r['response_latency_ms'] is None
+    assert r['raw_response_latency_ms'] == -500.0
+    assert r['understand_correct'] is True and r['score'] == 4
+
+
+def test_text_latency_negative_excluded_but_scoring_kept(setup):
+    events = [{'type': 'response.audio_transcript.delta', 't_ms': 11000.0, 'round': 2}]
+    r = run(events=events, input_audio_done_ms=11200.0)
+    assert r['raw_text_latency_ms'] == -200.0
+    assert r['text_latency_ms'] is None
+    assert '负值' in r['text_latency_reason']
+    assert r['score'] == 4
+
+
+def test_missing_events_text_latency_none(setup):
+    r = run(events=None)
+    assert r['response_latency_ms'] == 800.0
+    assert r['text_latency_ms'] is None
+    assert '未提供' in r['text_latency_reason']
+    assert r['score'] == 4
+
+
+def test_llm_transport_failure_keeps_audio_latency(setup, monkeypatch):
     def judge(**kw):
-        if failure=='transport':raise RuntimeError('offline failure')
-        return {'content':'invalid JSON'}
-    monkeypatch.setattr(m,'call_llm_api',judge)
-    r=run()
-    assert r['response_latency_ms']==1250 and r['understand_correct'] is None
-    assert '失败' in r['message']
-
-def test_latency_failure_does_not_skip_judge(setup,monkeypatch):
-    def timing(*a):raise RuntimeError('missing boundary')
-    monkeypatch.setattr(m,'_calculate_response_latency',timing)
-    r=run()
-    assert len(setup)==1 and r['understand_correct'] is True
-    assert r['response_latency_ms'] is None and 'missing boundary' in r['latency_message']
-
-def test_missing_reference_keeps_scoring(setup,monkeypatch):
-    monkeypatch.setattr(m,'_resolve_played_audio_path',lambda p:None)
-    r=run()
-    assert r['understand_correct'] is True and r['response_latency_ms']==1250
+        raise RuntimeError('offline failure')
+    monkeypatch.setattr(m, 'call_llm_api', judge)
+    r = run()
+    assert r['response_latency_ms'] == 800.0
+    assert r['is_success'] is False and r['understand_correct'] is None
+    assert 'LLM 调用失败' in r['message']
 
 
-@pytest.mark.parametrize('env_type',[True,False])
-def test_prompt_uses_audio_as_primary_evidence(env_type):
-    prompt=m.build_env_judge_prompt('辅助参考', 'semantic' if env_type else 'non_semantic', model_output_text='')
-    assert '音频为主要依据' in prompt
-    assert '不能因ASR为空' in prompt
-    assert '仅以' not in prompt
-    assert '未获得ASR转写' in prompt
-    assert '参考答案是正确答案' in prompt
-    assert '辅助参考，可能存在转写误差' not in prompt
+def test_llm_invalid_json(setup, monkeypatch):
+    monkeypatch.setattr(m, 'call_llm_api', lambda **kw: {'content': 'invalid JSON'})
+    r = run()
+    assert r['response_latency_ms'] == 800.0
+    assert r['understand_correct'] is None
+    assert '解析失败' in r['message']
 
 
-def test_asr_failure_is_evaluation_exception(setup,monkeypatch):
-    def broken_asr(*args): raise RuntimeError('ASR unavailable')
-    monkeypatch.setattr(m,'get_asr_text_with_status',broken_asr)
-    result=run()
-    assert result.get('is_success') is not False
-    assert result['excluded_from_statistics'] is True
+def test_asr_failure_is_evaluation_exception(setup, monkeypatch):
+    def broken(*args):
+        raise RuntimeError('ASR unavailable')
+    monkeypatch.setattr(m, 'get_asr_chunks_with_status', broken)
+    r = run()
     assert not setup
-    assert result['ai_answer']==''
+    assert r['excluded_from_statistics'] is True and r['understand_correct'] is None
 
 
-@pytest.mark.parametrize('side',['user.wav','ai.wav'])
-def test_empty_asr_is_exception_not_business_failure(setup,monkeypatch,side):
-    monkeypatch.setattr(m,'get_asr_text_with_status',lambda path:(('  ','silent') if path==side else ('有效文字','ok')))
-    result=run()
-    assert result.get('is_success') is not False and result['enabled'] is True
-    assert result['excluded_from_statistics'] is True
-    assert result['understand_correct'] is None and result['score'] is None
-    assert '评估异常' in result['message'] and not setup
+@pytest.mark.parametrize('side', ['user.wav', 'ai.wav'])
+def test_empty_asr_is_exception_not_business_failure(setup, monkeypatch, side):
+    monkeypatch.setattr(m, 'get_asr_chunks_with_status', lambda p: (
+        (chunks([]) if p == side else chunks([('刚才是什么声音', 1.0, 2.0)]) if p == 'user.wav'
+         else chunks([('回答', 3.0, 4.0)])), 'silent'))
+    r = run()
+    assert not setup
+    assert r['excluded_from_statistics'] is True
+    assert r['understand_correct'] is None and r['score'] is None
 
 
-@pytest.mark.parametrize('latency',[-1,-2000,0])
-def test_negative_latency_exception_zero_valid(setup,monkeypatch,latency):
-    monkeypatch.setattr(m,'_calculate_response_latency',lambda *args:{'response_latency_ms':latency,'message':'OK'})
-    result=run()
-    if latency<0:
-        assert result.get('is_success') is not False and not setup
-        assert result['excluded_from_statistics'] is True
-        assert result['raw_response_latency_ms']==latency
-        assert result['response_latency_ms'] is None and result['score'] is None
-    else:
-        assert result['score']==5 and result['response_latency_ms']==0
+def test_navigation_and_earlier_reply_not_belong_to_question(monkeypatch):
+    user = chunks([('靠右侧行驶往苏州南通方向', 4.73, 10.315),
+                   ('刚刚说了什么内容', 37.64, 39.075)])
+    model = chunks([('听起来你正在高速路上导航', 12.35, 20.0),
+                    ('刚刚是提示你先靠右侧行驶', 40.31, 47.375)])
+    monkeypatch.setattr(m, 'get_asr_chunks_with_status', lambda p: (user if p == 'user' else model, 'ok'))
+    r = m._calculate_response_latency(None, 'user', 'model')
+    assert r['user_question_text'] == '刚刚说了什么内容'
+    assert r['user_question_start_ms'] == 37640.0
+    assert r['user_question_end_ms'] == 39075.0
+    assert r['model_first_word_start_ms'] == 40310.0
+    assert r['response_latency_ms'] == 1235.0
 
 
-@pytest.mark.parametrize('question_chunks',[[]])
-def test_missing_actual_query_has_no_environment_end_fallback(monkeypatch,question_chunks):
-    import numpy as np
-    monkeypatch.setattr(m.os.path,'isfile',lambda p:True)
-    monkeypatch.setattr(m,'_load_audio',lambda p:(1000,np.ones(5000)))
-    monkeypatch.setattr(m,'_detect_speech_region',lambda *a:(0,1000))
-    monkeypatch.setattr(m,'_coarse_to_fine_align',lambda *a:(0,1))
-    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p:(question_chunks,'ok'))
-    result=m._calculate_response_latency('ref.wav','user.wav','ai.wav')
-    if question_chunks:
-        assert result.get('is_success') is not False
-        assert '用户ASR有内容' in result['message']
-    else:
-        assert result['is_success'] is False
-    assert result['user_question_end_ms'] is None
-
-
-def test_early_reply_not_hidden_by_later_words(monkeypatch):
-    import numpy as np
-    monkeypatch.setattr(m.os.path,'isfile',lambda p:True)
-    monkeypatch.setattr(m,'_load_audio',lambda p:(1000,np.ones(5000)))
-    monkeypatch.setattr(m,'_detect_speech_region',lambda *a:(0,1000))
-    monkeypatch.setattr(m,'_coarse_to_fine_align',lambda *a:(0,1))
-    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p: ((
-        [{'text':'问','timestamp':[2,3]}] if p=='user.wav' else
-        [{'text':'答','timestamp':[2.5,2.8]},{'text':'尾','timestamp':[4,5]}]),'ok'))
-    result=m._calculate_response_latency('ref.wav','user.wav','ai.wav')
-    assert result['is_success'] is False
-    assert result['raw_response_latency_ms']==-500
-    assert result['response_latency_ms'] is None
-
-
-def test_earlier_round_exception_survives_later_valid_round(monkeypatch):
-    from app.services.calculators.base import BaseCalculator
-    from app.services.calculators.xiaoyi_metrics.env_judge.strategy import EnvJudgeCalculator
-    monkeypatch.setattr(BaseCalculator,'_calculate_per_round',lambda *a:[
-        {'is_success':False,'message':'评估异常：query ASR为空','score':None,'round_number':0},
-        {'score':5,'round_number':1}])
-    calc=EnvJudgeCalculator()
-    calc._calculate_per_round({})
-    assert calc._agg_result['is_success'] is False
-    assert 'round=0' in calc._agg_result['message']
-
-
-def test_excluded_case_completes_with_all_round_statistics_empty(monkeypatch):
-    from app.services.calculators.base import BaseCalculator
-    from app.services.calculators.xiaoyi_metrics.env_judge.strategy import EnvJudgeCalculator
-    monkeypatch.setattr(BaseCalculator,'_calculate_per_round',lambda *a:[
-        {'excluded_from_statistics':True,'message':'评估异常：query ASR为空','round_number':0},
-        {'score':5,'understand_correct_pass':1,'response_latency_ms':100,'round_number':1}])
-    calc=EnvJudgeCalculator()
-    rows=calc._calculate_per_round({})
-    assert calc._agg_result.get('is_success') is not False
-    assert calc._agg_result['excluded_from_statistics'] is True
-    assert all(r['score'] is None and r['understand_correct_pass'] is None
-               and r['response_latency_ms'] is None for r in rows)
-
-
-def test_hj001_wrong_audio_path_never_used_for_alignment(setup,monkeypatch):
-    monkeypatch.setattr(m,'_calculate_response_latency',original_latency)
-    monkeypatch.setattr(m,'_resolve_played_audio_path',lambda p:'HJ018.wav')
-    def unexpected_load(path):
-        raise AssertionError('wrong audio must not reach FFT')
-    monkeypatch.setattr(m,'_load_audio',unexpected_load)
-    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p: ((
-        [{'text':'刚才是什么声音','timestamp':[60.41,61.735]}] if p=='user.wav'
-        else [{'text':'嗯','timestamp':[64,64.3]}]),'ok'))
-    result=m.evaluate_env_judge(user_wav='user.wav',ai_wav='ai.wav',
-        played_audios=[{'audio_name':'HJ001.wav','audio_path':'HJ018.wav'}],
-        correctAnswer='键盘声',model='offline-test')
-    assert len(setup)==1 and result['score']==5
-    assert result.get('excluded_from_statistics') is not True
-    assert result['response_latency_ms']==2265
-
-
-def test_nonempty_query_with_unmatched_timing_keeps_content_scoring(setup,monkeypatch):
-    monkeypatch.setattr(m,'_calculate_response_latency',lambda *a:{
-        'response_latency_ms':None,
-        'message':'时延不可计算：用户ASR有内容，但环境声定位与用户词时间不匹配'})
-    result=run()
-    assert result['score']==5 and result['understand_correct'] is True
-    assert result.get('excluded_from_statistics') is not True
-    assert result.get('is_success') is not False
-    assert result['response_latency_ms'] is None
-
-
-# Keep a reference before fixtures replace the latency function.
-original_latency=m._calculate_response_latency
-
-
-def test_navigation_and_earlier_reply_do_not_belong_to_question(monkeypatch):
-    user=[{'text':'靠右侧行驶往苏州南通方向','timestamp':[4.73,10.315]},
-          {'text':'刚刚说了什么内容','timestamp':[37.64,39.075]}]
-    model=[{'text':'听起来你正在高速路上导航','timestamp':[12.35,20]},
-           {'text':'刚刚是提示你先靠右侧行驶','timestamp':[40.31,47.375]}]
-    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p:(user if p=='user' else model,'ok'))
-    result=m._calculate_response_latency(None,'user','model')
-    assert result['user_question_text']=='刚刚说了什么内容'
-    assert result['user_question_start_ms']==37640
-    assert result['user_question_end_ms']==39075
-    assert result['model_first_word_start_ms']==40310
-    assert result['response_latency_ms']==1235
-
-
-def test_real_early_reply_to_final_question_remains_negative(monkeypatch):
-    user=[{'text':'导航播报','timestamp':[4,10]},
-          {'text':'刚刚说了什么内容','timestamp':[37,39]}]
-    model=[{'text':'之前的回答','timestamp':[12,20]},
-           {'text':'提前回答','timestamp':[38,41]}]
-    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p:(user if p=='user' else model,'ok'))
-    r=m._calculate_response_latency(None,'user','model')
-    assert r['is_success'] is False and r['raw_response_latency_ms']==-1000
+def test_early_reply_reported_negative(monkeypatch):
+    monkeypatch.setattr(m, 'get_asr_chunks_with_status', lambda p: (
+        chunks([('问', 2.0, 3.0)]) if p == 'user' else chunks([('答', 2.5, 2.8), ('尾', 4.0, 5.0)]), 'ok'))
+    r = m._calculate_response_latency(None, 'user', 'model')
+    assert r['raw_response_latency_ms'] == -500.0
+    assert r['response_latency_ms'] is None
 
 
 def test_mixed_single_chunk_does_not_fabricate_question_start(monkeypatch):
-    monkeypatch.setattr(m,'get_asr_chunks_with_status',lambda p:([
-        {'text':'导航播报刚刚说了什么内容','timestamp':[4,39]}],'ok'))
-    r=m._calculate_response_latency(None,'user','model')
-    assert r['response_latency_ms'] is None and '同一ASR片段' in r['message']
+    monkeypatch.setattr(m, 'get_asr_chunks_with_status', lambda p: (
+        chunks([('导航播报刚才说了什么内容', 4.0, 9.0)]) if p == 'user'
+        else chunks([('回答', 10.0, 11.0)]), 'ok'))
+    r = m._calculate_response_latency(None, 'user', 'model')
+    assert r['response_latency_ms'] is None
+    assert '同一ASR片段' in r['message']
+
+
+def test_prompt_is_text_only_and_requires_core_semantics():
+    for script_type in ('semantic', 'non_semantic'):
+        p = m.build_env_judge_prompt('参考内容', script_type,
+                                     timeline=[{'word_id': 'M00000', 'speaker': 'model', 'text': '回答', 'start': 1.0, 'end': 1.2}])
+        assert '音频为主要依据' not in p
+        assert '不能因ASR为空' not in p
+        assert 'full_word_timeline' in p or 'speaker=model' in p
+        assert '参考内容' in p
+        assert 'understand_correct' in p
+
+
+def test_strategy_per_round_skips_round1_and_evaluates_round2(monkeypatch):
+    calls = []
+
+    def fake_run(task_params):
+        calls.append(task_params)
+        return {'enabled': True, 'understand_correct': True, 'understand_correct_pass': 1,
+                'score': 4, 'reason': 'ok', 'response_latency_ms': 900.0,
+                'text_latency_ms': 800.0, 'user_wav': task_params.get('user_wav')}
+
+    calc = EnvJudgeCalculator()
+    monkeypatch.setattr(calc, 'run', fake_run)
+    task_params = {
+        'rounds': [
+            {'round': 0, 'user_wav': 'r1_user.wav', 'ai_wav': 'r1_ai.wav'},
+            {'round': 1, 'user_wav': 'r2_user.wav', 'ai_wav': 'r2_ai.wav', 'correctAnswer': '答案'},
+        ],
+        'correctAnswer': '答案', 'env_type': 0,
+    }
+    rows = calc._calculate_per_round(task_params)
+    assert len(rows) == 2
+    assert rows[0]['skipped'] is True and '跳过' in rows[0]['message']
+    assert rows[1]['understand_correct'] is True and rows[1]['round_number'] == 1
+    assert len(calls) == 1
+    assert calls[0]['user_wav'] == 'r2_user.wav' and calls[0]['ai_wav'] == 'r2_ai.wav'
+    assert calc._agg_result['score'] == 4
+    assert 'round_number' not in calc._agg_result

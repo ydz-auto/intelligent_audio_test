@@ -5,9 +5,10 @@
   - env_type=false/0 → non_semantic（无语义：环境声为噪声，判断声音类型识别）
   - env_type=true/1  → semantic（有语义：环境声含语义内容，判断内容理解）
 
-  - 主音频：ai_wav（模型回复，被判定对象）
-  - 用户侧：user_wav（用户通道音频，含环境声+用户询问）
-  - 环境声：played_audios（本轮被播放音频，FFT互相关定位）
+  - 评估对象：仅第二轮（用户询问轮），第一轮环境声及第一轮模型回复不参与评估
+  - 评估方式：完整音频词级 ASR → 仅取第二轮用户询问 + 模型回复词级时间线 → 文本 LLM 对比 correctAnswer
+  - 音频时延：模型回复首词 start_ms − 用户询问末词 end_ms（ASR 词级时间）
+  - 文本时延：r2 模型回复首字 transcript delta 时间 − r2 输入音频最后非静音帧推送完成时间
   - 正确答案：correctAnswer（参考内容文本）
   - LLM 配置：model / max_tokens / temperature
 """
@@ -58,37 +59,67 @@ class _BaseEnvJudgeCalculator(BaseCalculator):
 
 
 class EnvJudgeCalculator(_BaseEnvJudgeCalculator):
-    """环境理解裁判：判断模型对环境音内容的理解是否正确 + 计算用户询问到模型回复的时延
+    """环境理解裁判：仅评第二轮询问轮 + 文本 LLM 对比 correctAnswer + 音频/文本时延
 
     通过 env_type 输入参数区分无语义/有语义：
       env_type=false/0 → non_semantic（无语义：环境声为噪声，判断声音类型识别）
       env_type=true/1  → semantic（有语义：环境声含语义内容，判断内容理解）
-    输入：user_wav, ai_wav, played_audios, correctAnswer, env_type
-    输出：understand_correct (True/False), response_latency_ms, score, reason
+    输入：user_wav, ai_wav, correctAnswer, env_type（played_audios/events 可选）
+    输出：understand_correct (True/False), response_latency_ms, text_latency_ms, score, reason
     """
     task_type = 'env_judge'
     supports_per_round = True
 
     def _calculate_per_round(self, task_params):
+        """只评估第二轮（目标询问轮）；第一轮环境声/非询问轮返回跳过占位项。
+
+        整体评估模式下 rounds 通常为 [r1 环境声, r2 用户询问]：
+          - r1 不进入评估（无用户询问/无待判回复，不能因 r1 异常把整条用例排除）
+          - r2 输出完整结果，并作为顶层聚合结果（不再跨轮平均）
+          - per_round 数组长度与 rounds 一致，r1 为跳过占位项
+        """
+        rounds = (task_params or {}).get('rounds') or []
         self._agg_result = None
-        results = super()._calculate_per_round(task_params)
-        failed = [r for r in results if r.get('is_success') is False
-                  or r.get('excluded_from_statistics') is True]
-        if failed:
-            self._agg_result = dict(failed[0])
-            self._agg_result['message'] = '; '.join(
-                f"round={r.get('round_number')}: {r.get('message')}" for r in failed)
-            if any(r.get('excluded_from_statistics') for r in failed):
-                self._agg_result.update(excluded_from_statistics=True,
-                                        understand_correct=None, understand_correct_pass=None,
-                                        score=None, response_latency_ms=None)
-                # 整条用例排除，避免正常轮经per_round回填后仍进入报告统计。
-                for row in results:
-                    for key in ('understand_correct', 'understand_correct_pass',
-                                'score', 'response_latency_ms'):
-                        row[key] = None
-                    row['excluded_from_statistics'] = True
-        return results
+        if not rounds:
+            return super()._calculate_per_round(task_params)
+        idx = self._get_target_round_index(task_params)
+        target_idx = idx if idx >= 0 else len(rounds) + idx
+        per_round = []
+        target_result = None
+        for i in range(len(rounds)):
+            rd = rounds[i] if isinstance(rounds[i], dict) else {}
+            rn = self._per_round_number(task_params, rd, i)
+            if i != target_idx:
+                per_round.append({
+                    'round_number': rn,
+                    'skipped': True,
+                    'message': '跳过: 环境声/非询问轮（仅评估第二轮用户询问轮）',
+                })
+                continue
+            single = dict(task_params)
+            single['round_number'] = i
+            for k in self._TOP_LEVEL_ROUND_FIELDS:
+                single.pop(k, None)
+            for k in self._AUDIO_FIELD_NAMES:
+                if rd.get(k):
+                    single[k] = rd[k]
+            if rd.get('events') is not None:
+                single['events'] = rd.get('events')
+            if rd.get('input_audio_done_ms') is not None:
+                single['input_audio_done_ms'] = rd.get('input_audio_done_ms')
+            try:
+                result = self.run(single)
+            except Exception as e:
+                logger.warning(f'[env_judge] round={i} 失败: {e}')
+                result = {'is_success': False, 'message': f'评估异常: {e}'}
+            result['round_number'] = rn
+            per_round.append(result)
+            target_result = result
+        if target_result is not None:
+            agg = dict(target_result)
+            agg.pop('round_number', None)
+            self._agg_result = agg
+        return per_round
 
     def validate(self, task_params):
         idx = self._get_target_round_index(task_params)
@@ -120,6 +151,10 @@ class EnvJudgeCalculator(_BaseEnvJudgeCalculator):
             'played_audios': task_params.get('played_audios') or rd.get('played_audios') or '',
             'correctAnswer': task_params.get('correctAnswer') or rd.get('correctAnswer') or '',
             'env_type': task_params.get('env_type', rd.get('env_type', 0)),
+            'events': task_params.get('events') if task_params.get('events') is not None else rd.get('events'),
+            'input_audio_done_ms': (task_params.get('input_audio_done_ms')
+                                    if task_params.get('input_audio_done_ms') is not None
+                                    else rd.get('input_audio_done_ms')),
             **llm_config,
         }
 
@@ -135,6 +170,8 @@ class EnvJudgeCalculator(_BaseEnvJudgeCalculator):
             model=params.get('model', ''),
             max_tokens=params.get('max_tokens', LLM_DEFAULT_MAX_TOKENS),
             temperature=params.get('temperature', LLM_DEFAULT_TEMPERATURE),
+            events=params.get('events'),
+            input_audio_done_ms=params.get('input_audio_done_ms'),
         )
 
 
