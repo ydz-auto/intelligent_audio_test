@@ -117,6 +117,20 @@ class ReportStatsQueryMixin:
             task, filtered_case_ids, test_results, task_id_filter,
             tasks_map=tasks_map, use_time_prefix=use_time_prefix,
         )
+        # 读取边界统一归一百分数（与报告详情/用例搜索同口径）：聚合字段按
+        # statistic_method 判定量级，raw_data 按逐用例比率换算。
+        from report_service.application.services.normalize import (
+            normalize_percent_metric_values,
+        )
+        normalized_stats = normalize_percent_metric_values({
+            'all_metrics': stats.get('all_metrics') or [],
+            'overall_averages': stats.get('overall_averages') or [],
+            'averages_map': stats.get('averages_map') or {},
+            'metric_data': stats.get('metric_data') or {},
+            'tag_metric_data': stats.get('tag_metric_data') or {},
+            'raw_data': stats.get('raw_data') or {},
+        })
+        stats = {**stats, **normalized_stats}
 
         response = {
             "total_cases": len(stats['filtered_case_ids']),

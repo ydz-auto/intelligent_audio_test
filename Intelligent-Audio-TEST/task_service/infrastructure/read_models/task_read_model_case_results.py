@@ -13,6 +13,11 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from shared.models.database import get_db_session
+from shared.utils.percent_utils import (
+    PERCENT_SCALE_METHODS,
+    normalize_dimension_rows,
+    percent_metric_meta_from_list,
+)
 from shared.utils.status_utils import (
     derive_case_evaluation_status,
     task_case_not_removed,
@@ -153,6 +158,7 @@ class TaskCaseResultsMixin:
             # P1.7: 一次性通过 gRPC 获取所有 result 的维度评估结果
             result_ids = [r.id for r in results]
             dim_map = self._fetch_dim_results_grouped(result_ids)
+            dim_percent_meta = self._fetch_dim_percent_meta(dim_map)
 
             # INT-340：人工复核标注（结果复核标记 + 多次复核历史追加不覆盖）
             review_summaries = self._fetch_review_summaries(result_ids, session)
@@ -170,7 +176,9 @@ class TaskCaseResultsMixin:
                 device_name = device_name_map.get(result.device_id) if result.device_id else None
                 api_name = api_name_map.get(result.api_id) if result.api_id else None
 
-                dim_data = dim_map.get(result.id, [])
+                # 逐用例维度值读取边界归一：与报告用例指标同口径（0~1 比率 ×100）
+                dim_data = normalize_dimension_rows(
+                    dim_map.get(result.id, []), dim_percent_meta)
                 review_summary = review_summaries.get(result.id, {})
 
                 full_result_data = load_full_result_data(
@@ -252,6 +260,7 @@ class TaskCaseResultsMixin:
             # P1.7: 一次性通过 gRPC 获取所有 result 的维度评估结果
             result_ids = [r.id for r in results]
             dim_map = self._fetch_dim_results_grouped(result_ids)
+            dim_percent_meta = self._fetch_dim_percent_meta(dim_map)
 
             # INT-340：人工复核标注（结果复核标记 + 多次复核历史追加不覆盖）
             review_summaries = self._fetch_review_summaries(result_ids, session)
@@ -269,7 +278,9 @@ class TaskCaseResultsMixin:
                 device_name = device_name_map.get(result.device_id) if result.device_id else None
                 api_name = api_name_map.get(result.api_id) if result.api_id else None
 
-                dim_data = dim_map.get(result.id, [])
+                # 逐用例维度值读取边界归一：与报告用例指标同口径（0~1 比率 ×100）
+                dim_data = normalize_dimension_rows(
+                    dim_map.get(result.id, []), dim_percent_meta)
                 review_summary = review_summaries.get(result.id, {})
 
                 # 兼容历史双重序列化数据：algorithm_result 可能是 str
@@ -396,6 +407,45 @@ class TaskCaseResultsMixin:
 
         return evaluation_config_acl_repository.get_dimension_results_by_result_ids(
             result_ids, include_body=True)
+
+    @staticmethod
+    def _fetch_dim_percent_meta(dim_map: Dict[int, List[dict]]) -> Dict[str, Dict[str, Any]]:
+        """按维度配置构建百分数元数据（单位/统计方式），供逐用例维度值归一。
+
+        读取边界统一口径：metric_configs 的 unit 与报告 all_metrics 同源——
+        pass_rate/ratio/weighted_sum_ratio/weighted_wer 强制 '%'，其余取 score_unit。
+        取配置失败返回空 dict（不换算，保持原值）。
+        """
+        dim_ids = {
+            d.get('dimension_id')
+            for rows in (dim_map or {}).values()
+            for d in (rows or [])
+            if isinstance(d, dict) and d.get('dimension_id') is not None
+        }
+        if not dim_ids:
+            return {}
+        try:
+            from task_service.infrastructure.acl.evaluation_config_acl_repository import (
+                evaluation_config_acl_repository,
+            )
+            cfgs = evaluation_config_acl_repository.list_dimensions_by_ids(
+                list(dim_ids)) or []
+        except Exception:
+            return {}
+        all_metrics = []
+        for cfg in cfgs:
+            if not isinstance(cfg, dict):
+                continue
+            method = cfg.get('statistic_method') or 'average'
+            score_unit = cfg.get('score_unit') or ''
+            unit = '%' if method in PERCENT_SCALE_METHODS else score_unit
+            all_metrics.append({
+                'name': cfg.get('name'),
+                'unit': unit,
+                'score_unit': score_unit,
+                'statistic_method': method,
+            })
+        return percent_metric_meta_from_list(all_metrics)
 
     # ---- INT-340：人工复核标注（结果复核标记 / 多次复核历史） ----
 

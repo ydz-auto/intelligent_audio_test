@@ -113,6 +113,18 @@ function ScoreMetricTable({
   metricConfigs: CaseMetricConfig[]
 }) {
   const rows = useMemo(() => buildHierarchyRows(tab?.rows ?? [], metricConfigs), [tab, metricConfigs])
+  /** 指标配置（精度 / 单位）：百分数换算已在后端读取边界完成，前端只格式化 */
+  const metricConfig = (dimension: string) => metricConfigs.find((c) => c.name === dimension)
+  const formatMetricValue = (dimension: string, raw?: string) => {
+    if (raw == null || raw === '' || raw === '—') return '—'
+    const num = Number(raw)
+    if (!Number.isFinite(num)) return raw
+    return num.toFixed(metricConfig(dimension)?.decimalPlaces ?? 2)
+  }
+  const metricUnit = (dimension: string) => {
+    const config = metricConfig(dimension)
+    return config?.scoreUnit || config?.unit || ''
+  }
   return (
     <div className='overflow-x-auto rounded-lg border'>
       <table className='w-full text-left text-sm'>
@@ -149,11 +161,18 @@ function ScoreMetricTable({
               <td className={row.isSubDim ? 'text-muted-foreground px-3 py-2 ps-8 text-sm' : 'px-3 py-2 text-sm'}>
                 {row.name}
               </td>
-              {devices.map((device) => (
-                <td key={device.deviceName} className='px-3 py-2 font-mono text-xs tabular-nums'>
-                  {row.metric?.values[device.deviceName] ?? '—'}
-                </td>
-              ))}
+              {devices.map((device) => {
+                const raw = row.metric?.values[device.deviceName]
+                const unit = row.metric ? metricUnit(row.metric.dimension) : ''
+                return (
+                  <td key={device.deviceName} className='px-3 py-2 font-mono text-xs tabular-nums'>
+                    {formatMetricValue(row.metric?.dimension ?? '', raw)}
+                    {raw != null && raw !== '' && raw !== '—' && unit && (
+                      <span className='text-muted-foreground ms-0.5'>{unit}</span>
+                    )}
+                  </td>
+                )
+              })}
             </tr>
           ))}
           {rows.length === 0 && (

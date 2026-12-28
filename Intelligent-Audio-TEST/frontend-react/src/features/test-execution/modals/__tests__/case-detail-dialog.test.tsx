@@ -471,7 +471,7 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     // 切到第 7 轮：值随轮次变化，字段一并过滤
     await userEvent.click(screen.getByRole('tab', { name: '第7轮' }))
     await waitFor(() => {
-      expect(screen.getByText('0.7')).toBeInTheDocument()
+      expect(screen.getByText('0.70')).toBeInTheDocument()
     })
     expect(screen.getByText('r7_wav')).toBeInTheDocument()
     expect(screen.queryByText('r1_wav')).not.toBeInTheDocument()

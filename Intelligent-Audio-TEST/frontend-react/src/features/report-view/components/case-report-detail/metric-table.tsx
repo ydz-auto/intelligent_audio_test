@@ -110,19 +110,9 @@ export function MetricTable({
   const metricUnit = (metricName: string) => {
     const base = metricName.replace(/@round:\d+$|@overall$/i, '')
     const config = allMetrics.find((m) => m.name === base)
-    // 具体用例视图用维度单位（score_unit）；旧报告未下发时回退聚合 unit
-    return config?.score_unit ?? config?.unit
-  }
-
-  /**
-   * 用例级指标展示值：比率类维度（score_unit='%'）在库里存的是 0~1 小数
-   * （如打断成功数量 1/2 轮 = 0.5），需 ×100 展示为 50%，与报告概览的百分比口径一致。
-   * 已是百分比（>1）的历史数据不再放大。
-   */
-  const metricDisplayValue = (metricName: string, value?: number) => {
-    if (typeof value !== 'number' || !Number.isFinite(value)) return value
-    if (metricUnit(metricName) !== '%') return value
-    return value >= 0 && value <= 1 ? value * 100 : value
+    // 具体用例视图用维度单位（score_unit）；score_unit 为空串时回退聚合 unit
+    // （pass_rate/ratio/weighted_sum_ratio 等维度聚合 unit 为 '%'）
+    return config?.score_unit || config?.unit
   }
 
   const metricValue = (metricKey: string, resource?: string) => {
@@ -239,7 +229,8 @@ export function MetricTable({
       {resources.map((r) => {
         // 独立分组标题行（metricKey 为空）无值；主维度兼分组标题行照常渲染数值
         if (!row.metricKey) return <td key={r} />
-        const v = metricDisplayValue(row.metricKey, metricValue(row.metricKey, r))
+        // 百分数换算已在后端读取边界完成（报告用例/任务用例详情同口径），前端只格式化
+        const v = metricValue(row.metricKey, r)
         const unit = metricUnit(row.metricKey)
         return (
           <td key={r} className='px-3 py-2 font-mono text-xs tabular-nums'>

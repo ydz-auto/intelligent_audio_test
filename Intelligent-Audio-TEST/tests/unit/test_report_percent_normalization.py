@@ -10,6 +10,10 @@ import pytest
 from report_service.application.services.normalize import (
     normalize_percent_metric_values,
 )
+from shared.utils.percent_utils import (
+    normalize_dimension_rows,
+    percent_metric_meta_from_list,
+)
 
 
 def _summary(**overrides):
@@ -132,3 +136,127 @@ class TestPercentMetricNormalization:
         ])
         normalize_percent_metric_values(original)
         assert original['metric_data'][0]['metrics'][0]['value'] == pytest.approx(0.5)
+
+    def test_cases_metrics_are_normalized_as_per_case(self):
+        """报告用例列表 metrics 同属逐用例视图：0~1 比率 ×100，已是百分数原样。"""
+        summary = normalize_percent_metric_values(_summary(cases=[
+            {'id': 'c1', 'metrics': [{'resource': 'r1', 'metrics': [
+                {'metric': '接话率', 'value': 0.1719},
+                {'metric': '环境理解准确率', 'value': 50.0},
+                {'metric': '接管时延平均值', 'value': 1864.4},
+            ]}]},
+            {'id': 'c2', 'metrics': {'r1': {'接话率': 0.5}}},
+        ]))
+        case1 = summary['cases'][0]['metrics'][0]['metrics']
+        assert case1[0]['value'] == pytest.approx(17.19)
+        assert case1[1]['value'] == pytest.approx(50.0)
+        assert case1[2]['value'] == pytest.approx(1864.4)
+        assert summary['cases'][1]['metrics']['r1']['接话率'] == pytest.approx(50.0)
+
+    def test_camel_case_snapshot_metadata_is_supported(self):
+        """冻结快照 summary.allMetrics 为 camelCase 键名，同样按元数据归一。"""
+        summary = normalize_percent_metric_values({
+            'allMetrics': [
+                {'name': '接话率', 'unit': '%', 'scoreUnit': '', 'statisticMethod': 'average'},
+                {'name': '接管率占比', 'unit': '%', 'scoreUnit': '',
+                 'statisticMethod': 'weighted_sum_ratio'},
+            ],
+            'cases': [{'metrics': {'r1': {'接话率': 0.5, '接管率占比': 0.5}}}],
+            'metric_data': [{'resource': 'r1', 'metrics': [
+                {'metric': '接话率', 'value': 0.5},
+                {'metric': '接管率占比', 'value': 0.578},
+            ]}],
+        })
+        # 聚合视图 weighted_sum_ratio 的 0.578 是 0.578%，不能放大
+        metric_values = {m['metric']: m['value'] for m in summary['metric_data'][0]['metrics']}
+        assert metric_values['接话率'] == pytest.approx(50.0)
+        assert metric_values['接管率占比'] == pytest.approx(0.578)
+        # 逐用例视图 0.5 是 50%
+        assert summary['cases'][0]['metrics']['r1']['接话率'] == pytest.approx(50.0)
+        assert summary['cases'][0]['metrics']['r1']['接管率占比'] == pytest.approx(50.0)
+
+    def test_statistic_method_percent_without_unit_is_still_scaled(self):
+        """老报告/老快照 score_unit 与 unit 都为空时，按 statistic_method 兜底识别百分数。"""
+        summary = normalize_percent_metric_values({
+            'all_metrics': [
+                {'name': '接管率占比', 'statistic_method': 'weighted_sum_ratio'},
+                {'name': '降级接管率', 'statistic_method': 'weighted_sum_ratio',
+                 'applied_method': 'average'},
+            ],
+            'metric_data': [{'resource': 'r1', 'metrics': [
+                {'metric': '接管率占比', 'value': 0.578},
+                {'metric': '降级接管率', 'value': 0.7195},
+            ]}],
+        })
+        values = {m['metric']: m['value']
+                  for m in summary['metric_data'][0]['metrics']}
+        assert values['接管率占比'] == pytest.approx(0.578)
+        assert values['降级接管率'] == pytest.approx(71.95)
+
+    def test_raw_data_resource_metric_list_dict_is_scaled(self):
+        """case-averages 的 raw_data 为 {资源: {维度: [逐用例值]}}，同样按逐用例比率换算。"""
+        summary = normalize_percent_metric_values(_summary(raw_data={
+            'r1': {'接话率': [0.5, 1.0, None], '接管时延平均值': [1800]},
+        }))
+        assert summary['raw_data']['r1']['接话率'] == [50.0, 100.0, None]
+        assert summary['raw_data']['r1']['接管时延平均值'] == [1800]
+
+    def test_search_report_cases_handler_normalizes_case_metrics(self):
+        """报告用例搜索接口读取边界归一：逐用例 0~1 比率 ×100，聚合口径 0.578% 不受影响。"""
+        from types import SimpleNamespace
+
+        from report_service.application.handlers._report_cases_query_mixin import (
+            ReportCasesQueryMixin,
+        )
+
+        class _Repo:
+            def get_by_id(self, rid):
+                return SimpleNamespace(id=rid)
+
+            def load_cases(self, rid):
+                return [SimpleNamespace(
+                    test_case_id='c1',
+                    result_summary={
+                        'name': '用例1',
+                        'metrics': [{'resource': 'r1', 'metrics': [
+                            {'metric': '接话率', 'value': 0.5},
+                            {'metric': '接管率占比', 'value': 0.578},
+                        ]}],
+                    },
+                )]
+
+            def load_all_metrics(self, rid):
+                return [
+                    {'name': '接话率', 'unit': '%', 'score_unit': '%',
+                     'statistic_method': 'average'},
+                    {'name': '接管率占比', 'unit': '%', 'score_unit': '',
+                     'statistic_method': 'weighted_sum_ratio'},
+                ]
+
+        mixin = ReportCasesQueryMixin()
+        mixin.repository = _Repo()
+        out = mixin.handle_search_report_cases(1, {'page': 1, 'per_page': 20})
+        values = {m['metric']: m['value']
+                  for m in out['items'][0]['metrics'][0]['metrics']}
+        assert values['接话率'] == pytest.approx(50.0)
+        # 逐用例视图下 weighted_sum_ratio 主输出是 0~1 比率（0.578 = 57.8%）
+        assert values['接管率占比'] == pytest.approx(57.8)
+
+    def test_dimension_rows_are_normalized_for_case_detail(self):
+        """用例执行详情维度行（/results dimensions）与报告用例指标同口径归一。"""
+        metas = percent_metric_meta_from_list([
+            {'name': '接话率', 'unit': '%', 'score_unit': '%',
+             'statistic_method': 'average'},
+            {'name': '接管率占比', 'unit': '%', 'score_unit': '',
+             'statistic_method': 'weighted_sum_ratio'},
+            {'name': '接管时延平均值', 'unit': 'ms', 'score_unit': 'ms',
+             'statistic_method': 'average'},
+        ])
+        rows = normalize_dimension_rows([
+            {'name': '接话率', 'value': 0.1719},
+            {'name': '接管率占比', 'value': 0.5},
+            {'name': '接管时延平均值', 'value': 1864.4},
+        ], metas)
+        assert rows[0]['value'] == pytest.approx(17.19)
+        assert rows[1]['value'] == pytest.approx(50.0)
+        assert rows[2]['value'] == pytest.approx(1864.4)

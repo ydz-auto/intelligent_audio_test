@@ -249,8 +249,12 @@ export interface CaseAlgorithmResultDto {
 export interface CaseMetricConfigDto {
   code: string
   name: string
-  /** 维度单位（score_unit；具体用例视图用） */
+  /** 维度展示单位（pass_rate/ratio/weighted_sum_ratio 等强制 '%'，其余 score_unit） */
   unit?: string
+  /** 维度原始单位（score_unit） */
+  score_unit?: string
+  /** 聚合方式（average / pass_rate / ratio / weighted_sum_ratio / weighted_wer） */
+  statistic_method?: string
   decimal_places?: number
 }
 

@@ -492,7 +492,10 @@ class TaskQueryService:
                     did = dim.get('dimension_id')
                     if did is not None:
                         dim_ids.add(did)
-            # 维度配置（score_unit / decimal_places）：具体用例视图用维度单位而非聚合单位
+            # 维度配置（score_unit / decimal_places / statistic_method）：具体用例视图
+            # 用维度单位而非聚合单位；pass_rate/ratio/weighted_sum_ratio/weighted_wer
+            # 与报告 all_metrics 同口径强制 unit='%'（前端只按 unit 格式化，不再猜量级）
+            from shared.utils.percent_utils import PERCENT_SCALE_METHODS
             dim_cfg_by_id = {}
             if dim_ids:
                 try:
@@ -503,18 +506,31 @@ class TaskQueryService:
                         dim_cfg_by_id[_d.get('id')] = _d
                 except Exception:
                     pass
+            dim_name_by_id = {
+                cfg.get('id'): cfg.get('name')
+                for cfg in dim_cfg_by_id.values()
+                if isinstance(cfg, dict) and cfg.get('id') is not None
+            }
             for pr in results:
                 for dim in pr.get('dimensions', []):
                     if dim.get('name') and dim['name'] not in seen_metrics:
                         seen_metrics.add(dim['name'])
                         cfg = dim_cfg_by_id.get(dim.get('dimension_id')) or {}
+                        statistic_method = cfg.get('statistic_method') or 'average'
+                        score_unit = cfg.get('score_unit') or ''
+                        unit = ('%' if statistic_method in PERCENT_SCALE_METHODS
+                                else score_unit)
+                        parent_id = cfg.get('parent_dimension_id')
                         metric_configs.append({
                             'code': dim['name'],
                             'name': dim['name'],
-                            'unit': cfg.get('score_unit') or '',
+                            'unit': unit,
+                            'score_unit': score_unit,
+                            'statistic_method': statistic_method,
                             'decimal_places': cfg.get('decimal_places'),
                             'dimension_type': cfg.get('dimension_type'),
-                            'parent_dimension_id': cfg.get('parent_dimension_id'),
+                            'parent_dimension_id': parent_id,
+                            'parent_dimension_name': dim_name_by_id.get(parent_id),
                         })
 
             # 提取结果音频

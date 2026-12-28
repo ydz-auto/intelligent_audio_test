@@ -13,94 +13,30 @@
 from typing import Any, Callable, Dict, Optional
 
 from shared.models.common_enums import DeviceType
+from shared.utils.percent_utils import (
+    PERCENT_DECIMALS as _PERCENT_DECIMALS,
+    PERCENT_SCALE_METHODS as _PERCENT_SCALE_METHODS,
+    normalize_case_metrics,
+    normalize_metric_nodes,
+    percent_metric_meta,
+    percent_metric_meta_from_list,
+    to_display_percent,
+)
 
-# 百分数展示精度：统一精确到 0.01%
-_PERCENT_DECIMALS = 2
 # 需要按维度单位换算取值的统计字段（覆盖维度聚合 / 分组 / 标签 / 设备 / 原始逐用例值）
 _PERCENT_FIELDS = (
-    'metric_data', 'tag_metric_data', 'tag_category_metric_data',
-    'case_type_stats', 'device_stats', 'api_stats', 'raw_data',
+    'metric_data', 'metric_data_by_category', 'tag_metric_data',
+    'tag_category_metric_data', 'case_type_stats', 'device_stats',
+    'api_stats', 'raw_data', 'overall_averages', 'averages_map',
 )
-#: 聚合策略直接产出 0~100 百分数的 statistic_method。这些维度即使值落在
-#: 0~1（如 0.578%），也不能按 0~1 比率再 ×100。
-_PERCENT_SCALE_METHODS = frozenset(
-    {'pass_rate', 'ratio', 'weighted_sum_ratio', 'weighted_wer'})
-
-
-def percent_metric_meta(summary: dict) -> Dict[str, Dict[str, Any]]:
-    """维度名 → 百分数展示元数据（单位 / 统计方式 / 实际聚合方式）。"""
-    metas: Dict[str, Dict[str, Any]] = {}
-    for metric in summary.get('all_metrics') or []:
-        if not isinstance(metric, dict) or not metric.get('name'):
-            continue
-        unit = metric.get('score_unit') or metric.get('unit')
-        if not unit:
-            continue
-        metas[str(metric['name'])] = {
-            'unit': str(unit),
-            'statistic_method': metric.get('statistic_method'),
-            'applied_method': metric.get('applied_method'),
-        }
-    return metas
-
-
-def to_display_percent(value: Any, meta: Optional[Dict[str, Any]],
-                       aggregated: bool = True) -> Any:
-    """按指标口径把取值换算为百分数展示值。
-
-    - 单位非 ``%`` 或非数值：原样返回；
-    - 取值不在 0~1：视为已是百分数，原样返回；
-    - 聚合视图（``aggregated=True``）且统计方式本身产出 0~100
-      （pass_rate / ratio / weighted_sum_ratio / weighted_wer）：原样返回，
-      避免把真实值 0.578（即 0.578%）误放大成 57.8%。只有该维度因缺少原始
-      响应降级为 simple average（``applied_method='average'``）时，取值才是
-      逐用例 0~1 比率的平均，需要 ×100；
-    - 逐用例原始值（``aggregated=False``）或未知统计方式：0~1 视为比率 ×100。
-    """
-    if not isinstance(meta, dict):
-        return value
-    if meta.get('unit') != '%' or isinstance(value, bool) or not isinstance(value, (int, float)):
-        return value
-    if not 0 <= value <= 1:
-        return value
-    if aggregated:
-        method = meta.get('statistic_method')
-        if method in _PERCENT_SCALE_METHODS and meta.get('applied_method') != 'average':
-            return value
-    return round(value * 100, _PERCENT_DECIMALS)
+# 逐用例视图字段（0~1 视为比率 ×100）
+_CASE_PERCENT_FIELDS = ('cases',)
 
 
 def _normalize_metric_nodes(node: Any, metas: Dict[str, Dict[str, Any]],
                             aggregated: bool = True) -> Any:
-    """递归换算指标取值（兼容数组/字典/逐用例 values 三种历史形态）。"""
-    if isinstance(node, list):
-        return [_normalize_metric_nodes(item, metas, aggregated) for item in node]
-    if not isinstance(node, dict):
-        return node
-    metric_name = node.get('metric')
-    # 聚合行：{metric, value}
-    if isinstance(metric_name, str) and 'value' in node:
-        normalized = dict(node)
-        normalized['value'] = to_display_percent(
-            node.get('value'), metas.get(metric_name), aggregated)
-        return normalized
-    # 逐用例原始值：{metric, values: [...]}
-    if isinstance(metric_name, str) and isinstance(node.get('values'), list):
-        normalized = dict(node)
-        normalized['values'] = [
-            to_display_percent(item, metas.get(metric_name), aggregated)
-            for item in node['values']
-        ]
-        return normalized
-    # 旧 dict 形态：{维度名: 数值} / {资源: {维度名: 数值}}
-    if node and all(
-        isinstance(item, (int, float)) and not isinstance(item, bool)
-        for item in node.values()
-    ):
-        return {str(key): to_display_percent(item, metas.get(str(key)), aggregated)
-                for key, item in node.items()}
-    return {key: _normalize_metric_nodes(item, metas, aggregated)
-            for key, item in node.items()}
+    """兼容旧调用点的内部别名。"""
+    return normalize_metric_nodes(node, metas, aggregated)
 
 
 def normalize_percent_metric_values(summary: dict) -> dict:
@@ -133,8 +69,13 @@ def normalize_percent_metric_values(summary: dict) -> dict:
         value = normalized.get(field)
         if value in (None, [], {}):
             continue
-        normalized[field] = _normalize_metric_nodes(
+        normalized[field] = normalize_metric_nodes(
             value, metas, aggregated=field != 'raw_data')
+    for field in _CASE_PERCENT_FIELDS:
+        value = normalized.get(field)
+        if value in (None, [], {}):
+            continue
+        normalized[field] = normalize_case_metrics(value, metas)
     return normalized
 
 

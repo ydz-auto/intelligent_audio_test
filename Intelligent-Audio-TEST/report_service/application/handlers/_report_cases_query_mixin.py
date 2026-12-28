@@ -12,6 +12,36 @@ logger = logging.getLogger(__name__)
 class ReportCasesQueryMixin:
     """报告用例列表 / 搜索 / 导出查询（依赖 self.repository）"""
 
+    def _report_percent_metas(self, report_id: int) -> dict:
+        """读取报告维度元数据（单位/统计方式），供用例指标读取边界归一使用。"""
+        loader = getattr(self.repository, 'load_all_metrics', None)
+        if callable(loader):
+            try:
+                all_metrics = loader(report_id) or []
+            except Exception:
+                all_metrics = []
+            from report_service.application.services.normalize import (
+                percent_metric_meta_from_list,
+            )
+            return percent_metric_meta_from_list(all_metrics)
+        loader = getattr(self.repository, 'load_full_report_data', None)
+        if not callable(loader):
+            return {}
+        try:
+            summary = loader(report_id) or {}
+        except Exception:
+            return {}
+        from report_service.application.services.normalize import percent_metric_meta
+        return percent_metric_meta(summary)
+
+    @staticmethod
+    def _normalize_case_items(items: list, metas: dict) -> list:
+        """把用例列表的逐用例指标统一换算为百分数展示值（与详情/导出口径一致）。"""
+        if not metas:
+            return items
+        from report_service.application.services.normalize import normalize_case_metrics
+        return normalize_case_metrics(items, metas)
+
     def handle_get_report_cases(self, report_id: int, params_dict: dict) -> dict:
         """处理查询报告用例列表（薄处理器：解析参数 -> 调用服务 -> 格式化响应）。
 
@@ -28,6 +58,7 @@ class ReportCasesQueryMixin:
         if aggregate is None:
             return self._empty_paged_response()
         aggregate.cases = self.repository.load_cases(report_id)
+        metas = self._report_percent_metas(report_id)
 
         # 构建用例字典列表
         all_cases = [ReportAggregationService.build_case_dict_from_entity(c) for c in aggregate.cases]
@@ -43,8 +74,11 @@ class ReportCasesQueryMixin:
         per_page = max(int(params_dict.get('per_page') or 20), 1)
         paged_cases, total, pages = ReportAggregationService.paginate(filtered, page, per_page)
 
-        # 构建前端用例项
-        items = [ReportAggregationService.build_case_item(case) for case in paged_cases]
+        # 构建前端用例项（逐用例指标在读取边界归一为百分数）
+        items = [
+            ReportAggregationService.build_case_item(case) for case in paged_cases
+        ]
+        items = self._normalize_case_items(items, metas)
 
         return {
             "items": items,
@@ -62,6 +96,7 @@ class ReportCasesQueryMixin:
         if aggregate is None:
             return self._empty_paged_response()
         aggregate.cases = self.repository.load_cases(report_id)
+        metas = self._report_percent_metas(report_id)
 
         # 构建用例字典列表
         all_cases = [ReportAggregationService.build_case_dict_from_entity(c) for c in aggregate.cases]
@@ -91,8 +126,11 @@ class ReportCasesQueryMixin:
             filtered, sort_by, sort_order, sort_metric, page, per_page, sort_resource, sort_round
         )
 
-        # 构建前端用例项
-        items = [ReportAggregationService.build_case_item(case) for case in paged_cases]
+        # 构建前端用例项（逐用例指标在读取边界归一为百分数）
+        items = [
+            ReportAggregationService.build_case_item(case) for case in paged_cases
+        ]
+        items = self._normalize_case_items(items, metas)
 
         return {
             "items": items,

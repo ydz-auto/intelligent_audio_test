@@ -457,8 +457,8 @@ export function caseDetailFromDto(
     name: c.name,
     ...(c.unit != null ? { unit: c.unit } : {}),
     ...(c.decimal_places != null ? { decimalPlaces: c.decimal_places } : {}),
-    // 具体用例视图用维度单位（score_unit），由后端 metric_configs.unit 下发
-    ...(c.unit != null ? { scoreUnit: c.unit } : {}),
+    // 具体用例视图用维度单位（score_unit，为空回退展示 unit）
+    ...((c.score_unit ?? c.unit) != null ? { scoreUnit: c.score_unit ?? c.unit } : {}),
     ...(dimTypeByName.get(c.name) ?? {}),
   }))
   // /results 行按目标 id 索引（API 行 api_id / 设备行 device_id；同目标多条取首条）

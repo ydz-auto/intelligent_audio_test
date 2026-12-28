@@ -81,6 +81,22 @@ class ReportChildrenLoadMixin:
         )
         return [_summary_po_to_entity(po) for po in rows]
 
+    def load_all_metrics(self, report_id: int) -> List[dict]:
+        """仅加载报告维度元数据（all_metrics），供读取边界百分数归一使用。
+
+        不加载 raw_data/metric_stats 大字段，避免用例搜索/筛选请求重复读大 JSON。
+        """
+        session = get_db_session()
+        try:
+            po = (
+                session.query(ReportSummaryMeta)
+                .filter(ReportSummaryMeta.report_id == report_id)
+                .first()
+            )
+            return _to_json(po.all_metrics) if po else []
+        finally:
+            session.close()
+
     @with_session
     def load_summaries_batch(self, report_ids: List[int]) -> dict:
         """按报告 ID 批量加载摘要实体（INT-1463：列表页消除逐条 N+1）。

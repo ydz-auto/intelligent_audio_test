@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from shared.utils.audio_path_utils import normalize_audio_path
+from shared.utils.percent_utils import PERCENT_SCALE_METHODS
 from report_service.application.handlers._report_case_filters import (
     filter_results_by_case_evaluation,
 )
@@ -26,7 +27,7 @@ from report_service.infrastructure.clients.grpc_clients import (
     _grpc_get_dimension_params,
     _grpc_get_dimension_results_by_result_ids as _grpc_get_dim_results,
     _dim_id, _dim_name,
-    _dim_statistic_method, _dim_agg_denominator, _dim_exclude_rounds,
+    _dim_statistic_method, _dim_score_unit, _dim_agg_denominator, _dim_exclude_rounds,
 )
 
 logger = logging.getLogger(__name__)
@@ -149,7 +150,33 @@ class _AggregationStatsMixin:
         result['aggregation_degraded'] = aggregation_degraded
         # INT-2379 C2：查询链同时输出覆盖信息（缺失 result_id / 失败块）
         result['aggregation_coverage'] = aggregation_coverage
+        # 维度百分数元数据（供读取边界按单位/统计方式归一，前端不再猜量级）
+        result['all_metrics'] = cls._build_percent_meta(
+            all_dimensions, aggregation_degraded)
         return result
+
+    @staticmethod
+    def _build_percent_meta(all_dimensions: list, degradation: dict = None) -> list:
+        """构建与报告 all_metrics 同口径的维度百分数元数据。"""
+        all_metrics = []
+        for dim in all_dimensions or []:
+            name = _dim_name(dim)
+            if not name:
+                continue
+            method = _dim_statistic_method(dim) or 'average'
+            score_unit = _dim_score_unit(dim) or ''
+            unit = '%' if method in PERCENT_SCALE_METHODS else score_unit
+            meta = {
+                'name': name,
+                'unit': unit,
+                'score_unit': score_unit,
+                'statistic_method': method,
+            }
+            applied = (degradation or {}).get(name, {}).get('applied_method')
+            if applied:
+                meta['applied_method'] = applied
+            all_metrics.append(meta)
+        return all_metrics
 
     # ------------------------------------------------------------------
     # 子方法：维度聚合策略信息

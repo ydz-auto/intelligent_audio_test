@@ -249,6 +249,47 @@ class PublishedTaskService:
     # ---------- 查询 ----------
 
     @staticmethod
+    def _normalize_report_snapshot(snapshot):
+        """冻结报告快照读取边界归一百分数（与报告详情/用例搜索同口径）。
+
+        快照按发布时原值冻结（保证 canonical bytes 不变），展示前按
+        summary.allMetrics 元数据统一换算，前端只按单位格式化、不再猜量级。
+        """
+        if not isinstance(snapshot, dict):
+            return snapshot
+        from shared.utils.percent_utils import (
+            normalize_case_metrics,
+            normalize_metric_nodes,
+            percent_metric_meta,
+        )
+        summary = snapshot.get('summary')
+        metas = percent_metric_meta(summary if isinstance(summary, dict) else {})
+        if not metas:
+            return snapshot
+        normalized = dict(snapshot)
+        if isinstance(summary, dict):
+            new_summary = dict(summary)
+            aggregated_fields = (
+                'metricData', 'tagMetricData', 'tagCategoryMetricData',
+                'caseTypeStats', 'deviceStats', 'apiStats',
+            )
+            for key in aggregated_fields:
+                value = new_summary.get(key)
+                if value in (None, [], {}):
+                    continue
+                new_summary[key] = normalize_metric_nodes(
+                    value, metas, aggregated=True)
+            raw_data = new_summary.get('rawData')
+            if raw_data not in (None, [], {}):
+                new_summary['rawData'] = normalize_metric_nodes(
+                    raw_data, metas, aggregated=False)
+            normalized['summary'] = new_summary
+        if snapshot.get('cases'):
+            normalized['cases'] = normalize_case_metrics(
+                snapshot['cases'], metas)
+        return normalized
+
+    @staticmethod
     def _item_dict(pt, version_count=None) -> dict:
         """PublishedTask PO → 列表项 dict（snake_case 契约）。"""
         return {
@@ -369,7 +410,8 @@ class PublishedTaskService:
                     'source_task_status': source_summary['status'] if source_summary else None,
                     'source_task_total_cases': source_summary['total_cases'] if source_summary else None,
                     'source_task_completed_cases': source_summary['completed_cases'] if source_summary else None,
-                    'report_snapshot': pt.report_snapshot or None,
+                    'report_snapshot': PublishedTaskService._normalize_report_snapshot(
+                        pt.report_snapshot) if pt.report_snapshot else None,
                     'has_report_snapshot': bool(pt.report_snapshot),
                     'versions': versions,
                     'execution_history': execution_history,
