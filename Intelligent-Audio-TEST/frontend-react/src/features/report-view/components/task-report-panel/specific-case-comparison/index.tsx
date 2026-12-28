@@ -67,11 +67,10 @@ import { useReportFilterTaxonomy } from '@/application/report-view/use-report-fi
 import { useReportReviews } from '@/application/report-view/useReportReviews'
 import { usePermissions } from '@/application/hooks/use-permissions'
 import { useAlgorithmLabels } from '@/application/hooks/use-algorithm-options'
-import type { ReportCaseItem, ReportDetailData, ReportLogFile } from '@/domain/models/report'
+import type { ReportCaseItem, ReportDetailData } from '@/domain/models/report'
 import type { CaseResultForReview } from '@/domain/models/review'
 import { toAiReviewDimensionIds } from '@/domain/models/review'
 import type { TagItem } from '@/domain/models/testTag'
-import { withBasePath } from '@/lib/base-path'
 import { cn } from '@/lib/utils'
 import { fetchCaseResults } from '@/infrastructure/api/reviewApi'
 import { AiReviewSessionDialog } from '@/features/ai-review/ai-review-session-dialog'
@@ -96,8 +95,7 @@ import {
 } from '../../case-report-detail/target-filter-bar'
 import { caseMetricAverages, caseMetricNames } from '../../../export/case-metrics'
 import { CaseDetailDialog } from '../../modals/case-detail-dialog'
-import { LogDownloadProgressDialog } from '../../modals/log-download-progress-dialog'
-import { LogFileSelectDialog } from '../../modals/log-file-select-dialog'
+import { useCaseLogDownload } from '../../modals/use-case-log-download'
 import { ReviewBadge } from '../../review/review-badge'
 import { ManualReviewDialog } from '../../review/manual-review-dialog'
 import { ReviewHistoryDrawer } from '../../review/review-history-drawer'
@@ -115,7 +113,6 @@ import {
   EMPTY_EXPORT_FILTER_DATA,
   isNonEmptyString,
   LeafContext,
-  LogDownloadViewState,
   NODE_PAGE_SIZE,
   NodeCases,
   OrgDimension,
@@ -171,7 +168,6 @@ export function SpecificCaseComparison({
     expandedIds,
     toggleExpand,
     clearExpanded,
-    downloadLogs,
   } = useReportCases(report.id, fallbackCases, isExporting)
 
   // 人工复核 + AI 复核（19 规范 §4：源任务 review_count / reviewed 标记 / 复核弹窗 / AI 结论）
@@ -467,73 +463,9 @@ export function SpecificCaseComparison({
   const [displaySettingsOpen, setDisplaySettingsOpen] = useState(false)
   const [detailCase, setDetailCase] = useState<ReportCaseItem>()
   // INT-1067 两段流程：① 下载日志 → 文件选择 Dialog（§4.10a）→ ② 确认 → 打包下载 + 进度 Dialog（§4.10b）
-  const [fileSelectCase, setFileSelectCase] = useState<ReportCaseItem>()
-  const [downloadTarget, setDownloadTarget] = useState<ReportCaseItem>()
-  const [downloadState, setDownloadState] = useState<LogDownloadViewState>()
-
-  /** ① 点击「下载日志」：打开文件选择 Dialog（确认后进入下载） */
-  const openLogFileSelect = (c: ReportCaseItem) => setFileSelectCase(c)
-
-  /** ② 确认所选文件：?files= 打包下载 + 真实进度 Dialog；完成后触发浏览器下载 */
-  const startLogDownload = async (files: ReportLogFile[]) => {
-    const target = fileSelectCase
-    if (!target) return
-    setFileSelectCase(undefined)
-    // INT-1905 P3-5：所选文件大小是未压缩合计，不能当 zip 传输进度的分母；
-    // 分母等 onProgress 回传的 Content-Length（压缩后），拿不到则为 0 → 不确定进度条。
-    setDownloadTarget(target)
-    setDownloadState({
-      fileCount: files.length,
-      totalSize: 0,
-      downloaded: 0,
-      speed: 0,
-      done: false,
-    })
-    try {
-      const result = await downloadLogs(
-        target.id,
-        files.map((f) => f.name),
-        (progress) => {
-          setDownloadState((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  downloaded: progress.loaded,
-                  // 只在后端给出传输总量时回写，避免把 0 覆盖成已取得的分母
-                  totalSize: progress.total > 0 ? progress.total : prev.totalSize,
-                  speed: progress.speed,
-                }
-              : prev
-          )
-        }
-      )
-      if (result.downloadUrl) {
-        // INT-1116：OSS 可用时网关回 presigned JSON 信封，浏览器直连 OSS 预签名 URL
-        // 下载（跨源导航，无 CORS 约束；rustfs 需暴露浏览器可达地址）。
-        const a = document.createElement('a')
-        a.href = withBasePath(result.downloadUrl)
-        a.download = `case_${target.id}_logs.zip`
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
-      } else {
-        // 本地降级：zip 字节流 Blob → objectURL 下载（对照 use-report-actions triggerBlobDownload 先例）
-        const url = URL.createObjectURL(result.blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = `case_${target.id}_logs.zip`
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
-        URL.revokeObjectURL(url)
-      }
-      setDownloadState((prev) => (prev ? { ...prev, done: true } : prev))
-    } catch (err) {
-      setDownloadTarget(undefined)
-      setDownloadState(undefined)
-      toast.error(err instanceof Error ? err.message : '下载日志失败，请稍后重试')
-    }
-  }
+  const logDownload = useCaseLogDownload({ reportId: report.id })
+  const openLogFileSelect = (c: ReportCaseItem) =>
+    logDownload.openLogFileSelect({ id: c.id, name: c.name })
 
   // INT-1125 组织控件状态（会话内存、不进 URL；默认 = 分组视图 + 平铺，不破坏现状默认）
   const [org, setOrg] = useState<OrgDimension>('group')
@@ -1512,35 +1444,7 @@ export function SpecificCaseComparison({
       </CollapsibleContent>
 
       {/* INT-1067 两段流程：① 文件选择 Dialog（§4.10a）→ ② 下载进度 Dialog（§4.10b） */}
-      <LogFileSelectDialog
-        open={fileSelectCase !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setFileSelectCase(undefined)
-        }}
-        reportId={report.id}
-        caseItem={fileSelectCase}
-        onConfirm={(files) => void startLogDownload(files)}
-      />
-      <LogDownloadProgressDialog
-        open={downloadTarget !== undefined}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDownloadTarget(undefined)
-            setDownloadState(undefined)
-          }
-        }}
-        caseName={downloadTarget?.name ?? ''}
-        fileCount={downloadState?.fileCount ?? 0}
-        downloaded={downloadState?.downloaded ?? 0}
-        totalSize={downloadState?.totalSize ?? 0}
-        speed={downloadState?.speed ?? 0}
-        done={downloadState?.done ?? false}
-        onComplete={() => {
-          setDownloadTarget(undefined)
-          setDownloadState(undefined)
-          toast.success('日志下载完成')
-        }}
-      />
+      {logDownload.dialogs}
       <CaseDetailDialog
         open={detailCase !== undefined}
         onOpenChange={(open) => {

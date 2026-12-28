@@ -962,9 +962,14 @@ class ReportServicer(report_grpc.ReportConfigServiceServicer):
             report_id = getattr(request, 'report_id', 0)
             case_id = getattr(request, 'case_id', '')
             files = list(getattr(request, 'files', []) or [])
-            data = self.query_handler.handle_download_case_logs(
-                report_id, case_id, files or None)
-            if not data.get('content_base64') and not data.get('download_url'):
+            task_id = getattr(request, 'task_id', 0)
+            if task_id:
+                data = self.query_handler.handle_download_case_logs(
+                    report_id, case_id, files or None, task_id=task_id)
+            else:
+                data = self.query_handler.handle_download_case_logs(
+                    report_id, case_id, files or None)
+            if not data.get('content_base64') and not data.get('download_url') and not data.get('path'):
                 return self._resp(False, data.get('message', 'download failed'),
                                   data, code=data.get('code', 0))
             return self._resp(True, 'ok', data)
@@ -983,7 +988,12 @@ class ReportServicer(report_grpc.ReportConfigServiceServicer):
         try:
             report_id = getattr(request, 'report_id', 0)
             case_id = getattr(request, 'case_id', '')
-            data = self.query_handler.handle_list_case_logs(report_id, case_id)
+            task_id = getattr(request, 'task_id', 0)
+            if task_id:
+                data = self.query_handler.handle_list_case_logs(
+                    report_id, case_id, task_id=task_id)
+            else:
+                data = self.query_handler.handle_list_case_logs(report_id, case_id)
             if data.get('success') is False:
                 return self._resp(False, data.get('message', '查询日志文件列表失败'),
                                   data, code=data.get('code', 0))

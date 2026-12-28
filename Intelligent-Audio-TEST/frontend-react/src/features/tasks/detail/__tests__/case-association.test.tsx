@@ -61,6 +61,14 @@ vi.mock('@/infrastructure/api/reviewApi', () => ({
   fetchCaseResults: vi.fn(),
 }))
 
+// 下载日志两段流程的文件列表接口桩
+const fetchTaskCaseLogFilesMock = vi.hoisted(() => vi.fn())
+const downloadTaskCaseLogsMock = vi.hoisted(() => vi.fn())
+vi.mock('@/infrastructure/api/test-execution-api', () => ({
+  fetchTaskCaseLogFiles: fetchTaskCaseLogFilesMock,
+  downloadTaskCaseLogs: downloadTaskCaseLogsMock,
+}))
+
 // 非断言目标的重量级组件桩：本测试只断言资源区文案，不与用例卡/徽章交互
 vi.mock('@/features/testcases/components/case-card', () => ({
   CaseCard: () => null,
@@ -339,5 +347,38 @@ describe('CaseAssociation 用例行 AI 分析状态', () => {
     expect(within(dialog).getByText('灵犀执行分析')).toBeInTheDocument()
     expect(within(dialog).getByRole('checkbox', { name: '执行分析' })).toBeChecked()
     expect(within(dialog).getByRole('checkbox', { name: '评估分析' })).toBeChecked()
+  })
+})
+
+describe('CaseAssociation 用例行下载日志', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    reviewRecordScopeMock.mockReturnValue({
+      scope: { taskIds: [419], resultIds: null },
+      isContainer: false,
+      isLoading: false,
+      isError: false,
+    })
+    scopedReviewHistoryMock.mockReturnValue({
+      data: [],
+      scope: { taskIds: [419], resultIds: null },
+      reviewedResultCount: 0,
+      isLoading: false,
+      isError: false,
+    })
+    taskAnalysisMock.mockReturnValue({ data: [], isLoading: false })
+    fetchTaskCaseLogFilesMock.mockResolvedValue([
+      { name: 'run.log', size: 12 },
+    ])
+  })
+
+  it('点击用例行「下载日志」按钮 → 打开文件选择弹窗并拉取该任务用例日志列表', async () => {
+    renderDetail(makeDetail({ id: 419, cases: [caseBrief('c1', '用例一')] }))
+
+    fireEvent.click(screen.getByRole('button', { name: '下载日志' }))
+
+    expect(await screen.findByText('下载日志 — 用例一')).toBeInTheDocument()
+    expect(fetchTaskCaseLogFilesMock).toHaveBeenCalledWith(419, 'c1')
+    expect(await screen.findByText('run.log')).toBeInTheDocument()
   })
 })

@@ -226,10 +226,12 @@ message DownloadCaseLogsRequest {
   int32 report_id = 1;
   string case_id = 2;
   repeated string files = 3;  // INT-1062：可选，逻辑文件名筛选（缺省 = 整包）
+  int32 task_id = 4;          // 任务详情入口：按 task_id 直查（与 report_id 二选一）
 }
 message ListCaseLogsRequest {
   int32 report_id = 1;
   string case_id = 2;
+  int32 task_id = 3;          // 任务详情入口：按 task_id 直查（与 report_id 二选一）
 }
 message GetCaseDimensionRawResponseRequest {
   int32 report_id = 1;

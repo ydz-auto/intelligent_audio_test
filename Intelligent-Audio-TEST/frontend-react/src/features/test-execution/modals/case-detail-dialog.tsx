@@ -14,7 +14,7 @@
  * （task.result.review）；AI 复核 → 19 §5 灵犀Agent 复核会话（task.result.ai_review，可追问）。
  * 接线：任务详情路由页（09 §4.4 onCaseSelect）与测试执行步骤四共用本组件。
  */
-import { Clipboard, ClipboardCheck, ListChecks, Play, ScrollText, Sparkles } from 'lucide-react'
+import { Clipboard, ClipboardCheck, Download, ListChecks, Play, ScrollText, Sparkles } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -55,6 +55,7 @@ import {
 } from '@/features/report-view/components/case-report-detail/audio-player-modal'
 import { formatResultValue } from '@/features/report-view/components/case-report-detail/case-report-utils'
 import { TargetTabBar } from '@/features/report-view/components/case-report-detail/target-tab-bar'
+import { useCaseLogDownload } from '@/features/report-view/components/modals/use-case-log-download'
 import { AiReviewSessionDialog } from '@/features/ai-review/ai-review-session-dialog'
 import { ManualReviewDialog } from '@/features/tasks/components/manual-review-dialog'
 import {
@@ -252,6 +253,8 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
   const [manualReviewOpen, setManualReviewOpen] = useState(false)
   const [aiReviewOpen, setAiReviewOpen] = useState(false)
   const { hasPermission } = usePermissions()
+  // 下载日志两段流程（文件选择 → 进度 Dialog，与报告具体用例一致）
+  const logDownload = useCaseLogDownload({ taskId })
 
   const detailQuery = useQuery({
     queryKey: ['test-execution', 'case-detail', taskId, caseId],
@@ -510,61 +513,72 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
       <DialogContent className='sm:max-w-4xl' data-slot='case-detail-dialog'>
         <DialogHeader className='text-start'>
           {detail ? (
-            <div className='space-y-2'>
-              <div className='flex flex-wrap items-center gap-2'>
-                <DialogTitle className='text-lg font-semibold'>{detail.name}</DialogTitle>
-                <button
-                  type='button'
-                  onClick={copyCaseId}
-                  className='bg-muted text-muted-foreground hover:bg-accent inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs'
-                  title='点击复制用例 ID'
-                >
-                  {caseId}
-                  <Clipboard aria-hidden='true' className='size-3' />
-                </button>
-              </div>
-              <div className='flex flex-wrap items-center gap-2'>
-                <StatusBadge
-                  label={
-                    detail.executionStatus === 'completed'
-                      ? '执行完成'
-                      : executionStatusLabel(detail.executionStatus)
-                  }
-                  variant={
-                    detail.executionStatus === 'completed'
-                      ? 'success'
-                      : detail.executionStatus === 'failed'
-                        ? 'danger'
-                        : 'warning'
-                  }
-                />
-                <StatusBadge
-                  label={caseEvaluationStatusLabel(
-                    detail.executionStatus,
-                    detail.evaluationStatus
-                  )}
-                  variant={caseEvaluationStatusTone(
-                    detail.executionStatus,
-                    detail.evaluationStatus
-                  )}
-                />
-                {detail.duration != null && (
-                  <span className='text-muted-foreground text-sm'>耗时 {detail.duration}s</span>
-                )}
-                {detail.score != null && (
+            <div className='flex items-start justify-between gap-2'>
+              <div className='min-w-0 space-y-2'>
+                <div className='flex flex-wrap items-center gap-2'>
+                  <DialogTitle className='text-lg font-semibold'>{detail.name}</DialogTitle>
+                  <button
+                    type='button'
+                    onClick={copyCaseId}
+                    className='bg-muted text-muted-foreground hover:bg-accent inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs'
+                    title='点击复制用例 ID'
+                  >
+                    {caseId}
+                    <Clipboard aria-hidden='true' className='size-3' />
+                  </button>
+                </div>
+                <div className='flex flex-wrap items-center gap-2'>
                   <StatusBadge
-                    label={`评分 ${detail.score}`}
-                    variant={detail.score >= 80 ? 'success' : 'warning'}
+                    label={
+                      detail.executionStatus === 'completed'
+                        ? '执行完成'
+                        : executionStatusLabel(detail.executionStatus)
+                    }
+                    variant={
+                      detail.executionStatus === 'completed'
+                        ? 'success'
+                        : detail.executionStatus === 'failed'
+                          ? 'danger'
+                          : 'warning'
+                    }
                   />
-                )}
-                <span className='flex flex-wrap gap-1'>
-                  {detail.devices.map((d) => (
-                    <Badge key={d.deviceName} variant='outline' className='text-[11px]'>
-                      {d.deviceName}
-                    </Badge>
-                  ))}
-                </span>
+                  <StatusBadge
+                    label={caseEvaluationStatusLabel(
+                      detail.executionStatus,
+                      detail.evaluationStatus
+                    )}
+                    variant={caseEvaluationStatusTone(
+                      detail.executionStatus,
+                      detail.evaluationStatus
+                    )}
+                  />
+                  {detail.duration != null && (
+                    <span className='text-muted-foreground text-sm'>耗时 {detail.duration}s</span>
+                  )}
+                  {detail.score != null && (
+                    <StatusBadge
+                      label={`评分 ${detail.score}`}
+                      variant={detail.score >= 80 ? 'success' : 'warning'}
+                    />
+                  )}
+                  <span className='flex flex-wrap gap-1'>
+                    {detail.devices.map((d) => (
+                      <Badge key={d.deviceName} variant='outline' className='text-[11px]'>
+                        {d.deviceName}
+                      </Badge>
+                    ))}
+                  </span>
+                </div>
               </div>
+              <Button
+                variant='outline'
+                size='sm'
+                className='h-7 shrink-0 gap-1 px-2 text-xs'
+                onClick={() => logDownload.openLogFileSelect({ id: caseId, name: detail.name })}
+              >
+                <Download aria-hidden='true' className='size-3.5' />
+                下载日志
+              </Button>
             </div>
           ) : (
             <DialogTitle>用例详情</DialogTitle>
@@ -913,6 +927,9 @@ export function CaseDetailDialog({ open, onOpenChange, taskId, caseId }: CaseDet
         caseName={detail?.name}
         dimensionIds={aiReviewDimensionIds}
       />
+
+      {/* 下载日志两段 Dialog（文件选择 → 进度） */}
+      {logDownload.dialogs}
     </Dialog>
   )
 }

@@ -23,7 +23,7 @@
  * INT-949：行尾「移除用例」先弹 ConfirmDialog（§5.9 按任务阶段两段后果文案），
  * 末例追加二次确认（「移除并停止任务」/「仅移除用例」）；取消不发请求。
  */
-import { ClipboardCheck, History, Search, Sparkles, Trash2, Zap } from 'lucide-react'
+import { ClipboardCheck, Download, History, Search, Sparkles, Trash2, Zap } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -77,6 +77,7 @@ import { Progress } from '@/features/tasks/components/ui/progress'
 import { formatCaseDuration } from '@/features/testcases/constants'
 import { AiReviewSessionDialog } from '@/features/ai-review/ai-review-session-dialog'
 import { QuickAiReviewDialog } from '@/features/ai-review/quick-ai-review-dialog'
+import { useCaseLogDownload } from '@/features/report-view/components/modals/use-case-log-download'
 import { ManualReviewBatchBar } from '@/features/tasks/components/manual-review-batch-bar'
 import { ManualReviewDialog } from '@/features/tasks/components/manual-review-dialog'
 import { ReviewBadge } from '@/features/tasks/components/review-badge'
@@ -193,7 +194,7 @@ interface ReviewTarget {
 
 /** 行式列表列网格（平铺表头与行、标签/分组组内行共用；列：名称/执行状态/评估状态/耗时/轮次/目标/操作） */
 const CASE_ROW_GRID =
-  'grid grid-cols-[minmax(0,1fr)_5.75rem_5.75rem_4.25rem_5.25rem_7.5rem_7rem] items-center gap-2 px-2'
+  'grid grid-cols-[minmax(0,1fr)_5.75rem_5.75rem_4.25rem_5.25rem_7.5rem_9.5rem] items-center gap-2 px-2'
 
 /** 目标展示名：API 名/设备名，缺失时按类型 + id 兜底 */
 function targetLabel(t: TaskCaseTarget): string {
@@ -256,6 +257,7 @@ function TaskCaseRow({
   onReview,
   onAiReview,
   onQuickReview,
+  onDownloadLogs,
   onAnalysis,
   analysisTone,
 }: {
@@ -273,6 +275,8 @@ function TaskCaseRow({
   onReview: () => void
   onAiReview: () => void
   onQuickReview: () => void
+  /** 下载该用例日志（文件选择 + 进度两段 Dialog） */
+  onDownloadLogs: () => void
   /** 灵犀分析开关：打开该用例的分析结论弹窗 */
   onAnalysis: () => void
   /** 该用例的 AI 分析聚合状态（无分析记录时不传） */
@@ -451,6 +455,15 @@ function TaskCaseRow({
         <Button
           variant='ghost'
           size='icon-sm'
+          aria-label='下载日志'
+          title='下载用例日志'
+          onClick={onDownloadLogs}
+        >
+          <Download aria-hidden='true' className='size-3.5' />
+        </Button>
+        <Button
+          variant='ghost'
+          size='icon-sm'
           className='text-destructive hover:text-destructive'
           aria-label='移除用例'
           title='移除用例'
@@ -497,6 +510,8 @@ export function CaseAssociation({
   const [caseRemovePending, setCaseRemovePending] = useState(false)
   /** 灵犀分析弹窗目标用例（行内开关入口，null=关闭） */
   const [analysisCase, setAnalysisCase] = useState<TaskCaseBrief | null>(null)
+  // 下载日志两段流程（与报告具体用例一致：文件选择 → 进度 Dialog）
+  const logDownload = useCaseLogDownload({ taskId: detail.id })
 
   const cases = detail.cases ?? []
   // AI 分析状态跟用例走：行内展示「分析中/已分析/失败」，不再用任务级状态条
@@ -796,6 +811,7 @@ export function CaseAssociation({
       onReview={() => openCaseReview(c)}
       onAiReview={() => openAiReview(c)}
       onQuickReview={() => openQuickReview(c)}
+      onDownloadLogs={() => logDownload.openLogFileSelect({ id: c.caseId, name: c.name })}
       onAnalysis={() => setAnalysisCase(c)}
       analysisTone={analysisByCase.get(c.caseId)}
     />
@@ -1099,6 +1115,9 @@ export function CaseAssociation({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* 用例日志下载两段 Dialog（文件选择 → 进度） */}
+      {logDownload.dialogs}
 
       {/* 灵犀分析（用例行开关入口：执行/评估分组，默认全勾，可追问/重新分析） */}
       {analysisCase && (

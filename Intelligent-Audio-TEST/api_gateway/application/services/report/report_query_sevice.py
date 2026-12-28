@@ -463,9 +463,11 @@ class ReportQueryService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def download_case_logs(report_id, case_id):
+    def download_case_logs(report_id, case_id, task_id=0):
         if not case_id:
             return error_response('case_id 不能为空', 400)
+        if not report_id and not task_id:
+            return error_response('report_id 或 task_id 不能为空', 400)
 
         # INT-1062：?files= URL 编码 JSON 字符串数组（如 ["a.txt","b.log"]），
         # 缺省 = 整包（向后兼容）；空数组/非法元素 → 400
@@ -489,7 +491,8 @@ class ReportQueryService:
             resp = stub.DownloadCaseLogs(report_pb.DownloadCaseLogsRequest(
                 report_id=int(report_id),
                 case_id=str(case_id),
-                files=files or []))
+                files=files or [],
+                task_id=int(task_id or 0)))
             if not resp.success:
                 return error_response(resp.message or '下载失败',
                                       http_code=resp.code or 400,
@@ -524,24 +527,28 @@ class ReportQueryService:
             return error_response(f'下载用例日志失败: {str(e)}')
 
     @staticmethod
-    def list_case_logs(report_id, case_id):
-        """查询用例日志文件列表（GET /reports/{id}/cases/{cid}/logs，report:read）。
+    def list_case_logs(report_id, case_id, task_id=0):
+        """查询用例日志文件列表（GET /reports/{id}/cases/{cid}/logs，report:read；
+        任务详情入口 GET /tasks/{id}/cases/{cid}/logs 直接传 task_id）。
 
         返回 {items: [{name, size, updated_at?, download_url}]}，name 与下载 ZIP
         arcname / files= 同一套逻辑名（INT-1062）。
 
         INT-1116 返工（审计 P1）：列表只给元数据，不下发 OSS 内容直链；对所有条目
-        统一补回退下载 URL（logs/download?files=<json>，经下载端点 report:download_log
-        校验，内容下载一律收敛在下载权限；guest 仅 report:read 点链接即 403）。
+        统一补回退下载 URL（logs/download?files=<json>，经下载端点校验，内容下载
+        一律收敛在下载权限；guest 仅 report:read 点链接即 403）。
         """
         if not case_id:
             return error_response('case_id 不能为空', 400)
+        if not report_id and not task_id:
+            return error_response('report_id 或 task_id 不能为空', 400)
 
         try:
             stub = report_config_service.stub
             resp = stub.ListCaseLogs(report_pb.ListCaseLogsRequest(
                 report_id=int(report_id),
-                case_id=str(case_id)))
+                case_id=str(case_id),
+                task_id=int(task_id or 0)))
             if not resp.success:
                 return error_response(resp.message or '查询日志文件列表失败',
                                       http_code=resp.code or 400,
@@ -552,11 +559,14 @@ class ReportQueryService:
             # 对全部条目统一补回退下载 URL（logs/download?files= 经下载端点校验权限）；
             # 即使服务端带回直链也覆盖为回退 URL，防止越权回归。
             base_path = configured_base_path() or getattr(Config, 'BASE_PATH', '')
+            if report_id:
+                base_url = f'/api/v1/reports/{report_id}/cases/{case_id}/logs/download'
+            else:
+                base_url = f'/api/v1/tasks/{task_id}/cases/{case_id}/logs/download'
             for item in items:
                 files_json = json.dumps([item.get('name', '')], ensure_ascii=False)
                 item['download_url'] = with_base_path(
-                    f'/api/v1/reports/{report_id}/cases/{case_id}/logs/download'
-                    f'?files={quote(files_json, safe="")}',
+                    f'{base_url}?files={quote(files_json, safe="")}',
                     base_path)
             data['items'] = items
             return success_response(data)

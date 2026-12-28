@@ -3,7 +3,8 @@ from fastapi.responses import JSONResponse
 from api_gateway.application.services.task.task_query_service import TaskQueryService
 from api_gateway.application.services.task.task_command_service import TaskCommandService
 from api_gateway.application.services.task.task_lifecycle_service import TaskLifecycleService
-from api_gateway.routes._response import to_response
+from api_gateway.routes._response import to_response, to_download_response
+from api_gateway.application.services.report.report_query_sevice import ReportQueryService
 from api_gateway.application.services.auth.dependencies import require_permission
 from api_gateway.application.services.visibility.visibility_service import VisibilityService
 from api_gateway.schemas.visibility import VisibilityUpdateRequest
@@ -63,6 +64,20 @@ def get_case_results(task_id: int, case_id: str, _: None = require_permission('t
     if isinstance(result, tuple) and len(result) == 2:
         return to_response(result)
     return result
+
+@router.get('/{task_id}/cases/{case_id}/logs')
+def list_task_case_logs(task_id: int, case_id: str,
+                        _: None = require_permission('task:read')):
+    """任务用例日志文件列表（任务执行详情入口，与报告用例日志同一套逻辑名）。"""
+    return to_download_response(
+        ReportQueryService.list_case_logs(0, case_id, task_id=task_id))
+
+@router.get('/{task_id}/cases/{case_id}/logs/download')
+def download_task_case_logs(task_id: int, case_id: str,
+                            _: None = require_permission('report:download_log')):
+    """下载任务用例日志 ZIP（任务执行详情入口；?files= 按选，缺省整包）。"""
+    return to_download_response(
+        ReportQueryService.download_case_logs(0, case_id, task_id=task_id))
 
 @router.get('/{task_id}/progress')
 def get_progress(task_id: int, _: None = require_permission('task:read')):

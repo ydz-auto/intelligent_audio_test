@@ -778,3 +778,166 @@ class TestGatewayCaseLogs:
         r = client.get('/api/v1/reports/42/cases/ACC1062-C1/logs/download')
 
         assert r.status_code == 403
+
+
+# ======================================================================
+# 任务执行详情入口：GET /tasks/{id}/cases/{cid}/logs(/download)（免报告直查 task_id）
+# ======================================================================
+
+def _make_task_gw_client(permissions):
+    """挂载真实 task_bp 路由的迷你网关（注入指定权限 + 请求适配中间件）。"""
+    from api_gateway.routes.task_bp import router as task_router
+    from api_gateway.middleware import RequestAdapterMiddleware
+
+    app = FastAPI()
+    app.add_middleware(RequestAdapterMiddleware)
+
+    @app.middleware('http')
+    async def _inject_permissions(request, call_next):
+        request.state.permissions = list(permissions)
+        return await call_next(request)
+
+    app.include_router(task_router, prefix='/api/v1/tasks')
+    return TestClient(app, raise_server_exceptions=False)
+
+
+class TestMixinTaskCaseLogs:
+    """任务入口直接按 task_id 查询（无需报告；报告未生成也可下载）。"""
+
+    def test_task_list_without_report(self, monkeypatch):
+        import report_service.application.handlers._report_stats_query_mixin as mixin_mod
+        from report_service.application.handlers._report_stats_query_mixin import (
+            ReportStatsQueryMixin,
+        )
+
+        class _NoReportRepo:
+            def get_by_id(self, report_id):
+                raise AssertionError('任务入口不应查询报告')
+
+        m = _make_mixin(monkeypatch)
+        m.repository = _NoReportRepo()
+        _install_storage(monkeypatch, case_metas=[
+            {'key': f'{TASK_ID}/{CASE_ID}/out.wav', 'sizeBytes': 4,
+             'lastModified': None},
+        ])
+        _install_business_logs(monkeypatch, metas=[])
+
+        result = m.handle_list_case_logs(0, CASE_ID, task_id=TASK_ID)
+
+        assert [it['name'] for it in result['items']] == [
+            'out.wav', 'adjusted_reference_params.json']
+
+    def test_task_download_zip_and_key_prefix(self, monkeypatch):
+        save_records = []
+        m = _make_mixin(monkeypatch)
+        _install_storage(monkeypatch, case_metas=[
+            {'key': f'{TASK_ID}/{CASE_ID}/out.wav', 'sizeBytes': 4,
+             'lastModified': None},
+        ], get_url='http://oss.example/presigned/case_logs.zip',
+           save_records=save_records)
+        _install_business_logs(monkeypatch, contents=[
+            ('device_7/shared/run.log', b'BIZ'),
+        ])
+
+        result = m.handle_download_case_logs(
+            0, CASE_ID, files=['out.wav'], task_id=TASK_ID)
+
+        assert result['mode'] == 'presigned'
+        assert save_records and save_records[0][1].startswith(f'report_logs/task_{TASK_ID}/{CASE_ID}/')
+
+    def test_task_download_missing_report_not_required(self, monkeypatch):
+        m = _make_mixin(monkeypatch)
+        _install_storage(monkeypatch, [])
+        _install_business_logs(monkeypatch, contents=[])
+
+        result = m.handle_download_case_logs(
+            0, CASE_ID, files=['missing.txt'], task_id=TASK_ID)
+
+        assert result['success'] is False and result['code'] == 404
+
+
+class TestGatewayTaskCaseLogs:
+    """api_gateway task_bp：任务入口日志列表 / 下载透传 task_id + RBAC。"""
+
+    def test_task_list_route_passes_task_id_and_fallback_url(self, monkeypatch):
+        from shared.proto import report_service_pb2 as report_pb
+
+        resp = report_pb.ReportConfigResponse(
+            success=True, message='ok', data=grpc_dumps(
+                {'items': [{'name': 'out.wav', 'size': 4}]}))
+        fake = _install_fake_stub(monkeypatch, resp)
+        client = _make_task_gw_client(['task:read'])
+
+        r = client.get('/api/v1/tasks/42/cases/ACC1062-C1/logs')
+
+        assert r.status_code == 200
+        req = fake.calls[0]
+        assert req.task_id == 42 and req.report_id == 0 and req.case_id == 'ACC1062-C1'
+        item = r.json()['data']['items'][0]
+        assert item['download_url'].startswith(
+            '/api/v1/tasks/42/cases/ACC1062-C1/logs/download?files=')
+
+    def test_task_download_route_passes_task_id_and_files(self, monkeypatch):
+        from shared.proto import report_service_pb2 as report_pb
+
+        resp = report_pb.ReportConfigResponse(
+            success=True, message='ok', data=grpc_dumps(
+                {'filename': 'case_ACC1062-C1_logs.zip',
+                 'content_base64': base64.b64encode(b'DATA').decode(),
+                 'size': 4, 'mime_type': 'application/zip'}))
+        fake = _install_fake_stub(monkeypatch, resp)
+        client = _make_task_gw_client(['report:download_log'])
+
+        r = client.get(
+            '/api/v1/tasks/42/cases/ACC1062-C1/logs/download',
+            params={'files': '["a.txt","b.log"]'})
+
+        assert r.status_code == 200
+        req = fake.calls[0]
+        assert req.task_id == 42 and req.report_id == 0
+        assert list(req.files) == ['a.txt', 'b.log']
+
+    def test_task_list_route_requires_task_read(self, monkeypatch):
+        from shared.proto import report_service_pb2 as report_pb
+        _install_fake_stub(monkeypatch, report_pb.ReportConfigResponse(
+            success=True, message='ok', data='{}'))
+        client = _make_task_gw_client(['report:read'])
+
+        r = client.get('/api/v1/tasks/42/cases/ACC1062-C1/logs')
+
+        assert r.status_code == 403
+
+    def test_task_download_route_requires_download_log(self, monkeypatch):
+        from shared.proto import report_service_pb2 as report_pb
+        _install_fake_stub(monkeypatch, report_pb.ReportConfigResponse(
+            success=True, message='ok', data='{}'))
+        client = _make_task_gw_client(['task:read'])
+
+        r = client.get('/api/v1/tasks/42/cases/ACC1062-C1/logs/download')
+
+        assert r.status_code == 403
+
+    def test_servicer_passes_task_id(self):
+        from shared.proto import report_service_pb2 as report_pb
+        from report_service.interfaces.grpc.servicers import ReportServicer
+
+        calls = []
+
+        class _FakeHandler:
+            def handle_list_case_logs(self, report_id, case_id, task_id=0):
+                calls.append((report_id, case_id, task_id))
+                return {'items': []}
+
+            def handle_download_case_logs(self, report_id, case_id, files=None, task_id=0):
+                calls.append((report_id, case_id, task_id))
+                return {'filename': 'x.zip', 'download_url': 'http://oss.example/x'}
+
+        servicer = ReportServicer.__new__(ReportServicer)
+        servicer._query_handler = _FakeHandler()
+        resp = servicer.ListCaseLogs(
+            report_pb.ListCaseLogsRequest(task_id=42, case_id='x'))
+        assert resp.success is True
+        resp = servicer.DownloadCaseLogs(
+            report_pb.DownloadCaseLogsRequest(task_id=42, case_id='x'))
+        assert resp.success is True
+        assert calls == [(0, 'x', 42), (0, 'x', 42)]

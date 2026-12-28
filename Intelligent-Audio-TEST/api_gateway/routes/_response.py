@@ -10,7 +10,7 @@ from decimal import Decimal
 from enum import Enum
 from urllib.parse import quote
 
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 # 流式下载分块大小（1MB：不把文件对象直接交给 Starlette，它会按行迭代）
 DOWNLOAD_STREAM_CHUNK_BYTES = 1024 * 1024
@@ -74,6 +74,23 @@ def content_disposition(filename, fallback='export'):
     ascii_name = name.replace('\\', '_').replace('"', '_') if name.isascii() \
         else f'{fallback}{ascii_ext}'
     return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def to_download_response(result):
+    """统一处理下载类响应：JSON / binary / storage stream / error_response 元组。"""
+    if isinstance(result, dict) and result.get('binary'):
+        return Response(
+            content=result['content'],
+            media_type=result.get('mime_type', 'application/octet-stream'),
+            headers={'Content-Disposition': content_disposition(result.get('filename'))})
+    if isinstance(result, dict) and result.get('stream'):
+        return stream_download_response(
+            result['stream'],
+            result.get('filename'),
+            result.get('mime_type', 'application/octet-stream'))
+    if isinstance(result, tuple) and len(result) == 2:
+        return to_response(result)
+    return result
 
 
 def stream_download_response(stream, filename, media_type='application/octet-stream'):

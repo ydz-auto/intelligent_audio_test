@@ -20,17 +20,27 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import type { ReportCaseItem, ReportLogFile } from '@/domain/models/report'
+import type { ReportLogFile } from '@/domain/models/report'
 import { fetchCaseLogFiles } from '@/infrastructure/api/reports-api'
+import { fetchTaskCaseLogFiles } from '@/infrastructure/api/test-execution-api'
 
 import { formatBytes } from './log-format'
+
+/** 日志归属用例的最小标识（报告 ReportCaseItem / 任务 TaskCaseBrief 均结构兼容） */
+export interface LogFileCaseRef {
+  id: string
+  name: string
+}
 
 interface LogFileSelectDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  reportId: number
+  /** 报告入口：报告 ID（与 taskId 二选一） */
+  reportId?: number
+  /** 任务执行详情入口：任务 ID（传入时走 /tasks/{id}/cases/{cid}/logs） */
+  taskId?: number
   /** 目标用例（日志归属；name 作标题、id 拉文件列表） */
-  caseItem?: ReportCaseItem
+  caseItem?: LogFileCaseRef
   /** 确认下载所选文件（files 名称与列表 name / ZIP arcname 同一套逻辑名） */
   onConfirm: (files: ReportLogFile[]) => void
 }
@@ -39,6 +49,7 @@ export function LogFileSelectDialog({
   open,
   onOpenChange,
   reportId,
+  taskId,
   caseItem,
   onConfirm,
 }: LogFileSelectDialogProps) {
@@ -57,7 +68,10 @@ export function LogFileSelectDialog({
     setIsError(false)
     setFiles([])
     setSelected([])
-    fetchCaseLogFiles(reportId, caseItem.id)
+    const requestFiles = taskId != null
+      ? fetchTaskCaseLogFiles(taskId, caseItem.id)
+      : fetchCaseLogFiles(reportId ?? 0, caseItem.id)
+    requestFiles
       .then((items) => {
         if (cancelled) return
         setFiles(items)
@@ -72,7 +86,7 @@ export function LogFileSelectDialog({
     return () => {
       cancelled = true
     }
-  }, [open, caseItem, reportId, retryKey])
+  }, [open, caseItem, reportId, taskId, retryKey])
 
   const allSelected = files.length > 0 && selected.length === files.length
   const selectedTotal = useMemo(

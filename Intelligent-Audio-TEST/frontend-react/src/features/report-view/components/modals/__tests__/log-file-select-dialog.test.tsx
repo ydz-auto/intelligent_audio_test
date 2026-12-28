@@ -13,10 +13,17 @@ import { LogFileSelectDialog } from '../log-file-select-dialog'
 
 const fetchCaseLogFilesMock = vi.hoisted(() => vi.fn())
 
+const fetchTaskCaseLogFilesMock = vi.hoisted(() => vi.fn())
+
 vi.mock('@/infrastructure/api/reports-api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/infrastructure/api/reports-api')>()
   return { ...actual, fetchCaseLogFiles: fetchCaseLogFilesMock }
 })
+
+vi.mock('@/infrastructure/api/test-execution-api', () => ({
+  fetchTaskCaseLogFiles: fetchTaskCaseLogFilesMock,
+  downloadTaskCaseLogs: vi.fn(),
+}))
 
 const caseItem: ReportCaseItem = {
   id: 'case-1',
@@ -47,6 +54,24 @@ function renderDialog(onConfirm: (files: ReportLogFile[]) => void = vi.fn()) {
 describe('LogFileSelectDialog', () => {
   beforeEach(() => {
     fetchCaseLogFilesMock.mockReset()
+    fetchTaskCaseLogFilesMock.mockReset()
+  })
+
+  it('任务入口（taskId）：打开后走任务日志文件列表端点', async () => {
+    fetchTaskCaseLogFilesMock.mockResolvedValue(logFiles)
+    render(
+      <LogFileSelectDialog
+        open
+        onOpenChange={vi.fn()}
+        taskId={417}
+        caseItem={{ id: 'c1', name: '用例一' }}
+        onConfirm={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByText('case-1/audio.log')).toBeInTheDocument()
+    expect(fetchTaskCaseLogFilesMock).toHaveBeenCalledWith(417, 'c1')
+    expect(fetchCaseLogFilesMock).not.toHaveBeenCalled()
   })
 
   it('打开后拉取文件列表，默认全选，确认回传全部文件', async () => {

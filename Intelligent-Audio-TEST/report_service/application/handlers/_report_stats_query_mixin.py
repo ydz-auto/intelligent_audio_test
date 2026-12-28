@@ -158,41 +158,46 @@ class ReportStatsQueryMixin:
         }
         return response
 
-    def handle_download_case_logs(self, report_id: int, case_id: str, files=None) -> dict:
+    def handle_download_case_logs(self, report_id: int, case_id: str, files=None,
+                                  task_id: int = 0) -> dict:
         """处理下载用例日志。
 
-        查询报告关联任务的合并关系、TestResult，从存储列出 case 日志文件，
+        查询报告/任务关联的合并关系、TestResult，从存储列出 case 日志文件，
         打包成 ZIP。INT-1116 传输层改造后主路径为「上抛 OSS temp 类别 → 返回
         预签名 URL（3600s）」，整包不再 base64 过 gRPC；本地降级（OSS 不可用 /
         get_url=None）才回退 base64 字节流（受 gRPC 4MB 消息上限约束，已知边界）。
 
+        任务执行详情入口直接传 task_id（report_id=0）：无需先生成报告即可下载用例日志。
+
         Args:
-            report_id: 报告 ID
+            report_id: 报告 ID（报告入口；与 task_id 二选一）
             case_id: 用例 ID
             files: 可选，逻辑文件名筛选（INT-1062，与列表端点 name / ZIP arcname
                 同一套逻辑名）；None 或缺省 = 整包（向后兼容）
+            task_id: 任务 ID（任务详情入口；report_id 为 0 时生效）
 
         Returns:
             dict: {filename, download_url, size, mime_type, mode: 'presigned'}
                  或 {filename, content_base64, size, mime_type, mode: 'fallback'}
                  或 {success: False, message}
         """
-        query_result = self._query_case_logs(report_id, case_id)
+        query_result = self._query_case_logs(report_id, case_id, task_id=task_id)
         if not isinstance(query_result, tuple):
             return query_result
         task_ids_to_search, test_result = query_result
 
         return self._format_logs_download(
-            task_ids_to_search, test_result, report_id, case_id, files)
+            task_ids_to_search, test_result, report_id, case_id, files, task_id=task_id)
 
     # ---- 日志下载私有辅助 ----
 
-    def _query_case_logs(self, report_id: int, case_id: str):
+    def _query_case_logs(self, report_id: int, case_id: str, task_id: int = 0):
         """查询用例日志相关数据。
 
         Args:
-            report_id: 报告 ID
+            report_id: 报告 ID（0 时使用 task_id）
             case_id: 用例 ID
+            task_id: 任务 ID（任务详情入口直接传入，无需报告）
 
         Returns:
             tuple(task_ids_to_search, test_result) 或错误 dict
@@ -202,11 +207,11 @@ class ReportStatsQueryMixin:
             _grpc_get_test_results_by_task_ids,
         )
 
-        aggregate = self.repository.get_by_id(report_id)
-        if aggregate is None:
-            return {'success': False, 'message': '未找到测试报告'}
-
-        task_id = aggregate.task_id
+        if report_id:
+            aggregate = self.repository.get_by_id(report_id)
+            if aggregate is None:
+                return {'success': False, 'message': '未找到测试报告'}
+            task_id = aggregate.task_id
         if not task_id:
             return {'success': False, 'message': '该报告没有关联的任务ID'}
 
@@ -243,7 +248,7 @@ class ReportStatsQueryMixin:
 
     @staticmethod
     def _format_logs_download(task_ids_to_search: list, test_result, report_id: int,
-                              case_id: str, files=None) -> dict:
+                              case_id: str, files=None, task_id: int = 0) -> dict:
         """根据查询到的日志数据构建 ZIP 并上抛 OSS 临时桶，返回预签名 URL。
 
         INT-1062：files 为逻辑文件名筛选（同一套逻辑名 = 列表 name = ZIP arcname）；
@@ -327,7 +332,8 @@ class ReportStatsQueryMixin:
             total_size = _os.path.getsize(tmp_path)
 
             # INT-1116：上抛 OSS 临时桶（temp 类别，TTL 由 OSS 生命周期策略清理）
-            key = f"report_logs/{report_id}/{case_id}/{_uuid.uuid4().hex}.zip"
+            owner_segment = f"{report_id}" if report_id else f"task_{task_id}"
+            key = f"report_logs/{owner_segment}/{case_id}/{_uuid.uuid4().hex}.zip"
             uploaded_path = storage.save_file(tmp_path, 'temp', key)
             from shared.infrastructure.config import BaseConfig
             if BaseConfig.FILE_DOWNLOAD_VIA_GATEWAY:
@@ -464,20 +470,23 @@ class ReportStatsQueryMixin:
 
     # ---- 日志文件列表（INT-1062）----
 
-    def handle_list_case_logs(self, report_id: int, case_id: str) -> dict:
-        """查询用例日志文件列表（INT-1062，GET /reports/{id}/cases/{cid}/logs）。
+    def handle_list_case_logs(self, report_id: int, case_id: str,
+                              task_id: int = 0) -> dict:
+        """查询用例日志文件列表（INT-1062，GET /reports/{id}/cases/{cid}/logs；
+        任务详情入口 GET /tasks/{id}/cases/{cid}/logs 直接传 task_id）。
 
         与下载打包共用同一套逻辑名（列表 name = ZIP arcname = files= 匹配值），
         枚举 case 日志 / business 日志 / 根级 adjusted_reference_params.json。
 
         Args:
-            report_id: 报告 ID
+            report_id: 报告 ID（报告入口；与 task_id 二选一）
             case_id: 用例 ID
+            task_id: 任务 ID（任务详情入口；report_id 为 0 时生效）
 
         Returns:
             {items: [{name, size, updated_at?}]} 或 {success: False, message}
         """
-        query_result = self._query_case_logs(report_id, case_id)
+        query_result = self._query_case_logs(report_id, case_id, task_id=task_id)
         if not isinstance(query_result, tuple):
             return query_result
         task_ids_to_search, test_result = query_result

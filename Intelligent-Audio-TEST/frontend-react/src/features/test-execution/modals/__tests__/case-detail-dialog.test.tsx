@@ -19,9 +19,14 @@ const fetchDetailMock = vi.hoisted(() => vi.fn())
 const fetchLogsMock = vi.hoisted(() => vi.fn())
 const fetchTaskMock = vi.hoisted(() => vi.fn())
 
+const fetchTaskCaseLogFilesMock = vi.hoisted(() => vi.fn())
+const downloadTaskCaseLogsMock = vi.hoisted(() => vi.fn())
+
 vi.mock('@/infrastructure/api/test-execution-api', () => ({
   fetchCaseExecutionDetail: fetchDetailMock,
   fetchCaseLogs: fetchLogsMock,
+  fetchTaskCaseLogFiles: fetchTaskCaseLogFilesMock,
+  downloadTaskCaseLogs: downloadTaskCaseLogsMock,
 }))
 vi.mock('@/infrastructure/api/tasks-list-api', () => ({
   fetchTaskDetail: fetchTaskMock,
@@ -839,5 +844,25 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     expect(await screen.findByText('用例二日志')).toBeInTheDocument()
     expect(screen.queryByText('用例一日志')).not.toBeInTheDocument()
     expect(fetchLogsMock).toHaveBeenCalledWith(417, 'case-2', 1)
+  })
+})
+
+describe('CaseDetailDialog 用例执行详情模态窗「下载日志」', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fetchDetailMock.mockResolvedValue(detail)
+    fetchLogsMock.mockResolvedValue({ items: [], total: 0, page: 1 })
+    fetchTaskMock.mockResolvedValue(taskTerminal)
+    fetchTaskCaseLogFilesMock.mockResolvedValue([{ name: 'run.log', size: 12 }])
+  })
+
+  it('详情加载后显示「下载日志」钮，点击打开该用例日志文件选择弹窗', async () => {
+    renderDialog()
+    const btn = await screen.findByRole('button', { name: '下载日志' })
+    await userEvent.click(btn)
+
+    expect(await screen.findByText('下载日志 — 用例一')).toBeInTheDocument()
+    expect(fetchTaskCaseLogFilesMock).toHaveBeenCalledWith(417, 'case-1')
+    expect(await screen.findByText('run.log')).toBeInTheDocument()
   })
 })

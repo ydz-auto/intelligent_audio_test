@@ -32,6 +32,13 @@ import type { TestAlgorithmOption } from '@/domain/models/algorithm'
 import type { ReportDetailData } from '@/domain/models/report'
 import { request } from '@/infrastructure/api/client'
 import { fetchCaseIdsByFilter } from '@/infrastructure/api/testcases-ids-api'
+import {
+  downloadCaseLogsByPath,
+  fetchCaseLogFilesByPath,
+  type CaseLogDownloadProgress,
+  type CaseLogDownloadResult,
+} from '@/infrastructure/api/case-logs-api'
+import type { ReportLogFile } from '@/domain/models/report'
 import { apiConfigFromDto, apiHealthFromDto, apiParsePreviewFromDto, apiProtoSymbolTableFromDto } from '@/infrastructure/adapters/apiConfigAdapter'
 import { extractEndpointApiKeys } from '@/infrastructure/adapters/api-keys'
 import { deviceFromDto } from '@/infrastructure/adapters/deviceAdapter'
@@ -323,6 +330,28 @@ export async function fetchCaseLogs(
     params: { task_id: taskId, test_case_id: caseId, page, per_page: 100 },
   })
   return toLogItems(dto)
+}
+
+/** 任务用例日志文件列表（任务执行详情「下载日志」文件选择弹窗；与报告入口同一套逻辑名） */
+export async function fetchTaskCaseLogFiles(
+  taskId: number,
+  caseId: string
+): Promise<ReportLogFile[]> {
+  return fetchCaseLogFilesByPath(`/tasks/${taskId}/cases/${caseId}/logs`)
+}
+
+/** 下载任务用例日志 ZIP（?files= 按选，缺省整包；流式进度上报） */
+export async function downloadTaskCaseLogs(
+  taskId: number,
+  caseId: string,
+  files?: string[],
+  onProgress?: (progress: CaseLogDownloadProgress) => void
+): Promise<CaseLogDownloadResult> {
+  return downloadCaseLogsByPath(
+    `/tasks/${taskId}/cases/${caseId}/logs/download`,
+    files,
+    onProgress
+  )
 }
 
 /** 新增/更新 API（§5.3；POST/PUT /apis，api_config:create/update；camelCase→snake_case 本层收敛） */
