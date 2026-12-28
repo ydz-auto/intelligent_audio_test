@@ -340,6 +340,7 @@ class DeviceResultReextractor:
                 extracted_results, driver_type, original_reference_params,
                 (adjusted_reference_params or {}).get(device_id),
                 allowed_types=allowed_types,
+                device_sn=device.serial_number,
             )
 
             # 仅清退被替换类型对应的旧结果；未选类型的结果保留不动
@@ -420,7 +421,7 @@ class DeviceResultReextractor:
     def _process_extracted_results(self, task_id, test_case_id, device_id, algorithm_type,
                                    extracted_results, driver_type,
                                    original_reference_params, adjusted_reference_params,
-                                   allowed_types=None):
+                                   allowed_types=None, device_sn=None):
         """处理提取结果列表，返回 new_result_ids（allowed_types 非空时只保留选中类型）"""
         new_result_ids = []
         for extracted_result in extracted_results:
@@ -466,7 +467,8 @@ class DeviceResultReextractor:
             new_result_id = self._create_test_result(
                 task_id=task_id, test_case_id=test_case_id, device_id=device_id,
                 algorithm_type=algorithm_type, algo_result=converted_result,
-                result_data=result_data_to_save, result_type=result_type
+                result_data=result_data_to_save, result_type=result_type,
+                device_sn=device_sn,
             )
             new_result_ids.append(new_result_id)
         return new_result_ids
@@ -498,14 +500,17 @@ class DeviceResultReextractor:
 
     def _create_test_result(self, task_id, test_case_id, device_id, algorithm_type,
                             algo_result, result_data, execution_status=ExecutionStatus.COMPLETED,
-                            response_time=0, result_type=None):
+                            response_time=0, result_type=None, device_sn=None):
         """创建新的 TestResult 记录"""
         from device_service.infrastructure.acl.task_data_acl_repository import task_data_acl_repository
         from shared.utils.result_data_store import write_result_data_file, split_result_data
         import json
 
+        # 结果目录 / 快照中的 device_sn 必须是设备序列号（与原执行链路一致），
+        # 缺省时兼容历史调用回落到 device_id
+        result_device_sn = str(device_sn or device_id)
         result_data_path = write_result_data_file(
-            task_id, test_case_id, device_id, result_data,
+            task_id, test_case_id, result_device_sn, result_data,
             result_type=result_type or RESULT_TYPE_E2E,
         )
         # 参考参数快照（2026-11-28）：设备重提取路径不经过评估服务，单独落一份
@@ -513,12 +518,12 @@ class DeviceResultReextractor:
             from datetime import datetime, timezone
             from shared.utils.result_data_store import write_reference_params_file
             write_reference_params_file(
-                task_id, test_case_id, device_id,
+                task_id, test_case_id, result_device_sn,
                 {
                     'schema_version': 1,
                     'task_id': str(task_id),
                     'case_id': str(test_case_id),
-                    'device_sn': str(device_id),
+                    'device_sn': result_device_sn,
                     'result_type': result_type or RESULT_TYPE_E2E,
                     'algorithm_type': algorithm_type,
                     'source': 'device_reextract',

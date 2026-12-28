@@ -121,7 +121,7 @@ class TestInt46DeviceReextractChainCreateResult:
 
         monkeypatch.setattr(acl_mod.task_data_acl_repository, 'submit_result', _fake_submit)
         monkeypatch.setattr(store_mod, 'write_result_data_file',
-                            lambda task_id, test_case_id, device_id, result_data: 'oss://case_result/fake-key')
+                            lambda task_id, test_case_id, device_sn, result_data, **kw: 'oss://case_result/fake-key')
         monkeypatch.setattr(store_mod, 'split_result_data',
                             lambda result_data: ({'result_type': 'wer'}, False))
 
@@ -152,7 +152,7 @@ class TestInt46DeviceReextractChainCreateResult:
         monkeypatch.setattr(acl_mod.task_data_acl_repository, 'submit_result',
                             lambda task_id, result_payload: 203)
         monkeypatch.setattr(store_mod, 'write_result_data_file',
-                            lambda task_id, test_case_id, device_id, result_data: '')
+                            lambda task_id, test_case_id, device_sn, result_data, **kw: '')
         monkeypatch.setattr(store_mod, 'split_result_data',
                             lambda result_data: ({}, False))
 
@@ -163,3 +163,37 @@ class TestInt46DeviceReextractChainCreateResult:
                 result_data={},
             )
             assert result_id == 203
+
+    def test_result_files_use_device_sn_not_device_id(self, monkeypatch):
+        """重提取落盘目录与参考参数快照须使用设备 SN，不能混用数据库 device_id。"""
+        import device_service.infrastructure.acl.task_data_acl_repository as acl_mod
+        import shared.utils.result_data_store as store_mod
+        from device_service.application.device_result_reextractor_service import (
+            DeviceResultReextractor,
+        )
+
+        seen = {}
+
+        def _fake_write(task_id, test_case_id, device_sn, result_data, result_type=None):
+            seen['write_sn'] = device_sn
+            return 'oss://case_result/9/c2/SN-001/result_data.json'
+
+        def _fake_ref(task_id, test_case_id, device_sn, payload, result_data_path=None):
+            seen['ref_sn'] = device_sn
+            seen['payload_sn'] = payload.get('device_sn')
+            return ''
+
+        monkeypatch.setattr(acl_mod.task_data_acl_repository, 'submit_result',
+                            lambda task_id, result_payload: 204)
+        monkeypatch.setattr(store_mod, 'write_result_data_file', _fake_write)
+        monkeypatch.setattr(store_mod, 'write_reference_params_file', _fake_ref)
+        monkeypatch.setattr(store_mod, 'split_result_data',
+                            lambda result_data: ({}, False))
+
+        DeviceResultReextractor()._create_test_result(
+            task_id=9, test_case_id='c2', device_id=5,
+            algorithm_type='asr', algo_result={}, result_data={},
+            device_sn='SN-001',
+        )
+
+        assert seen == {'write_sn': 'SN-001', 'ref_sn': 'SN-001', 'payload_sn': 'SN-001'}
