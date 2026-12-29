@@ -129,6 +129,8 @@ export interface DriverKeywordItem {
   name: string
   keywords: string
   system: string
+  /** 驱动声明的算法维度（any / 缺省=通用兜底驱动） */
+  algorithm_type?: string | null
   /** 驱动目标设备信息（应用名 / 设备型号 / ROM 版本） */
   app_name?: string | null
   device_model?: string | null

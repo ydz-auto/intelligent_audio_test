@@ -68,7 +68,10 @@ import type {
 } from '@/features/devices/types'
 import { DevicesPrimaryButtons } from '@/features/devices/components/devices-primary-buttons'
 import { findDeviceGroup } from '@/features/devices/lib/device-group-tree'
-import { filterTestDevicesByAlgorithm } from '@/features/devices/lib/device-algorithm-filter'
+import {
+  filterApiDevicesByAlgorithm,
+  filterTestDevicesByAlgorithm,
+} from '@/features/devices/lib/device-algorithm-filter'
 import {
   getDeviceStatsBadgeText,
   isDeviceListUnknown,
@@ -288,6 +291,11 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
     [playbackQuery.data, splMappingsQuery.data]
   )
   const apiDevices = apiQuery.data ?? []
+  /** 测试 API 页签同样按全局算法收窄（算法类型码精确匹配；null 不再视为通用） */
+  const algorithmFilteredApiDevices = useMemo(
+    () => filterApiDevicesByAlgorithm(apiDevices, algorithmId),
+    [apiDevices, algorithmId]
+  )
   const labs = labsQuery.data ?? []
   const groups = groupsQuery.data ?? []
   const alarms = alarmsQuery.data?.alarms ?? []
@@ -342,7 +350,7 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
       if (f.labId) rows = rows.filter((row) => String(row.labId) === f.labId)
       return rows
     }
-    let rows = apiDevices
+    let rows = algorithmFilteredApiDevices
     const f = apiFilters
     const keyword = f.search.trim().toLowerCase()
     if (keyword) {
@@ -359,7 +367,7 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
     if (f.streaming) rows = rows.filter((row) => String(row.streaming) === f.streaming)
     if (f.environment) rows = rows.filter((row) => row.environment === f.environment)
     return rows
-  }, [tab, algorithmFilteredTestDevices, playbackDevices, apiDevices, testFilters, playbackFilters, apiFilters, groups, groupFilterDetail.data])
+  }, [tab, algorithmFilteredTestDevices, algorithmFilteredApiDevices, playbackDevices, testFilters, playbackFilters, apiFilters, groups, groupFilterDetail.data])
 
   const sortedRows = useMemo(() => {
     const rows = [...filteredRows]
@@ -404,10 +412,10 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
 
   const statsValues = useMemo(() => {
     if (tab === 'api') {
-      const online = apiDevices.filter((d) => d.status === 'online').length
-      const offline = apiDevices.filter((d) => d.status === 'offline').length
-      const testing = apiDevices.filter((d) => d.occupied).length
-      return [apiDevices.length, online, offline, testing]
+      const online = algorithmFilteredApiDevices.filter((d) => d.status === 'online').length
+      const offline = algorithmFilteredApiDevices.filter((d) => d.status === 'offline').length
+      const testing = algorithmFilteredApiDevices.filter((d) => d.occupied).length
+      return [algorithmFilteredApiDevices.length, online, offline, testing]
     }
     const devices = tab === 'test' ? algorithmFilteredTestDevices : playbackDevices
     const online = devices.filter((d) => d.status === 'online').length
@@ -415,7 +423,7 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
     const offline = devices.filter((d) => d.status === 'offline').length
     const error = devices.filter((d) => d.status === 'error').length
     return [devices.length, online, offline, error]
-  }, [tab, algorithmFilteredTestDevices, playbackDevices, apiDevices])
+  }, [tab, algorithmFilteredTestDevices, algorithmFilteredApiDevices, playbackDevices])
 
   /* ───────── 选择 ───────── */
 
@@ -451,7 +459,7 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
   /* 设备状态转为离线时自动移出选中集（三页签统一口径；离线项没有任何批量执行路径） */
   useEffect(() => {
     const offlineIds = new Set(
-      [...algorithmFilteredTestDevices, ...playbackDevices, ...apiDevices]
+      [...algorithmFilteredTestDevices, ...playbackDevices, ...algorithmFilteredApiDevices]
         .filter((row) => !isDeviceSelectable(row.status))
         .map((row) => row.id)
     )
@@ -462,7 +470,7 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
       offlineIds.forEach((id) => next.delete(id))
       return next
     })
-  }, [algorithmFilteredTestDevices, playbackDevices, apiDevices])
+  }, [algorithmFilteredTestDevices, playbackDevices, algorithmFilteredApiDevices])
 
   /* ───────── 行操作分派 ───────── */
 
@@ -687,9 +695,9 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
   /* ───────── 页面装配（§3.1 骨架） ───────── */
 
   const onlineCount = tab === 'api'
-    ? apiDevices.filter((d) => d.status === 'online').length
+    ? algorithmFilteredApiDevices.filter((d) => d.status === 'online').length
     : (tab === 'test' ? algorithmFilteredTestDevices : playbackDevices).filter((d) => d.status === 'online').length
-  const totalCount = tab === 'api' ? apiDevices.length : (tab === 'test' ? algorithmFilteredTestDevices : playbackDevices).length
+  const totalCount = tab === 'api' ? algorithmFilteredApiDevices.length : (tab === 'test' ? algorithmFilteredTestDevices : playbackDevices).length
   /** INT-2330：首载失败且无旧数据时，徽标/分页不得再把「取不到」显示成「0 台」；
    *  INT-2368：首载「加载中」同口径——统计值未取到前显示「—」，不闪「在线 0/共 0」 */
   const listState = {

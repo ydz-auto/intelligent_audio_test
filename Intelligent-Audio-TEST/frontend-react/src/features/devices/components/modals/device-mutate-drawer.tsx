@@ -23,6 +23,7 @@ import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
+import { SearchableSelect } from '@/components/ui/searchable-select'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -356,6 +357,38 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
     [driverKeywords, form.watch('keywords')]
   )
 
+  /** 驱动关键字按设备已选算法过滤（any 通用驱动始终可见；已选关键字恒保留，防回显丢失） */
+  const watchedAlgorithms = form.watch('algorithms') ?? []
+  const watchedKeywords = form.watch('keywords')
+  const visibleDriverKeywords = useMemo(() => {
+    return driverKeywords.filter((kw) => {
+      if (kw.keywords === watchedKeywords) return true
+      const kwAlgo = kw.algorithm_type?.trim().toLowerCase()
+      if (!kwAlgo || kwAlgo === 'any') return true
+      if (watchedAlgorithms.length === 0) return true
+      return watchedAlgorithms.includes(kwAlgo)
+    })
+  }, [driverKeywords, watchedAlgorithms, watchedKeywords])
+  const driverKeywordItems = useMemo(
+    () => [
+      { value: '', label: '不使用驱动关键字' },
+      ...visibleDriverKeywords.map((kw) => ({
+        value: kw.keywords,
+        label: `${kw.name}（${kw.system}）`,
+        searchText: `${kw.keywords} ${kw.system} ${kw.app_name ?? ''} ${kw.device_model ?? ''}`,
+        render: () => (
+          <span className='flex min-w-0 flex-1 flex-col items-start'>
+            <span className='truncate'>{kw.name}（{kw.system}）</span>
+            <span className='text-muted-foreground truncate text-xs'>
+              应用名 {kw.app_name || '—'} · 型号 {kw.device_model || '—'} · ROM 版本 {kw.rom_version || '—'}
+            </span>
+          </span>
+        ),
+      })),
+    ],
+    [visibleDriverKeywords]
+  )
+
   // INT-1029 抽屉内扫描「选择」→ 回填当前表单（编辑/新增态均可用；nonce 递增触发）
   useEffect(() => {
     if (scanFill && state.open && scanFill.kind === kind) {
@@ -633,34 +666,14 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
                   )}
                   {/* 驱动关键字（V9.7.10 添加测试设备 keywords 选填；GET /test-devices/driver-keywords 真实选项，INT-721 接线） */}
                   <Field label='驱动关键字' className='col-span-2'>
-                    <Select
+                    <SearchableSelect
                       value={form.watch('keywords') ?? ''}
-                      items={[
-                        { value: '', label: '不使用驱动关键字' },
-                        ...driverKeywords.map((kw) => ({
-                          value: kw.keywords,
-                          label: `${kw.name}（${kw.system}）`,
-                        })),
-                      ]}
-                      onValueChange={(value) => form.setValue('keywords', value ?? '')}
-                    >
-                      <SelectTrigger size='sm' className='w-full'>
-                        <SelectValue placeholder='请选择驱动匹配关键字' />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value=''>不使用驱动关键字</SelectItem>
-                        {driverKeywords.map((kw) => (
-                          <SelectItem key={kw.keywords} value={kw.keywords}>
-                            <span className='flex flex-col items-start'>
-                              <span>{kw.name}（{kw.system}）</span>
-                              <span className='text-muted-foreground text-xs'>
-                                应用名 {kw.app_name || '—'} · 型号 {kw.device_model || '—'} · ROM 版本 {kw.rom_version || '—'}
-                              </span>
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      items={driverKeywordItems}
+                      onValueChange={(value) => form.setValue('keywords', value)}
+                      placeholder='请选择驱动匹配关键字'
+                      searchPlaceholder='搜索驱动关键字…'
+                      ariaLabel='驱动关键字'
+                    />
                     {selectedDriverKeyword && (
                       <p className='text-muted-foreground text-xs'>
                         应用名：{selectedDriverKeyword.app_name || '—'} · 设备型号：{selectedDriverKeyword.device_model || '—'} · ROM 版本：{selectedDriverKeyword.rom_version || '—'}

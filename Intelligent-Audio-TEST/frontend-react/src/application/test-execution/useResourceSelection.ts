@@ -20,6 +20,10 @@ import {
 } from '@/infrastructure/api/devicesApi'
 import { useResourceSelectionStore } from '@/infrastructure/stores/resource-selection-store'
 import { normalizeDeviceSystem } from '@/features/devices/lib/device-system'
+import {
+  filterApiDevicesByAlgorithm,
+  filterTestDevicesByAlgorithm,
+} from '@/features/devices/lib/device-algorithm-filter'
 import type { DeviceScanRow, DeviceScanSelection } from '@/domain/models/deviceScan'
 import { resolveScanConnectionType } from '@/domain/models/deviceScan'
 import type { PlaybackDevice } from '@/domain/models/playbackDevice'
@@ -93,19 +97,17 @@ export function useResourceSelection(algorithmType?: string) {
     useResourceSelectionStore.getState().pruneDevices(onlineIds)
   }, [devicesQuery.data])
 
-  /** 算法过滤（设备按 supportedAlgorithms / API 按 algorithmType；解除态显示全部） */
+  /** 算法过滤（设备按 supportedAlgorithms / API 按 algorithmType 精确匹配；解除态显示全部） */
   const filteredDevices = useMemo(() => {
     const all = devicesQuery.data ?? []
     if (temporaryShowAll || !algorithmType) return all
-    return all.filter(
-      (d) => d.supportedAlgorithms == null || d.supportedAlgorithms.includes(algorithmType)
-    )
+    return filterTestDevicesByAlgorithm(all, algorithmType)
   }, [devicesQuery.data, algorithmType, temporaryShowAll])
 
   const filteredApis = useMemo(() => {
     const all = apisQuery.data ?? []
     if (temporaryShowAll || !algorithmType) return all
-    return all.filter((a) => a.algorithmType == null || a.algorithmType === algorithmType)
+    return filterApiDevicesByAlgorithm(all, algorithmType)
   }, [apisQuery.data, algorithmType, temporaryShowAll])
 
   const isTemporary = temporaryShowAll && Boolean(algorithmType)

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import type { TestDevice } from '@/domain/models/testDevice'
-import { filterTestDevicesByAlgorithm } from '@/features/devices/lib/device-algorithm-filter'
+import {
+  filterApiDevicesByAlgorithm,
+  filterTestDevicesByAlgorithm,
+} from '@/features/devices/lib/device-algorithm-filter'
 
 /** 只填过滤相关字段，其余按 domain 模型置空 */
 function device(id: number, supportedAlgorithms: string[] | null): TestDevice {
@@ -59,5 +62,23 @@ describe('filterTestDevicesByAlgorithm（16_设备域.md §2.2；INT-1622）', (
 
   it('无匹配时返回空数组（页面走筛选后空态）', () => {
     expect(filterTestDevicesByAlgorithm([device(1, ['voice_llm'])], 'not_exist')).toEqual([])
+  })
+})
+
+
+describe('filterApiDevicesByAlgorithm（API 按全局算法严格过滤）', () => {
+  it('未选全局算法（空串）时原样返回全部 API', () => {
+    const apis = [{ algorithmType: 'voice_llm' }, { algorithmType: null }]
+    expect(filterApiDevicesByAlgorithm(apis, '')).toBe(apis)
+  })
+
+  it('仅返回 algorithmType 精确匹配的 API（null 不视为通用）', () => {
+    const apis = [
+      { id: 1, algorithmType: 'voice_llm' },
+      { id: 2, algorithmType: 'translation' },
+      { id: 3, algorithmType: null },
+    ]
+    expect(filterApiDevicesByAlgorithm(apis, 'voice_llm').map((a) => a.id)).toEqual([1])
+    expect(filterApiDevicesByAlgorithm(apis, 'translation').map((a) => a.id)).toEqual([2])
   })
 })

@@ -31,6 +31,7 @@ import { fetchApi, uploadApiProto } from '@/infrastructure/api/test-execution-ap
 import { createProfile, getProfile, listProfiles } from '@/infrastructure/api/param-profile-api'
 import { useAlgorithmStore } from '@/infrastructure/stores/algorithm-store'
 import { Badge } from '@/components/ui/badge'
+import { SearchableSelect } from '@/components/ui/searchable-select'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -781,23 +782,19 @@ export function ApiEditDialog({ open, onOpenChange, api }: ApiEditDialogProps) {
 
                 <div className='space-y-1.5'>
                   <Label>关联算法 *</Label>
-                  <Select
+                  <SearchableSelect
+                    id='api-algorithm'
                     value={form.watch('algorithmType')}
-                    // 收起态靠 items 取 label（INT-1633 同口径）；漏传会直接回显算法类型码
-                    items={algorithmList.map((algorithm) => ({ value: algorithm.id, label: algorithm.name }))}
-                    onValueChange={(value) => form.setValue('algorithmType', value ?? '')}
-                  >
-                    <SelectTrigger className={cn('w-full justify-between', !form.watch('algorithmType') && 'text-muted-foreground')}>
-                      <SelectValue placeholder='请选择算法' />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {algorithmList.map((algorithm) => (
-                        <SelectItem key={algorithm.id} value={algorithm.id}>
-                          {algorithm.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    items={algorithmList.map((algorithm) => ({
+                      value: algorithm.id,
+                      label: algorithm.name,
+                      searchText: algorithm.id,
+                    }))}
+                    onValueChange={(value) => form.setValue('algorithmType', value)}
+                    placeholder='请选择算法'
+                    searchPlaceholder='搜索算法…'
+                    ariaLabel='关联算法'
+                  />
                   {form.formState.errors.algorithmType && (
                     <p className='text-destructive text-xs'>{form.formState.errors.algorithmType.message}</p>
                   )}
