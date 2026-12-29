@@ -44,11 +44,15 @@ services:
       EVAL_SERVER_URL: ${EVAL_SERVER_URL:-http://eval_server:8888}
 
   audio_service:
+    <<: *dev-host
     # 宿主 audio_agent 已占用 50052，开发栈映射到 50054，避免自环
     ports:
       - "127.0.0.1:${AUDIO_SERVICE_PUBLISHED_PORT:-50054}:50052"
     environment:
       OSS_PUBLIC_ENDPOINT: ${OSS_PUBLIC_ENDPOINT:-http://127.0.0.1:9000}
+      # 批量标注刷新关联用例参数时需经 device_service 查播放设备（缺省 localhost 连接被拒）
+      DEVICE_SERVICE_HOST: host.docker.internal
+      DEVICE_SERVICE_GRPC_PORT: 50053
     volumes: *dev-storage
 
   api_gateway:

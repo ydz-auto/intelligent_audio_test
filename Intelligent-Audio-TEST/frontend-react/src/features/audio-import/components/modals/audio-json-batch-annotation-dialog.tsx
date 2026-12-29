@@ -32,18 +32,23 @@ import { useAudioMutations } from '@/application/audio/useAudioList'
 import { useAlgorithmOptions } from '@/application/evaluation/use-dimensions'
 import { fetchAudios } from '@/infrastructure/api/audios-api'
 import type { AudioTagSource } from '@/infrastructure/api/audio-upload-api'
+import type { AnnotationItem } from '@/features/audio-import/lib/annotation'
 import {
   DEFAULT_TAG_SOURCE,
   TAG_SOURCE_OPTIONS,
 } from '@/features/audio-import/constants'
 import {
+  addAudioNameAliases,
+  applyAnnotationCode,
   buildAudioNameLookup,
   findAudioByName,
   isTopLevelJsonFile,
   parseAnnotationJsonEntries,
   resolveAnnotationTags,
+  type AudioNameAlias,
   type NamedAudio,
 } from '@/features/audio-import/lib/annotation-json'
+import { fetchTestCases } from '@/infrastructure/api/testcases-api'
 
 export type AudioJsonBatchAnnotationDialogProps = {
   open: boolean
@@ -59,7 +64,7 @@ type JsonRow = {
   audioId: number | null
   matched: boolean
   unmatchedReason?: string
-  annotations: unknown[]
+  annotations: AnnotationItem[]
   /** 该 JSON 顶层 tags（宽容解析；同一 JSON 的所有条目共享） */
   jsonTags: string[]
 }
@@ -85,8 +90,10 @@ type DirectoryPickerWindow = Window & {
 
 /** 音频库全量索引的单页条数（只取 id/name，用于按名称精确匹配） */
 const AUDIO_LOOKUP_PAGE_SIZE = 200
+/** 用例列表单页条数（取 config 里 audio_name→audio_id 别名，兜底同内容去重后的非首次名称） */
+const TESTCASE_LOOKUP_PAGE_SIZE = 100
 
-async function fetchAudioNameLookup(): Promise<Map<string, NamedAudio>> {
+async function fetchAudiosForLookup(): Promise<NamedAudio[]> {
   const audios: NamedAudio[] = []
   let page = 1
   let pages = 1
@@ -98,7 +105,44 @@ async function fetchAudioNameLookup(): Promise<Map<string, NamedAudio>> {
     pages = result.pages
     page += 1
   } while (page <= pages)
-  return buildAudioNameLookup(audios)
+  return audios
+}
+
+/** 收集用例 config.rounds[].audios[].audio_name → audio_id 别名（同内容音频 md5 去重后名称不同于入库名时仍可匹配）。 */
+async function fetchTestCaseAudioAliases(): Promise<AudioNameAlias[]> {
+  const first = await fetchTestCases({ page: 1, perPage: TESTCASE_LOOKUP_PAGE_SIZE })
+  const pages = first.pages ?? 1
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(pages - 1, 0) }, (_, index) =>
+      fetchTestCases({ page: index + 2, perPage: TESTCASE_LOOKUP_PAGE_SIZE })
+    )
+  )
+  const aliases: AudioNameAlias[] = []
+  for (const item of [first, ...rest].flatMap((result) => result.items)) {
+    const config = item.config as { rounds?: unknown } | null | undefined
+    const rounds = Array.isArray(config?.rounds) ? config.rounds : []
+    for (const round of rounds) {
+      const audios = (round as { audios?: unknown } | null)?.audios
+      if (!Array.isArray(audios)) continue
+      for (const audio of audios) {
+        const record = audio as { audio_id?: unknown; audio_name?: unknown } | null
+        const audioId = Number(record?.audio_id)
+        const audioName = typeof record?.audio_name === 'string' ? record.audio_name : ''
+        if (Number.isFinite(audioId) && audioId > 0 && audioName) {
+          aliases.push({ audioId, audioName })
+        }
+      }
+    }
+  }
+  return aliases
+}
+
+async function fetchAudioNameLookup(): Promise<Map<string, NamedAudio>> {
+  const [audios, aliases] = await Promise.all([
+    fetchAudiosForLookup(),
+    fetchTestCaseAudioAliases().catch(() => [] as AudioNameAlias[]),
+  ])
+  return addAudioNameAliases(buildAudioNameLookup(audios), aliases)
 }
 
 export function AudioJsonBatchAnnotationDialog(
@@ -361,7 +405,7 @@ export function AudioJsonBatchAnnotationDialog(
         .filter((row) => row.matched && row.audioId != null)
         .map((row) => ({
           audioId: row.audioId as number,
-          annotations: row.annotations,
+          annotations: applyAnnotationCode(row.annotations, algorithmType),
           tags: resolveAnnotationTags(row.jsonTags, row.relativePath, tagSource),
         }))
       const result = await batchAnnotations.mutateAsync({

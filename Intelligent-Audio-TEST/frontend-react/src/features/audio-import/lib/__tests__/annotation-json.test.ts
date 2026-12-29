@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  addAudioNameAliases,
+  applyAnnotationCode,
   buildAudioNameLookup,
   extractAnnotationAudioName,
   findAudioByName,
@@ -147,6 +149,62 @@ describe('parseAnnotationJsonEntries', () => {
       segments: Array<Record<string, unknown>>
     }
     expect(data.segments[0].text).toBe('你好')
+  })
+})
+
+describe('applyAnnotationCode', () => {
+  it('选择算法类型时用其覆盖标注 code，覆盖库内同算法旧标注', () => {
+    const annotations = [
+      {
+        format: 'json',
+        code: 'reference',
+        data: { segments: [{ query: '你好' }] },
+        source_language: '',
+        target_language: '',
+      },
+    ]
+
+    const result = applyAnnotationCode(annotations, 'voice_llm')
+
+    expect(result[0].code).toBe('voice_llm')
+    expect(annotations[0].code).toBe('reference')
+  })
+
+  it('未选择算法类型时保持原 code', () => {
+    const annotations = [
+      {
+        format: 'json',
+        code: 'reference',
+        data: { segments: [] },
+        source_language: '',
+        target_language: '',
+      },
+    ]
+
+    expect(applyAnnotationCode(annotations, undefined)).toBe(annotations)
+    expect(applyAnnotationCode(annotations, '')[0].code).toBe('reference')
+  })
+})
+
+describe('addAudioNameAliases', () => {
+  it('用例 config 的当轮名称可匹配到去重后复用同一 audio_id 的音频', () => {
+    const lookup = buildAudioNameLookup([{ id: 2142, name: 'JS143_response_4目标用户.wav' }])
+
+    addAudioNameAliases(lookup, [
+      { audioId: 2142, audioName: 'JS143_response_5目标用户.wav' },
+      { audioId: 2165, audioName: 'JS168_response_5目标用户.wav' },
+    ])
+
+    expect(findAudioByName('JS143_response_5目标用户.wav', lookup)?.id).toBe(2142)
+    expect(findAudioByName('JS168_response_5目标用户.wav', lookup)?.id).toBe(2165)
+  })
+
+  it('已有音频库名称优先，不被别名覆盖', () => {
+    const lookup = buildAudioNameLookup([{ id: 1, name: 'a.wav' }])
+
+    addAudioNameAliases(lookup, [{ audioId: 2, audioName: 'a.wav' }])
+
+    expect(findAudioByName('a.wav', lookup)?.id).toBe(1)
   })
 })
 

@@ -210,6 +210,33 @@ export function buildAudioNameLookup(
   return lookup
 }
 
+/** 按所选算法类型覆盖标注 code：与库内同算法标注同 code，避免新增 reference 旁路标注。 */
+export function applyAnnotationCode(
+  annotations: AnnotationItem[],
+  algorithmType?: string
+): AnnotationItem[] {
+  if (!algorithmType) return annotations
+  return annotations.map((annotation) => ({ ...annotation, code: algorithmType }))
+}
+
+/** 用例配置中的音频名称别名（同内容 md5 去重后音频只保留首次入库名称，用例 config 仍记录当轮名称）。 */
+export type AudioNameAlias = { audioName: string; audioId: number }
+
+/** 把用例 config 的 audio_name→audio_id 作为别名补进音频名称索引；已有音频名优先，别名只补缺。 */
+export function addAudioNameAliases(
+  lookup: Map<string, NamedAudio>,
+  aliases: AudioNameAlias[]
+): Map<string, NamedAudio> {
+  for (const alias of aliases) {
+    const leaf = normalizeAudioName(alias.audioName).toLowerCase()
+    if (!leaf) continue
+    const audio: NamedAudio = { id: alias.audioId, name: normalizeAudioName(alias.audioName) }
+    addLookupKey(lookup, leaf, audio)
+    addLookupKey(lookup, baseNameWithoutExt(leaf), audio)
+  }
+  return lookup
+}
+
 /** 按 JSON 内音频名称查音频；全名优先，去扩展名兜底。 */
 export function findAudioByName(
   rawName: string,
