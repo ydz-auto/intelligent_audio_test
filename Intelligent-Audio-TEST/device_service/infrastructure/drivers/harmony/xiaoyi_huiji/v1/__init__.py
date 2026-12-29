@@ -1,22 +1,7 @@
-from device_service.infrastructure.drivers.harmony.base.v1 import HarmonyDriver
-from device_service.infrastructure.drivers.driver_types import DevicePlatform
-from device_service.infrastructure.drivers.registry import register_driver
-from .._lock_mixin import LockMixin
-from .._lifecycle_mixin import LifecycleMixin
-from .._results_mixin import ResultsMixin
-from .._constants import LOG_DEVICE_PATH
+# -*- coding: utf-8 -*-
+"""兼容别名：实现已迁移至 ``device_service.infrastructure.drivers.asr.harmony.xiaoyi_huiji.v1``（按算法分层）。"""
+import importlib as _importlib
+import sys as _sys
 
-__all__ = ["HarmonyHardenXiaoyiHuiJiDriver", "LOG_DEVICE_PATH"]
-
-
-@register_driver
-class HarmonyHardenXiaoyiHuiJiDriver(LockMixin, LifecycleMixin, ResultsMixin, HarmonyDriver):
-    """鸿蒙harden小艺慧记驱动"""
-
-    # —— 驱动元数据 ——
-    app_type = "xiaoyi_huiji"
-    version = "v1"
-    platform = DevicePlatform.HARMONYOS
-    keywords = "harmony.xiaoyi_huiji.v1"
-    display_name = "鸿蒙小艺慧记 v1"
-    dependencies = ["hypium"]
+_impl = _importlib.import_module("device_service.infrastructure.drivers.asr.harmony.xiaoyi_huiji.v1")
+_sys.modules[__name__] = _impl

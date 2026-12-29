@@ -1,8 +1,10 @@
-from .android.base.v1 import AndroidDriver
+from .any.android.base.v1 import AndroidDriver
 from .utils import log_and_emit
 from .driver_types import DevicePlatform
 from .registry import driver_registry
-from shared.models.common_enums import DeviceSystem
+from shared.models.common_enums import (
+    ALGORITHM_ANY, DeviceSystem, normalize_algorithm_type,
+)
 
 # 共享 DeviceSystem 成员 → 驱动层 DevicePlatform（成员名对齐，INT-206 归一入口）
 _PLATFORM_BY_SYSTEM_NAME = {
@@ -12,7 +14,7 @@ _PLATFORM_BY_SYSTEM_NAME = {
 }
 
 # HarmonyDriver 的 scan() 仅依赖 hdc 命令，不需要 hypium，始终可用
-from .harmony.base.v1 import HarmonyDriver
+from .any.harmony.base.v1 import HarmonyDriver
 
 # 专用驱动依赖 hypium（华为内部测试框架，非 PyPI 包）。
 # 驱动模块自身对 hypium 做防御式导入，注册表始终可用；这里只探测依赖是否存在，
@@ -146,6 +148,8 @@ class DeviceDriverFactory:
                 'keywords': entry['original_keywords'],
                 'system': entry['system'].capitalize() if entry['system'] else 'All',
                 # 驱动目标设备信息（应用名 / 设备型号 / ROM 版本），供设备表单展示
+                'algorithm_type': normalize_algorithm_type(
+                    getattr(driver, 'algorithm_type', ALGORITHM_ANY)),
                 'app_name': getattr(driver, 'app_name', None),
                 'device_model': getattr(driver, 'device_model', None),
                 'rom_version': getattr(driver, 'rom_version', None),
@@ -181,7 +185,8 @@ class DeviceDriverFactory:
                 return driver
         return None
 
-    def resolve_driver(self, system=None, keywords=None, device_sn=None, task_id=None):
+    def resolve_driver(self, system=None, keywords=None, device_sn=None,
+                       task_id=None, algorithm_type=None):
         """按驱动元数据精确定位驱动；元数据缺失时回落 SN 查找。
 
         同一 SN 上有多个被测 App（小艺/豆包）时 SN 不唯一——按 SN 查找会
@@ -191,7 +196,8 @@ class DeviceDriverFactory:
         if system and keywords:
             try:
                 return self.get_driver_for_device(system, keywords=keywords,
-                                                  device_sn=device_sn)
+                                                  device_sn=device_sn,
+                                                  algorithm_type=algorithm_type)
             except ValueError:
                 pass
         return self.get_driver_by_sn(device_sn, task_id)
@@ -246,6 +252,7 @@ class DeviceDriverFactory:
         app_type: str,
         platform: DevicePlatform = None,
         version: str = "v1",
+        algorithm_type: str = None,
     ):
         """新体系入口：通过驱动类自声明的 app_type/version 字符串精确定位驱动实例
 
@@ -257,6 +264,7 @@ class DeviceDriverFactory:
             platform: 设备平台；缺省时按常见归属推断
                 （'android_base' / 'plaud' / 'doubao_asr' 属 android，其余默认 harmonyos）
             version: 应用版本（默认 'v1'）
+            algorithm_type: 算法类型（用例 algorithm_type；缺省兼容旧调用）
 
         Returns:
             BaseDeviceDriver 实例（未命中注册表时返回 None）
@@ -268,7 +276,8 @@ class DeviceDriverFactory:
                 'doubao_asr': DevicePlatform.ANDROID,
             }.get(app_type, DevicePlatform.HARMONYOS)
         try:
-            driver_cls = driver_registry.resolve(app_type, version, platform)
+            driver_cls = driver_registry.resolve(
+                app_type, version, platform, algorithm_type=algorithm_type)
         except Exception:
             return None
 
@@ -281,12 +290,14 @@ class DeviceDriverFactory:
                 return driver
         return None
 
-    def get_driver_for_device(self, system, keywords=None, device_sn=None):
+    def get_driver_for_device(self, system, keywords=None, device_sn=None,
+                              algorithm_type=None):
         """按设备字段解析新版驱动元数据并返回驱动实例。
 
         system 经共享 DeviceSystem 归一（大小写不敏感，harmony 别名 → HarmonyOS，INT-206）；
-        system 非法/keywords 缺失/keywords 未注册/平台不匹配一律抛 ValueError（消息即真因），
-        由 CreateDriver 等调用方透传，不再静默返回 None 掩盖原因。
+        system 非法/keywords 缺失/keywords 未注册/平台不匹配/算法不匹配一律抛 ValueError
+        （消息即真因），由 CreateDriver 等调用方透传，不再静默返回 None 掩盖原因。
+        algorithm_type 传入时校验驱动声明的算法维度（驱动算法为 any 或与之一致才放行）。
         """
         device_system = DeviceSystem.normalize(system)
         platform = _PLATFORM_BY_SYSTEM_NAME[device_system.name]
@@ -298,6 +309,14 @@ class DeviceDriverFactory:
             raise ValueError(f"未注册驱动 keywords: {keywords}")
         if driver.platform != platform:
             raise ValueError(f"设备平台与驱动不匹配: system={system}, keywords={keywords}")
+        if algorithm_type is not None:
+            requested = normalize_algorithm_type(algorithm_type)
+            driver_algo = normalize_algorithm_type(
+                getattr(driver, 'algorithm_type', ALGORITHM_ANY))
+            if driver_algo != ALGORITHM_ANY and driver_algo != requested:
+                raise ValueError(
+                    f"设备驱动算法不匹配: keywords={keywords}, "
+                    f"驱动算法={driver_algo}, 请求算法={requested}")
         return driver
 
     def list_registered_drivers(self) -> list[dict]:
@@ -307,7 +326,8 @@ class DeviceDriverFactory:
     # —— 热更新：不停服增删改驱动 ——
 
     def unregister_driver(
-        self, app_type: str, version: str, platform: DevicePlatform
+        self, app_type: str, version: str, platform: DevicePlatform,
+        algorithm_type: str = None,
     ) -> bool:
         """热删：从注册表和工厂实例列表中同时移除一个驱动
 
@@ -317,7 +337,8 @@ class DeviceDriverFactory:
         Returns:
             True 如果成功移除
         """
-        entry = driver_registry.unregister(app_type, version, platform)
+        entry = driver_registry.unregister(
+            app_type, version, platform, algorithm_type=algorithm_type)
         if not entry:
             return False
 

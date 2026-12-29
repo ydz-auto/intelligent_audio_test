@@ -310,6 +310,7 @@ class FinalizationMixin:
                 # 同 SN 多 App 时驱动定位依赖元数据，不得只靠 SN
                 'system': info.get('system'),
                 'keywords': info.get('keywords'),
+                'algorithm_type': algorithm_type or info.get('algorithm_type'),
                 'kwargs': {
                     'round_count': len(rounds),
                     'all_round_results': device_results,

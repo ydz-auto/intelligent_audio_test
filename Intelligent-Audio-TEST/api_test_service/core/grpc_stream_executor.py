@@ -66,7 +66,8 @@ class GrpcStreamExecutor(APISessionExecutor):
 
         try:
             adapter = vendor_adapter_registry.create_from_config(
-                api_config, api_specific_config, task_id=task_id)
+                api_config, api_specific_config, task_id=task_id,
+                algorithm_type=algorithm_type)
             method_kind = adapter.method_kind
         except GrpcProtoError as exc:
             # 配置错误（proto 缺失 / 方法不存在 / method_kind 不符）定用例失败，

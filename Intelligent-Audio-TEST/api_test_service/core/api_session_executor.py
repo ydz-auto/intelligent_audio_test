@@ -455,7 +455,8 @@ class APISessionExecutor:
             driver = getattr(session, '_embedded_driver', None)
             if driver is None:
                 driver = vendor_adapter_registry.create_from_config(
-                    api_config, api_specific_config, task_id=task_id)
+                    api_config, api_specific_config, task_id=task_id,
+                    algorithm_type=algorithm_type)
                 session._embedded_driver = driver
             rendered_headers, rendered_body = driver.render_request_parts(context_data)
 
@@ -554,7 +555,8 @@ class APISessionExecutor:
         driver = getattr(session, '_embedded_driver', None)
         if driver is None:
             driver = vendor_adapter_registry.create_from_config(
-                api_config, api_specific_config, task_id=task_id)
+                api_config, api_specific_config, task_id=task_id,
+                algorithm_type=algorithm_type)
 
         execute_result = driver.execute_voice_llm_chat(
             session_id=session.session_id,

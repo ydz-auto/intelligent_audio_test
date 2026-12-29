@@ -1,9 +1,10 @@
 """设备驱动包统一入口。
 
-驱动按「平台 / 应用 / 版本」组织：
-    drivers/android/<app>/<version>/
-    drivers/harmony/<app>/<version>/
-新增版本只需创建对应版本目录，无需改动本文件。
+驱动按「算法 / 平台 / 应用 / 版本」组织：
+    drivers/<algorithm_type>/<platform>/<app>/<version>/
+    drivers/any/<platform>/<app>/<version>/   （平台基础驱动，通用兜底）
+新增算法/版本只需创建对应目录（驱动类声明 algorithm_type / app_type / version /
+platform），无需改动本文件。旧路径 drivers/{android,harmony}/... 仅保留兼容别名。
 """
 
 from .utils import (
@@ -13,9 +14,9 @@ from .utils import (
     check_stop,
 )
 from .base_driver import BaseDeviceDriver
-from .android.base.v1 import AndroidDriver
-from .android.plaud.v1 import PlaudDriver
-from .android.doubao_asr.v1 import DouBaoAndroidAsrDriver
+from .any.android.base.v1 import AndroidDriver
+from .asr.android.plaud.v1 import PlaudDriver
+from .asr.android.doubao_asr.v1 import DouBaoAndroidAsrDriver
 from .driver_types import DevicePlatform, DriverStatus
 from .registry import DriverRegistry, DriverNotFoundError, driver_registry, register_driver
 from .contracts import AppDriver, DriverContext
@@ -25,6 +26,8 @@ _INFRA_MODULES = {
     'adb_track', 'base_driver', 'common', 'contracts', 'device_config',
     'device_metrics_collector', 'driver_constants', 'driver_factory',
     'driver_types', 'registry', 'utils',
+    # 旧布局兼容别名目录（真实实现在算法分层目录下）
+    'android', 'harmony',
 }
 
 

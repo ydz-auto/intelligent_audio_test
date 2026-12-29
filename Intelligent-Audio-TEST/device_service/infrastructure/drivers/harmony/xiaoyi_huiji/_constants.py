@@ -1,2 +1,7 @@
-# 日志目录路径
-LOG_DEVICE_PATH = "/data/app/el2/100/base/com.huawei.hmos.vassistant/haps/voice_pc/files/log"
+# -*- coding: utf-8 -*-
+"""兼容别名：实现已迁移至 ``device_service.infrastructure.drivers.asr.harmony.xiaoyi_huiji._constants``（按算法分层）。"""
+import importlib as _importlib
+import sys as _sys
+
+_impl = _importlib.import_module("device_service.infrastructure.drivers.asr.harmony.xiaoyi_huiji._constants")
+_sys.modules[__name__] = _impl

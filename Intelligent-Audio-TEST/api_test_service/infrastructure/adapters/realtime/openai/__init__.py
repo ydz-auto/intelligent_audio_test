@@ -1,5 +1,1 @@
-# -*- coding: utf-8 -*-
-"""Realtime 协议的 OpenAI 厂商分组 — 厂商维度为 AdapterVendor.OPENAI。
-
-具体版本在 v1/ 子目录。
-"""
+"""兼容别名包（实现位于按算法分层目录）。"""

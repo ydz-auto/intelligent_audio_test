@@ -82,7 +82,7 @@ class APITaskRunner:
 
         return api_paths, select_base_url, release_base_url
 
-    def health_check(self, task_id, case_name, audio, api_config, api_specific_config, api_paths, select_base_url, release_base_url):
+    def health_check(self, task_id, case_name, audio, api_config, api_specific_config, api_paths, select_base_url, release_base_url, algorithm_type=None):
         """执行健康检查"""
         self._executor._handle_control(task_id)
         context = {
@@ -119,7 +119,8 @@ class APITaskRunner:
 
         try:
             health_driver = vendor_adapter_registry.create_from_config(
-                api_config, api_specific_config, endpoint=health_url)
+                api_config, api_specific_config, algorithm_type=algorithm_type,
+                endpoint=health_url)
             health_result = health_driver.execute({}, method='GET')
             if not health_result['success']:
                 status_code = health_result.get('status_code', 0)
@@ -173,7 +174,8 @@ class APITaskRunner:
 
         try:
             create_task_driver = vendor_adapter_registry.create_from_config(
-                api_config, api_specific_config, endpoint=create_task_url)
+                api_config, api_specific_config, algorithm_type=algorithm_type,
+                endpoint=create_task_url)
 
             audio_path = audio.get('file_path')
             # 存储引用原样透传（DUT 侧经统一存储层解析，见
@@ -294,7 +296,8 @@ class APITaskRunner:
             release_base_url(selected_url)
 
     def wait_for_completion(self, task_id, api_task_id, api_config, api_specific_config, api_paths,
-                            select_base_url, release_base_url, total_audio_duration):
+                            select_base_url, release_base_url, total_audio_duration,
+                            algorithm_type=None):
         """异步轮询等待任务完成"""
         # 轮询参数改为从 config_manager 读取，支持运行时配置化（保留降级默认值）
         dynamic_max_wait_time = total_audio_duration * 1.5
@@ -327,7 +330,8 @@ class APITaskRunner:
                           content=f"查询任务状态: {get_status_url} (已等待: {elapsed_time:.0f}秒)",
                           task_id=task_id, api_config=api_config)
                 get_status_driver = vendor_adapter_registry.create_from_config(
-                    api_config, api_specific_config, endpoint=get_status_url)
+                    api_config, api_specific_config, algorithm_type=algorithm_type,
+                    endpoint=get_status_url)
                 get_status_result = get_status_driver.execute({'task_id': api_task_id}, method='GET')
 
                 if not get_status_result['success']:
@@ -377,7 +381,7 @@ class APITaskRunner:
 
         return start_wait_time, True, None
 
-    def get_final_result(self, task_id, api_task_id, api_config, api_specific_config, api_paths, select_base_url, release_base_url):
+    def get_final_result(self, task_id, api_task_id, api_config, api_specific_config, api_paths, select_base_url, release_base_url, algorithm_type=None):
         """查询最终结果"""
         self._executor._handle_control(task_id)
         self._log(level='INFO', content=f"任务 {api_task_id} 执行完成，开始查询最终结果",
@@ -390,7 +394,8 @@ class APITaskRunner:
 
         try:
             driver = vendor_adapter_registry.create_from_config(
-                api_config, api_specific_config, endpoint=get_final_result_url)
+                api_config, api_specific_config, algorithm_type=algorithm_type,
+                endpoint=get_final_result_url)
             final_result_result = driver.execute({'task_id': api_task_id}, method='GET')
             if not final_result_result['success']:
                 biz_code = final_result_result.get('biz_code')
@@ -409,14 +414,15 @@ class APITaskRunner:
         finally:
             release_base_url(selected_url)
 
-    def get_frame_results(self, task_id, api_task_id, api_config, api_specific_config, api_paths, select_base_url, release_base_url):
+    def get_frame_results(self, task_id, api_task_id, api_config, api_specific_config, api_paths, select_base_url, release_base_url, algorithm_type=None):
         """查询帧结果（可选，仅用于调试）"""
         try:
             selected_url = select_base_url()
             url = f"{selected_url}{api_paths['get_frame_results'].replace('{task_id}', api_task_id)}"
             self._log('INFO', f"查询帧结果: {url}", task_id, api_config=api_config)
             driver = vendor_adapter_registry.create_from_config(
-                api_config, api_specific_config, endpoint=url)
+                api_config, api_specific_config, algorithm_type=algorithm_type,
+                endpoint=url)
             result = driver.execute({'page': 1, 'page_size': 5}, method='GET')
             if result['success']:
                 count = len(result.get('json', {}).get('data', []))
@@ -428,14 +434,15 @@ class APITaskRunner:
         finally:
             release_base_url(selected_url)
 
-    def delete_task(self, task_id, api_task_id, api_config, api_specific_config, api_paths, select_base_url, release_base_url):
+    def delete_task(self, task_id, api_task_id, api_config, api_specific_config, api_paths, select_base_url, release_base_url, algorithm_type=None):
         """删除远程任务"""
         try:
             selected_url = select_base_url()
             url = f"{selected_url}{api_paths['delete_task'].replace('{task_id}', api_task_id)}"
             self._log('INFO', f"删除远程任务: {url}", task_id, api_config=api_config)
             driver = vendor_adapter_registry.create_from_config(
-                api_config, api_specific_config, endpoint=url)
+                api_config, api_specific_config, algorithm_type=algorithm_type,
+                endpoint=url)
             result = driver.execute({}, method='DELETE')
             if result['success']:
                 self._log('INFO', f"删除远程任务成功: {api_task_id}", task_id, api_config=api_config)

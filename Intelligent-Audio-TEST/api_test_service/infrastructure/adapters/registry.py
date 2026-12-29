@@ -2,7 +2,8 @@
 """厂商适配器注册表 — 装饰器注册 + 多维 key resolve + 依赖检测 + 热更新（INT-62 / INT-497）。
 
 INT-497 起与 device_service/infrastructure/drivers/registry.py 同构（方案审计
-2026-10-16 拍板）：注册表主 key 升级为 (AdapterProtocol, AdapterVendor) 多维，
+2026-10-16 拍板）：注册表主 key 升级为 (algorithm_type, AdapterProtocol, AdapterVendor)
+多维（算法维度取 algorithm_definitions.type，any 为通用协议兜底），
 支持依赖检测（AVAILABLE / MISSING_DEPENDENCY）、resolve 精确→同协议基线兜底→抛错、
 热更新（unregister_module / reload_module）、list 自描述；`VendorAdapterType`
 保留为用例配置 `vendor_adapter` 扁平 key 兼容层，`create_from_config` 先由配置
@@ -36,10 +37,12 @@ from enum import Enum
 from typing import Optional, Tuple
 
 from shared.models.common_enums import (
+    ALGORITHM_ANY,
     AdapterProtocol,
     AdapterVendor,
     VendorAdapterType,
     APIProtocol,
+    normalize_algorithm_type,
     normalize_protocol,
 )
 
@@ -62,12 +65,15 @@ class VendorAdapterNotFoundError(Exception):
     """请求的适配器不存在或依赖缺失"""
 
     def __init__(self, protocol: AdapterProtocol, vendor: AdapterVendor,
-                 reason: str = ''):
+                 reason: str = '', algorithm_type=None):
         self.protocol = protocol
         self.vendor = vendor
+        self.algorithm_type = algorithm_type
         self.reason = reason
+        algo_part = f"algorithm={algorithm_type!r}, " if algorithm_type else ""
         super().__init__(
-            f"未注册的厂商适配器: (protocol={protocol.value!r}, vendor={vendor.value!r})"
+            f"未注册的厂商适配器: ({algo_part}protocol={protocol.value!r}, "
+            f"vendor={vendor.value!r})"
             + (f" — {reason}" if reason else "")
         )
 
@@ -184,8 +190,9 @@ class VendorAdapterEntry:
 
     def __init__(self, adapter_cls, protocol: AdapterProtocol, vendor: AdapterVendor,
                  status: VendorAdapterStatus, missing_dep: str = '',
-                 module_name: str = ''):
+                 module_name: str = '', algorithm_type: str = ALGORITHM_ANY):
         self.adapter_cls = adapter_cls
+        self.algorithm_type = normalize_algorithm_type(algorithm_type)
         self.protocol = protocol
         self.vendor = vendor
         self.display_name = getattr(adapter_cls, 'display_name', adapter_cls.__name__)
@@ -202,6 +209,7 @@ class VendorAdapterEntry:
         """自描述信息（供管理界面/调试/测试断言用）"""
         a_type = getattr(self.adapter_cls, 'adapter_type', None)
         return {
+            'algorithm_type': self.algorithm_type,
             'protocol': self.protocol.value,
             'vendor': self.vendor.value,
             'adapter_type': a_type.value if isinstance(a_type, VendorAdapterType) else None,
@@ -216,12 +224,23 @@ class VendorAdapterEntry:
         }
 
 
-def _dimensions_of(adapter_cls) -> Tuple[AdapterProtocol, AdapterVendor]:
-    """类属性 → 注册表多维 key。
+def _adapter_algorithm(adapter_cls) -> str:
+    """适配器声明的算法维度（缺省 ANY 通用兜底；禁止非字符串/空串）。"""
+    raw = getattr(adapter_cls, 'algorithm_type', ALGORITHM_ANY)
+    if not isinstance(raw, str) or not raw.strip():
+        raise TypeError(
+            f"{adapter_cls.__name__}.algorithm_type 必须是非空字符串，"
+            f"而不是 {type(raw).__name__}")
+    return normalize_algorithm_type(raw)
 
-    新式适配器声明 protocol / vendor（协议级 base 与品牌适配器）；
-    遗留适配器仅声明 adapter_type（协议维度取通配 ANY）。
+
+def _dimensions_of(adapter_cls) -> Tuple[str, AdapterProtocol, AdapterVendor]:
+    """类属性 → 注册表多维 key (algorithm_type, protocol, vendor)。
+
+    新式适配器声明 algorithm_type / protocol / vendor（协议级 base 与品牌适配器）；
+    遗留适配器仅声明 adapter_type（协议维度取通配 ANY，算法维度取 ANY 通用兜底）。
     """
+    algo = _adapter_algorithm(adapter_cls)
     proto = getattr(adapter_cls, 'protocol', AdapterProtocol.ANY)
     vendor = getattr(adapter_cls, 'vendor', AdapterVendor.ANY)
     a_type = getattr(adapter_cls, 'adapter_type', None)
@@ -230,7 +249,7 @@ def _dimensions_of(adapter_cls) -> Tuple[AdapterProtocol, AdapterVendor]:
         # 遗留单维注册：仅 adapter_type
         if isinstance(a_type, VendorAdapterType):
             p, v = _FLAT_KEY_DIMENSIONS[a_type]
-            return p or AdapterProtocol.ANY, v
+            return algo, p or AdapterProtocol.ANY, v
         raise TypeError(
             f"{adapter_cls.__name__} 缺少注册维度：请声明 adapter_type "
             f"（VendorAdapterType 枚举成员，遗留单维）或 protocol/vendor "
@@ -243,14 +262,15 @@ def _dimensions_of(adapter_cls) -> Tuple[AdapterProtocol, AdapterVendor]:
         raise TypeError(
             f"{adapter_cls.__name__}.vendor 必须为 AdapterVendor 枚举成员，"
             f"而不是 {type(vendor).__name__}")
-    return proto, vendor
+    return algo, proto, vendor
 
 
 class VendorAdapterRegistry:
     """厂商适配器注册表 — 执行链获取适配器的唯一入口
 
-    Key = (AdapterProtocol, AdapterVendor) 二元组，同一 key 后注册覆盖先注册（告警）。
-    线程安全：写操作加锁，读走 dict 快照。
+    Key = (algorithm_type: str, AdapterProtocol, AdapterVendor) 三元组，
+    算法维度取 algorithm_definitions.type（开放字符串），any 为通用协议兜底。
+    同一 key 后注册覆盖先注册（告警）。线程安全：写操作加锁，读走 dict 快照。
     """
 
     def __init__(self):
@@ -266,13 +286,14 @@ class VendorAdapterRegistry:
         MISSING_DEPENDENCY 但仍注册（供 list_adapters 展示）。
         """
         self._validate(adapter_cls)
-        protocol, vendor = _dimensions_of(adapter_cls)
+        algorithm_type, protocol, vendor = _dimensions_of(adapter_cls)
         deps = getattr(adapter_cls, 'dependencies', [])
         is_ok, missing = _check_dependencies(deps)
         status = VendorAdapterStatus.AVAILABLE if is_ok else VendorAdapterStatus.MISSING_DEPENDENCY
         entry = VendorAdapterEntry(adapter_cls, protocol, vendor, status, missing,
-                                   module_name=adapter_cls.__module__)
-        key = (protocol, vendor)
+                                   module_name=adapter_cls.__module__,
+                                   algorithm_type=algorithm_type)
+        key = (algorithm_type, protocol, vendor)
         with self._lock:
             old = self._table.get(key)
             if old is not None and old.adapter_cls is not adapter_cls:
@@ -290,18 +311,33 @@ class VendorAdapterRegistry:
 
     # —— 注销 ——
 
-    def unregister(self, protocol, vendor=None) -> Optional[VendorAdapterEntry]:
+    def unregister(self, protocol, vendor=None, *,
+                   algorithm_type=None) -> Optional[VendorAdapterEntry]:
         """注销一个适配器（测试/热更新用）。
 
         单参 vendor=None 时为 VendorAdapterType 扁平 key 兼容注销。
+        algorithm_type 缺省：优先移除 (ANY, protocol, vendor) 通用条目，否则移除
+        该 (protocol, vendor) 下首个算法条目（兼容旧调用）。
         """
         if vendor is None:
             protocol, vendor = self._flat_key_to_dimensions(protocol)
-        key = (_coerce_protocol(protocol), _coerce_vendor(vendor))
+        proto = _coerce_protocol(protocol)
+        vend = _coerce_vendor(vendor)
         with self._lock:
-            entry = self._table.pop(key, None)
+            if algorithm_type is not None:
+                key = (normalize_algorithm_type(algorithm_type), proto, vend)
+                entry = self._table.pop(key, None)
+            else:
+                entry = self._table.pop((ALGORITHM_ANY, proto, vend), None)
+                if entry is None:
+                    keys = [k for k in self._table if k[1] == proto and k[2] == vend]
+                    keys.sort(key=lambda k: k[0])
+                    if keys:
+                        entry = self._table.pop(keys[0])
         if entry:
-            logger.info("适配器注销: %s (%s)", key, entry.adapter_cls.__name__)
+            logger.info("适配器注销: (%s, %s, %s) (%s)",
+                        entry.algorithm_type, proto.value, vend.value,
+                        entry.adapter_cls.__name__)
         return entry
 
     def unregister_module(self, module_name: str) -> list:
@@ -336,7 +372,8 @@ class VendorAdapterRegistry:
                 mod = importlib.reload(mod)
             except Exception as e:
                 for entry in old_entries:
-                    self._table[(entry.protocol, entry.vendor)] = entry
+                    self._table[(entry.algorithm_type, entry.protocol,
+                                 entry.vendor)] = entry
                 logger.error("模块 %s reload 失败，已恢复旧适配器: %s", module_name, e)
                 raise
             new_entries = [
@@ -361,16 +398,36 @@ class VendorAdapterRegistry:
         protocol, vendor = _FLAT_KEY_DIMENSIONS[adapter_type]
         return protocol or AdapterProtocol.ANY, vendor
 
-    def resolve(self, protocol, vendor=None, *, fallback: bool = True) -> type:
-        """精确匹配 → 同协议基线兜底 → 抛错（与驱动 registry resolve 同构）
+    def _find_entry(self, protocol, vendor,
+                    algorithm_type=None) -> Optional[VendorAdapterEntry]:
+        """按算法维度查条目：显式算法精确查；缺省时在任意算法条目中匹配
+        （优先 ANY 通用条目，其次按算法名排序，保证旧调用行为稳定）。"""
+        if algorithm_type is not None:
+            return self._table.get(
+                (normalize_algorithm_type(algorithm_type), protocol, vendor))
+        matches = [
+            (algo, entry)
+            for (algo, proto, vend), entry in self._table.items()
+            if proto == protocol and vend == vendor
+        ]
+        if not matches:
+            return None
+        matches.sort(key=lambda item: (item[0] != ALGORITHM_ANY, item[0]))
+        return matches[0][1]
+
+    def resolve(self, protocol, vendor=None, *, algorithm_type=None,
+                fallback: bool = True) -> type:
+        """精确匹配 → 算法/协议兜底 → 抛错（与驱动 registry resolve 同构）
 
         Args:
             protocol: AdapterProtocol 维度；vendor 缺省时视为 VendorAdapterType
                 扁平 key（遗留单维调用兼容）。
             vendor: AdapterVendor 维度。
-            fallback: 精确未命中时是否兜底（同协议基线 → 遗留通配协议 → 全局默认）。
-                显式配置 REALTIME 品牌适配器的接线路径传 fallback=False（防静默
-                回退 RealtimeWSClient 的双通道语义歧义，方案审计 2026-10-16 裁定）。
+            algorithm_type: 用例算法类型（algorithm_definitions.type）；缺省
+                None 保持历史通配语义（任意算法条目均可精确命中）。
+            fallback: 精确未命中时是否兜底。显式配置 REALTIME 品牌适配器的接线
+                路径传 fallback=False（防静默回退 RealtimeWSClient 的双通道
+                语义歧义，方案审计 2026-10-16 裁定）。
 
         Returns:
             适配器类（type，未实例化）
@@ -379,36 +436,66 @@ class VendorAdapterRegistry:
             protocol, vendor = self._flat_key_to_dimensions(protocol)
         protocol = _coerce_protocol(protocol)
         vendor = _coerce_vendor(vendor)
+        normalized_algo = (normalize_algorithm_type(algorithm_type)
+                           if algorithm_type is not None else ALGORITHM_ANY)
+        # ANY 表示未指定算法（兼容旧配置/扁平 key），按历史通配语义解析；
+        # 仅非 any 的具体算法才启用「精确算法 → 通用 any 兜底」级联。
+        requested = None if normalized_algo == ALGORITHM_ANY else normalized_algo
 
-        # 1. 精确匹配
-        entry = self._table.get((protocol, vendor))
+        # 1. 精确匹配（请求算法精确优先；未指定算法时任意算法精确命中）
+        entry = self._find_entry(protocol, vendor, requested)
         if entry is not None and entry.is_available:
             return entry.adapter_cls
 
         if fallback:
-            # 2. 同协议基线兜底（协议级 base 默认实现，如 (REALTIME, ANY)）
-            baseline = self._table.get((protocol, AdapterVendor.ANY))
-            if baseline is not None and baseline.is_available:
-                return baseline.adapter_cls
-            # 3. 遗留通配协议兜底（仅 adapter_type 的旧适配器，如 (ANY, MOCK)）
-            legacy = self._table.get((AdapterProtocol.ANY, vendor))
-            if legacy is not None and legacy.is_available:
-                return legacy.adapter_cls
-            # 4. 全局默认兜底（(ANY, ANY)）
-            default = self._table.get((AdapterProtocol.ANY, AdapterVendor.ANY))
-            if default is not None and default.is_available:
-                return default.adapter_cls
+            if requested is not None:
+                # 2. 通用兜底 → 同协议基线 → 遗留通配协议 → 全局默认
+                candidates = (
+                    (ALGORITHM_ANY, protocol, vendor),
+                    (requested, protocol, AdapterVendor.ANY),
+                    (ALGORITHM_ANY, protocol, AdapterVendor.ANY),
+                    (requested, AdapterProtocol.ANY, vendor),
+                    (ALGORITHM_ANY, AdapterProtocol.ANY, vendor),
+                    (requested, AdapterProtocol.ANY, AdapterVendor.ANY),
+                    (ALGORITHM_ANY, AdapterProtocol.ANY, AdapterVendor.ANY),
+                )
+                for algo, proto, vend in candidates:
+                    if algo == requested and proto == protocol and vend == vendor:
+                        continue
+                    cand = self._table.get((algo, proto, vend))
+                    if cand is not None and cand.is_available:
+                        return cand.adapter_cls
+            else:
+                # 历史兼容级联（与算法维度引入前完全一致）：
+                # 同协议基线 → 通配协议同 vendor → 全局默认
+                for proto, vend in (
+                    (protocol, AdapterVendor.ANY),
+                    (AdapterProtocol.ANY, vendor),
+                    (AdapterProtocol.ANY, AdapterVendor.ANY),
+                ):
+                    cand = self._find_entry(proto, vend, None)
+                    if cand is not None and cand.is_available:
+                        return cand.adapter_cls
 
-        reason = ''
-        probe = entry or self._table.get((protocol, AdapterVendor.ANY)) \
-            or self._table.get((AdapterProtocol.ANY, vendor))
+        probe = entry
+        if probe is None:
+            for algo in ([requested, ALGORITHM_ANY] if requested is not None
+                         else [ALGORITHM_ANY]):
+                probe = self._table.get((algo, protocol, vendor)) \
+                    or self._table.get((algo, protocol, AdapterVendor.ANY))
+                if probe is not None:
+                    break
+        if probe is None:
+            probe = self._find_entry(protocol, vendor, None)
         if probe is not None and not probe.is_available:
             reason = f"依赖缺失: {probe.missing_dep}"
         else:
             reason = f"无可用适配器实现（已注册: {self._registered_keys()}）"
-        raise VendorAdapterNotFoundError(protocol, vendor, reason=reason)
+        raise VendorAdapterNotFoundError(protocol, vendor, reason=reason,
+                                         algorithm_type=requested)
 
-    def resolve_for(self, protocol, adapter_type, *, fallback: bool = False) -> Optional[type]:
+    def resolve_for(self, protocol, adapter_type, *, algorithm_type=None,
+                    fallback: bool = False) -> Optional[type]:
         """表驱动分发入口：扁平 key 在该协议下有映射 → 严格 resolve；无映射 → None。
 
         INT-1299 分发表驱动化（替代 if/else 白名单）：执行链按当前协议查
@@ -438,28 +525,38 @@ class VendorAdapterRegistry:
         protocol = _coerce_protocol(protocol)
         if mapped_protocol is None or mapped_protocol != protocol:
             return None
-        return self.resolve(protocol, vendor, fallback=fallback)
+        return self.resolve(protocol, vendor, algorithm_type=algorithm_type,
+                            fallback=fallback)
 
-    def get_by_key(self, protocol, vendor) -> Optional[VendorAdapterEntry]:
-        """精确查一个条目（不降级），返回原始 entry"""
-        return self._table.get((_coerce_protocol(protocol), _coerce_vendor(vendor)))
+    def get_by_key(self, protocol, vendor,
+                   algorithm_type=None) -> Optional[VendorAdapterEntry]:
+        """查一个条目（不降级），返回原始 entry
 
-    def is_available(self, protocol, vendor) -> bool:
+        algorithm_type 缺省保持历史 (protocol, vendor) 查询（优先 ANY 算法条目）。
+        """
+        proto = _coerce_protocol(protocol)
+        vend = _coerce_vendor(vendor)
+        return self._find_entry(proto, vend, algorithm_type)
+
+    def is_available(self, protocol, vendor, algorithm_type=None) -> bool:
         """检查适配器是否可用"""
-        entry = self.get_by_key(protocol, vendor)
+        entry = self.get_by_key(protocol, vendor,
+                                algorithm_type=algorithm_type)
         return entry is not None and entry.is_available
 
     def _registered_keys(self) -> list:
-        return [(p.value, v.value) for (p, v) in self._table.keys()]
+        return [(a, p.value, v.value) for (a, p, v) in self._table.keys()]
 
     # —— 实例化 ——
 
-    def create(self, protocol, vendor=None, **kwargs) -> ApiVendorAdapter:
+    def create(self, protocol, vendor=None, *, algorithm_type=None,
+               **kwargs) -> ApiVendorAdapter:
         """解析并实例化适配器（构造契约见 Port docstring）"""
-        return self.resolve(protocol, vendor)(**kwargs)
+        return self.resolve(protocol, vendor,
+                            algorithm_type=algorithm_type)(**kwargs)
 
     def create_from_config(self, api_config=None, case_config=None,
-                           **kwargs) -> ApiVendorAdapter:
+                           algorithm_type=None, **kwargs) -> ApiVendorAdapter:
         """按用例配置解析类型并实例化（执行链标准入口）
 
         类型解析：case_config.vendor_adapter > api_config.meta.vendor_adapter
@@ -468,7 +565,8 @@ class VendorAdapterRegistry:
         显式配置了未注册/不存在的类型立即报错（拒绝魔法字符串静默降级）。
         """
         protocol, vendor = dimensions_from_config(api_config, case_config)
-        return self.create(protocol, vendor,
+        algo = infer_algorithm_type(api_config, case_config, algorithm_type)
+        return self.create(protocol, vendor, algorithm_type=algo,
                            api_config=api_config, case_config=case_config, **kwargs)
 
     def list_adapters(self) -> list:
@@ -476,14 +574,22 @@ class VendorAdapterRegistry:
         with self._lock:
             return [entry.to_dict() for entry in self._table.values()]
 
-    def list_available(self, protocol: Optional[AdapterProtocol] = None) -> list:
+    def list_available(self, protocol: Optional[AdapterProtocol] = None,
+                       algorithm_type: Optional[str] = None) -> list:
         """列出可用适配器"""
+        normalized_algo = (normalize_algorithm_type(algorithm_type)
+                           if algorithm_type is not None else ALGORITHM_ANY)
+        # ANY 表示未指定算法（兼容旧配置/扁平 key），按历史通配语义解析；
+        # 仅非 any 的具体算法才启用「精确算法 → 通用 any 兜底」级联。
+        requested = None if normalized_algo == ALGORITHM_ANY else normalized_algo
         with self._lock:
             return [
                 entry.to_dict()
                 for entry in self._table.values()
                 if entry.is_available
                 and (protocol is None or entry.protocol == protocol)
+                and (requested is None
+                     or entry.algorithm_type in (requested, ALGORITHM_ANY))
             ]
 
     def get_adapter_classes(self) -> list:
@@ -547,6 +653,32 @@ def infer_protocol(api_config=None, case_config=None) -> AdapterProtocol:
             f"协议 {normalized} 的适配器实现未上线（A2 SSE），"
             f"不接受按其他协议静默执行")
     return adapter_protocol
+
+
+def _config_algorithm_value(api_config, case_config):
+    """配置里的算法类型：case_config.algorithm_type > api_config.algorithm_type。"""
+    raw = None
+    if isinstance(case_config, dict):
+        raw = case_config.get('algorithm_type')
+    if raw is None and api_config is not None:
+        if isinstance(api_config, dict):
+            raw = api_config.get('algorithm_type')
+        else:
+            raw = getattr(api_config, 'algorithm_type', None)
+    return raw
+
+
+def infer_algorithm_type(api_config=None, case_config=None,
+                         algorithm_type=None) -> str:
+    """解析适配器算法维度：显式参数 > case_config > api_config > ANY。
+
+    算法类型为开放字符串（algorithm_definitions.type），统一归一为小写；
+    缺省返回 ALGORITHM_ANY，走通用协议适配器兜底。
+    """
+    if algorithm_type is not None:
+        return normalize_algorithm_type(algorithm_type)
+    return normalize_algorithm_type(
+        _config_algorithm_value(api_config, case_config))
 
 
 def dimensions_from_config(api_config=None, case_config=None) -> Tuple[AdapterProtocol, AdapterVendor]:

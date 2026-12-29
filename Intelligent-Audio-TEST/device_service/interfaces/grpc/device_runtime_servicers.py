@@ -453,8 +453,12 @@ class DeviceServiceServicer(e2e_grpc.DeviceServiceServicer):
 
                 driver = None
                 resolve_error = None
+                algorithm_type = (device_config.get('algorithm_type')
+                                  or kwargs.get('algorithm_type'))
                 try:
-                    driver = self.factory.get_driver_for_device(system, keywords=keywords, device_sn=device_sn)
+                    driver = self.factory.get_driver_for_device(
+                        system, keywords=keywords, device_sn=device_sn,
+                        algorithm_type=algorithm_type)
                 except ValueError as e:
                     # system 值非法 / keywords 未注册 / 平台不匹配：真因透传给 e2e 侧（INT-206）
                     resolve_error = str(e)
@@ -498,7 +502,9 @@ class DeviceServiceServicer(e2e_grpc.DeviceServiceServicer):
             driver = self.factory.resolve_driver(
                 system=device_config.get('system'),
                 keywords=device_config.get('keywords'),
-                device_sn=device_sn, task_id=task_id)
+                device_sn=device_sn, task_id=task_id,
+                algorithm_type=(device_config.get('algorithm_type')
+                                or kwargs.get('algorithm_type')))
 
             if action == 'pre_process':
                 result = None
@@ -536,7 +542,10 @@ class DeviceServiceServicer(e2e_grpc.DeviceServiceServicer):
                 system = device_config.get('system')
                 keywords = device_config.get('keywords')
                 if not driver:
-                    driver = self.factory.get_driver_for_device(system, keywords=keywords)
+                    driver = self.factory.get_driver_for_device(
+                        system, keywords=keywords,
+                        algorithm_type=(device_config.get('algorithm_type')
+                                        or kwargs.get('algorithm_type')))
                 if driver and hasattr(driver, 'extract_results_from_archive'):
                     archive_results = driver.extract_results_from_archive(
                         device_sn, task_id=task_id, test_case_id=test_case_id, **kwargs)
@@ -825,7 +834,8 @@ class DeviceResultServiceServicer(e2e_grpc.DeviceResultServiceServicer):
                     # 同 SN 多 App 时必须用 system+keywords 精确定位
                     driver = device_driver_factory.resolve_driver(
                         system=info.get('system'), keywords=info.get('keywords'),
-                        device_sn=device_sn, task_id=task_id)
+                        device_sn=device_sn, task_id=task_id,
+                        algorithm_type=info.get('algorithm_type'))
                     if driver:
                         info['driver'] = driver
 

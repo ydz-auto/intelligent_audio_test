@@ -107,7 +107,8 @@ def _calculate_adjusted_reference_params(extracted_result, original_reference_pa
         return {'adjusted_params': None, 'alignment_info': {}}
 
 
-def _extract_device_output_from_archive(device, task_id, test_case_id, device_sn):
+def _extract_device_output_from_archive(device, task_id, test_case_id, device_sn,
+                                        algorithm_type=None):
     """从存档日志中提取设备输出结果
 
     Args:
@@ -128,7 +129,9 @@ def _extract_device_output_from_archive(device, task_id, test_case_id, device_sn
         logger.info(
             f"开始从存档提取设备输出: device_system={device_system}, device_keywords={device_keywords}, device_sn={device_sn}")
 
-        driver = device_driver_factory.get_driver_for_device(device_system, keywords=device_keywords)
+        driver = device_driver_factory.get_driver_for_device(
+            device_system, keywords=device_keywords,
+            algorithm_type=algorithm_type)
         if not driver:
             logger.error(f"无法获取设备驱动: system={device_system}, keywords={device_keywords}")
             return [{
@@ -328,7 +331,8 @@ class DeviceResultReextractor:
                               else (tc_detail.get('algorithm_type') if tc_detail and tc_detail.get('algorithm_type') else 'asr'))
 
             extracted_results, driver_type = _extract_device_output_from_archive(
-                device=device, task_id=task_id, test_case_id=test_case_id, device_sn=device.serial_number
+                device=device, task_id=task_id, test_case_id=test_case_id,
+                device_sn=device.serial_number, algorithm_type=algorithm_type
             )
             if not isinstance(extracted_results, list):
                 log_and_emit('WARNING', 'reextractor', f"跳过: 提取结果格式异常", task_id=task_id,

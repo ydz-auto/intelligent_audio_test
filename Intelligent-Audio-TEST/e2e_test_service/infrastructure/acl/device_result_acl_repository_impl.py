@@ -59,6 +59,7 @@ class DeviceResultAclRepositoryImpl(DeviceResultAclRepository):
                     # 同 SN 多 App 时驱动定位依赖元数据，不得只靠 SN
                     'system': info.get('system'),
                     'keywords': info.get('keywords'),
+                    'algorithm_type': info.get('algorithm_type'),
                     'needs_prompt_audio': info.get('needs_prompt_audio'),
                     'prompt_audio_path': info.get('prompt_audio_path'),
                     'prompt_audio_name': info.get('prompt_audio_name'),

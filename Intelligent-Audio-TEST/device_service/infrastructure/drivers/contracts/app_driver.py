@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from ..driver_types import DevicePlatform
+from shared.models.common_enums import ALGORITHM_ANY
 
 
 @dataclass
@@ -45,7 +46,9 @@ class AppDriver(ABC):
 
     贡献者实现步骤:
         1. 继承 AppDriver
-        2. 声明类属性: app_type / version / platform / display_name
+        2. 声明类属性: algorithm_type / app_type / version / platform / display_name
+           （algorithm_type 为 algorithm_definitions.type，通用平台驱动可保留
+           缺省 ALGORITHM_ANY 作为兜底）
         3. 可选声明: dependencies / fallback_version
         4. 实现 initialize / get_results 等方法
         5. 加 @register_driver 装饰器（见 registry.py）
@@ -53,6 +56,7 @@ class AppDriver(ABC):
     示例:
         @register_driver
         class PlaudDriverV1(AppDriver):
+            algorithm_type = "asr"
             app_type = "plaud"
             version = "v1"
             platform = DevicePlatform.ANDROID
@@ -64,6 +68,8 @@ class AppDriver(ABC):
     """
 
     # —— 元数据：贡献者在类上声明（app_type/version 为自定义开放字符串，INT-1167 追加）——
+    # 算法维度（algorithm_definitions.type 开放字符串；any 为通用兜底）
+    algorithm_type: str = ALGORITHM_ANY
     app_type: str
     version: str
     platform: DevicePlatform

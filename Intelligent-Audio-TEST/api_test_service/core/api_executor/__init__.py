@@ -503,7 +503,8 @@ class APIExecutor(BaseExecutor):
 
         self._task_runner.health_check(
             task_id, case_name, audio, api_config, api_specific_config,
-            api_paths, select_base_url, release_base_url
+            api_paths, select_base_url, release_base_url,
+            algorithm_type=algorithm_type,
         )
 
         api_task_id = self._task_runner.create_task(
@@ -514,7 +515,8 @@ class APIExecutor(BaseExecutor):
         try:
             start_wait_time, task_success, task_error_msg = self._task_runner.wait_for_completion(
                 task_id, api_task_id, api_config, api_specific_config,
-                api_paths, select_base_url, release_base_url, total_audio_duration
+                api_paths, select_base_url, release_base_url, total_audio_duration,
+                algorithm_type=algorithm_type,
             )
 
             if not task_success:
@@ -529,11 +531,13 @@ class APIExecutor(BaseExecutor):
             else:
                 final_result_result = self._task_runner.get_final_result(
                     task_id, api_task_id, api_config, api_specific_config,
-                    api_paths, select_base_url, release_base_url
+                    api_paths, select_base_url, release_base_url,
+                    algorithm_type=algorithm_type,
                 )
                 self._task_runner.get_frame_results(
                     task_id, api_task_id, api_config, api_specific_config,
-                    api_paths, select_base_url, release_base_url
+                    api_paths, select_base_url, release_base_url,
+                    algorithm_type=algorithm_type,
                 )
                 algo_result_dict, latency = self._task_runner.extract_final_result(
                     task_id, final_result_result, algorithm_type,
@@ -562,7 +566,8 @@ class APIExecutor(BaseExecutor):
             if api_task_id:
                 self._task_runner.delete_task(
                     task_id, api_task_id, api_config, api_specific_config,
-                    api_paths, select_base_url, release_base_url
+                    api_paths, select_base_url, release_base_url,
+                    algorithm_type=algorithm_type,
                 )
 
         if success and result_id:

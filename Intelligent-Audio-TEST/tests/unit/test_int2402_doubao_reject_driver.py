@@ -114,7 +114,7 @@ class TestRegistration:
     def test_driver_module_stays_in_infrastructure_layer(self):
         """驱动落点在 infrastructure/drivers，无 application/interfaces/gateway 依赖。"""
         assert DoubaoReject.__module__ == (
-            'device_service.infrastructure.drivers.harmony.doubao_reject.v1')
+            'device_service.infrastructure.drivers.voice_llm.harmony.doubao_reject.v1')
         source = inspect.getsource(reject_mod)
         for forbidden in ('device_service.application', 'device_service.interfaces',
                           'api_gateway', 'e2e_test_service'):

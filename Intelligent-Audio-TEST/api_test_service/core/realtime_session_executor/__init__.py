@@ -478,7 +478,8 @@ class RealtimeSessionExecutor:
                 # INT-839：被测 API 网络代理（websocket-client 代理参数注入，
                 # 适配器路径与 RealtimeWSClient 默认路径同口径透传）
                 proxy_type=getattr(api_config, 'proxy_type', None),
-                proxy_url=getattr(api_config, 'proxy_url', None))
+                proxy_url=getattr(api_config, 'proxy_url', None),
+                algorithm_type=data.get('algorithm_type'))
             if not client.connect():
                 raise ConnectionError(f"Realtime WS 连接失败: {url}")
             if client.pre_process(session_cfg, first_frame=first_frame):
@@ -500,7 +501,8 @@ class RealtimeSessionExecutor:
 
     def _resolve_realtime_transport(self, api_config, case_config, api_specific_config,
                                     url, headers, chunk_ms, task_id, test_case_id,
-                                    session_id, *, proxy_type=None, proxy_url=None):
+                                    session_id, *, proxy_type=None, proxy_url=None,
+                                    algorithm_type=None):
         """Realtime 传输对象工厂（INT-497 最小接线，仅替换构造对象一处）
 
         INT-1299 分发表驱动化：不再用 if/else 白名单，统一经注册表表驱动入口
@@ -522,8 +524,12 @@ class RealtimeSessionExecutor:
                 if key not in sel_config and case_config.get(key) is not None:
                     sel_config[key] = case_config[key]
         a_type = adapter_type_from_config(api_config, sel_config)
-        adapter_cls = vendor_adapter_registry.resolve_for(
-            AdapterProtocol.REALTIME, a_type)
+        if algorithm_type is None:
+            adapter_cls = vendor_adapter_registry.resolve_for(
+                AdapterProtocol.REALTIME, a_type)
+        else:
+            adapter_cls = vendor_adapter_registry.resolve_for(
+                AdapterProtocol.REALTIME, a_type, algorithm_type=algorithm_type)
         if adapter_cls is not None:
             return adapter_cls(
                 api_config=api_config, case_config=case_config, endpoint=url,

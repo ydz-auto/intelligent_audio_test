@@ -961,3 +961,21 @@ class StudioUploadFormat(str, Enum):
     MD = 'md'
     HTML = 'html'
     PPTX = 'pptx'
+
+
+# ── 算法维度（驱动/适配器注册表第一维）──────────────────────────────────────
+# 算法类型来自 algorithm_definitions.type（开放字符串：voice_llm / translation /
+# asr / ...），不做封闭枚举（新增算法只需在 algorithm_service 配置，不改代码）。
+# ALGORITHM_ANY 为通配兜底维度：协议通用实现 / 平台基础驱动声明为 any，
+# 解析时按「精确算法 → any 兜底」逐级回落。
+ALGORITHM_ANY = 'any'
+
+
+def normalize_algorithm_type(value) -> str:
+    """算法类型维度归一：None / 空串 / '*' / 'all' → 'any'；其余 strip + lower。"""
+    if value is None:
+        return ALGORITHM_ANY
+    raw = str(value).strip().lower()
+    if not raw or raw in ('*', 'all'):
+        return ALGORITHM_ANY
+    return raw

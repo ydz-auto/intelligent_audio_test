@@ -62,7 +62,8 @@ class E2EDeviceManager:
     def _log(self):
         return self._executor._log
 
-    def get_device_info(self, task_id, case_config, device_id=None, device_ids=None):
+    def get_device_info(self, task_id, case_config, device_id=None, device_ids=None,
+                        algorithm_type=None):
         """查询任务关联的设备，组装 device_info_list
 
         device_id：当前物理路由行绑定的被测设备（task_case_relations.device_id）。
@@ -134,6 +135,8 @@ class E2EDeviceManager:
                 "device_id": dev.id, "device_sn": dev.serial_number or dev.ip,
                 "device_name": dev.name, "system": dev.system,
                 "keywords": dev.keywords,
+                # 用例算法类型：设备驱动按算法维度解析/校验（any 通用驱动兜底）
+                "algorithm_type": algorithm_type,
                 # 实验室归属：执行时据此把用例内播放设备换绑为本实验室设备
                 "lab_id": dev.lab_id,
                 "prompt_audio_path": prompt_path, "prompt_audio_name": prompt_name,
@@ -209,6 +212,7 @@ class E2EDeviceManager:
                 'action': 'initialize',
                 'system': info.get('system'),
                 'keywords': info.get('keywords'),
+                'algorithm_type': info.get('algorithm_type') or extra_params.get('algorithm_type'),
                 'device_sn': info.get('device_sn'),
                 'test_case_id': test_case_id,
                 'kwargs': extra_params,
@@ -306,6 +310,7 @@ class E2EDeviceManager:
                     # 同 SN 多 App（小艺/豆包）时仅凭 SN 无法定位驱动，随行带元数据
                     'system': info.get('system'),
                     'keywords': info.get('keywords'),
+                    'algorithm_type': info.get('algorithm_type'),
                     'test_case_id': test_case_id,
                     'kwargs': extra_params,
                 }],
@@ -346,6 +351,7 @@ class E2EDeviceManager:
                     'device_sn': info.get('device_sn'),
                     'system': info.get('system'),
                     'keywords': info.get('keywords'),
+                    'algorithm_type': info.get('algorithm_type'),
                     'test_case_id': test_case_id,
                     'kwargs': extra_params,
                 }],
@@ -393,6 +399,7 @@ class E2EDeviceManager:
                     'device_sn': info.get('device_sn'),
                     'system': info.get('system'),
                     'keywords': info.get('keywords'),
+                    'algorithm_type': info.get('algorithm_type'),
                     'test_case_id': test_case_id,
                     'kwargs': feed_kwargs,
                 }],
@@ -443,6 +450,7 @@ class E2EDeviceManager:
                     'device_sn': info.get('device_sn'),
                     'system': info.get('system'),
                     'keywords': info.get('keywords'),
+                    'algorithm_type': info.get('algorithm_type'),
                     'test_case_id': test_case_id,
                     'kwargs': chunk_kwargs,
                 }],
@@ -482,6 +490,7 @@ class E2EDeviceManager:
                     'device_sn': info.get('device_sn'),
                     'system': info.get('system'),
                     'keywords': info.get('keywords'),
+                    'algorithm_type': info.get('algorithm_type'),
                     'test_case_id': test_case_id,
                     'kwargs': extra_params,
                 }],

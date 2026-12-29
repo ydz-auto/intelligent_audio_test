@@ -35,7 +35,8 @@ class PreparationMixin:
         # 设备准备：只准备当前路由行绑定的设备（device_id=None 时按任务全部设备）；
         # 组执行时按 device_ids 准备组内全部设备（一次播放驱动全部设备）
         device_result = self._device_manager.get_device_info(
-            task_id, case_config, device_id=device_id, device_ids=device_ids)
+            task_id, case_config, device_id=device_id, device_ids=device_ids,
+            algorithm_type=algorithm_type)
         if not device_result['success']:
             error_msg = f"设备信息获取失败: {device_result.get('error')}"
             self._log(level='ERROR', content=error_msg, task_id=task_id, test_case_id=test_case_id)
