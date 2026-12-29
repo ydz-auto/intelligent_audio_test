@@ -370,6 +370,100 @@ class PlaybackOrchestrator:
             self._log('ERROR', f'[play_round {round_tag}] failed: {e}', task_id=task_id)
             return None
 
+    def play_mixed_audio(self, task_id, audio_path, playback_device_id,
+                         duration_s=0.0, round_number=None):
+        """播放离线混音成品文件到指定播放设备（speaker + offline 混音路径）。
+
+        离线混音已把干声/噪声/干扰人与 SPL 增益烘焙进单个文件，本方法只负责
+        按播放设备互斥锁 + 实时播放节奏把成品文件播出（阻塞至音频时长，可被
+        任务停止打断），返回实际起播时间戳供执行器构建时间轴。
+        """
+        import wave
+        from shared.infrastructure.storage import storage
+        from audio_service.infrastructure.audio.playback_config_builder import (
+            _get_playback_device_via_grpc,
+        )
+
+        if not playback_device_id:
+            raise PlaybackDeviceOfflineError("离线混音播放缺少 playback_device_id")
+        playback_device_id = int(playback_device_id)
+        locks = self._acquire_playback_device_locks(
+            task_id, [playback_device_id], round_number=round_number)
+        if locks is None:
+            raise PlaybackDeviceOfflineError(
+                f"播放设备 {playback_device_id} 正被其他用例占用")
+        try:
+            dev_obj = _get_playback_device_via_grpc(playback_device_id)
+            if not dev_obj:
+                raise PlaybackDeviceOfflineError(
+                    f"播放设备不存在: id={playback_device_id}")
+
+            def _get(obj, key, default=None):
+                if isinstance(obj, dict):
+                    return obj.get(key, default)
+                return getattr(obj, key, default)
+
+            dev_unique_id = _get(dev_obj, 'device_unique_id')
+            channel_index = _get(dev_obj, 'channel_index', 0) or 0
+            device_index = (
+                self.audio_service.get_device_index(dev_unique_id)
+                if dev_unique_id else None
+            )
+            if device_index is None:
+                raise PlaybackDeviceOfflineError(
+                    f"播放设备离线: {dev_unique_id}（系统中未枚举到）")
+
+            if not audio_path:
+                raise PlaybackDeviceOfflineError("离线混音文件路径为空")
+            if str(audio_path).startswith(('oss://', 'local://')):
+                local_path = storage.load_file(str(audio_path))
+            else:
+                local_path = str(audio_path)
+
+            total_duration = float(duration_s or 0.0)
+            if total_duration <= 0:
+                try:
+                    with wave.open(local_path, 'rb') as wf:
+                        total_duration = wf.getnframes() / wf.getframerate()
+                except Exception:
+                    total_duration = 0.0
+
+            audio_config = {
+                'file': local_path,
+                'device_index': device_index,
+                'channel': channel_index,
+                'gain': 1.0,
+                'delay': 0,
+                'is_noise': False,
+                'loop': False,
+                'type': 'dry',
+                'play_order': 0,
+            }
+            threads, playback_started_events, playback_finished_events = \
+                self.audio_service.play_overlap(
+                    task_id=task_id,
+                    audio_configs=[audio_config],
+                    overlap_time=0,
+                    overlap_rate=0,
+                    offset=0,
+                    loop=False,
+                )
+            for evt in playback_started_events:
+                evt.wait(timeout=60)
+            start_time = time.time()
+            if total_duration > 0:
+                self._wait_playback_completion(task_id, total_duration)
+            self.audio_service.stop_task_audio(task_id, player_type='device_*')
+            for evt in playback_finished_events:
+                evt.wait(timeout=10)
+            return {
+                'start_time': start_time,
+                'duration_s': total_duration,
+                'playback_result': True,
+            }
+        finally:
+            self._release_playback_device_locks(locks)
+
     def start_background_noise(self, case_config, task_id):
         """启动用例级全局背景噪声（跨所有轮次持续播放）。
 

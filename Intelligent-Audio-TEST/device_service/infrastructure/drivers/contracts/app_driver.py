@@ -110,6 +110,26 @@ class AppDriver(ABC):
         """后处理（清理等）— 默认空实现"""
         return True
 
+    def feed_audio(self, device_sn: str, **kwargs) -> bool:
+        """将混音后的音频灌入设备（不经音箱）— 默认不支持
+
+        device_feed 投递方式下由 E2E 执行器按轮调用；支持设备直灌的驱动覆写本方法。
+        kwargs: audio_path（存储路径，驱动经 shared.infrastructure.storage 读取）、
+        audio_format（sample_rate/bit_depth/channels/container/duration_s）、
+        duration_s、round_number 等，以及任务级 device_feed 配置透传项。
+        返回 True=已开始灌入；False=不支持/失败（由执行器判定本轮失败）。
+        """
+        return False
+
+    def feed_audio_chunk(self, device_sn: str, **kwargs) -> bool:
+        """将实时混音的一个 chunk 灌入设备（device_feed + realtime 混音）— 默认不支持
+
+        kwargs: chunk_b64（裸 PCM base64）、sequence、is_last、chunk_duration_ms、
+        audio_format（sample_rate/bit_depth/channels/container/duration_s）、
+        duration_s、round_number 等。返回 True=该分片已送入设备；False=不支持/失败。
+        """
+        return False
+
     def teardown(self, device_sn: str, **kwargs) -> bool:
         """用例结束后清理 — 默认空实现"""
         return True

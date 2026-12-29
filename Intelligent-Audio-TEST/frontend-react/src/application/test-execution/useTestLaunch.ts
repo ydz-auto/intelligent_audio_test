@@ -117,6 +117,19 @@ export function useTestLaunch() {
       // 不再恒定三值全链——否则只在 HTTP API 上执行的任务也会被判 hasRealtimeDevice=true，
       // 执行步的「实时内容流」面板对所有任务都渲染。
       const deviceTypes = deriveTaskDeviceTypes(targetDeviceAssignments)
+      // 逐物理设备音频投递/混音覆盖：设备卡未单独选择时沿用任务级默认
+      const deviceAudioModes = Object.fromEntries(
+        opts.deviceIds.map((deviceId) => {
+          const override = execStore.deviceAudioModes[String(deviceId)] ?? {}
+          return [
+            String(deviceId),
+            {
+              audioDelivery: override.audioDelivery ?? opts.params.audioDelivery,
+              mixMode: override.mixMode ?? opts.params.mixMode,
+            },
+          ]
+        })
+      )
       const input: TaskLaunchInput = {
         name,
         algorithmType: opts.algorithmType ?? null,
@@ -129,6 +142,7 @@ export function useTestLaunch() {
         apiIds: opts.apiIds,
         targetModes,
         targetDeviceAssignments,
+        deviceAudioModes,
         params: opts.params,
       }
       try {

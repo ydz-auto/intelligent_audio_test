@@ -23,6 +23,16 @@ from e2e_test_service.application.services.e2e_collector import (
 class RoundsLoopMixin:
     """阶段二：多轮循环 —— 环境设置 → 声纹注册 → 预处理 → 播放 → 后处理 → 采集 → 评估"""
 
+    def _is_device_feed(self) -> bool:
+        """当前用例是否按任务级 audio_delivery=device_feed 执行（缺省 speaker）。"""
+        from .device_feed import is_device_feed
+        return is_device_feed(getattr(self, '_task_config', None))
+
+    def _is_offline_mix(self) -> bool:
+        """当前用例是否按任务级 mix_mode=offline 执行（缺省按投递方式回落）。"""
+        from .device_feed import is_offline_mix
+        return is_offline_mix(getattr(self, '_task_config', None))
+
     def _check_control_or_cleanup(self, task_id, env_states=None):
         """轮次间停止/暂停检查；检测到停止时先清理本轮环境设备再上抛 TaskStopSignal
 
@@ -164,19 +174,35 @@ class RoundsLoopMixin:
         # 播放前检查停止/暂停信号（play_round 是整轮最长同步阻塞点）
         self._check_control_or_cleanup(task_id, env_states)
 
-        play_repo = PlaybackAclRepositoryImpl()
+        # 音频投递 × 混音方式分流（任务级 audio_delivery / mix_mode）
+        # - speaker + realtime（默认）：音箱播放，audio_service 实时混音出音
+        # - speaker + offline：离线混音成文件后经音箱播放
+        # - device_feed + offline：离线混音文件经设备驱动灌入设备
+        # - device_feed + realtime：流式混音逐 chunk 实时推送设备
         try:
-            play_result = play_repo.play_round(
-                round_config=round_config, task_id=task_id,
-                case_config=case_config, test_case_id=test_case_id,
-                round_number=round_number,
-                audio_local_paths=self._audio_local_paths,
-                timeout=play_repo.estimate_play_round_timeout(
-                    round_config, self._audio_local_paths),
-            )
+            if self._is_device_feed():
+                play_result = self._play_round_device_feed(
+                    task_id, round_config, case_config, round_algo_params,
+                    test_case_id, round_number, device_info_list,
+                )
+            elif self._is_offline_mix():
+                play_result = self._play_round_speaker_offline(
+                    task_id, round_config, case_config, round_algo_params,
+                    test_case_id, round_number, device_info_list,
+                )
+            else:
+                play_repo = PlaybackAclRepositoryImpl()
+                play_result = play_repo.play_round(
+                    round_config=round_config, task_id=task_id,
+                    case_config=case_config, test_case_id=test_case_id,
+                    round_number=round_number,
+                    audio_local_paths=self._audio_local_paths,
+                    timeout=play_repo.estimate_play_round_timeout(
+                        round_config, self._audio_local_paths),
+                )
         except PlaybackFailedError as exc:
-            # 播放服务明确失败（如播放设备离线）：把原因原样报出来，不再只给笼统的“播放失败”
-            self._log(level='ERROR', content=f"第 {round_number} 轮音频播放失败：{exc}",
+            # 播放/灌音明确失败（如播放设备离线、驱动不支持 feed_audio）：把原因原样报出来
+            self._log(level='ERROR', content=f"第 {round_number} 轮音频投递失败：{exc}",
                       task_id=task_id, test_case_id=test_case_id)
             self._device_manager.teardown_env_devices_for_round(env_states, task_id)
             return {

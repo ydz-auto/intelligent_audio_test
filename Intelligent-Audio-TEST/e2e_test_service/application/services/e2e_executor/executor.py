@@ -13,6 +13,15 @@ from e2e_test_service.application.services.e2e_executor.finalization_mixin impor
 from e2e_test_service.application.services.e2e_executor.lab_playback_binding import (
     LabPlaybackBindingMixin,
 )
+from e2e_test_service.application.services.e2e_executor.device_feed_mixin import (
+    DeviceFeedMixin,
+)
+from e2e_test_service.application.services.e2e_executor.device_feed import (
+    resolve_audio_delivery_mode,
+    effective_task_config_for_device,
+    resolve_effective_audio_config,
+)
+from shared.models.common_enums import AudioDeliveryMode
 from . import helpers as e2e_executor_helpers
 # 跨服务调用：通过 ACL 仓储访问 device_service / playback_service / device_result_service
 from e2e_test_service.infrastructure.acl import (
@@ -54,10 +63,14 @@ class _CaseScopedState:
 
 
 class E2EExecutor(PreparationMixin, RoundsLoopMixin, FinalizationMixin,
-                  LabPlaybackBindingMixin, BaseExecutor):
+                  LabPlaybackBindingMixin, DeviceFeedMixin, BaseExecutor):
     # ── 用例级状态（按执行线程隔离，见 _CaseScopedState）──
     _playback_timestamps = _CaseScopedState('playback_timestamps', dict)
     _audio_local_paths = _CaseScopedState('audio_local_paths', dict)
+    # 任务级配置与音频投递方式（speaker / device_feed）
+    _task_config = _CaseScopedState('task_config', dict)
+    _audio_delivery = _CaseScopedState(
+        'audio_delivery', lambda: AudioDeliveryMode.SPEAKER.value)
     # INT-296：用例级 UI 抓取层降级标记（explicit_degrade 模式下由
     # E2EDeviceManager.initialize_devices 写入；None = 无降级）
     _ui_capture_degraded = _CaseScopedState('ui_capture_degraded', lambda: None)
@@ -329,6 +342,11 @@ class E2EExecutor(PreparationMixin, RoundsLoopMixin, FinalizationMixin,
         case_fields = data.get('case_fields', {})
         case_field_values = {key: data.get(key) for key in case_fields.keys()}
 
+        # 任务级音频投递/混音方式（Task.config.audio_delivery / mix_mode，可按设备覆盖）
+        task_config = data.get('task_config') if isinstance(data.get('task_config'), dict) else {}
+        self._task_config = task_config
+        self._audio_delivery = resolve_audio_delivery_mode(task_config)
+
         self.current_case_field_values = case_field_values
         self.current_test_case_id = test_case_id
         self._thread_ctx.current_test_case_id = test_case_id
@@ -359,6 +377,22 @@ class E2EExecutor(PreparationMixin, RoundsLoopMixin, FinalizationMixin,
             self._handle_control(task_id)
             self._mark_rows_status(status_row_ids, task_id,
                                    execution_status=ExecutionStatus.RUNNING)
+            # 逐设备音频投递/混音覆盖解析：单设备取该设备覆盖；组执行要求组内一致
+            target_device_ids = group_device_ids or (
+                [int(device_id)] if device_id not in (None, '') else [])
+            if target_device_ids:
+                effective_configs = [
+                    effective_task_config_for_device(task_config, did)
+                    for did in target_device_ids
+                ]
+                modes = {resolve_effective_audio_config(task_config, did)
+                         for did in target_device_ids}
+                if len(modes) > 1:
+                    raise RuntimeError(
+                        "组内设备音频投递/混音方式不一致，无法合并执行："
+                        f"device_ids={target_device_ids}, modes={sorted(modes)}")
+                self._task_config = effective_configs[0]
+                self._audio_delivery = resolve_audio_delivery_mode(self._task_config)
             # 停止竞态兜底：停止流程在 commit 之后才置分布式停止标志，若用例恰在
             # 此前通过 _handle_control，running 回写会覆盖已落库的 stopped，导致
             # 「任务已停止但用例仍显示执行中」。回写后立即复检，命中则交由下方
@@ -381,11 +415,13 @@ class E2EExecutor(PreparationMixin, RoundsLoopMixin, FinalizationMixin,
 
             # 启动全局背景噪声（跨轮次持续播放，在轮次循环前启动）
             # 桥接启停打点到播放账本，供 collect_results 注入 global_noise_timestamps
-            bg_ts = self._playback_repo.start_background_noise(case_config, task_id)
-            if bg_ts:
-                book = self._playback_timestamps.setdefault(task_id, {})
-                book['global_noise_audio_id'] = bg_ts.get('audio_id')
-                book['global_noise_start_ms'] = bg_ts.get('start_ms')
+            # 离线混音（含 device_feed）已把背景噪声并入每轮混音成品，不再单独走音箱
+            if not self._is_device_feed() and not self._is_offline_mix():
+                bg_ts = self._playback_repo.start_background_noise(case_config, task_id)
+                if bg_ts:
+                    book = self._playback_timestamps.setdefault(task_id, {})
+                    book['global_noise_audio_id'] = bg_ts.get('audio_id')
+                    book['global_noise_start_ms'] = bg_ts.get('start_ms')
 
             # ── 阶段二：多轮循环 ──
             all_round_results, rounds_data_by_device, execution_success, last_adjusted_ref_params = \
@@ -456,13 +492,14 @@ class E2EExecutor(PreparationMixin, RoundsLoopMixin, FinalizationMixin,
         finally:
             # 停止全局背景噪声（与 start_background_noise 对称）
             try:
-                bg_end_ts = self._playback_repo.stop_background_noise(task_id)
-                # 回写结束打点（stop 返回含 audio_id/start_ms/end_ms 的完整记录）
-                if bg_end_ts:
-                    book = self._playback_timestamps.setdefault(task_id, {})
-                    book['global_noise_audio_id'] = bg_end_ts.get('audio_id')
-                    book['global_noise_start_ms'] = bg_end_ts.get('start_ms')
-                    book['global_noise_end_ms'] = bg_end_ts.get('end_ms')
+                if not self._is_device_feed() and not self._is_offline_mix():
+                    bg_end_ts = self._playback_repo.stop_background_noise(task_id)
+                    # 回写结束打点（stop 返回含 audio_id/start_ms/end_ms 的完整记录）
+                    if bg_end_ts:
+                        book = self._playback_timestamps.setdefault(task_id, {})
+                        book['global_noise_audio_id'] = bg_end_ts.get('audio_id')
+                        book['global_noise_start_ms'] = bg_end_ts.get('start_ms')
+                        book['global_noise_end_ms'] = bg_end_ts.get('end_ms')
             except Exception as bg_err:
                 self._log(
                     level='WARNING',

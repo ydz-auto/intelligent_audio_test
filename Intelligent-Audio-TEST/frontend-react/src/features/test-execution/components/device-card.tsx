@@ -17,14 +17,29 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   ExecutionModeBadge,
   ExecutionModeControl,
 } from '@/features/test-execution/components/execution-mode-control'
+import {
+  AUDIO_DELIVERY_OPTIONS,
+  AUDIO_MIX_OPTIONS,
+} from '@/features/test-execution/constants'
 import { cn } from '@/lib/utils'
 import { deviceTypeLabel } from '@/domain/models/device'
 import { deviceSystemLabel } from '@/features/devices/lib/device-system'
 import type { Device, DeviceType } from '@/domain/models/device'
-import type { ExecutionMode } from '@/domain/models/testExecution'
+import type {
+  AudioDeliveryMode,
+  AudioMixMode,
+  ExecutionMode,
+} from '@/domain/models/testExecution'
 
 const DEVICE_TYPE_ICON: Record<DeviceType, typeof Smartphone> = {
   physical: Smartphone,
@@ -41,6 +56,11 @@ interface DeviceCardProps {
   /** 当前执行模式（受控值经 useTargetModes；缺省并行） */
   mode?: ExecutionMode
   onModeChange?: (mode: ExecutionMode) => void
+  /** 该设备生效的音频投递/混音方式（未单独配置时取任务级默认） */
+  audioDelivery?: AudioDeliveryMode
+  mixMode?: AudioMixMode
+  onAudioDeliveryChange?: (mode: AudioDeliveryMode) => void
+  onMixModeChange?: (mode: AudioMixMode) => void
   onToggle: (id: number) => void
   onTestConnection: (id: number) => void
 }
@@ -53,6 +73,10 @@ export function DeviceCard({
   testing,
   mode = 'parallel',
   onModeChange,
+  audioDelivery = 'speaker',
+  mixMode = 'realtime',
+  onAudioDeliveryChange,
+  onMixModeChange,
   onToggle,
   onTestConnection,
 }: DeviceCardProps) {
@@ -132,6 +156,57 @@ export function DeviceCard({
         </Badge>
       </div>
 
+      {/* 逐设备音频投递/混音方式（仅选中卡显示；未修改时跟随任务级默认） */}
+      {selected && !readOnly && onAudioDeliveryChange && onMixModeChange && (
+        <div
+          className='grid grid-cols-2 gap-2'
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Select
+            items={AUDIO_DELIVERY_OPTIONS}
+            value={audioDelivery}
+            onValueChange={(v) =>
+              onAudioDeliveryChange((v ?? 'speaker') as AudioDeliveryMode)
+            }
+          >
+            <SelectTrigger
+              className='h-7 w-full text-xs'
+              aria-label={`${device.name} 音频投递方式`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {AUDIO_DELIVERY_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            items={AUDIO_MIX_OPTIONS}
+            value={mixMode}
+            onValueChange={(v) =>
+              onMixModeChange((v ?? 'realtime') as AudioMixMode)
+            }
+          >
+            <SelectTrigger
+              className='h-7 w-full text-xs'
+              aria-label={`${device.name} 混音方式`}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {AUDIO_MIX_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+
       {/* 操作行 */}
       <div className='mt-auto flex flex-wrap items-center gap-2'>
         {!readOnly && (
@@ -183,13 +258,18 @@ export function DeviceCard({
             {testing ? '测试中…' : '连接测试'}
           </Button>
         )}
-        {readOnly && (
+        {readOnly && selected && (
+          <span className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]'>
+            <ExecutionModeBadge mode={mode} />
+            <span>
+              {AUDIO_DELIVERY_OPTIONS.find((o) => o.value === audioDelivery)?.label} ·{' '}
+              {AUDIO_MIX_OPTIONS.find((o) => o.value === mixMode)?.label}
+            </span>
+          </span>
+        )}
+        {readOnly && !selected && (
           <span className='text-muted-foreground flex items-center gap-2 text-xs'>
-            {selected ? (
-              <ExecutionModeBadge mode={mode} />
-            ) : (
-              '未选择'
-            )}
+            未选择
           </span>
         )}
       </div>

@@ -49,4 +49,6 @@ def empty_case_state():
         'audio_local_paths': {},
         'ui_capture_degraded': None,
         'ui_capture_degraded_note': None,
+        'task_config': {},
+        'audio_delivery': 'speaker',
     }

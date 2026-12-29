@@ -6,7 +6,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { API_BASE_URL, setSessionExpiredHandler } from '@/infrastructure/api/client'
-import { saveApi } from '@/infrastructure/api/test-execution-api'
+import { saveApi, createTask } from '@/infrastructure/api/test-execution-api'
+import { DEFAULT_EXECUTION_PARAMS } from '@/domain/models/testExecution'
 import { authTokenStore } from '@/infrastructure/storage/auth-token'
 
 const fetchMock = vi.fn()
@@ -223,5 +224,65 @@ describe('saveApi 协议 × 流式性写侧（INT-1800：两维新字段，devic
     expect('protocol' in body).toBe(false)
     expect('streaming' in body).toBe(false)
     expect('device_type' in body).toBe(false)
+  })
+})
+
+describe('createTask 任务级音频投递方式', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockReset()
+    authTokenStore.clear()
+    setSessionExpiredHandler(null)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    authTokenStore.clear()
+    setSessionExpiredHandler(null)
+  })
+
+  it('config.audio_delivery 默认 speaker，选择 device_feed 时随任务落库', async () => {
+    queueResponses(jsonResponse({ success: true, code: 0, data: { id: 21 } }))
+    await createTask({
+      name: '任务-音箱',
+      algorithmType: null,
+      testCaseIds: ['c1'],
+      filterAllMode: false,
+      deviceIds: [1],
+      apiIds: [],
+      targetModes: [],
+      targetDeviceAssignments: [{ deviceType: 'physical', deviceId: '1' }],
+      params: { ...DEFAULT_EXECUTION_PARAMS },
+    })
+    let body = JSON.parse(String(lastCall()[1].body))
+    expect(body.config.audio_delivery).toBe('speaker')
+    expect(body.config.mix_mode).toBe('realtime')
+
+    fetchMock.mockReset()
+    queueResponses(jsonResponse({ success: true, code: 0, data: { id: 22 } }))
+    await createTask({
+      name: '任务-灌音',
+      algorithmType: null,
+      testCaseIds: ['c1'],
+      filterAllMode: false,
+      deviceIds: [1],
+      apiIds: [],
+      targetModes: [],
+      targetDeviceAssignments: [{ deviceType: 'physical', deviceId: '1' }],
+      deviceAudioModes: {
+        '1': { audioDelivery: 'device_feed', mixMode: 'offline' },
+      },
+      params: {
+        ...DEFAULT_EXECUTION_PARAMS,
+        audioDelivery: 'device_feed',
+        mixMode: 'offline',
+      },
+    })
+    body = JSON.parse(String(lastCall()[1].body))
+    expect(body.config.audio_delivery).toBe('device_feed')
+    expect(body.config.mix_mode).toBe('offline')
+    expect(body.config.device_audio_modes).toEqual({
+      '1': { audio_delivery: 'device_feed', mix_mode: 'offline' },
+    })
   })
 })

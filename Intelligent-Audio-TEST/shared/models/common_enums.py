@@ -105,6 +105,34 @@ class ViewMode(str, Enum):
     TAG = 'tag'
 
 
+class AudioDeliveryMode(str, Enum):
+    """任务级音频投递方式（Task.config.audio_delivery）
+
+    - SPEAKER     音箱播放：现有 E2E 物理链路，audio_driver 实时混音后经
+                  播放设备（音箱/声卡）输出；
+    - DEVICE_FEED 混音灌入设备：不经音箱，离线混音后经设备驱动 feed_audio
+                  直接推送/灌入被测设备，等待音频时长后再抓日志。
+
+    缺省（未配置/未知值）一律按 SPEAKER 处理，保证旧任务零回归。
+    """
+    SPEAKER = 'speaker'
+    DEVICE_FEED = 'device_feed'
+
+
+class AudioMixMode(str, Enum):
+    """任务级混音方式（Task.config.mix_mode）
+
+    - REALTIME 实时混音：E2E 音箱路径由 audio_service/audio_driver 边播边混；
+               设备灌音路径由 RenderAudioStream 逐 100ms 窗口流式混音推送；
+    - OFFLINE  离线混音：shared.audio_mix 整段渲染成混音文件后再投递
+               （音箱播放混音文件 / 设备灌音推送整文件）。
+
+    缺省按投递方式回落：speaker → realtime，device_feed → offline。
+    """
+    REALTIME = 'realtime'
+    OFFLINE = 'offline'
+
+
 class DeviceType(str, Enum):
     """被测设备类型枚举 — 用例级决定执行路由（执行域 P0 新增）
 

@@ -399,6 +399,31 @@ class TaskDispatchMixin:
         """组内 SN 去重键：有 SN 用 SN，否则退化为 device_id（不同记录不合组）。"""
         return fingerprint.get('serial_number') or f'device:{device_id}'
 
+    @staticmethod
+    def _device_audio_mode(task_config, device_id):
+        """解析设备生效的 (audio_delivery, mix_mode)（任务级默认 + 逐设备覆盖）。
+
+        组执行一次只播一次音频，组内设备必须同模式；不一致由分组阶段拆开。
+        """
+        from shared.models.common_enums import AudioDeliveryMode, AudioMixMode
+        cfg = task_config if isinstance(task_config, dict) else {}
+        entries = cfg.get('device_audio_modes')
+        entry = (entries.get(str(device_id))
+                 if isinstance(entries, dict) and device_id not in (None, '') else None)
+        if not isinstance(entry, dict):
+            entry = {}
+        delivery = entry.get('audio_delivery') or cfg.get('audio_delivery') \
+            or AudioDeliveryMode.SPEAKER.value
+        if delivery not in (AudioDeliveryMode.SPEAKER.value,
+                            AudioDeliveryMode.DEVICE_FEED.value):
+            delivery = AudioDeliveryMode.SPEAKER.value
+        mix_mode = entry.get('mix_mode') or cfg.get('mix_mode')
+        if mix_mode not in (AudioMixMode.REALTIME.value, AudioMixMode.OFFLINE.value):
+            mix_mode = (AudioMixMode.OFFLINE.value
+                        if delivery == AudioDeliveryMode.DEVICE_FEED.value
+                        else AudioMixMode.REALTIME.value)
+        return (delivery, mix_mode)
+
     def _build_e2e_execution_group(self, task_id, session, tc_rel):
         """同用例 + 同实验室 + 不同 SN 的物理行合并为执行组。
 
@@ -434,6 +459,12 @@ class TaskDispatchMixin:
         if lab_id is None or lab_id == '':
             return [tc_rel]
 
+        # 组执行一次只播一次音频：组内设备音频投递/混音方式必须一致，否则拆组
+        task = session.get(Task, task_id)
+        task_config = (task.config if task is not None
+                       and isinstance(getattr(task, 'config', None), dict) else {})
+        my_audio_mode = self._device_audio_mode(task_config, tc_rel.device_id)
+
         candidates = session.query(TaskCase).filter(
             TaskCase.task_id == task_id,
             TaskCase.test_case_id == tc_rel.test_case_id,
@@ -456,6 +487,8 @@ class TaskDispatchMixin:
                 continue
             fingerprint = self._device_fingerprint(row.device_id)
             if fingerprint.get('lab_id') != lab_id:
+                continue
+            if self._device_audio_mode(task_config, row.device_id) != my_audio_mode:
                 continue
             sn_key = self._sn_group_key(fingerprint, row.device_id)
             if sn_key in used_sn:

@@ -15,6 +15,22 @@ export type TargetType = 'device' | 'api'
 /** 执行模式（INT-1115：每目标并行/串行；缺省=并行） */
 export type ExecutionMode = 'parallel' | 'serial'
 
+/** 任务级音频投递方式（Task.config.audio_delivery）：
+ * - speaker     音箱播放（默认，实时混音经播放设备出音）
+ * - device_feed 混音灌入设备（离线混音后经设备驱动推送/灌入，不经音箱） */
+export type AudioDeliveryMode = 'speaker' | 'device_feed'
+
+/** 任务级混音方式（Task.config.mix_mode）：
+ * - realtime 实时混音（边播边混/流式窗口混音）
+ * - offline  离线混音（整段渲染成混音文件后再投递） */
+export type AudioMixMode = 'realtime' | 'offline'
+
+/** 单台物理设备的音频投递/混音覆盖配置（Task.config.device_audio_modes） */
+export interface DeviceAudioMode {
+  audioDelivery: AudioDeliveryMode
+  mixMode: AudioMixMode
+}
+
 /** 逐目标执行模式（INT-1115 契约；列表顺序=选中顺序=串行链顺序） */
 export interface TargetMode {
   targetType: TargetType
@@ -51,6 +67,10 @@ export interface ExecutionParams {
   retries: number
   /** 并发任务数（default 4；API 并发上限自动合计作补充展示） */
   concurrency: number
+  /** 音频投递方式（default speaker；device_feed=混音后灌入设备，不经音箱） */
+  audioDelivery: AudioDeliveryMode
+  /** 混音方式（default realtime；offline=整段离线渲染后再投递） */
+  mixMode: AudioMixMode
   /** 网络环境（默认/Wi-Fi/移动网络/飞行模式；device:control 才可设） */
   network: string
   /** 报告模板（默认标准模板） */
@@ -70,6 +90,8 @@ export const DEFAULT_EXECUTION_PARAMS: ExecutionParams = {
   timeout: 60,
   retries: 0,
   concurrency: 4,
+  audioDelivery: 'speaker',
+  mixMode: 'realtime',
   network: '默认',
   reportTemplate: '标准模板',
   includeCharts: true,
@@ -120,6 +142,11 @@ export interface TaskLaunchInput {
    * case_devices。空数组/缺省 = 不携带（旧派生口径，零回归）。
    */
   targetDeviceAssignments: TargetDeviceAssignment[]
+  /**
+   * 逐设备音频投递/混音覆盖（INT 音频投递方式；仅物理设备目标）。
+   * key = 设备 id 字符串；未提供的设备沿用任务级 params.audioDelivery/mixMode。
+   */
+  deviceAudioModes?: Record<string, DeviceAudioMode>
   params: ExecutionParams
 }
 

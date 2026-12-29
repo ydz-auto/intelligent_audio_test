@@ -210,6 +210,40 @@ class PlaybackAclRepositoryImpl(PlaybackAclRepository):
             logger.error("play_round 失败: %s", e)
             return None
 
+    def play_mixed_audio(self, task_id: str, audio_path: str,
+                         playback_device_id: int, duration_s: float = 0.0,
+                         round_number: Optional[int] = None,
+                         timeout: Optional[float] = None) -> Optional[Dict]:
+        """播放离线混音成品文件到指定播放设备（speaker + offline 混音路径）"""
+        from shared.clients.grpc_clients import get_playback_service_stub
+        from shared.proto import audio_service_pb2 as audio_pb
+        try:
+            stub = get_playback_service_stub()
+            playback_config = {
+                'action': 'play_mixed_audio',
+                'audio_path': audio_path,
+                'playback_device_id': int(playback_device_id),
+                'duration_s': float(duration_s or 0.0),
+                'round_number': round_number,
+            }
+            request = audio_pb.StartPlaybackRequest(
+                task_id=str(task_id),
+                playback_config=json.dumps(playback_config),
+            )
+            resp = stub.StartPlayback(request, timeout=timeout) if timeout else stub.StartPlayback(request)
+            if not resp.success:
+                raise PlaybackFailedError(resp.message or '离线混音播放失败')
+            if not resp.data:
+                return None
+            wrapper = json.loads(resp.data)
+            raw = wrapper.get('result') if isinstance(wrapper, dict) else wrapper
+            return raw if isinstance(raw, dict) else None
+        except PlaybackFailedError:
+            raise
+        except Exception as e:
+            logger.error("play_mixed_audio 失败: %s", e)
+            return None
+
     def start_background_noise(self, case_config: Dict, task_id: str) -> Optional[Dict]:
         """启动全局背景噪声（跨轮次持续播放）
 

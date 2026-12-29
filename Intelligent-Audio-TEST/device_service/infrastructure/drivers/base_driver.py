@@ -230,17 +230,45 @@ class BaseDeviceDriver(AppDriver):
 
     def post_process(self, device_sn, task_id=None, test_case_id=None, **kwargs) -> bool:
         """后处理设备
-        
+
         Args:
             device_sn: 设备序列号
             task_id: 任务ID
             test_case_id: 测试用例ID
             **kwargs: 其他参数
-            
+
         Returns:
             bool: 是否后处理成功
         """
         return True
+
+    def feed_audio(self, device_sn, task_id=None, test_case_id=None, **kwargs) -> bool:
+        """将混音后的音频灌入设备（device_feed 投递方式，不经音箱）。
+
+        默认不支持（返回 False），由支持设备直灌的驱动覆写。
+        mock 模式统一返回 True，与既有驱动 mock 行为一致。
+        """
+        if getattr(self, '_mock_mode', False):
+            self._log(level='INFO',
+                      content=f"[MOCK] 设备灌音模拟成功: device_sn={device_sn}",
+                      task_id=task_id, test_case_id=test_case_id)
+            return True
+        self._log(level='ERROR',
+                  content=f"当前驱动 {type(self).__name__} 未实现 feed_audio，无法灌入设备",
+                  task_id=task_id, test_case_id=test_case_id)
+        return False
+
+    def feed_audio_chunk(self, device_sn, task_id=None, test_case_id=None, **kwargs) -> bool:
+        """将实时混音的一个 chunk 灌入设备（device_feed + realtime 混音）。
+
+        默认不支持（返回 False），由支持设备直灌的驱动覆写；mock 模式统一返回 True。
+        """
+        if getattr(self, '_mock_mode', False):
+            return True
+        self._log(level='ERROR',
+                  content=f"当前驱动 {type(self).__name__} 未实现 feed_audio_chunk，无法实时灌入设备",
+                  task_id=task_id, test_case_id=test_case_id)
+        return False
 
     def extract_results_from_archive(self, task_id=None, test_case_id=None, device_sn=None, **kwargs):
         """从存档文件提取设备输出结果

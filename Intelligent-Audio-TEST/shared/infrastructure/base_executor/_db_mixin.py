@@ -128,6 +128,12 @@ class DbMixin:
         if case_algorithm_params:
             case_config['algorithm_params'] = case_algorithm_params
 
+        task_config_raw = task.get('config') if task else None
+        if isinstance(task_config_raw, str):
+            try:
+                task_config_raw = json.loads(task_config_raw)
+            except (ValueError, TypeError):
+                task_config_raw = {}
         result_data = {
             'case_name': case.get('name'),
             'case_config': case_config,
@@ -141,6 +147,9 @@ class DbMixin:
             'tc_rel_id': tc_rel_id,
             'algorithm_type': algorithm_type,
             'task_name': task.get('name') if task else None,
+            # 任务级配置（rounds/timeout/... 以及 audio_delivery 投递方式），
+            # 供执行器读取任务级开关（E2E 设备灌音等）
+            'task_config': task_config_raw if isinstance(task_config_raw, dict) else {},
         }
 
         for config_key, case_field in case_fields.items():

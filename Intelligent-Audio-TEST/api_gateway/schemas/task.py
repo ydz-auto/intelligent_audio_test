@@ -355,6 +355,50 @@ class TaskCreateRequest(APIModel):
             raise ValueError(f"target_modes 必须恰好覆盖全部选中目标一次（{'; '.join(problems)}）")
         return self
 
+    @model_validator(mode='after')
+    def _validate_audio_delivery(self):
+        """校验任务级音频投递方式（Task.config.audio_delivery / device_feed_format）。
+
+        缺省/不传 = speaker（旧任务零回归）；仅允许 speaker | device_feed。
+        """
+        if not isinstance(self.config, dict):
+            return self
+        from shared.models.common_enums import AudioDeliveryMode, AudioMixMode
+        delivery = self.config.get('audio_delivery')
+        if delivery is not None:
+            allowed = tuple(item.value for item in AudioDeliveryMode)
+            if delivery not in allowed:
+                raise ValueError(f"config.audio_delivery 合法值: {list(allowed)}")
+        mix_mode = self.config.get('mix_mode')
+        if mix_mode is not None:
+            allowed_mix = tuple(item.value for item in AudioMixMode)
+            if mix_mode not in allowed_mix:
+                raise ValueError(f"config.mix_mode 合法值: {list(allowed_mix)}")
+        fmt = self.config.get('device_feed_format')
+        if fmt is not None and not isinstance(fmt, dict):
+            raise ValueError("config.device_feed_format 必须为对象")
+        device_modes = self.config.get('device_audio_modes')
+        if device_modes is not None:
+            if not isinstance(device_modes, dict):
+                raise ValueError("config.device_audio_modes 必须为对象")
+            allowed = tuple(item.value for item in AudioDeliveryMode)
+            allowed_mix = tuple(item.value for item in AudioMixMode)
+            for device_id, entry in device_modes.items():
+                if not isinstance(entry, dict):
+                    raise ValueError(
+                        f"config.device_audio_modes[{device_id}] 必须为对象")
+                delivery = entry.get('audio_delivery')
+                if delivery is not None and delivery not in allowed:
+                    raise ValueError(
+                        f"config.device_audio_modes[{device_id}].audio_delivery "
+                        f"合法值: {list(allowed)}")
+                mix_mode = entry.get('mix_mode')
+                if mix_mode is not None and mix_mode not in allowed_mix:
+                    raise ValueError(
+                        f"config.device_audio_modes[{device_id}].mix_mode "
+                        f"合法值: {list(allowed_mix)}")
+        return self
+
 
 class TaskUpdateRequest(APIModel):
     """更新任务请求（PUT /tasks/{id}）。

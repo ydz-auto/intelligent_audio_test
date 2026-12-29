@@ -295,6 +295,18 @@ class PlaybackServiceServicer(e2e_grpc.PlaybackServiceServicer):
                     success=True, message="ok",
                     data=_dumps({"result": True, "action": action, "timestamps": timestamps}),
                 )
+            if action == 'play_mixed_audio':
+                result = self.orchestrator.play_mixed_audio(
+                    task_id,
+                    playback_config.get('audio_path'),
+                    playback_config.get('playback_device_id'),
+                    duration_s=playback_config.get('duration_s', 0.0),
+                    round_number=playback_config.get('round_number'),
+                )
+                return e2e_pb.StartPlaybackResponse(
+                    success=True, message="ok",
+                    data=_dumps({"result": result, "action": action}),
+                )
 
             if mode == 'preview':
                 audio_configs = playback_config.get('audio_configs', [])

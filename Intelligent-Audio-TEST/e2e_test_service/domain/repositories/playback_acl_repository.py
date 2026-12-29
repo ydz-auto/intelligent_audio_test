@@ -49,6 +49,18 @@ class PlaybackAclRepository(ABC):
         """播放本轮音频（timeout: 显式 RPC deadline 秒，缺省走全局默认）"""
 
     @abstractmethod
+    def play_mixed_audio(self, task_id: str, audio_path: str,
+                         playback_device_id: int, duration_s: float = 0.0,
+                         round_number: Optional[int] = None,
+                         timeout: Optional[float] = None) -> Optional[Dict]:
+        """播放离线混音成品文件到指定播放设备（speaker + offline 混音路径）
+
+        Returns:
+            {'start_time': epoch 秒, 'duration_s': 秒, 'playback_result': True}
+            失败返回 None / 抛 PlaybackFailedError
+        """
+
+    @abstractmethod
     def start_background_noise(self, case_config: Dict, task_id: str) -> Optional[Dict]:
         """启动全局背景噪声（跨轮次持续播放）
 

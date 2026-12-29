@@ -366,6 +366,103 @@ class E2EDeviceManager:
                           task_id=task_id, test_case_id=test_case_id)
         return success
 
+    def feed_audio_devices(self, device_info_list, task_id, test_case_id=None, **kwargs):
+        """并行向设备灌入混音音频（CreateDriver action=feed_audio）。
+
+        device_feed 投递方式专用：混音产物与格式参数经 kwargs 传给设备驱动
+        ``feed_audio``，由驱动按设备实际通道推送/灌入。任一设备失败即返回
+        False（本轮投递失败），不静默跳过。
+        """
+        if not device_info_list:
+            return False
+        feed_kwargs = dict(kwargs.get('extra_params') or {})
+        feed_kwargs.update({
+            'audio_path': kwargs.get('audio_path'),
+            'audio_format': dict(kwargs.get('audio_format') or {}),
+            'duration_s': float(kwargs.get('duration_s') or 0.0),
+        })
+        pool = self._executor.execution_engine.device_control_pool
+        future_timeout = resolve_device_op_future_timeout()
+        submitted = []
+        for info in device_info_list:
+            future = pool.submit(
+                self._device_repo.create_driver,
+                task_id,
+                [{
+                    'action': 'feed_audio',
+                    'device_sn': info.get('device_sn'),
+                    'system': info.get('system'),
+                    'keywords': info.get('keywords'),
+                    'test_case_id': test_case_id,
+                    'kwargs': feed_kwargs,
+                }],
+            )
+            submitted.append((info, future))
+        success = True
+        for info, future in submitted:
+            try:
+                if future.result(timeout=future_timeout) is False:
+                    success = False
+                    self._log(level='ERROR',
+                              content=f"{_describe_device(info)} 灌音返回失败",
+                              task_id=task_id, test_case_id=test_case_id)
+            except Exception as e:
+                success = False
+                self._log(level='ERROR',
+                          content=f"{_describe_device(info)} 灌音失败: {e}",
+                          task_id=task_id, test_case_id=test_case_id)
+        return success
+
+    def feed_audio_chunk_devices(self, device_info_list, task_id, test_case_id=None,
+                                 **kwargs):
+        """并行向设备推送一个实时混音 chunk（CreateDriver action=feed_audio_chunk）。
+
+        realtime 混音 + device_feed 投递专用：按 100ms 窗口逐 chunk 推送，
+        驱动侧可覆写 ``feed_audio_chunk`` 顺序写入设备通道/音频流。
+        """
+        if not device_info_list:
+            return False
+        chunk_kwargs = dict(kwargs.get('extra_params') or {})
+        chunk_kwargs.update({
+            'chunk_b64': kwargs.get('chunk_b64') or '',
+            'sequence': int(kwargs.get('sequence') or 0),
+            'is_last': bool(kwargs.get('is_last', False)),
+            'chunk_duration_ms': int(kwargs.get('chunk_duration_ms') or 0),
+            'audio_format': dict(kwargs.get('audio_format') or {}),
+            'duration_s': float(kwargs.get('duration_s') or 0.0),
+        })
+        pool = self._executor.execution_engine.device_control_pool
+        future_timeout = resolve_device_op_future_timeout()
+        submitted = []
+        for info in device_info_list:
+            future = pool.submit(
+                self._device_repo.create_driver,
+                task_id,
+                [{
+                    'action': 'feed_audio_chunk',
+                    'device_sn': info.get('device_sn'),
+                    'system': info.get('system'),
+                    'keywords': info.get('keywords'),
+                    'test_case_id': test_case_id,
+                    'kwargs': chunk_kwargs,
+                }],
+            )
+            submitted.append((info, future))
+        success = True
+        for info, future in submitted:
+            try:
+                if future.result(timeout=future_timeout) is False:
+                    success = False
+                    self._log(level='ERROR',
+                              content=f"{_describe_device(info)} 灌音分片返回失败",
+                              task_id=task_id, test_case_id=test_case_id)
+            except Exception as e:
+                success = False
+                self._log(level='ERROR',
+                          content=f"{_describe_device(info)} 灌音分片失败: {e}",
+                          task_id=task_id, test_case_id=test_case_id)
+        return success
+
     def teardown_devices(self, device_info_list, task_id, test_case_id=None, **kwargs):
         """并行 teardown 所有设备驱动（通过 gRPC DeviceService.CreateDriver action=teardown）
 

@@ -56,6 +56,8 @@ import { SelectionSummary } from '@/features/test-execution/components/selection
 import { matchesSystemFilter } from '@/features/test-execution/lib/system-filter'
 import { ExecutionDiagram } from '@/features/test-execution/components/execution-diagram'
 import {
+  AUDIO_DELIVERY_OPTIONS,
+  AUDIO_MIX_OPTIONS,
   NETWORK_OPTIONS,
   RESOURCE_PROTOCOL_OPTIONS,
   RESOURCE_STATUS_OPTIONS,
@@ -65,6 +67,7 @@ import {
 } from '@/features/test-execution/constants'
 import type { ApiConfig } from '@/domain/models/apiConfig'
 import type { Device } from '@/domain/models/device'
+import type { AudioDeliveryMode, AudioMixMode } from '@/domain/models/testExecution'
 
 interface StepResourcesProps {
   voiceLlmAlert: string
@@ -89,6 +92,9 @@ export function StepResources({
   const labsQuery = useLaboratories()
   const params = useExecutionStore((s) => s.params)
   const setParams = useExecutionStore((s) => s.setParams)
+  const deviceAudioModes = useExecutionStore((s) => s.deviceAudioModes)
+  const setDeviceAudioMode = useExecutionStore((s) => s.setDeviceAudioMode)
+  const removeDeviceAudioMode = useExecutionStore((s) => s.removeDeviceAudioMode)
   const [keyword, setKeyword] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline'>('all')
   // INT-486 口径 2026-10-16：实验室/系统类型筛选；INT-2641 实验室改真实接口 + 真实 lab_id 绑定
@@ -436,7 +442,23 @@ export function StepResources({
                   testing={testingIds.has(device.id)}
                   mode={targetModes.getMode('device', device.id)}
                   onModeChange={(mode) => targetModes.setMode('device', device.id, mode)}
-                  onToggle={resources.toggleDevice}
+                  audioDelivery={
+                    deviceAudioModes[String(device.id)]?.audioDelivery ??
+                    params.audioDelivery
+                  }
+                  mixMode={
+                    deviceAudioModes[String(device.id)]?.mixMode ?? params.mixMode
+                  }
+                  onAudioDeliveryChange={(audioDelivery) =>
+                    setDeviceAudioMode(device.id, { audioDelivery })
+                  }
+                  onMixModeChange={(mixMode) =>
+                    setDeviceAudioMode(device.id, { mixMode })
+                  }
+                  onToggle={(id) => {
+                    if (resources.deviceIds.includes(id)) removeDeviceAudioMode(id)
+                    resources.toggleDevice(id)
+                  }}
                   onTestConnection={() => void handleTestConnection(device)}
                 />
               ))}
@@ -564,6 +586,69 @@ export function StepResources({
               className='h-8'
             />
           </ParamCard>
+
+          {/* 音频投递方式 / 混音方式（任务级；仅物理设备用例生效，API 用例不显示） */}
+          {resources.deviceIds.length > 0 && (
+            <>
+              <ParamCard
+                label='音频投递方式'
+                value={
+                  AUDIO_DELIVERY_OPTIONS.find((o) => o.value === params.audioDelivery)?.label ??
+                  '音箱播放'
+                }
+                description='音箱播放=实时混音经播放设备出音；混音灌入设备=离线混音后经设备驱动推送/灌入，不经音箱；设备卡可单独覆盖'
+                readOnly={readOnly}
+              >
+                <Select
+                  items={AUDIO_DELIVERY_OPTIONS}
+                  value={params.audioDelivery}
+                  onValueChange={(v) =>
+                    setParams({ audioDelivery: (v ?? 'speaker') as AudioDeliveryMode })
+                  }
+                >
+                  <SelectTrigger className='h-8 text-xs'>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {AUDIO_DELIVERY_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </ParamCard>
+
+              <ParamCard
+                label='混音方式'
+                value={
+                  AUDIO_MIX_OPTIONS.find((o) => o.value === params.mixMode)?.label ??
+                  '实时混音'
+                }
+                description='实时混音=边播边混/流式窗口混音；离线混音=整段渲染成混音文件后再投递；设备卡可单独覆盖'
+                readOnly={readOnly}
+              >
+                <Select
+                  items={AUDIO_MIX_OPTIONS}
+                  value={params.mixMode}
+                  onValueChange={(v) =>
+                    setParams({ mixMode: (v ?? 'realtime') as AudioMixMode })
+                  }
+                >
+                  <SelectTrigger className='h-8 text-xs'>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {AUDIO_MIX_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </ParamCard>
+            </>
+          )}
         </div>
 
         {/* voice_llm 建议并发 */}

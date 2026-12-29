@@ -225,6 +225,24 @@ export async function createTask(input: TaskLaunchInput): Promise<{ id: number }
       device_id: assignment.deviceId,
     }))
   )
+  const assignments = input.targetDeviceAssignments ?? []
+  const hasPhysicalTarget = assignments.length > 0
+    ? assignments.some((assignment) => assignment.deviceType === 'physical')
+    : input.deviceIds.length > 0
+  const selectedDeviceIdSet = new Set(input.deviceIds.map(String))
+  const deviceAudioModesConfig = hasPhysicalTarget && input.deviceAudioModes
+    ? Object.fromEntries(
+        Object.entries(input.deviceAudioModes)
+          .filter(([deviceId]) => selectedDeviceIdSet.has(deviceId))
+          .map(([deviceId, mode]) => [
+            deviceId,
+            {
+              audio_delivery: mode.audioDelivery,
+              mix_mode: mode.mixMode,
+            },
+          ])
+      )
+    : undefined
   const body: Record<string, unknown> = {
     name: input.name,
     algorithm_type: input.algorithmType || undefined,
@@ -246,6 +264,17 @@ export async function createTask(input: TaskLaunchInput): Promise<{ id: number }
       timeout: input.params.timeout,
       retries: input.params.retries,
       concurrent_tasks: input.params.concurrency,
+      // 任务级音频投递/混音方式（仅物理设备用例生效；API 用例走自身渲染链路，不携带）
+      ...(hasPhysicalTarget
+        ? {
+            audio_delivery: input.params.audioDelivery,
+            mix_mode: input.params.mixMode,
+          }
+        : {}),
+      // 逐设备覆盖（仅所选物理设备；未列出的设备沿用任务级默认）
+      ...(deviceAudioModesConfig && Object.keys(deviceAudioModesConfig).length > 0
+        ? { device_audio_modes: deviceAudioModesConfig }
+        : {}),
       network: input.params.network,
       report_template: input.params.reportTemplate,
       include_charts: input.params.includeCharts,

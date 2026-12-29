@@ -66,6 +66,18 @@ export const SELECTED_ONLY_COPY = {
   emptyFilteredDescription: '已选中的用例被当前筛选条件排除，请调整筛选或查看全部用例',
 } as const
 
+/** 音频投递方式选项（任务级配置，Task.config.audio_delivery） */
+export const AUDIO_DELIVERY_OPTIONS: ResourceSelectOption[] = [
+  { value: 'speaker', label: '音箱播放' },
+  { value: 'device_feed', label: '混音灌入设备' },
+]
+
+/** 混音方式选项（任务级配置，Task.config.mix_mode） */
+export const AUDIO_MIX_OPTIONS: ResourceSelectOption[] = [
+  { value: 'realtime', label: '实时混音' },
+  { value: 'offline', label: '离线混音' },
+]
+
 /** 网络环境选项（执行参数，对齐端到端测试功能设计文档 :338） */
 export const NETWORK_OPTIONS = ['默认', 'Wi-Fi', '移动网络', '飞行模式'] as const
 

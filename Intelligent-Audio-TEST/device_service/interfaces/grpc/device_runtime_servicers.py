@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 _SERIALIZED_ACTIONS = frozenset({
     'initialize', 'pre_process', 'post_process', 'get_results',
     'extract_results_from_archive', 'get_final_results', 'teardown',
+    'feed_audio', 'feed_audio_chunk',
 })
 _device_step_locks = {}
 # 持锁者 / 排队者观测表（INT-2257）：超时消息要能说清「排队」还是「卡死」——
@@ -558,6 +559,38 @@ class DeviceServiceServicer(e2e_grpc.DeviceServiceServicer):
                     driver.teardown(device_sn, task_id=task_id, test_case_id=test_case_id, **kwargs)
                 return e2e_pb.CreateDriverResponse(success=True, message="ok",
                     data=_dumps({"device_sn": device_sn, "action": "teardown", "executed": driver is not None}))
+
+            if action == 'feed_audio':
+                if not driver or not hasattr(driver, 'feed_audio'):
+                    return e2e_pb.CreateDriverResponse(
+                        success=False,
+                        message=f"驱动不支持音频灌入: system={device_config.get('system')}, "
+                                f"keywords={device_config.get('keywords')}",
+                        data="")
+                result = driver.feed_audio(device_sn, task_id=task_id,
+                                           test_case_id=test_case_id, **kwargs)
+                passed = result is not False
+                return e2e_pb.CreateDriverResponse(
+                    success=passed,
+                    message="ok" if passed else f"feed_audio failed on {device_sn} (result={result!r})",
+                    data=_dumps({"device_sn": device_sn, "action": "feed_audio",
+                                 "executed": True, "result": result}))
+
+            if action == 'feed_audio_chunk':
+                if not driver or not hasattr(driver, 'feed_audio_chunk'):
+                    return e2e_pb.CreateDriverResponse(
+                        success=False,
+                        message=f"驱动不支持实时音频灌入: system={device_config.get('system')}, "
+                                f"keywords={device_config.get('keywords')}",
+                        data="")
+                result = driver.feed_audio_chunk(device_sn, task_id=task_id,
+                                                 test_case_id=test_case_id, **kwargs)
+                passed = result is not False
+                return e2e_pb.CreateDriverResponse(
+                    success=passed,
+                    message="ok" if passed else f"feed_audio_chunk failed on {device_sn} (result={result!r})",
+                    data=_dumps({"device_sn": device_sn, "action": "feed_audio_chunk",
+                                 "executed": True, "result": result}))
 
             # 未知 action，返回基本信息
             return e2e_pb.CreateDriverResponse(success=True, message="ok",

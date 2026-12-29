@@ -4,7 +4,7 @@
  */
 import { create } from 'zustand'
 
-import type { ExecutionMode, ExecutionParams, TargetType } from '@/domain/models/testExecution'
+import type { DeviceAudioMode, ExecutionMode, ExecutionParams, TargetType } from '@/domain/models/testExecution'
 import { DEFAULT_EXECUTION_PARAMS } from '@/domain/models/testExecution'
 
 /** 目标模式键（`${targetType}:${targetId}`，缺省视为并行） */
@@ -16,6 +16,8 @@ type ExecutionState = {
   params: ExecutionParams
   /** 逐目标执行模式 map（INT-1119 §3.6.5；缺省=并行；取消选择即删项） */
   targetModes: Record<string, ExecutionMode>
+  /** 逐物理设备音频投递/混音覆盖（key=设备id；未配置沿用任务级默认） */
+  deviceAudioModes: Record<string, Partial<DeviceAudioMode>>
   /** 进行中任务 id（启动成功写入；URL step=3 依赖） */
   taskId: number | null
   taskName: string | null
@@ -30,6 +32,8 @@ type ExecutionState = {
   setTargetMode: (targetType: TargetType, targetId: number, mode: ExecutionMode) => void
   removeTargetMode: (targetType: TargetType, targetId: number) => void
   resetTargetModes: () => void
+  setDeviceAudioMode: (deviceId: number | string, patch: Partial<DeviceAudioMode>) => void
+  removeDeviceAudioMode: (deviceId: number | string) => void
   setTask: (taskId: number, taskName: string, deviceTypes?: string[]) => void
   setReportGenerating: () => void
   setReportReady: (reportId: number) => void
@@ -41,6 +45,7 @@ type ExecutionState = {
 export const useExecutionStore = create<ExecutionState>((set) => ({
   params: { ...DEFAULT_EXECUTION_PARAMS },
   targetModes: {},
+  deviceAudioModes: {},
   taskId: null,
   taskName: null,
   deviceTypes: [],
@@ -66,6 +71,26 @@ export const useExecutionStore = create<ExecutionState>((set) => ({
 
   resetTargetModes: () => set({ targetModes: {} }),
 
+  setDeviceAudioMode: (deviceId, patch) =>
+    set((s) => {
+      const key = String(deviceId)
+      return {
+        deviceAudioModes: {
+          ...s.deviceAudioModes,
+          [key]: { ...(s.deviceAudioModes[key] ?? {}), ...patch },
+        },
+      }
+    }),
+
+  removeDeviceAudioMode: (deviceId) =>
+    set((s) => {
+      const key = String(deviceId)
+      if (!(key in s.deviceAudioModes)) return s
+      const next = { ...s.deviceAudioModes }
+      delete next[key]
+      return { deviceAudioModes: next }
+    }),
+
   setTask: (taskId, taskName, deviceTypes = []) =>
     set({ taskId, taskName, deviceTypes }),
 
@@ -82,6 +107,7 @@ export const useExecutionStore = create<ExecutionState>((set) => ({
     set({
       params: { ...DEFAULT_EXECUTION_PARAMS },
       targetModes: {},
+      deviceAudioModes: {},
       taskId: null,
       taskName: null,
       deviceTypes: [],

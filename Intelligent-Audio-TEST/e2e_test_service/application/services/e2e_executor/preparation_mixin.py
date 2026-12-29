@@ -46,7 +46,9 @@ class PreparationMixin:
 
         # 播放设备按实验室换绑：被测设备与播放设备必须同实验室。
         # 必须在音频预下载之前完成——重采样按换绑后设备的采样率进行。
-        self._bind_lab_playback_devices(task_id, test_case_id, case_config, device_info_list)
+        # device_feed（混音灌设备）不经音箱，无需播放设备与实验室换绑。
+        if not self._is_device_feed():
+            self._bind_lab_playback_devices(task_id, test_case_id, case_config, device_info_list)
 
         # 通过 ACL 仓储注册任务设备
         DeviceAclRepositoryImpl().register_task_devices(task_id, device_info_list)
@@ -75,7 +77,10 @@ class PreparationMixin:
         self._handle_control(task_id)
 
         # 音频预下载：遍历所有 rounds，把 audio_id 对应的 OSS 文件提前下载到本地
-        self._prepare_audio_files(task_id, rounds, test_case_id, case_config)
+        # 离线混音（device_feed 或 speaker+offline）按 audio 表 file_path 经 storage 直接读取，
+        # 无需按播放设备重采样
+        if not self._is_device_feed() and not self._is_offline_mix():
+            self._prepare_audio_files(task_id, rounds, test_case_id, case_config)
 
         # 音频预下载完成后检查停止/暂停信号（预下载+重采样耗时较长）
         self._handle_control(task_id)
@@ -247,6 +252,24 @@ class PreparationMixin:
                 'wait_time': round_algo_params.get('voiceprint_wait_time', 5.0),
             }
         if voiceprint_config.get('enabled'):
+            # device_feed：声纹音频同样混音灌入设备（不经音箱）
+            if self._is_device_feed():
+                ok = self._register_voiceprint_device_feed(
+                    task_id, voiceprint_config, test_case_id, device_info_list or [])
+                if not ok:
+                    self._log(level='ERROR', content='设备灌音声纹注册失败，中止测试', task_id=task_id, test_case_id=test_case_id)
+                    self._update_tc_rel_status(tc_rel_id, task_id=task_id, execution_status=ExecutionStatus.FAILED, status=TaskCaseStatus.FAILED, error_message='声纹注册失败')
+                    raise RuntimeError('声纹注册失败')
+                return
+            # speaker + offline：声纹音频离线混音成文件后经音箱播放
+            if self._is_offline_mix():
+                ok = self._register_voiceprint_speaker_offline(
+                    task_id, voiceprint_config, test_case_id, device_info_list or [])
+                if not ok:
+                    self._log(level='ERROR', content='离线混音声纹注册失败，中止测试', task_id=task_id, test_case_id=test_case_id)
+                    self._update_tc_rel_status(tc_rel_id, task_id=task_id, execution_status=ExecutionStatus.FAILED, status=TaskCaseStatus.FAILED, error_message='声纹注册失败')
+                    raise RuntimeError('声纹注册失败')
+                return
             # 通过 ACL 仓储播放声纹
             if not PlaybackAclRepositoryImpl().play_voiceprint(voiceprint_config, task_id):
                 self._log(level='ERROR', content='声纹注册失败，中止测试', task_id=task_id, test_case_id=test_case_id)
