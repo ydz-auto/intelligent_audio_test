@@ -214,60 +214,46 @@ class E2ECalculationService:
 
     @staticmethod
     def _map_round_output(primary: Dict, mapped_output_fields: Union[List, Dict]) -> Dict:
-        """将 primary 结果的字段映射为 target 字段"""
+        """将 primary 结果的字段映射为 target 字段
+
+        primary 经 convert_device_output 转换后顶层键已是 target_param，因此优先
+        按 target 取值；source_param / source_params 是设备原始键，仅在 primary
+        缺少 target 键时兜底（兼容未经转换的原始结果）。
+        """
         round_output: Dict[str, Any] = {}
+
+        def _collect(target: str, field_def: Any) -> None:
+            field_def = field_def if isinstance(field_def, dict) else {}
+            dim_id = field_def.get('dimension_id')
+            if dim_id is not None:
+                dim_key = f'{target}__dim_{dim_id}'
+                dim_val = primary.get(dim_key)
+                if dim_val is not None:
+                    round_output[dim_key] = dim_val
+            val = primary.get(target)
+            if val is None:
+                for source_key in (field_def.get('source_params') or []):
+                    if source_key and source_key in primary:
+                        val = primary.get(source_key)
+                        break
+            if val is None:
+                source_param = field_def.get('source_param')
+                if source_param:
+                    val = primary.get(source_param)
+            if val is not None and (target not in round_output or not round_output[target]):
+                round_output[target] = val
+
         if isinstance(mapped_output_fields, list):
             for f in mapped_output_fields:
-                target = f.get('code')
-                dim_id = f.get('dimension_id')
-                if dim_id is not None:
-                    dim_key = f'{target}__dim_{dim_id}'
-                    dim_val = primary.get(dim_key)
-                    if dim_val is not None:
-                        round_output[dim_key] = dim_val
-                # 多对一映射：source_params 保留全部来源，首个用于填 target，
-                # 额外来源按原始键保留，避免只取首个 source 丢字段
-                sources = [s for s in (f.get('source_params') or []) if s]
-                if not sources:
-                    sources = [f.get('source_param') or target]
-                filled = False
-                for source_key in sources:
-                    val = primary.get(source_key)
-                    if val is None:
-                        continue
-                    if not filled:
-                        if target not in round_output or not round_output[target]:
-                            round_output[target] = val
-                        filled = True
-                    else:
-                        round_output.setdefault(source_key, val)
-        else:
+                if not isinstance(f, dict):
+                    continue
+                target = f.get('code') or f.get('target_param')
+                if target:
+                    _collect(target, f)
+        elif isinstance(mapped_output_fields, dict):
             for target, f in mapped_output_fields.items():
-                dim_id = f.get('dimension_id') if isinstance(f, dict) else None
-                if dim_id is not None:
-                    dim_key = f'{target}__dim_{dim_id}'
-                    dim_val = primary.get(dim_key)
-                    if dim_val is not None:
-                        round_output[dim_key] = dim_val
-                # mapped 以 target 为键、source_param 为设备输出原键；优先按原键取值。
-                # 多对一映射时逐个来源取值：首个填 target，其余按原始键保留。
-                if isinstance(f, dict):
-                    sources = [s for s in (f.get('source_params') or []) if s]
-                    if not sources:
-                        sources = [f.get('source_param') or target]
-                else:
-                    sources = [target]
-                filled = False
-                for source_key in sources:
-                    val = primary.get(source_key)
-                    if val is None:
-                        continue
-                    if not filled:
-                        if target not in round_output or not round_output[target]:
-                            round_output[target] = val
-                        filled = True
-                    else:
-                        round_output.setdefault(source_key, val)
+                if target:
+                    _collect(target, f)
         return round_output
 
     @staticmethod
