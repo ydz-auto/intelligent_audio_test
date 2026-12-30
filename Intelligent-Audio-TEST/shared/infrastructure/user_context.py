@@ -15,6 +15,9 @@ AUTH_MODE=off 时为 0，归一化为 None 不得充当真实用户），经 gRP
 红线：user_id 为 None/0 时禁止硬编码兜底为真实用户——一律保持 NULL。
 """
 import contextvars
+import logging
+
+logger = logging.getLogger(__name__)
 
 # gRPC metadata key（ASCII 小写，符合 HTTP/2 header 规范）
 USER_ID_METADATA_KEY = 'x-user-id'
@@ -28,7 +31,7 @@ _current_user_id: contextvars.ContextVar = contextvars.ContextVar(
     'current_user_id', default=None)
 _current_user_is_admin: contextvars.ContextVar = contextvars.ContextVar(
     'current_user_is_admin', default=False)
-# None = 当前上下文未提供权限列表（非 admin 场景默认无权限，见 has_current_user_permission）
+# None = 当前上下文未提供权限列表（内部直调 gRPC 未带 metadata，见 has_current_user_permission）
 _current_user_permissions: contextvars.ContextVar = contextvars.ContextVar(
     'current_user_permissions', default=None)
 
@@ -111,8 +114,10 @@ def get_current_user_permissions():
 def has_current_user_permission(permission: str) -> bool:
     """当前操作人是否持有指定 RBAC 权限码（admin / '*' 通配放行）。
 
-    权限上下文未提供（非网关内部调用/单测未设置）时按无权限处理，除非
-    is_admin=True；避免内部绕过网关时细粒度权限静默放行。
+    权限上下文未提供（内部直调 gRPC 未携带 x-user-permissions metadata /
+    单测未设置）时放行并记录 WARNING：网关路径由 AuthMiddleware 注入权限
+    metadata，正常请求不会走到该分支；有上下文但缺少权限码仍返回 False，
+    由调用方映射 403。
     """
     if not permission:
         return True
@@ -120,7 +125,10 @@ def has_current_user_permission(permission: str) -> bool:
         return True
     perms = _current_user_permissions.get()
     if perms is None:
-        return False
+        logger.warning(
+            "未提供 RBAC 权限上下文（缺少 %s metadata），按内部直调放行权限校验: %s",
+            USER_PERMISSIONS_METADATA_KEY, permission)
+        return True
     return '*' in perms or permission in perms
 
 

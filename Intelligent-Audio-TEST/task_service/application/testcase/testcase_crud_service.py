@@ -26,6 +26,7 @@ import os
 import uuid
 from datetime import datetime, timezone, timedelta
 
+from shared.utils.algorithm_association import AlgorithmExistenceCheckError
 from shared.utils.query_utils import now_cst
 from shared.utils.testcase_helpers import (
     ROUND_NUMBER_KEYS,
@@ -392,6 +393,8 @@ class TestCaseCrudService:
             except Exception:
                 self.repo.rollback()
                 raise
+        except AlgorithmExistenceCheckError as e:
+            return {'success': False, 'message': str(e), 'data': None, 'code': 503}
         except Exception as e:
             logger.error(f"创建测试用例失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
@@ -719,6 +722,8 @@ class TestCaseCrudService:
             except Exception:
                 self.repo.rollback()
                 raise
+        except AlgorithmExistenceCheckError as e:
+            return {'success': False, 'message': str(e), 'data': None, 'code': 503}
         except Exception as e:
             logger.error(f"更新测试用例失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
@@ -779,6 +784,28 @@ class TestCaseCrudService:
             except PermissionError as e:
                 return {'success': False, 'message': str(e), 'data': None, 'code': 403}
 
+            # 算法关联守卫（1b63be8a9 评审 P3）：copy() 走创建守卫，存量
+            # algorithm_type=None 旧用例不允许复制出无算法新用例；先校验再落库。
+            from shared.utils.algorithm_association import (
+                normalize_algorithm_type,
+                validate_algorithm_type_exists,
+            )
+            algo_type = normalize_algorithm_type(getattr(tc, 'algorithm_type', None))
+            if not algo_type:
+                return {
+                    'success': False,
+                    'message': '源用例未关联算法（algorithm_type 为空）：'
+                               '请先为源用例补充算法关联后再复制',
+                    'data': None, 'code': 400,
+                }
+            try:
+                algo_err = validate_algorithm_type_exists(
+                    algo_type, 'algorithm_type', '复制用例')
+            except AlgorithmExistenceCheckError as e:
+                return {'success': False, 'message': str(e), 'data': None, 'code': 503}
+            if algo_err:
+                return {'success': False, 'message': algo_err, 'data': None, 'code': 400}
+
             try:
                 new_id = str(uuid.uuid4())
                 new_tc = self.repo.create_testcase({
@@ -789,7 +816,7 @@ class TestCaseCrudService:
                     'config': tc.config.copy() if tc.config else {},
                     'algorithm_params': copy.deepcopy(tc.algorithm_params) if tc.algorithm_params else None,
                     'reference_params': copy.deepcopy(tc.reference_params) if tc.reference_params else None,
-                    'algorithm_type': tc.algorithm_type,
+                    'algorithm_type': algo_type,
                     # INT-590：复制用例保留策略引用（config 已含解析后快照，引用列随拷贝）
                     'strategy_id': getattr(tc, 'strategy_id', None),
                     'strategy_overrides': copy.deepcopy(getattr(tc, 'strategy_overrides', None)),

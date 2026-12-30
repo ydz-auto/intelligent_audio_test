@@ -662,23 +662,35 @@ class TaskCrudMixin:
     def _get_or_create_task_tag(session, name: str):
         """按名称取标签，不存在则创建（含 flush，未 commit）；软删标签复用并恢复。
 
-        1b63be8a9 评审 P2：新建或恢复标签要求 tag:create，无权限抛
-        TagCreatePermissionDenied（应用层映射 403）；复用已有标签行为不变。
+        1b63be8a9 评审 P2/P3：优先查未删除的有效行（库内同名软删+有效并存
+        脏数据时复用有效行，不要求 tag:create，也不随机命中软删行）；仅当
+        不存在有效行时才考虑恢复软删行或新建，二者均要求 tag:create，无权限
+        抛 TagCreatePermissionDenied（应用层映射 403）。
         """
         from shared.infrastructure.user_context import (
             get_current_user_id, has_current_user_permission,
         )
         from task_service.infrastructure.persistence.models import Tag
-        tag = session.query(Tag).filter(Tag.name == name).first()
-        needs_create = tag is None
-        needs_restore = tag is not None and bool(getattr(tag, 'deleted', False))
+        tag = session.query(Tag).filter(
+            Tag.name == name, Tag.deleted == False,  # noqa: E712
+        ).order_by(Tag.id.asc()).first()
+        needs_create = False
+        needs_restore = False
+        if tag is None:
+            tag = session.query(Tag).filter(
+                Tag.name == name, Tag.deleted == True,  # noqa: E712
+            ).order_by(Tag.id.asc()).first()
+            if tag is None:
+                needs_create = True
+            else:
+                needs_restore = True
         if (needs_create or needs_restore) and not has_current_user_permission('tag:create'):
             raise TagCreatePermissionDenied([name])
-        if tag is None:
+        if needs_create:
             tag = Tag(name=name, created_by_user_id=get_current_user_id())
             session.add(tag)
             session.flush()
-        elif getattr(tag, 'deleted', False):
+        elif needs_restore:
             tag.deleted = False
             tag.deleted_at = None
             session.flush()

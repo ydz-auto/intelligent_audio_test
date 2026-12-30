@@ -41,6 +41,7 @@ from shared.constants.testcase_transfer import (
 )
 from shared.utils import testcase_helpers as common
 from shared.utils.algorithm_association import (
+    AlgorithmExistenceCheckError,
     algorithm_definition_exists,
     normalize_algorithm_type,
     required_algorithm_error,
@@ -588,6 +589,10 @@ class TestCaseImportService:
                 TestCaseImportService._restore_reference_params(
                     case_id, case_data, errors, idx)
 
+            except AlgorithmExistenceCheckError:
+                # 算法存在性无法核验（数据库异常）：不降级为行级错误，交由
+                # import_cases 统一映射 503
+                raise
             except Exception as e:
                 errors.append(f"第{idx + 1}行: {str(e)}")
 
@@ -958,6 +963,8 @@ class TestCaseImportService:
                 imported_count, updated_count, skipped_count, copied_count,
                 errors, audio_receipt)
 
+        except AlgorithmExistenceCheckError as e:
+            return error_response(str(e), 503, http_code=503)
         except json.JSONDecodeError as e:
             return error_response(f"JSON解析错误: {str(e)}")
         except Exception as e:
