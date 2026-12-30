@@ -36,6 +36,7 @@ import {
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import type { TaskListItem } from '@/domain/models/task'
 import { generateTaskReport, regenerateReport } from '@/infrastructure/api/reports-api'
+import { useAuthStore } from '@/infrastructure/stores/auth-store'
 import {
   TaskConfirmDialog,
   type TaskConfirmState,
@@ -67,6 +68,8 @@ function buildDailyItems(
     onPublish: () => void
     onReexecute: (task: TaskListItem, actionType: ReexecuteActionType) => void
     onRename: () => void
+    onEditTags: () => void
+    hasFavoritedByMe: boolean
     onDelete: () => void
     onFavorite: () => void
     onUnfavorite: () => void
@@ -98,8 +101,8 @@ function buildDailyItems(
   if (has('task:read') && !task.deleted) {
     items.push({
       key: 'favorite',
-      label: task.isFavorite ? '取消收藏' : '收藏',
-      onSelect: task.isFavorite ? actions.onUnfavorite : actions.onFavorite,
+      label: actions.hasFavoritedByMe ? '取消收藏' : '收藏',
+      onSelect: actions.hasFavoritedByMe ? actions.onUnfavorite : actions.onFavorite,
     })
   }
   if (has('report:create') && TERMINAL_STATES.has(task.executionStatus ?? '')) {
@@ -160,6 +163,11 @@ function buildDailyItems(
       label: '重命名',
       onSelect: actions.onRename,
     })
+    items.push({
+      key: 'tags',
+      label: '编辑标签',
+      onSelect: actions.onEditTags,
+    })
   }
   if (has('task:publish')) {
     items.push({
@@ -205,6 +213,7 @@ export function TaskRowActions({
   onPublish,
   onReexecute,
   onRename,
+  onEditTags,
 }: {
   task: TaskListItem
   onQuickView: (task: TaskListItem) => void
@@ -213,10 +222,13 @@ export function TaskRowActions({
   onReexecute: (task: TaskListItem, actionType: ReexecuteActionType) => void
   /** 重命名（INT-1290：打开名称编辑弹窗） */
   onRename?: (task: TaskListItem) => void
+  /** 编辑标签（打开标签编辑弹窗） */
+  onEditTags?: (task: TaskListItem) => void
 }) {
   const { hasPermission } = usePermissions()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const currentUserId = useAuthStore((s) => s.user?.id)
   const [isControlling, setIsControlling] = useState(false)
   const [confirm, setConfirm] = useState<TaskConfirmState | null>(null)
   const [confirmPending, setConfirmPending] = useState(false)
@@ -225,8 +237,20 @@ export function TaskRowActions({
   const [regenPending, setRegenPending] = useState(false)
   const actions = useTaskActions()
 
+  const favoriteUserIds = task.favoriteUserIds ?? []
+  const hasFavoritedByMe =
+    favoriteUserIds.length > 0
+      ? currentUserId != null &&
+        favoriteUserIds.map(String).includes(String(currentUserId))
+      : Boolean(task.isFavorite)
+
   const items = buildDailyItems(task, hasPermission, {
-    goDetail: () => void navigate({ to: '/tasks/$tab', params: { tab: String(task.id) } }),
+    goDetail: () =>
+      void navigate({
+        to: '/tasks/$tab',
+        params: { tab: String(task.id) },
+        search: true,
+      }),
     goReport: () => {
       const reportId = task.reports?.reports[0]?.id
       if (reportId != null) {
@@ -239,6 +263,8 @@ export function TaskRowActions({
       onPublish ? onPublish(task) : toast.success('发布流程见发布任务弹窗'),
     onReexecute,
     onRename: () => onRename?.(task),
+    onEditTags: () => onEditTags?.(task),
+    hasFavoritedByMe,
     onDelete: () => setConfirm({ kind: 'row-delete', task }),
     onFavorite: () => actions.favorite.mutate(task.id),
     onUnfavorite: () => actions.unfavorite.mutate(task.id),
@@ -416,7 +442,8 @@ export function TaskRowActions({
                 item.onSelect?.()
               }}
             >
-              {item.key === 'favorite' && task.isFavorite ? (
+              {item.key === 'favorite' &&
+              ((task.favoriteUserIds?.length ?? 0) > 0 || task.isFavorite) ? (
                 <Star aria-hidden='true' className='size-4 fill-current' />
               ) : null}
               {item.label}

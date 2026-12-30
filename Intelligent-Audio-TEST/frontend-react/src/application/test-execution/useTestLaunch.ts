@@ -52,6 +52,9 @@ export function useTestLaunch() {
       algorithmType?: string
     }): string[] => {
       const errors: string[] = []
+      if (!opts.algorithmType) {
+        errors.push('请先在右上角选择算法后再开始测试')
+      }
       if (!opts.hasCases) {
         errors.push('当前筛选条件下没有可用的测试用例，请选择用例或调整筛选条件')
       }
@@ -93,6 +96,10 @@ export function useTestLaunch() {
       apis: ApiConfig[]
       params: ExecutionParams
     }) => {
+      if (!opts.algorithmType) {
+        toast.error('请先在右上角选择算法后再开始测试')
+        return
+      }
       const caseStore = useCaseSelectionStore.getState()
       const resourceStore = useResourceSelectionStore.getState()
       const execStore = useExecutionStore.getState()

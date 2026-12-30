@@ -55,6 +55,7 @@ const LIST_ROW: Dimension = {
   resultMax: 100,
   estimatedExecTime: 5,
   rule: { rules: [{ condition: '>=', value: 90, score: 10 }] },
+  associatedAlgorithms: [{ algorithmType: 'asr-v3', isDefault: true, weight: 3 }],
 }
 
 /** 详情数据（含输入参数 / 输出字段配置） */

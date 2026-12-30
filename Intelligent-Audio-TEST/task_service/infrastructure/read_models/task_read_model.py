@@ -228,7 +228,10 @@ class TaskReadModel(
                      execution_status: Optional[str] = None,
                      merge_type: Optional[str] = None,
                      stats: bool = False,
-                     visibility: Optional[str] = None) -> Dict[str, Any]:
+                     visibility: Optional[str] = None,
+                     tags: Optional[List[str]] = None,
+                     device_ids: Optional[List[str]] = None,
+                     case_ids: Optional[List[str]] = None) -> Dict[str, Any]:
         """网关 get_all 使用的查询逻辑：含 Report 关联。
 
         device_type（可选）：按用例级被测设备类型过滤（任务下存在该类型用例）。
@@ -297,7 +300,6 @@ class TaskReadModel(
                 # §5.4 与 merged 容器同构；不使用 task.type）
                 query = query.filter(cherry_exists)
             if device_type:
-                from task_service.infrastructure.persistence.models import TaskCase
                 # SQLAlchemy 2.0：exists() 不再接受 Query，改用 select().exists()
                 query = query.filter(sa_select(TaskCase.id)
                                      .where(TaskCase.task_id == Task.id,
@@ -308,24 +310,89 @@ class TaskReadModel(
             if favorite:
                 from shared.models.common_enums import EntityType
                 from task_service.infrastructure.persistence.models import Favorite
-                if not user_id:
-                    return {'items': [], 'total': 0, 'page': page,
-                            'per_page': per_page, 'pages': 0}
-                # per-user 收藏量小，两段查询（先取收藏 ID 再 IN 过滤）跨库兼容
+                # 收藏全局可见（所有用户收藏的并集）：任一用户收藏即命中
                 fav_rows = (session.query(Favorite.entity_id)
-                            .filter(Favorite.user_id == user_id,
-                                    Favorite.entity_type == EntityType.TASK.value)
-                            .all())
+                            .filter(Favorite.entity_type == EntityType.TASK.value)
+                            .distinct().all())
                 fav_task_ids = [int(r[0]) for r in fav_rows
                                 if str(r[0]).isdigit()]
+                if not fav_task_ids:
+                    return {'items': [], 'total': 0, 'page': page,
+                            'per_page': per_page, 'pages': 0}
                 query = query.filter(Task.id.in_(fav_task_ids))
             if algorithm_type:
                 query = query.filter(Task.algorithm_type == algorithm_type)
+            search_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
+            if search_tags:
+                from sqlalchemy import select as sa_select
+                from task_service.infrastructure.persistence.models import TaskTag, Tag
+                for tag_name in dict.fromkeys(search_tags):
+                    tag_exists = sa_select(TaskTag.id).join(
+                        Tag, Tag.id == TaskTag.tag_id
+                    ).where(
+                        TaskTag.task_id == Task.id,
+                        Tag.name == tag_name,
+                        Tag.deleted == False,  # noqa: E712
+                    ).correlate(Task).exists()
+                    query = query.filter(tag_exists)
+            search_device_ids = [str(d).strip() for d in (device_ids or []) if str(d).strip()]
+            if search_device_ids:
+                from sqlalchemy import select as sa_select
+                from task_service.infrastructure.persistence.models import TaskDevice
+                int_device_ids = []
+                for raw in search_device_ids:
+                    try:
+                        int_device_ids.append(int(raw))
+                    except (TypeError, ValueError):
+                        continue
+                device_conds = []
+                if int_device_ids:
+                    device_conds.append(
+                        sa_select(TaskDevice.id).where(
+                            TaskDevice.task_id == Task.id,
+                            TaskDevice.device_id.in_(int_device_ids),
+                        ).correlate(Task).exists()
+                    )
+                    device_conds.append(
+                        sa_select(TaskCase.id).where(
+                            TaskCase.task_id == Task.id,
+                            TaskCase.device_id.in_(search_device_ids),
+                            or_(TaskCase.device_type == 'physical',
+                                TaskCase.device_type.is_(None)),
+                            task_case_not_removed(TaskCase),
+                        ).correlate(Task).exists()
+                    )
+                if device_conds:
+                    query = query.filter(or_(*device_conds))
+                else:
+                    return {'items': [], 'total': 0, 'page': page,
+                            'per_page': per_page, 'pages': 0}
+            search_case_ids = [str(c).strip() for c in (case_ids or []) if str(c).strip()]
+            if search_case_ids:
+                from sqlalchemy import select as sa_select
+                query = query.filter(
+                    sa_select(TaskCase.id).where(
+                        TaskCase.task_id == Task.id,
+                        TaskCase.test_case_id.in_(list(dict.fromkeys(search_case_ids))),
+                        task_case_not_removed(TaskCase),
+                    ).correlate(Task).exists()
+                )
             if search:
+                from sqlalchemy import select as sa_select
+                from task_service.infrastructure.persistence.models import TaskTag, Tag
+                tag_match = sa_select(TaskTag.id).join(
+                    Tag, Tag.id == TaskTag.tag_id
+                ).where(
+                    TaskTag.task_id == Task.id,
+                    Tag.deleted == False,  # noqa: E712
+                    Tag.name.ilike(f'%{search}%'),
+                ).correlate(Task).exists()
                 query = query.filter(
                     or_(
                         Task.name.ilike(f'%{search}%'),
-                        Task.id.cast(String).ilike(f'%{search}%')
+                        Task.description.ilike(f'%{search}%'),
+                        Task.id.cast(String).ilike(f'%{search}%'),
+                        tag_match,
                     )
                 )
             if start_date:
@@ -357,7 +424,7 @@ class TaskReadModel(
             dual_status_map = {row[0].id: (row[1], row[2]) for row in pagination.items}
 
             items = []
-            from task_service.infrastructure.persistence.models import TaskDevice, TaskAPI, TaskMergeRelation, TaskCase
+            from task_service.infrastructure.persistence.models import TaskDevice, TaskAPI, TaskMergeRelation
             # 批量获取合并任务来源（按 TaskMergeRelation 存在性判定合并容器，
             # task.type 已废弃），避免 N+1
             page_task_ids = [task.id for task in tasks]
@@ -483,17 +550,26 @@ class TaskReadModel(
                     elif (_exec_st == 'completed'
                           and _eval_st in ('pending', 'queued', 'running', 'calculating')):
                         evaluating_map[_tid] = evaluating_map.get(_tid, 0) + _cnt
-            # INT-141：当前用户对本页任务的收藏集合（is_favorite 标记）
-            favorite_ids = set()
-            if user_id and page_task_ids:
+            # 收藏全局可见：所有用户对本页任务的收藏记录（is_favorite + 收藏人列表）
+            favorite_users_map: Dict[int, List[int]] = {}
+            if page_task_ids:
                 from shared.models.common_enums import EntityType
                 from task_service.infrastructure.persistence.models import Favorite
-                fav_rows = (session.query(Favorite.entity_id)
-                            .filter(Favorite.user_id == user_id,
-                                    Favorite.entity_type == EntityType.TASK.value,
+                fav_rows = (session.query(Favorite.entity_id, Favorite.user_id)
+                            .filter(Favorite.entity_type == EntityType.TASK.value,
                                     Favorite.entity_id.in_([str(i) for i in page_task_ids]))
                             .all())
-                favorite_ids = {r[0] for r in fav_rows}
+                for _eid, _uid in fav_rows:
+                    if _uid is None:
+                        continue
+                    try:
+                        _tid = int(_eid)
+                    except (TypeError, ValueError):
+                        continue
+                    favorite_users_map.setdefault(_tid, set()).add(int(_uid))
+            favorite_users_map = {
+                tid: sorted(uids) for tid, uids in favorite_users_map.items()
+            }
             # INT-1462：报告 / 设备 / API 改为页级批量组装，消除列表 N+1 串行跨服务
             # 调用——报告一次 RPC 取整页；设备/API 各一次 IN 查询 + 各一次批量 gRPC。
             # 回收站模式不输出这些字段，跳过批量取数以省开销。
@@ -526,6 +602,8 @@ class TaskReadModel(
                         'visibility': task.visibility,
                         'created_by_user_id': task.created_by_user_id,
                         'updated_by_user_id': task.updated_by_user_id,
+                        'is_favorite': False,
+                        'favorite_user_ids': [],
                         'created_at': task.created_at.isoformat() if task.created_at else None,
                     })
                     continue
@@ -575,7 +653,8 @@ class TaskReadModel(
                     'tags': [tag.name for tag in task.tags],
                     'created_at': task.created_at.isoformat() if task.created_at else None,
                     'updated_at': task.updated_at.isoformat() if task.updated_at else None,
-                    'is_favorite': str(task.id) in favorite_ids,
+                    'is_favorite': bool(favorite_users_map.get(task.id)),
+                    'favorite_user_ids': favorite_users_map.get(task.id, []),
                     'is_cherry_pick': task.id in cherry_pick_container_ids,
                     # INT-423/466：资源可见性与归属人（网关路由层 owner 校验 / 前端徽标）
                     'visibility': task.visibility,

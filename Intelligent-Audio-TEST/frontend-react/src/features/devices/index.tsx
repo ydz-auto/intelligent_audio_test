@@ -30,7 +30,7 @@ import { SectionPageLayout } from '@/components/layout/components/section-page-l
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ApiError } from '@/infrastructure/api/api-error'
-import { useAlgorithmStore } from '@/infrastructure/stores/algorithm-store'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import { attachSplMappingNames } from '@/infrastructure/adapters/playbackDeviceAdapter'
 import { usePermissions } from '@/application/hooks/use-permissions'
 import { useAlgorithmOptions } from '@/application/hooks/use-algorithm-options'
@@ -162,7 +162,7 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
   }, [algorithmOptions])
 
   /** §2.2 全局算法：订阅右上角切换器同一 store（变更即时联动；空串＝全部算法） */
-  const algorithmId = useAlgorithmStore((s) => s.algorithmId)
+  const { algorithmId, requireAlgorithm } = useAlgorithmGuard()
 
   const testQuery = useTestDevices()
   const playbackQuery = usePlaybackDevices()
@@ -490,6 +490,9 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
     state: DeviceMutateState,
     prefill: Partial<TestDevice> | Partial<PlaybackDevice> | Partial<ApiDevice> | null = null
   ) => {
+    if (state.mode === 'create' && state.kind === 'test' && !requireAlgorithm('添加设备')) {
+      return
+    }
     setMutatePrefill(prefill)
     setMutateState(state)
   }
@@ -499,7 +502,10 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
    * （基础 / 请求模板 / 响应解析 / 参数配置四页签）。设备抽屉对 API 只有基本信息 + 端点，
    * 创建时看不到 meta 配置，用户必须先建再进编辑，两套表单口径不一致。
    */
-  const openApiCreate = () => setApiEditState({ open: true, api: null })
+  const openApiCreate = () => {
+    if (!requireAlgorithm('新增 API')) return
+    setApiEditState({ open: true, api: null })
+  }
 
   const handleDetailEdit = (kind: DevicesTabKey, device: TestDevice | PlaybackDevice | ApiDevice) => {
     // INT-1938 / INT-2153：API 新增、详情「编辑」、行菜单「编辑」同口径，开 §5.3 四页签弹窗
@@ -590,6 +596,10 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
     kind: DevicesTabKey,
     prefill: Partial<TestDevice> | Partial<PlaybackDevice> | Partial<ApiDevice>
   ) => {
+    if (kind === 'test' && scanInvoker !== 'drawer' && !requireAlgorithm('添加设备')) {
+      setScanOpen(false)
+      return
+    }
     // INT-2153：设备抽屉不再承载 API（无扫描源，正常也扫不出 API 行）——兜底直接开 API 编辑弹窗
     if (kind === 'api') {
       setScanOpen(false)
@@ -745,6 +755,7 @@ export function DevicesPage({ tab }: { tab: DevicesTabKey }) {
                 : openMutate({ open: true, mode: 'create', kind: tab })
             }
             onScan={() => {
+              if (tab === 'test' && !requireAlgorithm('添加设备')) return
               setScanInvoker('header')
               setScanOpen(true)
             }}

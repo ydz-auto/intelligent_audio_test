@@ -328,6 +328,10 @@ export function CaseMutateDrawer({
       toast.error('请输入新分组名称')
       return
     }
+    if (!algorithmType) {
+      toast.warning('请先在右上角选择算法后再保存用例')
+      return
+    }
 
     const originalRounds = Array.isArray(caseItem?.config?.rounds)
       ? (caseItem.config.rounds as Array<Record<string, unknown>>)

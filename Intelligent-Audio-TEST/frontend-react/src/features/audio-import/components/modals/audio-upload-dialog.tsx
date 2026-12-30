@@ -6,7 +6,7 @@
  * 用例不分类型——device_type 不传，后端缺省按 http_api 处理，模态窗不显示类型选择）。
  */
 import { FileAudio, FileText, FolderOpen, HardDriveUpload, UploadCloud } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import { UploadOptions } from '@/features/audio-import/components/modals/upload-options'
 import { startRealAudioUpload, type PerFileUploadConfig } from '@/application/audio/useAudioUploadProcess'
 import { useUploadRoundScope } from '@/application/audio/useUploadRoundScope'
@@ -77,6 +78,11 @@ export function AudioUploadDialog(props: AudioUploadDialogProps) {
   const [audioType, setAudioType] = useState('dry')
   const [generateTestCase, setGenerateTestCase] = useState(false)
   const [algorithmType, setAlgorithmType] = useState('')
+  const { algorithmId: globalAlgorithmId } = useAlgorithmGuard()
+  // 打开时默认继承右上角全局算法（可在弹窗内改选）
+  useEffect(() => {
+    if (props.open && globalAlgorithmId) setAlgorithmType(globalAlgorithmId)
+  }, [props.open, globalAlgorithmId])
   const [defaultSpl, setDefaultSpl] = useState(DEFAULT_SPL)
   const [caseGroup, setCaseGroup] = useState('folder')
   const [customGroupName, setCustomGroupName] = useState('')
@@ -116,6 +122,10 @@ export function AudioUploadDialog(props: AudioUploadDialogProps) {
   }
 
   const handleStartUpload = async () => {
+    if (!algorithmType) {
+      toast.warning('请先选择算法后再上传音频')
+      return
+    }
     if (files.length === 0) {
       toast.info('请先选择需要上传的文件')
       return

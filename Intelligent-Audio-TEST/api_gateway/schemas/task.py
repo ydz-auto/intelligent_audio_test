@@ -90,6 +90,8 @@ class TaskListItem(APIModel):
     updated_at: Optional[str] = Field(None)
     # INT-141：收藏标记 / 回收站字段
     is_favorite: Optional[bool] = Field(None)
+    # 收藏全局可见：收藏该任务的所有用户 ID
+    favorite_user_ids: List[int] = Field(default_factory=list)
     # INT-339：挑选合并容器标记（task_cherry_pick_relations 存在性判定）
     is_cherry_pick: Optional[bool] = Field(None)
     # INT-577：统一合并容器「合并方式」（whole=整任务合并 / picked=结果挑选 / both）
@@ -411,6 +413,7 @@ class TaskUpdateRequest(APIModel):
     description: Optional[str] = Field(None)
     visibility: Optional[str] = Field(None)
     target_modes: Optional[List[TargetModeItem]] = Field(None)
+    tags: Optional[List[str]] = Field(None, description='任务标签名列表（全量覆盖）')
 
 
 class TaskValidateError(APIModel):
@@ -471,6 +474,7 @@ class TaskUpdateCasesRequest(APIModel):
 class TaskBatchActionRequest(APIModel):
     action: str = Field(...)
     task_ids: List[int] = Field(default_factory=list)
+    tags: Optional[List[str]] = Field(None, description='批量标签操作（add_tags/remove_tags）的标签名')
 
 
 class TaskMergeRequest(APIModel):
@@ -504,6 +508,10 @@ class TaskListQuery(APIModel):
     execution_status: Optional[str] = Field(None)
     # INT-466：可见性筛选（shared/private；空=全部，走服务端行级过滤）
     visibility: Optional[str] = Field(None)
+    # 标签名（AND）/ 被测设备 ID（OR）/ 被测用例 ID（OR）
+    tags: Optional[List[str]] = Field(None)
+    device_ids: Optional[List[str]] = Field(None)
+    case_ids: Optional[List[str]] = Field(None)
 
 
 class TaskDomainStatsQuery(APIModel):

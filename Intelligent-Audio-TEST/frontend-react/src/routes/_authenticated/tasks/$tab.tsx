@@ -25,15 +25,26 @@ const tasksSearchSchema = z.object({
   page: z.number().optional().catch(1),
   pageSize: z.number().optional().catch(10),
   search: z.string().optional().catch(undefined),
+  /** 旧键（向后兼容）：执行状态 */
   status: z.string().optional().catch(undefined),
+  executionStatus: z.string().optional().catch(undefined),
   evaluationStatus: z.string().optional().catch(undefined),
-  tag: z.string().optional().catch(undefined),
+  /** 旧键（向后兼容）：单选或数组标签 */
+  tag: z.union([z.string(), z.array(z.string())]).optional().catch(undefined),
+  tags: z.array(z.string()).optional().catch(undefined),
   timeRange: z.string().optional().catch(undefined),
+  startDate: z.string().optional().catch(undefined),
+  endDate: z.string().optional().catch(undefined),
+  ptStatus: z.string().optional().catch(undefined),
   favorite: z.boolean().optional().catch(undefined),
   trash: z.boolean().optional().catch(undefined),
+  deviceIds: z.array(z.string()).optional().catch(undefined),
+  caseIds: z.array(z.string()).optional().catch(undefined),
   /** 跨页打开挑选向导（容器详情「开始挑选」/ 合并清单「去复核」→ 18 §5.5.5）；任务页消费后清空 */
   wizard: z.enum(['pick', 'review']).optional().catch(undefined),
 })
+
+export type TasksSearch = z.infer<typeof tasksSearchSchema>
 
 const NUMERIC_ID = /^\d+$/
 

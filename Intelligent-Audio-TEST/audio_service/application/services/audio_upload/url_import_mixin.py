@@ -32,6 +32,7 @@ class AudioUrlImportMixin:
         url = data.get('url')
         relative_path = data.get('relative_path', '') or ''
         audio_type = data.get('audio_type', data.get('audioType', 'dry'))
+        algorithm_type = data.get('algorithm_type') or data.get('algorithmType')
 
         if not url:
             return {'success': False, 'message': '缺少 url 参数', 'data': None, 'code': 400}
@@ -49,6 +50,13 @@ class AudioUrlImportMixin:
             meta['audio_type'] = audio_type
 
             new_audio = self.repo.create_audio(meta)
+            if algorithm_type:
+                self.repo.create_audio_algorithm_relation(new_audio.id, {
+                    'algorithm_type': algorithm_type,
+                    'is_primary': True,
+                    'weight': 1.0,
+                    'params': None,
+                })
             self.repo.commit()
 
             self._attach_url_import_tags(new_audio, relative_path)

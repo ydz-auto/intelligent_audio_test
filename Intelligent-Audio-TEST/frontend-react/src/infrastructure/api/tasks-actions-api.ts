@@ -29,7 +29,12 @@ export async function deleteTask(taskId: number): Promise<void> {
  */
 export async function updateTask(
   taskId: number,
-  patch: { name?: string; description?: string; targetModes?: TargetMode[] }
+  patch: {
+    name?: string
+    description?: string
+    targetModes?: TargetMode[]
+    tags?: string[]
+  }
 ): Promise<void> {
   await apiClient.put<unknown>(`/tasks/${taskId}`, {
     name: patch.name,
@@ -39,6 +44,20 @@ export async function updateTask(
       target_id: item.targetId,
       mode: item.mode,
     })),
+    tags: patch.tags,
+  })
+}
+
+/** 批量标签操作（添加/移除）：POST /tasks/batch-action {action, task_ids, tags} */
+export async function batchTagTasks(
+  action: 'add_tags' | 'remove_tags',
+  taskIds: number[],
+  tags: string[]
+): Promise<void> {
+  await apiClient.post<unknown>('/tasks/batch-action', {
+    action,
+    task_ids: taskIds,
+    tags,
   })
 }
 

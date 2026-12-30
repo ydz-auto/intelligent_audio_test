@@ -42,6 +42,7 @@ export function TaskDetailRoutePage({ taskId }: { taskId: number }) {
                 <Link
                   to='/tasks/$tab'
                   params={{ tab: 'daily' }}
+                  search={true}
                   className='text-muted-foreground hover:text-foreground transition-colors'
                 >
                   任务管理
@@ -73,7 +74,7 @@ export function TaskDetailRoutePage({ taskId }: { taskId: number }) {
             size='sm'
             variant='outline'
             className='h-7 gap-1.5'
-            render={<Link to='/tasks/$tab' params={{ tab: 'daily' }} />}
+            render={<Link to='/tasks/$tab' params={{ tab: 'daily' }} search={true} />}
           >
             <ChevronLeft aria-hidden='true' className='size-3.5' />
             返回任务列表

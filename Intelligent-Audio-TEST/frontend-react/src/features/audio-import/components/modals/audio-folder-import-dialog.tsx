@@ -33,6 +33,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import { UploadOptions } from '@/features/audio-import/components/modals/upload-options'
 import { startRealAudioUpload, type PerFileUploadConfig } from '@/application/audio/useAudioUploadProcess'
 import { useUploadRoundScope } from '@/application/audio/useUploadRoundScope'
@@ -80,6 +81,11 @@ export function AudioFolderImportDialog(props: AudioFolderImportDialogProps) {
   const [audioType, setAudioType] = useState('dry')
   const [generateTestCase, setGenerateTestCase] = useState(false)
   const [algorithmType, setAlgorithmType] = useState('')
+  const { algorithmId: globalAlgorithmId } = useAlgorithmGuard()
+  // 打开时默认继承右上角全局算法（可在弹窗内改选）
+  useEffect(() => {
+    if (props.open && globalAlgorithmId) setAlgorithmType(globalAlgorithmId)
+  }, [props.open, globalAlgorithmId])
   const [defaultSpl, setDefaultSpl] = useState(DEFAULT_SPL)
   const [caseGroup, setCaseGroup] = useState('folder')
   const [customGroupName, setCustomGroupName] = useState('')
@@ -175,6 +181,10 @@ export function AudioFolderImportDialog(props: AudioFolderImportDialogProps) {
   }
 
   const handleStartImport = async () => {
+    if (!algorithmType) {
+      toast.warning('请先选择算法后再导入音频')
+      return
+    }
     if (audioFiles.length === 0) {
       toast.info('未选择任何音频文件，请先选择文件夹')
       return

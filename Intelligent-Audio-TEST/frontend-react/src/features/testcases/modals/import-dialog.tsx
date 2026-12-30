@@ -77,11 +77,14 @@ export function ImportDialog({
   open,
   onOpenChange,
   onImported,
+  defaultAlgorithmType,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   /** 导入成功后回调（页面刷新列表/分组/标签） */
   onImported?: () => void
+  /** 导入用例缺省关联算法（文件行未带 algorithm_type 时写入全局算法） */
+  defaultAlgorithmType?: string | null
 }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [phase, setPhase] = useState<Phase>('select')
@@ -167,7 +170,7 @@ export function ImportDialog({
     setImporting(true)
     setErrorMessage('')
     try {
-      const data = await importTestCases(file, strategy)
+      const data = await importTestCases(file, strategy, defaultAlgorithmType)
       setResult(data)
       setPhase('done')
       onImported?.()

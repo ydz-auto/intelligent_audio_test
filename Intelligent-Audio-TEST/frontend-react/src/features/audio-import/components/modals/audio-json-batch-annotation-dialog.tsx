@@ -5,7 +5,7 @@
  * 并按「标签来源」三档（复用导入弹窗 TAG_SOURCE_OPTIONS 口径）附加音频标签（VEGA-64）。
  */
 import { FileJson, FolderOpen, Link, Link2Off } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/components/ui/badge'
@@ -29,6 +29,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useAudioMutations } from '@/application/audio/useAudioList'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import { useAlgorithmOptions } from '@/application/evaluation/use-dimensions'
 import { fetchAudios } from '@/infrastructure/api/audios-api'
 import type { AudioTagSource } from '@/infrastructure/api/audio-upload-api'
@@ -158,6 +159,10 @@ export function AudioJsonBatchAnnotationDialog(
   const [processing, setProcessing] = useState(false)
   const [refreshCases, setRefreshCases] = useState(true)
   const [algorithmType, setAlgorithmType] = useState('')
+  const { algorithmId: globalAlgorithmId } = useAlgorithmGuard()
+  useEffect(() => {
+    if (props.open && globalAlgorithmId) setAlgorithmType(globalAlgorithmId)
+  }, [props.open, globalAlgorithmId])
   const [onlyUnmatched, setOnlyUnmatched] = useState(false)
   /** 递归读取子文件夹（默认开，对齐导入弹窗「递归导入子文件夹」；关闭仅第一层） */
   const [recursive, setRecursive] = useState(true)
@@ -395,6 +400,10 @@ export function AudioJsonBatchAnnotationDialog(
   }
 
   const handleStart = async () => {
+    if (!algorithmType) {
+      toast.warning('请先选择算法后再批量更新标注')
+      return
+    }
     if (matchedCount === 0) {
       toast.info('没有匹配到音频的 JSON 文件')
       return

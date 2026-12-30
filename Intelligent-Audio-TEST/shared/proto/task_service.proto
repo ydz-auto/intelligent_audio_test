@@ -218,6 +218,9 @@ message ListTasksRequest {
   reserved 15;
   bool stats = 16;  // INT-577：仅「挑选合并」页签（stats=true）计算合并容器统计块（merged ∪ cherry_pick 并集，total/whole/picked），否则 None
   string visibility = 17;  // INT-466：可见性筛选（shared/private；空=全部）
+  repeated string tags = 18;  // 任务标签名筛选（AND：任务需包含全部标签）
+  repeated string device_ids = 19;  // 被测设备 ID 筛选（OR：任务使用其中任一设备）
+  repeated string case_ids = 20;  // 被测用例 ID 筛选（OR：任务包含其中任用例）
 }
 message GetTaskDetailRequest {
   int32 task_id = 1;

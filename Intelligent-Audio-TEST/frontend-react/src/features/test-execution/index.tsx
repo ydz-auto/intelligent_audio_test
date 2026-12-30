@@ -110,8 +110,9 @@ export function TestExecutionPage({
   const canPublishReport = hasPermission('report:publish')
   const canSaveReport = hasPermission('report:update')
 
-  /** 步骤 0-1 上下文提示（voice_llm 场景 / 校验错误摘要） */
+  /** 步骤 0-1 上下文提示（voice_llm 场景 / 校验错误摘要 / 未选算法提示） */
   const footerHint = useMemo(() => {
+    if (!algorithmType) return '请先在右上角选择算法后再开始测试'
     if (step === 0 && algorithmType === VOICE_LLM_ALGORITHM_TYPE) return config.voiceLlmAlert
     if (step === 1 && algorithmType === VOICE_LLM_ALGORITHM_TYPE)
       return 'voice_llm 多轮对话测试建议并发数为 2（默认 4），以获得更稳定的结果。'
@@ -138,6 +139,10 @@ export function TestExecutionPage({
 
   /** 添加设备入口（合一：先扫描 → 选设备回填 → 填信息保存入库） */
   const handleDeviceEntry = () => {
+    if (!algorithmType) {
+      toast.warning('请先在右上角选择算法后再添加设备')
+      return
+    }
     setScanInvoker('header')
     setScanOpen(true)
   }
@@ -184,6 +189,10 @@ export function TestExecutionPage({
 
   /** 步骤一「开始测试」校验链（§3.7：失败 toast.warning，通过才开任务名称弹窗） */
   const handleStartTest = () => {
+    if (!algorithmType) {
+      toast.warning('请先在右上角选择算法后再开始测试')
+      return
+    }
     const caseState = useCaseSelectionStore.getState()
     // 用例校验（INT-1542）：filter-all 圈定（后端按筛选展开全量）或手动勾选至少 1 条。
     // 手动勾选后 filterAllMode 为 false，必须以真实选中集为准，不能再用空用例集 + filter-all 过滤。
@@ -251,6 +260,13 @@ export function TestExecutionPage({
 
       {/* 内容区 */}
       <div className='min-h-0 flex-1 overflow-y-auto px-4 py-4'>
+        {!algorithmType && !readOnly && (
+          <Alert className='mx-auto mb-3 max-w-5xl py-2'>
+            <AlertDescription className='text-sm'>
+              请先在右上角选择算法，再选择用例、添加设备/API 与开始测试
+            </AlertDescription>
+          </Alert>
+        )}
         <div
           key={step}
           className={cn(
@@ -270,7 +286,13 @@ export function TestExecutionPage({
             <StepResources
               voiceLlmAlert={config.voiceLlmAlert}
               readOnly={readOnly}
-              onOpenApiEdit={(api) => setApiEdit({ open: true, api })}
+              onOpenApiEdit={(api) => {
+                if (!api && !algorithmType) {
+                  toast.warning('请先在右上角选择算法后再新增 API')
+                  return
+                }
+                setApiEdit({ open: true, api })
+              }}
               onOpenApiHealth={(api) => runApiHealthTest(api.id)}
               onAddDevice={handleDeviceEntry}
             />

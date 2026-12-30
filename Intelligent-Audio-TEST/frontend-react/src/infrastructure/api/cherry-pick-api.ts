@@ -640,6 +640,8 @@ export async function fetchContainerSourceTraceDomain(
 export interface ContainerFilters {
   search?: string
   mergeType?: 'whole' | 'picked' | 'all'
+  /** 全局算法筛选（algorithm_type） */
+  algorithmType?: string | null
 }
 
 /**
@@ -682,6 +684,7 @@ export async function fetchCherryPickContainers(
 ): Promise<CherryPickContainerList> {
   const baseParams: Record<string, unknown> = { page: 1, per_page: MAX_OPTION_PAGE }
   if (filters.search && filters.search.trim()) baseParams.search = filters.search.trim()
+  if (filters.algorithmType) baseParams.algorithm_type = filters.algorithmType
 
   const [wholeRes, pickedRes] = await Promise.all([
     request<TaskListPageDto<TaskContainerItemDto>>('GET', '/tasks', undefined, {

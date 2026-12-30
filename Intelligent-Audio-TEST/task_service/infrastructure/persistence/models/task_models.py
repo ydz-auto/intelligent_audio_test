@@ -83,7 +83,11 @@ class TaskTag(Base):
     维护测试任务与标签之间的多对多映射关系。
     """
     __tablename__ = 'task_tags'
-    id = Column(BigInteger, primary_key=True, autoincrement=True, comment='主键ID')
+    # 自增主键：SQLite（测试库）仅 INTEGER PRIMARY KEY 自增，PG 用 BIGINT
+    id = Column(
+        BigInteger().with_variant(Integer, 'sqlite'),
+        primary_key=True, autoincrement=True, comment='主键ID',
+    )
     task_id = Column(BigInteger, comment='关联测试任务ID')
     tag_id = Column(BigInteger, comment='关联标签ID')
     created_by_user_id = Column(BigInteger, nullable=True, index=True, comment='创建者用户ID')

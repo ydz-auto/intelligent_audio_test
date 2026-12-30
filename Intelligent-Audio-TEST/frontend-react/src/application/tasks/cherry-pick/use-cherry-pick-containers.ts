@@ -21,6 +21,7 @@ export function useCherryPickContainers(filters: ContainerFilters = {}) {
     search: filters.search?.trim() || undefined,
     mergeType:
       filters.mergeType && filters.mergeType !== 'all' ? filters.mergeType : undefined,
+    algorithmType: filters.algorithmType || undefined,
   }
   const queryKey = ['tasks', 'cherry-picks', normalizedFilters] as const
   const query = useQuery({

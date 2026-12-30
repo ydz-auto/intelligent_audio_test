@@ -52,6 +52,7 @@ import { normalizeDeviceSystem } from '@/features/devices/lib/device-system'
 import { useDeviceMutations, useDriverKeywords, useLaboratories } from '@/application/devices/use-devices'
 import { useSplMappings } from '@/application/spl/useSplMappings'
 import { useAlgorithmOptions } from '@/application/hooks/use-algorithm-options'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import { usePermissions } from '@/application/hooks/use-permissions'
 import { filterAssociableSplMappings } from '@/features/devices/lib/spl-associable-options'
 import {
@@ -163,7 +164,8 @@ type DeviceForm = z.infer<typeof deviceFormSchema>
 
 function buildDefaults(
   state: DeviceMutateState,
-  prefill: Partial<TestDevice> | Partial<PlaybackDevice> | Partial<ApiDevice> | null | undefined
+  prefill: Partial<TestDevice> | Partial<PlaybackDevice> | Partial<ApiDevice> | null | undefined,
+  defaultAlgorithmId?: string
 ): DeviceForm {
   if (state.kind === 'test') {
     const device = state.mode === 'edit' ? (state.device as TestDevice | null) : null
@@ -189,7 +191,10 @@ function buildDefaults(
       appName: device?.appName ?? scanPrefill?.appName ?? '',
       appVersion: device?.appVersion ?? scanPrefill?.appVersion ?? '',
       needsPromptAudio: device?.needsPromptAudio ?? false,
-      algorithms: device?.supportedAlgorithms ?? [],
+      // 新增测试设备继承右上角全局算法（必须关联算法）；编辑态保留原值
+      algorithms:
+        device?.supportedAlgorithms ??
+        (defaultAlgorithmId ? [defaultAlgorithmId] : []),
       tags: device?.tags ?? [],
       customAttributes: (device?.customAttributes ?? []).join(', '),
       priority: String(device?.priority ?? 5),
@@ -308,13 +313,14 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
   // INT-1239：改壳层门控版（['shell','algorithm','options']，enabled: algorithm:read）——device_admin
   // 无 algorithm:read 不下发请求（后端 RBAC 403）；选项为 {value,name}，抽屉统一映射 {value,label}。
   const { options: algorithmRawOptions, canRead: canReadAlgorithm } = useAlgorithmOptions()
+  const { algorithmId: globalAlgorithmId } = useAlgorithmGuard()
   const algorithmOptions = useMemo(
     () => algorithmRawOptions.map((o) => ({ value: o.value, label: o.name })),
     [algorithmRawOptions]
   )
   const form = useForm<DeviceForm>({
     resolver: zodResolver(deviceFormSchema),
-    values: buildDefaults(state, prefill),
+    values: buildDefaults(state, prefill, globalAlgorithmId),
   })
 
   const watchedPlaybackType = (form.watch('deviceType') || null) as PlaybackDevice['deviceType']
@@ -412,6 +418,10 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
   }
 
   const handleSave = async (values: DeviceForm) => {
+    if (values.kind === 'test' && !isEdit && values.algorithms.length === 0) {
+      toast.warning('请至少为设备关联一个算法')
+      return
+    }
     setSaving(true)
     try {
       if (values.kind === 'test') {

@@ -45,7 +45,19 @@ class TaskQueryService:
     # 获取所有任务，支持分页和过滤
     @staticmethod
     def get_all():
-        query = _parse_query_params(TaskListQuery)
+        raw_params = {k: v[0] if isinstance(v, list) else v
+                      for k, v in request.args.to_dict().items()}
+        # 多值查询参数（标签/被测设备/被测用例）：支持逗号分隔与重复参数
+        getlist = getattr(request.args, 'getlist', lambda _key: [])
+        for key in ('tags', 'device_ids', 'case_ids'):
+            values = []
+            for raw in getlist(key):
+                values.extend([p.strip() for p in str(raw).split(',') if p.strip()])
+            if values:
+                raw_params[key] = list(dict.fromkeys(values))
+            else:
+                raw_params.pop(key, None)
+        query = TaskListQuery.model_validate(raw_params)
         page = query.page
         per_page = query.per_page
         status = query.status
@@ -75,6 +87,9 @@ class TaskQueryService:
         execution_status = query.execution_status
         # INT-466：可见性筛选（shared/private；空=全部）
         visibility = query.visibility
+        tags = query.tags
+        device_ids = query.device_ids
+        case_ids = query.case_ids
 
         result = _task_acl.list_tasks(
             page=page,
@@ -93,6 +108,9 @@ class TaskQueryService:
             merge_type=merge_type,
             stats=stats,
             visibility=visibility,
+            tags=tags,
+            device_ids=device_ids,
+            case_ids=case_ids,
         )
 
         if not result.get('success'):
@@ -149,6 +167,7 @@ class TaskQueryService:
                         updated_at=item.get('updated_at'),
                         # INT-141：收藏标记 / 回收站字段（read model 已计算，此处透传）
                         is_favorite=item.get('is_favorite'),
+                        favorite_user_ids=item.get('favorite_user_ids', []),
                         # INT-339：挑选合并容器标记（read model 批量判定，此处透传）
                         is_cherry_pick=item.get('is_cherry_pick'),
                         # INT-577：合并方式 / 来源任务·结果计数（read model 计算，此处透传）

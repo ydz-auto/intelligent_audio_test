@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { usePermissions } from '@/application/hooks/use-permissions'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import {
   mergeDimensionAssociations,
   useAlgorithmDimensionIndex,
@@ -26,7 +27,6 @@ import {
   useTestHealth,
 } from '@/application/evaluation/use-dimensions'
 import { ApiError } from '@/infrastructure/api/api-error'
-import { useAlgorithmStore } from '@/infrastructure/stores/algorithm-store'
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
 import { PageFooterPortal } from '@/components/layout/components/page-footer'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -118,7 +118,7 @@ export function EvaluationPage() {
   const healthTest = useTestHealth()
   const importExport = useEvaluationImportExport()
 
-  const globalAlgorithmId = useAlgorithmStore((s) => s.algorithmId)
+  const { algorithmId: effectiveAlgorithmId, requireAlgorithm } = useAlgorithmGuard()
 
   // 本地状态列表（行级操作就地回写，不依赖重拉；query 变化时同步）
   const [dimensions, setDimensions] = useState<Dimension[]>([])
@@ -172,10 +172,6 @@ export function EvaluationPage() {
   // 全局算法联动（§4.1）：页内 facet 未显式选择时，过滤口径/默认值继承全局算法；
   // 但全局算法不在真实 /algorithm/options 选项内时视为无效——不继承、按「全部」展示
   // （INT-646 返修：避免把真实维度筛成空态；用户在 facet 显式选择即脱离全局）。
-  const globalAlgorithmValid = Boolean(
-    globalAlgorithmId && algorithmOptions.some((o) => o.value === globalAlgorithmId)
-  )
-  const effectiveAlgorithmId = globalAlgorithmValid ? globalAlgorithmId : ''
 
   /* ───────── 派生：筛选 → 层级 → 分组 ───────── */
 
@@ -605,6 +601,7 @@ export function EvaluationPage() {
   }
 
   const handleImport = () => {
+    if (!requireAlgorithm('导入维度')) return
     // §4.1 导入维度；POST /evaluation/dimensions/import multipart（file + updateExisting=true）
     const input = document.createElement('input')
     input.type = 'file'
@@ -615,7 +612,11 @@ export function EvaluationPage() {
       input.remove()
       if (!file) return
       void importExport.import
-        .mutateAsync({ file, updateExisting: true })
+        .mutateAsync({
+          file,
+          updateExisting: true,
+          defaultAlgorithmType: effectiveAlgorithmId,
+        })
         .then((result) =>
           toast.success(
             `导入完成: 新增 ${result.imported} 条, 更新 ${result.updated} 条`
@@ -639,6 +640,7 @@ export function EvaluationPage() {
   }
 
   const openAddInCategory = (category: EvaluationCategory | null) => {
+    if (!requireAlgorithm('新增维度')) return
     setMutateDrawer({
       open: true,
       mode: 'create',
@@ -684,9 +686,10 @@ export function EvaluationPage() {
               canCategoryManage={canCategoryManage}
               canImportExport={canImportExport}
               selectedCount={selectedIds.size}
-              onAddDimension={() =>
+              onAddDimension={() => {
+                if (!requireAlgorithm('新增维度')) return
                 setMutateDrawer({ open: true, mode: 'create', dimension: null })
-              }
+              }}
               onAddCategory={() =>
                 setCategoryDialog({ open: true, category: null })
               }
@@ -802,13 +805,14 @@ export function EvaluationPage() {
                         <Button
                           variant='outline'
                           size='sm'
-                          onClick={() =>
+                          onClick={() => {
+                            if (!requireAlgorithm('新增维度')) return
                             setMutateDrawer({
                               open: true,
                               mode: 'create',
                               dimension: null,
                             })
-                          }
+                          }}
                         >
                           新增维度
                         </Button>
@@ -1016,6 +1020,7 @@ export function EvaluationPage() {
         categories={categories}
         mainDimensions={dimensions.filter((d) => !d.parentDimensionId)}
         algorithmOptions={algorithmOptions}
+        defaultAlgorithmType={effectiveAlgorithmId}
         canManage={canManage}
       />
       <CategoryMutateDialog

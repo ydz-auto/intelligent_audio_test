@@ -692,11 +692,13 @@ export async function previewTestCasesImport(
  */
 export async function importTestCases(
   file: File,
-  onDuplicate: TestCaseDuplicateStrategy
+  onDuplicate: TestCaseDuplicateStrategy,
+  defaultAlgorithmType?: string | null
 ): Promise<TestCaseImportResult> {
   const formData = new FormData()
   formData.append('file', file)
   formData.append('on_duplicate', onDuplicate)
+  if (defaultAlgorithmType) formData.append('default_algorithm_type', defaultAlgorithmType)
   const dto = await apiClient.post<TestCaseImportResultDto>(
     '/testcases/import',
     formData

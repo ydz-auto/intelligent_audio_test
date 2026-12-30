@@ -25,6 +25,7 @@ import { SectionPageLayout } from '@/components/layout/components/section-page-l
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { usePermissions } from '@/application/hooks/use-permissions'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import { downloadAudio, type AudioListResult } from '@/infrastructure/api/audios-api'
 import {
   useAudioList,
@@ -76,6 +77,7 @@ const DEFAULT_FILTERS: AudioListFilters = {
 
 export function AudioImportPage() {
   const { hasPermission } = usePermissions()
+  const { algorithmId } = useAlgorithmGuard()
   const canUpload = hasPermission('audio:upload')
   const canUpdate = hasPermission('audio:update')
   const canDelete = hasPermission('audio:delete')
@@ -112,6 +114,7 @@ export function AudioImportPage() {
     tags: filters.tags,
     tagModes: filters.tagModes,
     visibility: filters.visibility,
+    algorithmType: algorithmId || null,
     // 文件夹视图需要跨页完整行集（列表接口无 folder 过滤）
     allRows: view === 'folder',
   })

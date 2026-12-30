@@ -168,7 +168,7 @@ class TaskQueryService:
                    favorite=False, deleted=False, user_id=None,
                    evaluation_status=None, merged=False, cherry_pick=False,
                    execution_status=None, merge_type=None, stats=False,
-                   visibility=None) -> dict:
+                   visibility=None, tags=None, device_ids=None, case_ids=None) -> dict:
         """获取任务列表（device_type 按用例级被测设备类型过滤，可选）。
 
         favorite（INT-141）：仅当前用户收藏；deleted（INT-141）：仅回收站。
@@ -193,6 +193,7 @@ class TaskQueryService:
                 cherry_pick=cherry_pick, execution_status=execution_status,
                 merge_type=merge_type, stats=stats,
                 visibility=visibility,
+                tags=tags, device_ids=device_ids, case_ids=case_ids,
             )
             self._attach_list_time_estimate(result.get('items') or [])
             return {'success': True, 'message': '', 'data': result}

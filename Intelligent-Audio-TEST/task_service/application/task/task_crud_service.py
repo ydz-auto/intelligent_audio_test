@@ -152,6 +152,9 @@ class TaskCrudService:
                 'description': data.get('description'),
                 'visibility': data.get('visibility'),
             }
+            if 'tags' in data and data.get('tags') is not None:
+                if not isinstance(data.get('tags'), list):
+                    return {'success': False, 'message': 'tags 必须为字符串数组', 'data': None, 'code': 400}
             if 'target_modes' in data:
                 error = self._apply_target_modes_update(task, data.get('target_modes'), update_kwargs)
                 if error is not None:
@@ -160,7 +163,13 @@ class TaskCrudService:
             updated = task_repository.update_task(task_id, **update_kwargs)
             if not updated:
                 return {'success': False, 'message': '未找到任务', 'data': None, 'code': 404}
-            return {'success': True, 'message': '任务已更新', 'data': {'id': task_id, 'name': data.get('name')}}
+            if 'tags' in data and data.get('tags') is not None:
+                task_repository.set_task_tags(task_id, data.get('tags'))
+            return {
+                'success': True,
+                'message': '任务已更新',
+                'data': {'id': task_id, 'name': data.get('name'), 'tags': data.get('tags')},
+            }
         except Exception as e:
             logger.error(f"更新任务失败: {e}", exc_info=True)
             return {'success': False, 'message': str(e), 'data': None, 'code': 500}
@@ -307,10 +316,28 @@ class TaskCrudService:
             task_ids = data.get('task_ids', [])
 
             from shared.infrastructure.user_context import get_current_user_id, get_current_user_is_admin
-            if action in ('delete', 'export'):
+            if action in ('delete', 'export', 'add_tags', 'remove_tags'):
                 task_ids = task_repository.filter_visible_task_ids(
                     task_ids, user_id=get_current_user_id(),
                     is_admin=get_current_user_is_admin())
+
+            if action in ('add_tags', 'remove_tags'):
+                tags = data.get('tags') or []
+                if not task_ids:
+                    return {'success': False, 'message': '缺少 task_ids', 'data': None, 'code': 400}
+                if not tags:
+                    return {'success': False, 'message': '请至少选择一个标签', 'data': None, 'code': 400}
+                if action == 'add_tags':
+                    count = task_repository.add_tags_to_tasks(task_ids, tags)
+                    label = '添加标签'
+                else:
+                    count = task_repository.remove_tags_from_tasks(task_ids, tags)
+                    label = '移除标签'
+                return {
+                    'success': True,
+                    'message': f'已为 {count} 个任务{label}',
+                    'data': {'updated_count': count},
+                }
 
             if action == 'delete':
                 # 先停止运行中的任务：通过读模型查询状态，停止副作用由执行引擎处理

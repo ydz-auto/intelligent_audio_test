@@ -263,11 +263,15 @@ export async function duplicateDimension(
 /** 导入维度（POST /evaluation/dimensions/import；multipart：file + updateExisting；返回 { imported, updated }） */
 export async function importEvaluationDimensions(
   file: File,
-  updateExisting: boolean
+  updateExisting: boolean,
+  defaultAlgorithmType?: string | null
 ): Promise<{ imported: number; updated: number }> {
   const formData = new FormData()
   formData.append('file', file)
   formData.append('updateExisting', updateExisting ? 'true' : 'false')
+  if (defaultAlgorithmType) {
+    formData.append('default_algorithm_type', defaultAlgorithmType)
+  }
   const data = await request<{ imported?: number; updated?: number }>(
     'POST',
     '/evaluation/dimensions/import',

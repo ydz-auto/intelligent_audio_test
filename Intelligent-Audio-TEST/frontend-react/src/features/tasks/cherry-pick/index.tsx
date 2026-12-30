@@ -49,11 +49,14 @@ import type { WizardState } from '@/features/tasks'
 
 export function CherryPickTab({
   wizard,
+  algorithmType,
   onWizardOpen,
   onWizardClose,
 }: {
   /** 页级向导状态（批量「加入挑选」跨页签进入；本页「开始挑选」也经此开） */
   wizard: WizardState | null
+  /** 全局算法（列表/计数按算法过滤） */
+  algorithmType?: string | null
   onWizardOpen: (step: WizardStepKey, taskIds?: number[]) => void
   onWizardClose: () => void
 }) {
@@ -81,6 +84,7 @@ export function CherryPickTab({
   const containersQuery = useCherryPickContainers({
     search: search.trim() || undefined,
     mergeType,
+    algorithmType,
   })
   const containers = containersQuery.data?.items ?? []
   const canWrite = hasPermission('task:cherry_pick')

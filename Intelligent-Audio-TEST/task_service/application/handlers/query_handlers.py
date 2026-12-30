@@ -188,6 +188,9 @@ class TaskQueryHandler:
             execution_status=query.execution_status,
             stats=query.stats,
             visibility=query.visibility,
+            tags=query.tags,
+            device_ids=query.device_ids,
+            case_ids=query.case_ids,
         )
 
     def handle_get_task_detail(self, query: GetTaskDetailQuery) -> Dict[str, Any]:

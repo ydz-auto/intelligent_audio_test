@@ -86,6 +86,10 @@ class ListTasksConfigQuery(Query):
     stats: bool = False
     # INT-466：可见性筛选（shared/private；None=全部）
     visibility: Optional[str] = None
+    # 任务标签名筛选（AND）/ 被测设备 ID（OR）/ 被测用例 ID（OR）
+    tags: Optional[List[str]] = None
+    device_ids: Optional[List[str]] = None
+    case_ids: Optional[List[str]] = None
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,7 @@ import {
   batchDeleteTasks,
   batchPurgeTasks,
   batchRestoreTasks,
+  batchTagTasks,
   deleteTask,
   favoriteTask,
   purgeTask,
@@ -167,6 +168,39 @@ export function useTaskActions() {
     onError: (error) => toast.error(toErrorMessage(error, '更新执行方式失败')),
   })
 
+  /** 编辑任务标签（PUT /tasks/{id} {tags}；全量覆盖） */
+  const updateTags = useMutation({
+    mutationFn: ({ taskId, tags }: { taskId: number; tags: string[] }) =>
+      updateTask(taskId, { tags }),
+    onSuccess: () => {
+      toast.success('任务标签已更新')
+      invalidateTasks()
+    },
+    onError: (error) => toast.error(toErrorMessage(error, '更新任务标签失败')),
+  })
+
+  /** 批量添加/移除标签（POST /tasks/batch-action add_tags/remove_tags） */
+  const batchTag = useMutation({
+    mutationFn: ({
+      action,
+      taskIds,
+      tags,
+    }: {
+      action: 'add_tags' | 'remove_tags'
+      taskIds: number[]
+      tags: string[]
+    }) => batchTagTasks(action, taskIds, tags),
+    onSuccess: (_data, vars) => {
+      toast.success(
+        vars.action === 'add_tags'
+          ? `已为 ${vars.taskIds.length} 个任务添加标签`
+          : `已为 ${vars.taskIds.length} 个任务移除标签`
+      )
+      invalidateTasks()
+    },
+    onError: (error) => toast.error(toErrorMessage(error, '批量更新任务标签失败')),
+  })
+
   return {
     remove,
     batchRemove,
@@ -181,5 +215,7 @@ export function useTaskActions() {
     removeCase,
     rename,
     updateTargetModes,
+    updateTags,
+    batchTag,
   }
 }

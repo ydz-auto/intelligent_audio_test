@@ -182,6 +182,7 @@ class BatchActionInput(APIModel):
 
 class FileImportInput(APIModel):
     update_existing: bool = Field(False)
+    default_algorithm_type: Optional[str] = Field(None)
 
 
 class TaskReevaluateInput(APIModel):

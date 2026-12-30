@@ -90,6 +90,8 @@ export interface FetchAudiosParams {
   tags?: Array<string | { name: string; mode: 'or' | 'and' }>
   /** 可见性（INT-2043 服务端筛选：shared/private；不传 = 全部，含 admin 全量） */
   visibility?: 'shared' | 'private'
+  /** 全局算法筛选（服务端过滤算法关联） */
+  algorithmType?: string | null
 }
 
 /**
@@ -114,6 +116,7 @@ export async function fetchAudios(
     tags: params.tags && params.tags.length > 0 ? params.tags : undefined,
     // INT-2197：visibility 走服务端筛选（空 = 全部；后端 _normalize_visibility_filter 同口径）
     visibility: params.visibility || undefined,
+    algorithm_type: params.algorithmType || undefined,
   })
   return {
     items: (dto?.items ?? []).map(audioFromDto),
@@ -389,13 +392,18 @@ export async function processAudio(
  * 批量由本层循环逐条提交并统计成功/失败）。
  */export async function urlImportAudios(
   urls: string[],
-  audioType = 'dry'
+  audioType = 'dry',
+  algorithmType?: string | null
 ): Promise<{ successCount: number; failedCount: number }> {
   let successCount = 0
   let failedCount = 0
   for (const url of urls) {
     try {
-      await request('POST', '/audios/url-import', { url, audio_type: audioType })
+      await request('POST', '/audios/url-import', {
+        url,
+        audio_type: audioType,
+        algorithm_type: algorithmType || undefined,
+      })
       successCount += 1
     } catch {
       failedCount += 1

@@ -485,6 +485,10 @@ export function StepCases({ readOnly, view }: StepCasesProps) {
   )
 
   const openCreateCase = (group: TestCaseGroup | null) => {
+    if (!algorithmType) {
+      toast.warning('请先在右上角选择算法后再新增用例')
+      return
+    }
     setPresetGroupId(group?.id ?? null)
     setMutateCase(null)
     setMutateOpen(true)

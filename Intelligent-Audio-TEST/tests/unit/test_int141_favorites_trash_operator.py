@@ -265,13 +265,17 @@ class TestFavoriteFilter:
             assert result['total'] == 1
             assert result['items'][0]['id'] == tids[1]
             assert result['items'][0]['is_favorite'] is True
+            assert result['items'][0]['favorite_user_ids'] == [101]
 
-            # 未收藏用户 favorite=true → 空
-            empty = task_read_model.search_tasks(user_id=202, favorite=True)
-            assert empty['total'] == 0
-            # 未认证 favorite=true → 空（不报错）
+            # 收藏全局可见：其他用户 favorite=true 也能命中，并能看到收藏人
+            other = task_read_model.search_tasks(user_id=202, favorite=True)
+            assert other['total'] == 1
+            assert other['items'][0]['id'] == tids[1]
+            assert other['items'][0]['favorite_user_ids'] == [101]
+            # 未认证 favorite=true 同样可见（不报错）
             noauth = task_read_model.search_tasks(user_id=None, favorite=True)
-            assert noauth['total'] == 0
+            assert noauth['total'] == 1
+            assert noauth['items'][0]['favorite_user_ids'] == [101]
         finally:
             set_current_user_id(None)
 

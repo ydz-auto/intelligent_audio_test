@@ -80,12 +80,16 @@ const VALIDATION_SUMMARY_MAX = 3
 /** 新增态表单初值（含「添加子维度」预填的父维度 / 分类；INT-1660） */
 function createFormValues(
   presetParentId?: number | null,
-  presetCategoryId?: number | null
+  presetCategoryId?: number | null,
+  defaultAlgorithmType?: string | null
 ): DimensionFormValues {
   const base = emptyDimensionFormValues()
   if (presetParentId != null) {
     base.dimensionType = 'sub'
     base.parentDimensionId = String(presetParentId)
+  } else if (defaultAlgorithmType) {
+    // 新建主维度默认关联当前全局算法（可在「关联算法」分节改选/追加）
+    base.associatedAlgorithms = [defaultAlgorithmType]
   }
   if (presetCategoryId != null) base.categoryId = String(presetCategoryId)
   return base
@@ -116,6 +120,7 @@ export function DimensionMutateDrawer({
   categories,
   mainDimensions,
   algorithmOptions,
+  defaultAlgorithmType,
   canManage,
 }: {
   open: boolean
@@ -127,6 +132,8 @@ export function DimensionMutateDrawer({
   categories: EvaluationCategory[]
   mainDimensions: Dimension[]
   algorithmOptions: Array<{ value: string; label: string }>
+  /** 新建主维度默认关联的算法（来自右上角全局算法） */
+  defaultAlgorithmType?: string | null
   canManage: boolean
 }) {
   const { save } = useEvaluationMutations()
@@ -177,7 +184,7 @@ export function DimensionMutateDrawer({
     form.reset(
       mode === 'edit' && effectiveDimension
         ? toDimensionFormValues(effectiveDimension)
-        : createFormValues(presetParentId, presetCategoryId)
+        : createFormValues(presetParentId, presetCategoryId, defaultAlgorithmType)
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mode, dimensionId, presetParentId, presetCategoryId])
@@ -206,6 +213,10 @@ export function DimensionMutateDrawer({
   const handleSave = form.handleSubmit(async (values) => {
     // 详情未就绪时拒绝提交（否则会以列表占位配置覆盖真实配置，INT-2247）
     if (!detailReady) return
+    if (values.dimensionType === 'main' && values.associatedAlgorithms.length === 0) {
+      toast.warning('请至少关联一个算法后再保存')
+      return
+    }
     try {
       // 编辑态必须携带 id：saveEvaluationDimension 凭 input.id 走 PUT /{id}，
       // 缺 id 会落入 POST 新建同名副本（INT-948）。复制路径不经本抽屉（onDuplicate 显式 copy- 前缀）。

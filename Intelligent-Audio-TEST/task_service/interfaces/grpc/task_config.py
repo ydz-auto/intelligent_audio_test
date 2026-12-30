@@ -131,6 +131,10 @@ class TaskConfigServiceServicer(task_grpc.TaskConfigServiceServicer):
                 stats=getattr(request, 'stats', False),
                 # INT-466：可见性筛选（shared/private；空=全部）
                 visibility=getattr(request, 'visibility', '') or None,
+                # 标签 / 被测设备 / 被测用例筛选
+                tags=list(getattr(request, 'tags', []) or []) or None,
+                device_ids=list(getattr(request, 'device_ids', []) or []) or None,
+                case_ids=list(getattr(request, 'case_ids', []) or []) or None,
             )
             return self._resp(self.qry.handle_list_tasks_config(query))
         except Exception as e:

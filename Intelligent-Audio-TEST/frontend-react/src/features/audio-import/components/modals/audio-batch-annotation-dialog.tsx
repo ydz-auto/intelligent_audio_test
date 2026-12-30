@@ -12,7 +12,7 @@
  *   未拖入对应音频文件 / 音频 MD5 在库内不存在 / 标注解析失败。
  */
 import { FileCheck2, Link, Link2Off } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Badge } from '@/components/ui/badge'
@@ -36,6 +36,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { useAudioMutations } from '@/application/audio/useAudioList'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import { useAlgorithmOptions } from '@/application/evaluation/use-dimensions'
 import { fetchAudiosByMd5 } from '@/infrastructure/api/audios-api'
 import { parseAnnotationFile as parseAnnotation } from '@/features/audio-import/lib/annotation'
@@ -86,6 +87,10 @@ export function AudioBatchAnnotationDialog(props: AudioBatchAnnotationDialogProp
   const [processing, setProcessing] = useState(false)
   const [refreshCases, setRefreshCases] = useState(true)
   const [algorithmType, setAlgorithmType] = useState('')
+  const { algorithmId: globalAlgorithmId } = useAlgorithmGuard()
+  useEffect(() => {
+    if (props.open && globalAlgorithmId) setAlgorithmType(globalAlgorithmId)
+  }, [props.open, globalAlgorithmId])
   const [onlyUnmatched, setOnlyUnmatched] = useState(false)
   const [rows, setRows] = useState<MatchRow[]>([])
   const [pending, setPending] = useState(false)
@@ -207,6 +212,10 @@ export function AudioBatchAnnotationDialog(props: AudioBatchAnnotationDialogProp
   }
 
   const handleStart = async () => {
+    if (!algorithmType) {
+      toast.warning('请先选择算法后再批量更新标注')
+      return
+    }
     if (matchedCount === 0) {
       toast.info('没有匹配到音频的标注文件')
       return

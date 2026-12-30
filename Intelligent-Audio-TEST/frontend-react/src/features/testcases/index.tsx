@@ -28,7 +28,7 @@ import {
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useAlgorithmStore } from '@/infrastructure/stores/algorithm-store'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import type { TestCaseListItem } from '@/domain/models/testCase'
 import type { TestCaseGroup } from '@/domain/models/testCaseGroup'
 import type { TagDraft } from '@/domain/models/testTag'
@@ -68,7 +68,7 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
   const { hasPermission } = usePermissions()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const algorithmId = useAlgorithmStore((s) => s.algorithmId)
+  const { algorithmId, requireAlgorithm } = useAlgorithmGuard()
 
   const [filters, setFilters] = useState<TestCaseListFilters>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -403,6 +403,7 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
   const groupCallbacks = useMemo<GroupActionCallbacks>(
     () => ({
       onCreateInGroup: (group) => {
+        if (!requireAlgorithm('新增用例')) return
         setPresetGroupId(group?.id ?? null)
         setMutateCase(null)
         setMutateOpen(true)
@@ -430,7 +431,7 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
         })()
       },
     }),
-    [queryClient, batch.setConfirm]
+    [queryClient, batch.setConfirm, requireAlgorithm]
   )
 
   /** INT-1294 标签操作真实接线：编辑（PUT /tags/{id}）/ 删除（DELETE /tags/{id}?cascade=true 级联）/
@@ -480,6 +481,7 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
   )
 
   const openCreate = () => {
+    if (!requireAlgorithm('新增用例')) return
     setPresetGroupId(null)
     setMutateCase(null)
     setMutateOpen(true)
@@ -530,7 +532,11 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
               size='sm'
               variant='outline'
               className='h-7 gap-1.5'
-              onClick={() => setGroupDialog({ open: true, group: null })}
+              onClick={() => {
+                if (requireAlgorithm('新建分组')) {
+                  setGroupDialog({ open: true, group: null })
+                }
+              }}
             >
               <FolderPlus aria-hidden='true' className='size-3.5' />
               新建分组
@@ -541,7 +547,9 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
               size='sm'
               variant='outline'
               className='h-7 gap-1.5'
-              onClick={() => setImportOpen(true)}
+              onClick={() => {
+                if (requireAlgorithm('导入用例')) setImportOpen(true)
+              }}
             >
               <FileUp aria-hidden='true' className='size-3.5' />
               导入用例
@@ -613,12 +621,14 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
               onCopyTag={handleCopyTag}
               onCreateGroup={
                 hasPermission('group:create')
-                  ? () =>
+                  ? () => {
+                      if (!requireAlgorithm('新建分组')) return
                       setGroupDialog({
                         open: true,
                         group: null,
                         selectAfterCreate: true,
                       })
+                    }
                   : undefined
               }
               cases={items}
@@ -714,6 +724,7 @@ export function TestCasesPage({ view }: { view: TestCasesViewKey }) {
       <ImportDialog
         open={importOpen}
         onOpenChange={setImportOpen}
+        defaultAlgorithmType={algorithmId}
         onImported={handleImported}
       />
       <AudioJsonBatchAnnotationDialog

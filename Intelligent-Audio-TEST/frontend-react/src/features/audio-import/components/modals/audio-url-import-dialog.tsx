@@ -4,7 +4,7 @@
  * 主钮「导入」（audio:upload → POST /audios/url-import）。
  */
 import { Download, Globe } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -27,6 +27,8 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { AUDIO_TYPE_OPTIONS } from '@/features/audio-import/constants'
 import { useAudioMutations } from '@/application/audio/useAudioList'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
+import { useAlgorithmOptions } from '@/application/evaluation/use-dimensions'
 
 export type AudioUrlImportDialogProps = {
   open: boolean
@@ -37,7 +39,14 @@ export function AudioUrlImportDialog(props: AudioUrlImportDialogProps) {
   const { urlImport } = useAudioMutations()
   const [urlsText, setUrlsText] = useState('')
   const [audioType, setAudioType] = useState('dry')
+  const [algorithmType, setAlgorithmType] = useState('')
   const [pending, setPending] = useState(false)
+  const { algorithmId: globalAlgorithmId } = useAlgorithmGuard()
+  const algorithmOptionsQuery = useAlgorithmOptions()
+  const algorithmOptions = algorithmOptionsQuery.data ?? []
+  useEffect(() => {
+    if (props.open && globalAlgorithmId) setAlgorithmType(globalAlgorithmId)
+  }, [props.open, globalAlgorithmId])
 
   const urls = useMemo(
     () =>
@@ -50,10 +59,14 @@ export function AudioUrlImportDialog(props: AudioUrlImportDialogProps) {
   const invalid = urls.filter((url) => !/^https?:\/\//i.test(url))
 
   const handleImport = async () => {
+    if (!algorithmType) {
+      toast.warning('请先选择算法后再导入音频')
+      return
+    }
     if (urls.length === 0) return
     setPending(true)
     try {
-      const result = await urlImport.mutateAsync({ urls, audioType })
+      const result = await urlImport.mutateAsync({ urls, audioType, algorithmType })
       toast.success(
         `URL 导入成功：成功 ${result.successCount} 个，跳过 ${result.failedCount} 个`
       )
@@ -116,6 +129,30 @@ export function AudioUrlImportDialog(props: AudioUrlImportDialogProps) {
               </SelectTrigger>
               <SelectContent>
                 {AUDIO_TYPE_OPTIONS.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className='space-y-2'>
+            <Label htmlFor='url-import-algorithm'>算法类型</Label>
+            <Select
+              value={algorithmType}
+              onValueChange={(value) => setAlgorithmType(value ?? '')}
+              items={algorithmOptions.map((o) => ({ value: o.value, label: o.label }))}
+            >
+              <SelectTrigger id='url-import-algorithm' size='sm' className='w-full'>
+                <SelectValue
+                  placeholder={algorithmOptionsQuery.isLoading ? '加载中…' : '选择算法'}
+                >
+                  {algorithmOptions.find((o) => o.value === algorithmType)?.label ?? ''}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {algorithmOptions.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>

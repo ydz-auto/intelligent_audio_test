@@ -92,8 +92,30 @@ function ExpectedCompleteCell({ task }: { task: TaskListItem }) {
   )
 }
 
-function TagCell({ tags }: { tags: string[] }) {
-  if (tags.length === 0) return <span className='text-muted-foreground'>—</span>
+function FavoriteUsers({ userIds }: { userIds: number[] }) {
+  if (userIds.length === 0) return null
+  const shown = userIds.slice(0, 2)
+  return (
+    <span
+      className='text-muted-foreground inline-flex max-w-56 items-center gap-1 text-[11px]'
+      title={`收藏人（${userIds.length}）：${userIds.map((id) => `用户#${id}`).join('、')}`}
+    >
+      <Star aria-hidden='true' className='text-warning size-3 shrink-0 fill-current' />
+      <span className='truncate'>
+        收藏：
+        {shown.map((id, idx) => (
+          <span key={id}>
+            {idx > 0 ? '、' : ''}
+            <UserDisplayName userId={id} />
+          </span>
+        ))}
+        {userIds.length > shown.length ? ` +${userIds.length - shown.length}` : ''}
+      </span>
+    </span>
+  )
+}
+
+function TagCell({ tags }: { tags: string[] }) {  if (tags.length === 0) return <span className='text-muted-foreground'>—</span>
   const visible = tags.slice(0, 2)
   return (
     <div className='flex flex-wrap items-center gap-1'>
@@ -225,6 +247,8 @@ export function DailyTaskTable({
   onJoinPick,
   onReexecute,
   onRename,
+  onEditTags,
+  onManageTags,
   onExport,
   onCompare,
   selected,
@@ -246,6 +270,10 @@ export function DailyTaskTable({
   onReexecute: (task: TaskListItem, actionType: 'retry' | 'reevaluate') => void
   /** 重命名（INT-1290：行菜单「重命名」→ 名称编辑弹窗） */
   onRename?: (task: TaskListItem) => void
+  /** 编辑任务标签（行菜单） */
+  onEditTags?: (task: TaskListItem) => void
+  /** 批量管理任务标签（勾选浮条） */
+  onManageTags?: (tasks: TaskListItem[]) => void
   /** 导出数据 → §5.12 导出弹窗 */
   onExport: (tasks: TaskListItem[]) => void
   /** 任务对比（≥2）：生成对比报告后跳转报告页（INT-932 接线） */
@@ -473,15 +501,25 @@ export function DailyTaskTable({
                         <button
                           type='button'
                           className='block min-w-0 flex-1 text-left'
-                          onClick={() => void navigate({ to: '/tasks/$tab', params: { tab: String(task.id) } })}
+                          onClick={() =>
+                            void navigate({
+                              to: '/tasks/$tab',
+                              params: { tab: String(task.id) },
+                              search: true,
+                            })
+                          }
                           title='查看详情'
                         >
                         <span className='flex items-center gap-1.5 font-medium truncate'>
-                          {task.isFavorite && (
-                            <Star
-                              aria-hidden='true'
-                              className='text-warning size-3 shrink-0 fill-current'
-                            />
+                          {(task.favoriteUserIds?.length ?? 0) > 0 ? (
+                            <FavoriteUsers userIds={task.favoriteUserIds ?? []} />
+                          ) : (
+                            task.isFavorite && (
+                              <Star
+                                aria-hidden='true'
+                                className='text-warning size-3 shrink-0 fill-current'
+                              />
+                            )
                           )}
                           <span className='truncate'>{task.name}</span>
                           {mergeType && (
@@ -608,6 +646,7 @@ export function DailyTaskTable({
                       onPublish={onPublish}
                       onReexecute={onReexecute}
                       onRename={onRename}
+                      onEditTags={onEditTags}
                     />
                   </td>
                 </tr>
@@ -624,6 +663,7 @@ export function DailyTaskTable({
         trash={trash}
         onBatchPublish={onBatchPublish}
         onJoinPick={onJoinPick}
+        onManageTags={onManageTags}
         onExport={onExport}
         onCompare={onCompare}
       />

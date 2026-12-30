@@ -40,6 +40,8 @@ export interface AudioListQueryOptions {
   tagModes?: Record<string, 'or' | 'and'>
   /** 可见性筛选（shared/private；null = 全部，INT-2197 服务端参数） */
   visibility?: 'shared' | 'private' | null
+  /** 全局算法筛选（服务端 algorithm_type） */
+  algorithmType?: string | null
   /** 跨页完整行集（文件夹视图 / 批量标注匹配）；置 true 时按 page=1&per_page=全部 拉取 */
   allRows?: boolean
   /** 查询启用（批量标注弹窗懒加载，避免页面常驻时多拉一份全量） */
@@ -72,6 +74,7 @@ export function useAudioList(options: AudioListQueryOptions = {}) {
         duration: options.duration ?? undefined,
         tags,
         visibility: options.visibility ?? undefined,
+        algorithmType: options.algorithmType || undefined,
       },
     ],
     queryFn: () =>
@@ -85,6 +88,7 @@ export function useAudioList(options: AudioListQueryOptions = {}) {
         duration: options.duration ?? undefined,
         tags,
         visibility: options.visibility ?? undefined,
+        algorithmType: options.algorithmType || undefined,
       }),
     enabled: options.enabled,
     staleTime: 30_000,
@@ -186,10 +190,12 @@ export function useAudioMutations() {
     mutationFn: ({
       urls,
       audioType,
+      algorithmType,
     }: {
       urls: string[]
       audioType: string
-    }) => urlImportAudios(urls, audioType),
+      algorithmType?: string | null
+    }) => urlImportAudios(urls, audioType, algorithmType),
     onSuccess: invalidate,
   })
 

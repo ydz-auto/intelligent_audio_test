@@ -143,7 +143,7 @@ class _TaskConfigProxy:
                    algorithm_type=None, search=None, start_date=None, end_date=None,
                    favorite=False, deleted=False, evaluation_status=None, merged=False,
                    cherry_pick=False, execution_status=None, merge_type=None,
-                   stats=False, visibility=None):
+                   stats=False, visibility=None, tags=None, device_ids=None, case_ids=None):
         """任务列表（device_type 经 proto type 字段承载：按用例级被测设备类型过滤）
 
         favorite/deleted（INT-141）：收藏/回收站过滤；操作人 user_id 经
@@ -179,6 +179,9 @@ class _TaskConfigProxy:
                 cherry_pick=bool(cherry_pick),
                 execution_status=execution_status or '',
                 visibility=visibility or '',
+                tags=[str(t) for t in (tags or [])],
+                device_ids=[str(d) for d in (device_ids or [])],
+                case_ids=[str(c) for c in (case_ids or [])],
             ))
             return self._resp(resp)
 

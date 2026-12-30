@@ -6,17 +6,23 @@
  * 页签裁剪：评估状态仅日常；发布状态仅已发布；合并状态仅合并。
  * 任务类型 facet 已移除（INT-1241，负责人 2026-10-22：前端不再区分 API测试/端到端测试）。
  */
+import { useQuery } from '@tanstack/react-query'
 import {
   CalendarDays,
   Check,
   ChevronDown,
   FilterX,
+  ListChecks,
   Search,
   ShoppingCart,
   SlidersHorizontal,
 } from 'lucide-react'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
+
+import { fetchTestDevices } from '@/infrastructure/api/devicesApi'
+import { filterTestDevicesByAlgorithm } from '@/features/devices/lib/device-algorithm-filter'
+import { TaskCaseFilterDialog } from '@/features/tasks/components/task-case-filter-dialog'
 
 import { usePermissions } from '@/application/hooks/use-permissions'
 import { Badge } from '@/components/ui/badge'
@@ -51,6 +57,8 @@ import { TasksStatsRow } from '@/features/tasks/components/tasks-stats-row'
 export interface TasksFilterToolbarProps {
   tab: TasksTabKey
   filters: TaskListFilters
+  /** 当前全局算法（设备/用例候选按算法收敛；为空=全部算法） */
+  algorithmType?: string | null
   /** 标签 facet 选项（真实数据源：已加载任务标签去重集合；缺省回退静态选项） */
   tagOptions?: string[]
   onChange: (next: TaskListFilters) => void
@@ -120,17 +128,19 @@ function SingleFacet({
   )
 }
 
-/** 多选 facet chip（标签；Popover + Checkbox + 计数） */
+/** 多选 facet chip（标签/被测设备；Popover + Checkbox + 计数） */
 function MultiFacet({
   label,
   value,
   options,
   onChange,
+  emptyText = '暂无选项',
 }: {
   label: string
   value: string[]
-  options: string[]
+  options: Array<{ value: string; label: string }>
   onChange: (value: string[]) => void
+  emptyText?: string
 }) {
   const [open, setOpen] = useState(false)
   const activeCount = value.length
@@ -159,16 +169,16 @@ function MultiFacet({
       <PopoverContent align='start' className='max-w-72 min-w-52 p-1.5'>
         {options.length === 0 ? (
           <p className='text-muted-foreground px-3 py-4 text-center text-sm'>
-            暂无标签
+            {emptyText}
           </p>
         ) : (
           <>
             <div className='border-border/60 mb-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto'>
               {options.map((option) => {
-                const checked = value.includes(option)
+                const checked = value.includes(option.value)
                 return (
                   <label
-                    key={option}
+                    key={option.value}
                     className='hover:bg-accent flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors'
                   >
                     <Checkbox
@@ -176,12 +186,12 @@ function MultiFacet({
                       onCheckedChange={() =>
                         onChange(
                           checked
-                            ? value.filter((v) => v !== option)
-                            : [...value, option]
+                            ? value.filter((v) => v !== option.value)
+                            : [...value, option.value]
                         )
                       }
                     />
-                    <span className='min-w-0 flex-1 truncate'>{option}</span>
+                    <span className='min-w-0 flex-1 truncate'>{option.label}</span>
                   </label>
                 )
               })}
@@ -233,6 +243,7 @@ function SelectFilter({
 export function TasksFilterToolbar({
   tab,
   filters,
+  algorithmType,
   tagOptions,
   onChange,
   onReset,
@@ -242,16 +253,29 @@ export function TasksFilterToolbar({
 }: TasksFilterToolbarProps) {
   const { hasPermission } = usePermissions()
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [caseDialogOpen, setCaseDialogOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const [searchInput, setSearchInput] = useState(filters.search ?? '')
+  const filtersRef = useRef(filters)
+  filtersRef.current = filters
+  const debounceTimer = useRef<number | null>(null)
+
+  // 外部筛选态变化（重置/URL 回退/刷新）时同步搜索框文案，并取消在途输入防抖
+  useEffect(() => {
+    if (debounceTimer.current) {
+      window.clearTimeout(debounceTimer.current)
+      debounceTimer.current = null
+    }
+    setSearchInput(filters.search ?? '')
+  }, [filters.search])
 
   const update = useCallback(
-    (patch: Partial<TaskListFilters>) => onChange({ ...filters, ...patch }),
-    [filters, onChange]
+    (patch: Partial<TaskListFilters>) =>
+      onChange({ ...filtersRef.current, ...patch }),
+    [onChange]
   )
 
   /** 搜索 debounce 500ms（users 表同款） */
-  const debounceTimer = useRef<number | null>(null)
   const handleSearchChange = (value: string) => {
     setSearchInput(value)
     if (debounceTimer.current) window.clearTimeout(debounceTimer.current)
@@ -262,6 +286,34 @@ export function TasksFilterToolbar({
 
   const isDaily = tab === 'daily'
   const isPublished = tab === 'published'
+  const canReadDevices = isDaily && hasPermission('device:read')
+  const canReadCases = isDaily && hasPermission('testcase:read')
+
+  const devicesQuery = useQuery({
+    queryKey: ['devices', 'options'],
+    queryFn: () => fetchTestDevices(),
+    enabled: canReadDevices,
+    staleTime: 60_000,
+  })
+  const deviceOptions = useMemo(
+    () =>
+      filterTestDevicesByAlgorithm(devicesQuery.data ?? [], algorithmType ?? '').map((d) => ({
+        value: String(d.id),
+        label: d.name || d.serialNumber || `设备#${d.id}`,
+      })),
+    [devicesQuery.data, algorithmType]
+  )
+  const tagFacetOptions = useMemo(
+    () => (tagOptions ?? TASK_TAG_OPTIONS).map((tag) => ({ value: tag, label: tag })),
+    [tagOptions]
+  )
+
+  const isCustom = filters.timeRange === 'custom'
+  const customRangeInvalid =
+    isCustom &&
+    Boolean(filters.startDate && filters.endDate) &&
+    (filters.startDate ?? '') > (filters.endDate ?? '')
+  const selectedCaseCount = filters.caseIds?.length ?? 0
 
   return (
     <div className='bg-card/50 rounded-lg border p-2.5 sm:p-3'>
@@ -281,12 +333,14 @@ export function TasksFilterToolbar({
             aria-label='搜索任务'
           />
         </div>
-        <SingleFacet
-          label='执行状态'
-          value={filters.executionStatus}
-          options={EXECUTION_STATUS_OPTIONS}
-          onChange={(v) => update({ executionStatus: v })}
-        />
+        {isDaily && (
+          <SingleFacet
+            label='执行状态'
+            value={filters.executionStatus}
+            options={EXECUTION_STATUS_OPTIONS}
+            onChange={(v) => update({ executionStatus: v })}
+          />
+        )}
         {isDaily && (
           <SingleFacet
             label='评估状态'
@@ -295,17 +349,57 @@ export function TasksFilterToolbar({
             onChange={(v) => update({ evaluationStatus: v })}
           />
         )}
-        <MultiFacet
-          label='标签'
-          value={filters.tags ?? []}
-          options={tagOptions ?? TASK_TAG_OPTIONS}
-          onChange={(tags) => update({ tags })}
-        />
+        {isDaily && (
+          <MultiFacet
+            label='标签'
+            value={filters.tags ?? []}
+            options={tagFacetOptions}
+            emptyText='暂无标签'
+            onChange={(tags) => update({ tags })}
+          />
+        )}
+        {isDaily && canReadDevices && (
+          <MultiFacet
+            label='被测设备'
+            value={filters.deviceIds ?? []}
+            options={deviceOptions}
+            emptyText={devicesQuery.isLoading ? '加载中...' : '暂无设备'}
+            onChange={(deviceIds) => update({ deviceIds })}
+          />
+        )}
+        {isDaily && canReadCases && (
+          <Button
+            variant='outline'
+            size='sm'
+            className='h-8 gap-1.5 px-2.5 font-normal'
+            aria-label='按被测用例筛选'
+            title={
+              selectedCaseCount > 0
+                ? `已选用例：${(filters.caseIds ?? []).join('、')}`
+                : '选择被测用例筛选任务'
+            }
+            onClick={() => setCaseDialogOpen(true)}
+          >
+            <ListChecks aria-hidden='true' className='size-3.5' />
+            <span className='text-muted-foreground'>被测用例</span>
+            {selectedCaseCount > 0 ? (
+              <Badge className='rounded-sm px-1 font-normal'>{selectedCaseCount}</Badge>
+            ) : (
+              <span className='max-w-28 truncate font-medium'>全部</span>
+            )}
+          </Button>
+        )}
         <SelectFilter
           label='时间范围'
           value={filters.timeRange ?? 'all'}
           options={TIME_RANGE_OPTIONS}
-          onChange={(timeRange) => update({ timeRange })}
+          onChange={(timeRange) =>
+            update({
+              timeRange,
+              startDate: timeRange === 'custom' ? filters.startDate : undefined,
+              endDate: timeRange === 'custom' ? filters.endDate : undefined,
+            })
+          }
         />
         {isPublished && (
           <SingleFacet
@@ -349,16 +443,28 @@ export function TasksFilterToolbar({
               variant='ghost'
               size='sm'
               className='h-8 gap-1 px-2.5'
-              onClick={onReset}
+              onClick={() => {
+                if (debounceTimer.current) {
+                  window.clearTimeout(debounceTimer.current)
+                  debounceTimer.current = null
+                }
+                setSearchInput('')
+                onReset()
+              }}
             >
               <FilterX aria-hidden='true' className='size-3.5' />
               重置
             </Button>
           )}
-          <Button size='sm' className='h-8 gap-1.5 px-2.5' onClick={() => {
-            onSearch()
-            toast.success('筛选已应用')
-          }}>
+          <Button
+            size='sm'
+            className='h-8 gap-1.5 px-2.5'
+            disabled={customRangeInvalid}
+            onClick={() => {
+              onSearch()
+              toast.success('筛选已应用')
+            }}
+          >
             <Search aria-hidden='true' className='size-3.5' />
             查询
           </Button>
@@ -380,21 +486,32 @@ export function TasksFilterToolbar({
       {/* 高级筛选展开区（自定义日期；算法参数关键字筛选已删——INT-440/486 矩阵口径：业务页零页内算法筛选） */}
       {advancedOpen && (
         <div className='border-border/60 mt-2.5 grid gap-2 rounded-lg border p-2.5 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
-          {filters.timeRange === 'custom' ? (
+          {isCustom ? (
             <>
               <Input
                 type='date'
-                defaultValue='2026-10-01'
+                value={filters.startDate ?? ''}
+                onChange={(e) =>
+                  update({ startDate: e.target.value || undefined })
+                }
                 aria-label='开始日期'
                 className='h-8 w-full'
               />
               <span className='text-muted-foreground flex h-8 items-center'>至</span>
               <Input
                 type='date'
-                defaultValue='2026-10-15'
+                value={filters.endDate ?? ''}
+                onChange={(e) =>
+                  update({ endDate: e.target.value || undefined })
+                }
                 aria-label='结束日期'
                 className='h-8 w-full'
               />
+              {customRangeInvalid && (
+                <p className='text-destructive col-span-full text-xs'>
+                  开始日期不能晚于结束日期
+                </p>
+              )}
             </>
           ) : (
             <div className='text-muted-foreground flex h-8 items-center gap-2 text-xs'>
@@ -403,6 +520,16 @@ export function TasksFilterToolbar({
             </div>
           )}
         </div>
+      )}
+
+      {isDaily && canReadCases && (
+        <TaskCaseFilterDialog
+          open={caseDialogOpen}
+          onOpenChange={setCaseDialogOpen}
+          algorithmType={algorithmType}
+          value={filters.caseIds ?? []}
+          onChange={(caseIds) => update({ caseIds })}
+        />
       )}
     </div>
   )

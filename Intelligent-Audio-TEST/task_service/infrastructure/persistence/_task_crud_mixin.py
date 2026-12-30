@@ -611,6 +611,129 @@ class TaskCrudMixin:
         finally:
             session.close()
 
+    @staticmethod
+    def _normalize_tag_names(tag_names) -> List[str]:
+        """标签名归一：去首尾空白、去空串、保序去重。"""
+        result: List[str] = []
+        seen = set()
+        for raw in tag_names or []:
+            name = str(raw or '').strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            result.append(name)
+        return result
+
+    @staticmethod
+    def _get_or_create_task_tag(session, name: str):
+        """按名称取标签，不存在则创建（含 flush，未 commit）；软删标签复用并恢复。"""
+        from shared.infrastructure.user_context import get_current_user_id
+        from task_service.infrastructure.persistence.models import Tag
+        tag = session.query(Tag).filter(Tag.name == name).first()
+        if tag is None:
+            tag = Tag(name=name, created_by_user_id=get_current_user_id())
+            session.add(tag)
+            session.flush()
+        elif getattr(tag, 'deleted', False):
+            tag.deleted = False
+            tag.deleted_at = None
+            session.flush()
+        return tag
+
+    def set_task_tags(self, task_id: int, tag_names) -> bool:
+        """覆盖设置任务标签（不存在自动建标签；替换 task_tags 关联）。"""
+        from shared.infrastructure.user_context import get_current_user_id
+        names = self._normalize_tag_names(tag_names)
+        session = get_db_session()
+        try:
+            task = session.get(Task, task_id)
+            if task is None:
+                return False
+            session.query(TaskTag).filter(TaskTag.task_id == task_id).delete(
+                synchronize_session=False)
+            now = utcnow()
+            uid = get_current_user_id()
+            for name in names:
+                tag = self._get_or_create_task_tag(session, name)
+                session.add(TaskTag(
+                    task_id=task_id, tag_id=tag.id,
+                    created_by_user_id=uid, created_at=now,
+                ))
+            task.updated_by_user_id = uid
+            task.updated_at = now
+            session.commit()
+            return True
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def add_tags_to_tasks(self, task_ids: List[int], tag_names) -> int:
+        """为多个任务追加标签（已存在则跳过），返回受影响任务数。"""
+        from shared.infrastructure.user_context import get_current_user_id
+        ids = [int(i) for i in (task_ids or [])]
+        names = self._normalize_tag_names(tag_names)
+        if not ids or not names:
+            return 0
+        session = get_db_session()
+        try:
+            tasks = session.query(Task).filter(
+                Task.id.in_(ids), Task.deleted == False).all()  # noqa: E712
+            now = utcnow()
+            uid = get_current_user_id()
+            for task in tasks:
+                existing = {tag.name for tag in task.tags}
+                for name in names:
+                    if name in existing:
+                        continue
+                    tag = self._get_or_create_task_tag(session, name)
+                    session.add(TaskTag(
+                        task_id=task.id, tag_id=tag.id,
+                        created_by_user_id=uid, created_at=now,
+                    ))
+                task.updated_by_user_id = uid
+                task.updated_at = now
+            session.commit()
+            return len(tasks)
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    def remove_tags_from_tasks(self, task_ids: List[int], tag_names) -> int:
+        """从多个任务移除指定标签，返回受影响任务数。"""
+        from shared.infrastructure.user_context import get_current_user_id
+        from task_service.infrastructure.persistence.models import Tag
+        ids = [int(i) for i in (task_ids or [])]
+        names = self._normalize_tag_names(tag_names)
+        if not ids or not names:
+            return 0
+        session = get_db_session()
+        try:
+            tasks = session.query(Task).filter(
+                Task.id.in_(ids), Task.deleted == False).all()  # noqa: E712
+            tag_ids = [row[0] for row in session.query(Tag.id).filter(
+                Tag.name.in_(names)).all()]
+            if tag_ids:
+                session.query(TaskTag).filter(
+                    TaskTag.task_id.in_([t.id for t in tasks]),
+                    TaskTag.tag_id.in_(tag_ids),
+                ).delete(synchronize_session=False)
+            now = utcnow()
+            uid = get_current_user_id()
+            for task in tasks:
+                task.updated_by_user_id = uid
+                task.updated_at = now
+            session.commit()
+            return len(tasks)
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
     def list_case_target_keys(self, task_id: int) -> List[Tuple[str, str]]:
         """任务未移除 TaskCase 行的执行目标键 (target_type, str(target_id))。
 

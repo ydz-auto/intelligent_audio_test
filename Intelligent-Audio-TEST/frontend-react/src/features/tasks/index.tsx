@@ -10,7 +10,7 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChartLine, FileDown, FileUp, Plus } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useCallback } from 'react'
 import { toast } from 'sonner'
 
 import { usePermissions } from '@/application/hooks/use-permissions'
@@ -40,10 +40,9 @@ import { QuickViewDialog } from '@/features/tasks/components/quick-view-dialog'
 import { PublishTaskDialog } from '@/features/tasks/components/publish-task-dialog'
 import { TaskTypeDialog } from '@/features/tasks/components/task-type-dialog'
 import { ReexecuteScopeDialog } from '@/features/tasks/components/reexecute-scope-dialog'
-import {
-  RenameTaskDialog,
-  type RenameTaskTarget,
-} from '@/features/tasks/components/rename-task-dialog'
+import { RenameTaskDialog, type RenameTaskTarget } from '@/features/tasks/components/rename-task-dialog'
+import { TaskTagsDialog } from '@/features/tasks/components/task-tags-dialog'
+import { fetchTagNames } from '@/infrastructure/api/tags-api'
 import { DataExportDialog } from '@/features/tasks/components/data-export-dialog'
 import { DataImportDialog } from '@/features/tasks/components/data-import-dialog'
 import type { ReexecuteActionType } from '@/features/tasks/components/task-row-actions'
@@ -53,6 +52,45 @@ export interface WizardState {
   taskIds?: number[]
 }
 
+/** URL 搜索态（与 routes/_authenticated/tasks/$tab.tsx validateSearch 对齐） */
+interface TasksUrlSearch {
+  page?: number
+  pageSize?: number
+  search?: string
+  status?: string
+  executionStatus?: string
+  evaluationStatus?: string
+  tag?: string | string[]
+  tags?: string[]
+  timeRange?: string
+  startDate?: string
+  endDate?: string
+  ptStatus?: string
+  favorite?: boolean
+  trash?: boolean
+  deviceIds?: string[]
+  caseIds?: string[]
+  wizard?: WizardStepKey
+}
+
+function normalizeTagList(raw: TasksUrlSearch): string[] | undefined {
+  const list = Array.isArray(raw.tags)
+    ? raw.tags
+    : Array.isArray(raw.tag)
+      ? raw.tag
+      : typeof raw.tag === 'string' && raw.tag
+        ? [raw.tag]
+        : []
+  const cleaned = list.map((t) => String(t).trim()).filter(Boolean)
+  return cleaned.length > 0 ? Array.from(new Set(cleaned)) : undefined
+}
+
+function normalizeIdList(raw: string[] | undefined): string[] | undefined {
+  if (!raw || raw.length === 0) return undefined
+  const cleaned = raw.map((v) => String(v).trim()).filter(Boolean)
+  return cleaned.length > 0 ? Array.from(new Set(cleaned)) : undefined
+}
+
 export function TasksPage({ tab }: { tab: TasksTabKey }) {
   const { hasPermission } = usePermissions()
   const navigate = useNavigate()
@@ -60,7 +98,75 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
   const algorithmId = useAlgorithmStore((s) => s.algorithmId)
   const { options: algorithmOptions } = useAlgorithmOptions()
 
-  const [filters, setFilters] = useState<TaskListFilters>({ page: 1, pageSize: 10 })
+  const rawSearch = useSearch({ strict: false }) as TasksUrlSearch
+  const rawSearchKey = JSON.stringify(rawSearch)
+  /** 筛选/分页态统一存 URL search：进入任务详情再返回、刷新或浏览器回退均保留 */
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const filters = useMemo<TaskListFilters>(() => {
+    const raw = JSON.parse(rawSearchKey || '{}') as TasksUrlSearch
+    return {
+      page: typeof raw.page === 'number' ? raw.page : 1,
+      pageSize: typeof raw.pageSize === 'number' ? raw.pageSize : 10,
+      search: raw.search || undefined,
+      executionStatus: raw.executionStatus ?? raw.status ?? null,
+      evaluationStatus: raw.evaluationStatus ?? null,
+      tags: normalizeTagList(raw),
+      timeRange: raw.timeRange ?? 'all',
+      startDate: raw.startDate || undefined,
+      endDate: raw.endDate || undefined,
+      ptStatus: raw.ptStatus ?? null,
+      favorite: raw.favorite ?? false,
+      trash: raw.trash ?? false,
+      deviceIds: normalizeIdList(raw.deviceIds),
+      caseIds: normalizeIdList(raw.caseIds),
+    }
+  }, [rawSearchKey])
+
+  const navigateSearch = useCallback(
+    (patch: Record<string, unknown>, replace = true) => {
+      void navigate({
+        to: '/tasks/$tab',
+        params: { tab },
+        search: (prev) => {
+          const next: Record<string, unknown> = {
+            ...(prev as Record<string, unknown>),
+            ...patch,
+          }
+          for (const key of [
+            'search',
+            'status',
+            'executionStatus',
+            'evaluationStatus',
+            'tag',
+            'tags',
+            'timeRange',
+            'startDate',
+            'endDate',
+            'ptStatus',
+            'favorite',
+            'trash',
+            'deviceIds',
+            'caseIds',
+          ]) {
+            const value = next[key]
+            if (
+              value === undefined ||
+              value === null ||
+              value === '' ||
+              value === false ||
+              (Array.isArray(value) && value.length === 0)
+            ) {
+              delete next[key]
+            }
+          }
+          return next as never
+        },
+        replace,
+      })
+    },
+    [navigate, tab]
+  )
+
   const [quickViewTask, setQuickViewTask] = useState<TaskListItem | null>(null)
   const [typeDialogOpen, setTypeDialogOpen] = useState(false)
   const [publishTask, setPublishTask] = useState<TaskListItem | null>(null)
@@ -78,12 +184,13 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
   const [incrementalImportOpen, setIncrementalImportOpen] = useState(false)
   /** 重命名（INT-1290：行菜单「重命名」→ 名称编辑弹窗） */
   const [renameTask, setRenameTask] = useState<RenameTaskTarget | null>(null)
+  /** 标签编辑/批量管理（单个任务 / 多选任务） */
+  const [tagTasks, setTagTasks] = useState<TaskListItem[] | null>(null)
   /** 日常列表勾选任务 id 集（§3.8.1 工具栏「开始挑选」预选直达阶段 2 的数据源） */
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<number>>(new Set())
 
-  // 页签切换重置筛选（URL 态回归：接线后 page/search/… 进 search，随 useTableUrlState）
+  // 页签切换清空勾选（筛选态由新页签 URL 无筛选自然清空）
   useEffect(() => {
-    setFilters({ page: 1, pageSize: 10 })
     setSelectedTaskIds(new Set())
   }, [tab])
 
@@ -92,8 +199,7 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
    * `/tasks/cherry-picks?wizard=pick|review`，本页消费后立即从 search 清掉，
    * 避免刷新 / 回退时又弹一次向导（replace 不新增历史记录）。
    */
-  const search = useSearch({ strict: false }) as { wizard?: WizardStepKey }
-  const wizardParam = search.wizard
+  const wizardParam = rawSearch.wizard
   useEffect(() => {
     if (tab !== 'cherry-picks' || !wizardParam) return
     if (hasPermission('task:cherry_pick')) setWizard({ step: wizardParam })
@@ -117,14 +223,15 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
     algorithmType: filters.algorithmType ?? algorithmType,
   })
   // 「挑选合并」页签计数 = 两类合并容器总数（§2.3/§11-1；各页签常取，供角标）
-  const cherryContainers = useCherryPickContainers({})
+  const cherryContainers = useCherryPickContainers({ algorithmType })
   const cherryTotal = cherryContainers.data?.total ?? 0
   // 「已发布」页签计数 = published 列表 total（各页签常取，供角标；无权限隐藏页签不取）。
   // 本页签直接复用列表 query 的 total（与列表条数同源，口径一致）；其他页签由独立 count
   // query 提供（per_page=1 取 total，staleTime 与列表 query 对齐）。
   const publishedCountQuery = useQuery({
-    queryKey: ['tasks', 'count', 'published'],
-    queryFn: async () => (await fetchPublishedTaskList({ perPage: 1 })).total,
+    queryKey: ['tasks', 'count', 'published', algorithmType],
+    queryFn: async () =>
+      (await fetchPublishedTaskList({ perPage: 1, algorithmType })).total,
     enabled: hasPermission('published_task:read'),
     staleTime: 15_000,
   })
@@ -146,13 +253,19 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
     [filters]
   )
 
-  /** 标签 facet 数据源：已加载日常任务的标签去重集合（对齐旧 Vue currentTags 口径，替代 mock 静态源） */
+  /** 标签 facet 数据源：全量标签名（GET /tags/names）+ 本页任务标签兜底 */
+  const tagNamesQuery = useQuery({
+    queryKey: ['tags', 'names', 'task-filter'],
+    queryFn: () => fetchTagNames(),
+    enabled: tab === 'daily' && hasPermission('tag:read'),
+    staleTime: 30_000,
+  })
   const tagOptions = useMemo(() => {
     if (tab !== 'daily') return []
-    const set = new Set<string>()
+    const set = new Set<string>(tagNamesQuery.data ?? [])
     ;(items as TaskListItem[]).forEach((t) => t.tags.forEach((tag) => set.add(tag)))
     return Array.from(set).sort()
-  }, [items, tab])
+  }, [items, tab, tagNamesQuery.data])
 
   const handleQuickView = (task: TaskListItem) => {
     setQuickViewTask(task)
@@ -273,9 +386,49 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
     }
   }
 
-  /** 筛选变化/查询：回到第 1 页（分页与筛选共用 queryKey） */
+  /** 筛选变化/查询：回到第 1 页（分页与筛选共用 URL query） */
   const handleFiltersChange = (next: TaskListFilters) => {
-    setFilters({ ...next, page: 1, pageSize: filters.pageSize ?? 10 })
+    navigateSearch({
+      page: 1,
+      pageSize: next.pageSize ?? filters.pageSize ?? 10,
+      search: next.search?.trim() || undefined,
+      status: undefined,
+      tag: undefined,
+      executionStatus: next.executionStatus ?? undefined,
+      evaluationStatus: next.evaluationStatus ?? undefined,
+      tags: next.tags?.length ? next.tags : undefined,
+      timeRange:
+        next.timeRange && next.timeRange !== 'all' ? next.timeRange : undefined,
+      startDate:
+        next.timeRange === 'custom' ? next.startDate || undefined : undefined,
+      endDate: next.timeRange === 'custom' ? next.endDate || undefined : undefined,
+      ptStatus: next.ptStatus && next.ptStatus !== 'all' ? next.ptStatus : undefined,
+      favorite: next.favorite || undefined,
+      trash: next.trash || undefined,
+      deviceIds: next.deviceIds?.length ? next.deviceIds : undefined,
+      caseIds: next.caseIds?.length ? next.caseIds : undefined,
+    })
+  }
+
+  const handleResetFilters = () => {
+    navigateSearch({
+      page: 1,
+      pageSize: filters.pageSize ?? 10,
+      search: undefined,
+      status: undefined,
+      tag: undefined,
+      executionStatus: undefined,
+      evaluationStatus: undefined,
+      tags: undefined,
+      timeRange: undefined,
+      startDate: undefined,
+      endDate: undefined,
+      ptStatus: undefined,
+      favorite: undefined,
+      trash: undefined,
+      deviceIds: undefined,
+      caseIds: undefined,
+    })
   }
 
   const tabCount = (t: TasksTabKey) => {
@@ -373,7 +526,9 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
         <div className='flex h-full min-h-0 flex-col gap-3'>
           <Tabs
             value={tab}
-            onValueChange={(value) => void navigate({ to: '/tasks/$tab', params: { tab: value } })}
+            onValueChange={(value) =>
+              void navigate({ to: '/tasks/$tab', params: { tab: value }, search: {} })
+            }
           >
             <TabsList variant='default' className='max-w-full flex-wrap justify-start'>
               {TASKS_TABS.filter((t) => {
@@ -392,9 +547,10 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
             <TasksFilterToolbar
               tab={tab}
               filters={filters}
+              algorithmType={algorithmType}
               tagOptions={tagOptions}
               onChange={handleFiltersChange}
-              onReset={() => setFilters({ page: 1, pageSize: filters.pageSize ?? 10 })}
+              onReset={handleResetFilters}
               onSearch={() => listQuery.refetch()}
               isFiltered={isFiltered}
               onStartPick={handleStartPick}
@@ -412,6 +568,7 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
             ) : tab === 'cherry-picks' ? (
               <CherryPickTab
                 wizard={wizard}
+                algorithmType={algorithmType}
                 onWizardOpen={(step, taskIds) => setWizard({ step, taskIds })}
                 onWizardClose={() => setWizard(null)}
               />
@@ -428,6 +585,8 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
                 onJoinPick={handleJoinPick}
                 onReexecute={handleReexecute}
                 onRename={handleRename}
+                onEditTags={(task) => setTagTasks([task])}
+                onManageTags={(tasks) => setTagTasks(tasks)}
                 onExport={handleExport}
                 onCompare={handleCompare}
                 selected={selectedTaskIds}
@@ -443,8 +602,8 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
             total={total}
             page={filters.page ?? 1}
             pageSize={filters.pageSize ?? 10}
-            onPageChange={(page) => setFilters((prev) => ({ ...prev, page }))}
-            onPageSizeChange={(pageSize) => setFilters((prev) => ({ ...prev, pageSize, page: 1 }))}
+            onPageChange={(page) => navigateSearch({ page }, false)}
+            onPageSizeChange={(pageSize) => navigateSearch({ pageSize, page: 1 }, false)}
           />
         )}
       </SectionPageLayout.Content>
@@ -473,6 +632,13 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
         open={renameTask != null}
         onOpenChange={(open) => !open && setRenameTask(null)}
         task={renameTask}
+      />
+      <TaskTagsDialog
+        open={tagTasks != null}
+        onOpenChange={(open) => {
+          if (!open) setTagTasks(null)
+        }}
+        tasks={tagTasks ?? []}
       />
       <DataExportDialog
         open={exportTasks != null}

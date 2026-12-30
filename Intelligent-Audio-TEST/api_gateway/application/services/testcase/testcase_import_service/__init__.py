@@ -507,7 +507,8 @@ class TestCaseImportService:
     def _create_cases_from_rows(test_cases_data,
                                 on_duplicate=DEFAULT_DUPLICATE_STRATEGY,
                                 audio_remap=None,
-                                audio_receipt=None):
+                                audio_receipt=None,
+                                default_algorithm_type=None):
         """从行数据创建/覆盖/跳过/另存副本用例。
 
         `audio_remap`（INT-2215）：包内音频 → 目标库 id 映射。**必须在行级校验
@@ -539,7 +540,11 @@ class TestCaseImportService:
                     skipped_count += 1
                     continue
 
-                tc_payload = TestCaseImportService._build_case_payload(case_data, group)
+                if default_algorithm_type:
+                    tc_payload = TestCaseImportService._build_case_payload(
+                        case_data, group, default_algorithm_type=default_algorithm_type)
+                else:
+                    tc_payload = TestCaseImportService._build_case_payload(case_data, group)
                 case_id = TestCaseImportService._persist_case(
                     tc_payload, existing_tc, on_duplicate, group)
 
@@ -743,7 +748,7 @@ class TestCaseImportService:
                     f"第{idx + 1}行: 第{round_number}轮参考参数恢复异常: {e}")
 
     @staticmethod
-    def _build_case_payload(case_data, group):
+    def _build_case_payload(case_data, group, default_algorithm_type=None):
         """构建用例创建/更新的 payload"""
         config = case_data.get('config') or {}
         merged_config = config.copy() if isinstance(config, dict) else {}
@@ -768,8 +773,9 @@ class TestCaseImportService:
             payload['tags'] = tag_names
         if case_data.get('algorithm_params'):
             payload['algorithm_params'] = case_data['algorithm_params']
-        if case_data.get('algorithm_type'):
-            payload['algorithm_type'] = case_data['algorithm_type']
+        algorithm_type = case_data.get('algorithm_type') or default_algorithm_type
+        if algorithm_type:
+            payload['algorithm_type'] = algorithm_type
         # 评估策略引用（strategy_id/overrides）不随包迁移：跨环境策略 id 不存在
         # 会导致写入失败，config 中已带物化后的维度/噪声结果。
         return payload
@@ -883,9 +889,13 @@ class TestCaseImportService:
                 audio_receipt = {}
 
             on_duplicate = TestCaseImportService._read_duplicate_strategy()
+            default_algorithm_type = (
+                (request.form.get('default_algorithm_type') or '').strip() or None
+            )
             imported_count, updated_count, skipped_count, copied_count, errors = \
                 TestCaseImportService._create_cases_from_rows(
-                    test_cases_data, on_duplicate, audio_remap, audio_receipt)
+                    test_cases_data, on_duplicate, audio_remap, audio_receipt,
+                    default_algorithm_type=default_algorithm_type)
             return TestCaseImportService._generate_import_report(
                 imported_count, updated_count, skipped_count, copied_count,
                 errors, audio_receipt)

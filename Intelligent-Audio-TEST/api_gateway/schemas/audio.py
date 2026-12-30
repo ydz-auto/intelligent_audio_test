@@ -221,6 +221,7 @@ class URLImportRequest(APIModel):
     url: str = Field(...)
     relative_path: Optional[str] = Field(None)
     audio_type: Optional[str] = Field('dry')
+    algorithm_type: Optional[str] = Field(None, description='关联算法类型（写入音频算法关联）')
 
 
 class ConvertFormatRequest(APIModel):

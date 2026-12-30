@@ -34,6 +34,7 @@ export function TaskBulkActions({
   trash,
   onBatchPublish,
   onJoinPick,
+  onManageTags,
   onExport,
   onCompare,
 }: {
@@ -44,6 +45,8 @@ export function TaskBulkActions({
   onBatchPublish?: (tasks: TaskListItem[]) => void
   /** 加入挑选（§2.2 裁定②：打开挑选向导并预选该批任务，等价旧「合并任务」入口） */
   onJoinPick?: (tasks: TaskListItem[]) => void
+  /** 批量管理标签 */
+  onManageTags?: (tasks: TaskListItem[]) => void
   /** 导出数据 → §5.12 导出弹窗 */
   onExport: (tasks: TaskListItem[]) => void
   /** 任务对比（≥2）：生成对比报告后跳转报告页（INT-932 接线；未传回落 toast） */
@@ -209,6 +212,15 @@ export function TaskBulkActions({
                   </TooltipTrigger>
                   <TooltipContent>仅已完成/执行失败/已停止的终态任务可挑选（等价旧「合并任务」）</TooltipContent>
                 </Tooltip>
+              )}
+              {hasPermission('task:update') && onManageTags && (
+                <Button
+                  size='sm'
+                  variant='outline'
+                  onClick={() => onManageTags(selectedTasks)}
+                >
+                  管理标签
+                </Button>
               )}
               {hasPermission('task:export') && (
                 <Button

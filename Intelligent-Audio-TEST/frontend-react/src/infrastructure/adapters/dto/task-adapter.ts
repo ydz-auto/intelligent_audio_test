@@ -150,6 +150,7 @@ export function toTaskListItem(dto: TaskListItemDto): TaskListItem {
     createdAt: dto.created_at,
     updatedAt: dto.updated_at,
     isFavorite: dto.is_favorite,
+    favoriteUserIds: dto.favorite_user_ids ?? [],
     isCherryPick,
     mergeType: toMergeType(dto),
     sourceTaskCount: dto.source_task_count ?? (sourceTasks.length || null),

@@ -48,6 +48,8 @@ export interface TaskListItemDto {
   created_at: string | null
   updated_at: string | null
   is_favorite: boolean | null
+  /** 收藏全局可见：收藏该任务的所有用户 ID */
+  favorite_user_ids?: number[]
   /** INT-339：挑选合并容器标记（专有关系表存在性判定，§5.4） */
   is_cherry_pick?: boolean | null
   /** INT-577：合并方式（whole=整任务合并 / picked=结果挑选；普通任务后端省略该键） */

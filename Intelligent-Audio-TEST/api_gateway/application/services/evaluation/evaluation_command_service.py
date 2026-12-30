@@ -453,6 +453,7 @@ class EvaluationCommandService:
             return error_response(f"数据验证失败: {str(e)}")
 
         update_existing = req.update_existing
+        default_algorithm_type = (req.default_algorithm_type or '').strip() or None
 
         try:
             if file.filename.endswith('.xlsx') or file.filename.endswith('.xls'):
@@ -541,6 +542,21 @@ class EvaluationCommandService:
                         # 显式「主」行 / 子标记但解析不到父维度的兜底：均按主维度落库
                         # （对齐旧库语义与 update 路径的层级同步）
                         data["dimension_type"] = 'main'
+                    # 新建主维度缺省关联全局算法（文件不含关联算法列时兜底）
+                    if data.get('dimension_type') == 'main' and default_algorithm_type:
+                        raw_weight = row.get('权重', row.get('weight'))
+                        try:
+                            algo_weight = (
+                                1.0 if raw_weight is None or pd.isna(raw_weight)
+                                else float(raw_weight)
+                            )
+                        except (TypeError, ValueError):
+                            algo_weight = 1.0
+                        data["associated_algorithms"] = [{
+                            'algorithm_type': default_algorithm_type,
+                            'is_default': True,
+                            'weight': algo_weight,
+                        }]
                     data = {k: v for k, v in data.items() if v is not None}
                     create_result = _evaluation_acl.create_dimension(data)
                     if create_result.get('success'):

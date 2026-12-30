@@ -301,8 +301,15 @@ export function useEvaluationImportExport() {
   }
 
   const importMutation = useMutation({
-    mutationFn: ({ file, updateExisting }: { file: File; updateExisting: boolean }) =>
-      importEvaluationDimensions(file, updateExisting),
+    mutationFn: ({
+      file,
+      updateExisting,
+      defaultAlgorithmType,
+    }: {
+      file: File
+      updateExisting: boolean
+      defaultAlgorithmType?: string | null
+    }) => importEvaluationDimensions(file, updateExisting, defaultAlgorithmType),
     onSuccess: invalidate,
   })
 

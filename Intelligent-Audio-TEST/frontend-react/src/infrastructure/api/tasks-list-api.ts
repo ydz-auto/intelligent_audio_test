@@ -49,6 +49,13 @@ export interface TaskListQuery {
   favorite?: boolean
   trash?: boolean
   algorithmType?: string | null
+  /** 自定义时间范围（YYYY-MM-DD；含首尾自然日） */
+  startDate?: string
+  endDate?: string
+  /** 被测设备 ID（OR） */
+  deviceIds?: string[]
+  /** 被测用例 ID（OR） */
+  caseIds?: string[]
   /** 中止信号（INT-1627：弹窗内加载超时/关闭时取消在途请求，不占网关线程） */
   signal?: AbortSignal
 }
@@ -71,6 +78,15 @@ export async function fetchTaskList(
   // INT-141：收藏 / 回收站过滤（同名透传；后端 TaskListQuery.favorite/deleted）
   if (query.favorite) params.favorite = true
   if (query.trash) params.deleted = true
+  // 标签 / 被测设备 / 被测用例筛选（逗号分隔多值，后端拆分为列表）
+  const tags = query.tags?.filter(Boolean) ?? []
+  if (tags.length > 0) params.tags = tags.join(',')
+  const deviceIds = query.deviceIds?.filter(Boolean) ?? []
+  if (deviceIds.length > 0) params.device_ids = deviceIds.join(',')
+  const caseIds = query.caseIds?.filter(Boolean) ?? []
+  if (caseIds.length > 0) params.case_ids = caseIds.join(',')
+  if (query.startDate) params.start_date = query.startDate
+  if (query.endDate) params.end_date = query.endDate
 
   const dto = await request<PaginatedDto<TaskListItemDto>>(
     'GET',
@@ -78,13 +94,7 @@ export async function fetchTaskList(
     undefined,
     { params, signal: query.signal }
   )
-  const items = toTaskListPage(dto)
-  // tags 后端 TaskListQuery 未支持（无 tags 参数）：在返回页上近似过滤（分页下仅对当前页生效）
-  const tags = query.tags?.filter(Boolean)
-  if (tags && tags.length > 0) {
-    items.items = items.items.filter((t) => tags.every((tag) => t.tags.includes(tag)))
-  }
-  return items
+  return toTaskListPage(dto)
 }
 
 /** 已发布任务列表（keyword/status 服务端筛选；per_page 默认 100；type 维度已移除——INT-1241） */
@@ -94,6 +104,9 @@ export async function fetchPublishedTaskList(
     ptStatus?: string | null
     page?: number
     perPage?: number
+    startDate?: string
+    endDate?: string
+    algorithmType?: string | null
   } = {}
 ): Promise<{ items: PublishedTaskItem[]; total: number }> {
   const params: Record<string, unknown> = {
@@ -102,6 +115,9 @@ export async function fetchPublishedTaskList(
   }
   if (query.search) params.keyword = query.search
   if (query.ptStatus && query.ptStatus !== 'all') params.status = query.ptStatus
+  if (query.algorithmType) params.algorithm_type = query.algorithmType
+  if (query.startDate) params.start_date = query.startDate
+  if (query.endDate) params.end_date = query.endDate
 
   const dto = await request<PaginatedDto<PublishedTaskItemDto>>(
     'GET',
@@ -150,10 +166,11 @@ export async function publishTask(input: PublishTaskInput): Promise<{ id: number
 
 /** 合并任务列表（GET /tasks?merged=true；整任务合并容器数据源） */
 export async function fetchMergedTaskList(
-  query: { search?: string } = {}
+  query: { search?: string; algorithmType?: string | null } = {}
 ): Promise<{ items: CherryPickContainer[]; total: number }> {
   const params: Record<string, unknown> = { page: 1, per_page: 100, merged: true }
   if (query.search) params.search = query.search
+  if (query.algorithmType) params.algorithm_type = query.algorithmType
   const dto = await request<PaginatedDto<TaskListItemDto>>(
     'GET',
     '/tasks',
@@ -168,10 +185,11 @@ export async function fetchMergedTaskList(
 
 /** 挑选合并任务列表（GET /tasks?cherry_pick=true；INT-339 §8 契约） */
 export async function fetchCherryPickList(
-  query: { search?: string } = {}
+  query: { search?: string; algorithmType?: string | null } = {}
 ): Promise<{ items: CherryPickTask[]; total: number }> {
   const params: Record<string, unknown> = { page: 1, per_page: 100, cherry_pick: true }
   if (query.search) params.search = query.search
+  if (query.algorithmType) params.algorithm_type = query.algorithmType
   const dto = await request<PaginatedDto<TaskListItemDto>>(
     'GET',
     '/tasks',

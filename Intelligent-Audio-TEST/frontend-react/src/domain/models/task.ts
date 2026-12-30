@@ -67,6 +67,8 @@ export interface TaskListItem {
   createdAt: string | null
   updatedAt: string | null
   isFavorite: boolean | null
+  /** 收藏全局可见：收藏该任务的所有用户 ID */
+  favoriteUserIds?: number[]
   /** 挑选合并容器标记（TaskCherryPickRelation 存在性判定，INT-339） */
   isCherryPick: boolean
   /** 合并方式（whole=整任务合并 / picked=结果挑选；普通任务 null，INT-577） */
