@@ -114,7 +114,8 @@ export function GeneralError({
 
   if (chunkError) {
     return (
-      <div
+      <main
+        id='content'
         className={cn(
           'flex h-svh w-full items-center justify-center',
           className
@@ -138,7 +139,7 @@ export function GeneralError({
             </Button>
           }
         />
-      </div>
+      </main>
     )
   }
   const isRateLimited = status === 429
@@ -146,7 +147,7 @@ export function GeneralError({
   const description = isRateLimited ? '请稍候再试。' : '请稍后再试。'
 
   return (
-    <div className={cn('h-svh w-full', className)}>
+    <main id='content' className={cn('h-svh w-full', className)}>
       <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
         {!minimal && (
           <h1 className='text-[7rem] leading-tight font-bold'>
@@ -169,6 +170,6 @@ export function GeneralError({
           </div>
         )}
       </div>
-    </div>
+    </main>
   )
 }

@@ -19,7 +19,7 @@ export default function Home() {
   return (
     <div className='bg-background min-h-svh'>
       <PublicHeader />
-      <main>
+      <main id='content'>
         <HeroSection />
         <QuickStartSection />
         <WhyChooseUsSection />

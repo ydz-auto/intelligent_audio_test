@@ -213,7 +213,7 @@ export interface TaskDetailData {
   /**
    * 创建人用户 id（INT-2446：后端 TaskDetailData.created_by_user_id）。
    * 详情接口只回 id、不回姓名，显示名由 application 层查用户详情解析；
-   * 解析失败时页面回退「用户 #id」，不得写死人名。
+   * 解析失败时页面回退「未知用户」，不得写死人名、不暴露内部用户 id 拼接。
    */
   createdByUserId: number | null
   /** 关联资源摘要（详情卡信息格补充，mock 口径派生） */

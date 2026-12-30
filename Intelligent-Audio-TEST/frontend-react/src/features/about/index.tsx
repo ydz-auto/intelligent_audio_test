@@ -25,7 +25,7 @@ function AboutLayout({
     <div className='bg-background min-h-svh'>
       <PublicHeader />
       {showMainContainer !== false ? (
-        <main className='container px-4 py-6 pt-20'>{children}</main>
+        <main id='content' className='container px-4 py-6 pt-20'>{children}</main>
       ) : (
         children
       )}

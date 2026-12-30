@@ -407,7 +407,7 @@ export function AiChatPage({ initialContext }: AiChatPageProps) {
   } as const
 
   return (
-    <div className='relative flex size-full min-h-0 overflow-hidden'>
+    <main id='content' className='relative flex size-full min-h-0 overflow-hidden'>
       {historyOpen && (
         <ConversationHistory
           activeSessionId={agentSessionId}
@@ -620,6 +620,6 @@ export function AiChatPage({ initialContext }: AiChatPageProps) {
         onOpenChange={setProviderManagerOpen}
         open={providerManagerOpen}
       />
-    </div>
+    </main>
   )
 }

@@ -9,6 +9,7 @@
 import { ShieldCheck, Sparkles } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 
+import { UserDisplayName } from '@/components/common/user-display-name'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -119,7 +120,12 @@ export function ReviewHistoryDrawer({
                     <div className='flex flex-wrap items-center gap-2'>
                       <span className='font-mono tabular-nums'>{formatTime(item.createdAt)}</span>
                       <span className='text-muted-foreground'>
-                        操作人 {item.createdByUserId ? `用户 #${item.createdByUserId}` : '—'}
+                        操作人{' '}
+                        {item.createdByUserId != null ? (
+                          <UserDisplayName userId={item.createdByUserId} />
+                        ) : (
+                          '—'
+                        )}
                       </span>
                       <Badge variant='outline' className='text-[10px]'>
                         {fieldBadge(item.fieldName)}

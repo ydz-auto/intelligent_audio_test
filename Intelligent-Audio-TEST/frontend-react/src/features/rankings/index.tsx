@@ -96,7 +96,7 @@ export function RankingsPage() {
   return (
     <div className='bg-background min-h-svh'>
       <PublicHeader />
-      <div className='relative'>
+      <main id='content' className='relative'>
         {/* 背景光晕层（163° 主绿 / 200° 青蓝 / 280° 点缀；底部渐隐，照 newAPI index.tsx:95-108） */}
         <div
           aria-hidden='true'
@@ -162,7 +162,7 @@ export function RankingsPage() {
             isLoading={compute.isPending}
           />
         </PageTransition>
-      </div>
+      </main>
       <PublicFooter />
     </div>
   )

@@ -91,7 +91,7 @@ export function ReportViewBody({
       />
 
       <div className='mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_220px]'>
-        <main className='min-w-0 space-y-6'>
+        <main id='content' className='min-w-0 space-y-6'>
           {report.type === 'benchmark' && (
             <BenchmarkRankingBlock reportId={report.id} reportName={report.name} />
           )}

@@ -2,6 +2,8 @@
  * 用例行标签徽章（11_用例域.md §3.3 标签列 + INT-487 按分类呈现）：
  * 依 TagItem.categoryName 分组着色、分类名小字角标；分类色值走标签 color 字段
  * （数据驱动色，非主题色——Badge 内联 style backgroundColor 照规范 §6 口径）。
+ * 未登记到标签表 / 缺 color 的标签回退主题语义 token（--muted-foreground），
+ * 不再硬编码低对比灰色 #94a3b8（浅色下 2.43:1 < WCAG AA，E2E-KNOWN-007）。
  * 展示最多 2 个 + 「+N」tooltip 全量（BadgeListCell 语义）。
  */
 import { Badge } from '@/components/ui/badge'
@@ -13,6 +15,15 @@ import {
 } from '@/components/ui/tooltip'
 import type { TagItem } from '@/domain/models/testTag'
 
+/** 标签缺 color 时的回退色：主题语义 token，深浅色下文字对比度均满足 WCAG AA */
+export const TAG_FALLBACK_COLOR = 'var(--muted-foreground)'
+
+/** 数据驱动 hex 色按旧口径追加 alpha；主题 token 走 color-mix 派生淡底/描边 */
+function withAlpha(color: string, hexAlpha: string, percent: string): string {
+  if (color.startsWith('#')) return `${color}${hexAlpha}`
+  return `color-mix(in srgb, ${color} ${percent}, transparent)`
+}
+
 /** 单枚标签徽章（数据驱动色 + 分类角标） */
 export function TagBadge({
   tag,
@@ -21,15 +32,15 @@ export function TagBadge({
   tag: TagItem
   className?: string
 }) {
-  const color = tag.color ?? '#94a3b8'
+  const color = tag.color?.trim() || TAG_FALLBACK_COLOR
   return (
     <Badge
       variant='outline'
       className={cn('h-5 gap-1 rounded-md px-1.5', className)}
       title={`${tag.name} · 分类：${tag.categoryName ?? '未分类'}`}
       style={{
-        backgroundColor: `${color}1a`,
-        borderColor: `${color}40`,
+        backgroundColor: withAlpha(color, '1a', '10%'),
+        borderColor: withAlpha(color, '40', '25%'),
         color,
       }}
     >
@@ -64,7 +75,7 @@ export function TagCell({
       id: -1,
       name,
       description: null,
-      color: '#94a3b8',
+      color: null,
       categoryId: null,
       categoryName: null,
       createdAt: null,

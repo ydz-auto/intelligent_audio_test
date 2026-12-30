@@ -1,13 +1,14 @@
 /**
  * 任务信息卡（09_任务域.md §4.2，Card）。
  * 头行：任务名 + 双状态徽章 + 创建时间 + 创建人（INT-2446：真实创建人，取
- * created_by_user_id 经 application 层解析的显示名，未解析到回退「用户 #id」）；
+ * created_by_user_id 经 application 层解析的显示名，未解析到回退「未知用户」）；
  * 信息网格 `grid gap-4 sm:grid-cols-3 lg:grid-cols-4`（label text-xs muted + 值 text-sm font-medium tabular-nums）；
  * 标签行：label「标签」+ BadgeListCell（空态给带标签名的「—」，不裸露无归属短横线）。
  */
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { CopyButton } from '@/components/copy-button'
+import { UNKNOWN_USER_LABEL } from '@/components/common/user-display-name'
 import { StatusBadge } from '@/features/dashboard/components/ui/status-badge'
 import type { TaskDetailData } from '@/domain/models/task'
 import {
@@ -41,7 +42,7 @@ export function TaskInfoCard({
   detail: TaskDetailData
   /**
    * 创建人显示名（application 层 useUserDisplayName 经 GET /auth/users/{id} 解析）。
-   * 未传 / 未解析到（无 user:read 或用户已删）→ 回退「用户 #id」；id 也为空 → 「—」。
+   * 未传 / 未解析到（无 user:read 或用户已删）→ 回退「未知用户」；id 也为空 → 「—」。
    */
   createdByName?: string | null
   /** 头行附加内容（容器信息头徽章组，§5.5.2 ②；非容器不传） */
@@ -52,7 +53,7 @@ export function TaskInfoCard({
   const creatorLabel =
     detail.createdByUserId == null
       ? '—'
-      : createdByName?.trim() || `用户 #${detail.createdByUserId}`
+      : createdByName?.trim() || UNKNOWN_USER_LABEL
 
   return (
     <Card size='sm' className='gap-3 py-3'>

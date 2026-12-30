@@ -101,7 +101,7 @@ describe('CaseCard', () => {
     expect(screen.getByText('语种')).toBeInTheDocument()
   })
 
-  it('次行展示创建人 / 更新人（接口只回 user_id，姓名未解析时回退「用户#id」）', () => {
+  it('次行展示创建人 / 更新人（接口只回 user_id，姓名未解析时回退「未知用户」）', () => {
     renderCard(
       <CaseCard
         caseItem={makeCase({ createdByUserId: 7, updatedByUserId: 8 })}
@@ -111,8 +111,8 @@ describe('CaseCard', () => {
       />
     )
     expect(screen.getByText(/创建人/)).toBeInTheDocument()
-    expect(screen.getByText('用户#7')).toBeInTheDocument()
-    expect(screen.getByText('用户#8')).toBeInTheDocument()
+    expect(screen.getAllByText('未知用户')).toHaveLength(2)
+    expect(screen.queryByText(/用户 ?#/)).toBeNull()
   })
 
   it('INT-1687：算法名未命中真实选项时不显示类型码（徽章整枚不渲染）', () => {
@@ -209,7 +209,9 @@ describe('CaseCard', () => {
     expect(
       screen.getByText(new RegExp(`删除时间 ${expectedLocal('2026-10-10 14:20')}`))
     ).toBeInTheDocument()
-    expect(screen.getByText(/删除人 用户#1001/)).toBeInTheDocument()
+    expect(screen.getByText(/删除时间/)).toBeInTheDocument()
+    expect(screen.getByText('未知用户')).toBeInTheDocument()
+    expect(screen.queryByText(/用户 ?#1001/)).toBeNull()
     expect(screen.getByLabelText('恢复用例')).toBeInTheDocument()
     expect(screen.getByLabelText('彻底删除（不可恢复）')).toBeInTheDocument()
     expect(screen.queryByLabelText('编辑用例')).not.toBeInTheDocument()

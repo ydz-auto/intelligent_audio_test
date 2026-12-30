@@ -1,7 +1,7 @@
 /**
  * 任务复核历史抽屉（19 规范 §3.4，Sheet sm:max-w-lg）。
  * 数据源 GET /tasks/results/{task_id}/review-history（task:read；多次复核追加不覆盖）。
- * 行 = 时间（mono）+ 操作人（用户 #id，AUTH_MODE=off 显「—」）+ 用例名 + 字段徽章
+ * 行 = 时间（mono）+ 操作人（用户显示名，无法解析显「未知用户」；缺 id 显「—」）+ 用例名 + 字段徽章
  *   + 改判 {原值} → {新值}（mono，destructive 箭头）+ 备注（截断 Tooltip）。
  * 空态「暂无复核记录」；加载 Skeleton。单条复核弹窗「查看复核历史」link 复用（按 resultId 过滤）。
  */
@@ -9,6 +9,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { History } from 'lucide-react'
 
 import { useScopedReviewHistory } from '@/application/tasks/useReview'
+import { UserDisplayName } from '@/components/common/user-display-name'
 import { Badge } from '@/components/ui/badge'
 import {
   Sheet,
@@ -103,7 +104,12 @@ export function ReviewHistoryDrawer({
                         {formatDateTime(item.createdAt)}
                       </span>
                       <span className='text-muted-foreground'>
-                        操作人 {item.createdByUserId != null ? `用户 #${item.createdByUserId}` : '—'}
+                        操作人{' '}
+                        {item.createdByUserId != null ? (
+                          <UserDisplayName userId={item.createdByUserId} />
+                        ) : (
+                          '—'
+                        )}
                       </span>
                       {/* 长用例名（实测 80 字 ≈ 578px > 抽屉 512px）不得溢出抽屉：截断 + Tooltip 全文 */}
                       <Tooltip>

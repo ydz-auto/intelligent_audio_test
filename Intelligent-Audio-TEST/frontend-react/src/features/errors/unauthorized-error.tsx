@@ -25,7 +25,7 @@ export function UnauthorizedError() {
   const navigate = useNavigate()
   const { history } = useRouter()
   return (
-    <div className='h-svh'>
+    <main id='content' className='h-svh'>
       <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
         <h1 className='text-[7rem] leading-tight font-bold'>401</h1>
         <span className='font-medium'>请先登录</span>
@@ -42,6 +42,6 @@ export function UnauthorizedError() {
           </Button>
         </div>
       </div>
-    </div>
+    </main>
   )
 }
