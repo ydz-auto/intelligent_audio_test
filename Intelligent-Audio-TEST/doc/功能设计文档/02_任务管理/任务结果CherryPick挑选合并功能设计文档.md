@@ -489,7 +489,7 @@ from ids left join test_cases c on c.id = ids.test_case_id;
 - 复核合并：**四步向导**（挑选→购物车→复核→下单）；复核为独立步骤（preview 摘要 3 StatBadge + 失效/重复/配置不一致 Alert + 可编辑）；下单三出口沿用（合并生成新任务[默认]/重新执行/重新评估）+ configInconsistent 强制确认。
 - **页面文案一律中文**（负责人 2026-10-14：站内不出现 "Cherry-Pick" 字样，如「挑选」「加入购物车」「下单」；接口路径除外）。
 - 下单成功 → 购物车出清 → 按出口跳转（新任务详情 / 重执行任务 / 重新评估进度）→ 合并出口引导手动生成报告。
-- RBAC（18 号规范 §8）：admin/tester 全链可用；algo_engineer 页签列表只读可见、挑选合并写链整链隐藏、购物车角标可看只读；device_admin/guest 整页隐藏。
+- RBAC（18 号规范 §8，按数据库/种子实际权限同步）：`admin` 经 `*` 通配全链可用；`tester` / `test_manager` / `algo_engineer` / `dev_manager` 均持有 `task:read`、`task:cherry_pick`、`task:merge`、`task:execute`、`task:batch` 等任务写权限（后端只按权限码放行，不会按角色名隐藏写链）；`project_manager` 仅有 `task:read`（只读可见）；`device_admin` / `guest` 无 `task:read`（整页隐藏）。前端若需对 `algo_engineer` 做只读/写链隐藏展示，须按实际 DB 权限调整，不能假设其无写权限。
 
 ## 10. 异常处理
 
@@ -549,6 +549,7 @@ from ids left join test_cases c on c.id = ids.test_case_id;
   数据源全部既有表，无新表、无新服务；每页一次 TestCase 批量查询（joinedload group/tags）+ 一次音频 gRPC 批量，无多余请求；容器任务（INT-657）命中行按 `result.test_case_id` 取元信息天然覆盖；网关 `list_candidates` 直返 `data` 透传（无响应模型过滤），分页 per_page≤200 语义不变。
   实现演进裁定：设计 §11-7 的 `category` 不属候选行字段——标签分类/色值由前端标签注册表（`TagItem.categoryName`）解析，与用例管理列表一致；`duration` 不读 `config.duration`（共享库 579 用例实测 config 无顶层 duration 键），按 `total_duration` 同源口径累加；字段命名保持 `duration`（设计口径），前端 adapter 桥接 `duration→totalDuration` 供 `SubViewCaseItem`/`CaseCard` 消费。旧 Vue `frontend/src/infrastructure/api/cherryPickApi.ts` `PickCandidate` 接口补 5 字段（toCamel 自动转换，契约对齐）；React 三视图/购物车分组·标签组织消费随 UX 项目接线卡（INT-1127/1128/1129）适配。
 - **2026-10-17（INT-577 实施）**：专项交互规范《18_挑选合并功能交互重设计.md》（INT-576）为唯一交互口径，本卡在 V9.7.31（Vue3 + 后端微服务）落地——页签三页签终态（「合并」收编，推翻 INT-400 #13 四页签）；批量「合并任务」钮撤销为「加入挑选」（任务级整任务加购）；四步向导（复核独立步骤）+ 多级挑选树（R1-R10）+ 购物车树形分组/移除矩阵；后端统一容器列表（`merge_type` + merged ∪ cherry_pick 并集 + stats 计数）、候选行补 case/device/api/result_type、`select-all`、购物车快照补 `source_result_type`；任务级挑选不标记源任务 merged（存量历史容器除外）；algo_engineer 只读可见、写链隐藏；筛选会话级记忆不持久化。
+- **2026-12-30 口径同步**：按数据库/种子实际权限，`algo_engineer` / `dev_manager` 持有 `task:cherry_pick`、`task:merge`、`task:execute` 等任务写权限，后端只按权限码鉴权、不按角色名隐藏写链；上条“algo_engineer 只读可见、写链隐藏”为当时前端口径记录，前端只读展示需按实际 DB 权限调整。
 - **2026-10-14 前向可行性评审修正**（方案一致性审计员评审，规划师落文档）：①任务分类标识弃用 `type=cherry_pick`（task.type 已物理删除），改为专有关系表存在性判定 + `cherry_pick=true` 列表参数（§5.4）；②§2 对现有合并的描述修正为 V9.7.31 实际实现（容器任务+关系展开引用，不搬结果）；③页签计数修正为现有四页签基础上新增（五页签）；④§10 状态限制措辞改显式终态集合。
 - **滞后回写待办**：任务合并功能设计文档.md 仍为 V9.7.10 旧内容（含已失效的 backend/blueprints 代码段），需按 V9.7.31 实现整体回写——不阻塞本功能，另行开卡。
 - **2026-10-15 负责人三拍板定稿（INT-400 #14）**：①引用方案（方案 A）；②仅终态可挑（执行中边跑边挑不做）；③跨任务配置不一致强制确认提示——§5.1/§5.2/§10/§11 已同步修正。同日 INT-400 #13 收藏收编裁定：任务列表取消独立收藏页签（收编为工具条筛选），本功能页签定稿四页签（§9 已修正）。

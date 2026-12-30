@@ -3,6 +3,8 @@
 > 本文档定义智能语音测试平台的 RBAC（Role-Based Access Control）角色与权限划分方案，作为认证鉴权落地的依据。
 >
 > 关联文档：[oauth.md](./oauth.md)（认证方案设计）、[系统架构.md](./系统架构.md)、数据模型 [auth_service/infrastructure/persistence/models/user_models.py](../auth_service/infrastructure/persistence/models/user_models.py)
+>
+> **当前口径与同步说明（2026-12-30）**：本平台 RBAC 以数据库 `roles` / `permissions` / `role_permissions` 为唯一事实源，当前与 `scripts/seed_data.json`（2026-12-11 只读导出快照 + `b802ce33b` 为 `device_admin` 新增 `algorithm:read`）逐项一致：8 个系统角色、134 个权限点、528 条 `role_permissions`。旧文档中「4/5 个角色」「`algo_engineer` 只读观察（不可执行测试/设备操作）」「`tester` 不含算法定义管理」等描述与实际库不符，已按实际矩阵同步（详见 §2、§4.1、§4.2）。`algo_engineer` 实际持有 `task:execute` 及设备/SPL 等写权限（108 项），**不是只读观察角色**；后端执行类端点只认 `task:execute`（本次不改后端口径），前端 `role.ts` 的静态权限表由前端按 DB 实际值同步，前端只读观察逻辑也需按实际权限调整。
 
 ## 一、现状与目标
 
@@ -19,20 +21,23 @@
 ### 1.2 目标
 
 - 为系统所有 REST 端点定义清晰的权限点
-- 划分 4 个系统内置角色：`admin` / `tester` / `algo_engineer` / `device_admin`，覆盖测试工程师、测试主管、算法工程师、质量负责人、设备管理员 5 个业务角色
+- 划分 8 个系统内置角色：`admin` / `tester` / `algo_engineer` / `device_admin` / `guest` / `test_manager` / `project_manager` / `dev_manager`，覆盖测试工程师、测试主管、测试经理、算法工程师、质量负责人、开发经理、设备管理员、项目经理、游客等业务角色
 - 提供权限点 → 角色 → 端点的完整映射表，供落地实现参考
 
 ## 二、角色定义
 
-角色划分对齐测试工程师、测试主管、算法工程师、质量负责人、设备管理员 5 个业务角色，合并职责相近的为 4 个系统内置角色：
+角色划分对齐测试工程师、测试经理/测试主管、算法工程师、开发经理、质量负责人、设备管理员、项目经理、游客等业务角色，共 8 个系统内置角色；下表权限范围按 §4.1 实际矩阵描述（角色 id 与库/种子一致）：
 
-| 角色 | name | 对应业务角色 | 说明 | is_system |
-|---|---|---|---|---|
-| 超级管理员 | `admin` | — | 拥有所有权限，可管理用户/角色/权限 | `true` |
-| 测试工程师 | `tester` | 测试工程师 + 测试主管 | 可执行测试、管理用例/音频/任务/报告等业务资源，支持 Solo 模式批量操作，不含设备管理和用户角色管理 | `true` |
-| 算法工程师 | `algo_engineer` | 算法工程师 + 质量负责人 | 可查看报告、结果对比、趋势分析、报告发布、算法配置管理、任务执行只读观察（不可执行测试/设备操作） | `true` |
-| 设备管理员 | `device_admin` | 设备管理员 | 可管理被测设备/播放设备/SPL 校准/驱动生成，不可管理用例/任务/报告 | `true` |
-| 游客 | `guest` | — | 只读访问报告和首页统计，不可看日志、不可执行任何写操作 | `true` |
+| id | 角色 | name | 对应业务角色 | 说明 | is_system |
+|---|---|---|---|---|---|
+| 1 | 超级管理员 | `admin` | — | 显式持有 `*` 与 `agent:skill:admin`（2 项）；`*` 通配全部 134 个权限点，可管理用户/角色/权限 | `true` |
+| 2 | 测试工程师 | `tester` | 测试工程师 + 测试主管 | 实际 119 项：除 `*`、`agent:skill:admin`、`task:read_execute_view`、用户/角色/权限管理及 `auth:manage_provider` 外全量持有；含被测设备/播放设备/SPL/数字域 SPL/实验室写、算法配置全 5 码、报告发布、Benchmark/评估、Agent 供应商与 Skill | `true` |
+| 3 | 算法工程师 | `algo_engineer` | 算法工程师 + 质量负责人 | 实际 108 项：含 `task:execute` 及任务/用例/音频/被测设备/SPL/数字域 SPL/API 配置写、算法配置全 5 码、报告发布/删除、评估执行、Benchmark、Agent 供应商与 Skill；另含 `task:read_execute_view`；不含 `home:refresh`、`lab:*`、`log:manage`、`option:write`、播放设备写、`published_task:version/archive` 与用户角色管理。**实际非只读观察角色**（口径见顶部说明与 §4.1） | `true` |
+| 4 | 设备管理员 | `device_admin` | 设备管理员 | 实际 32 项：被测设备/播放设备/SPL/数字域 SPL/实验室写 + 首页/状态/系统选项只读/SSE/认证 + `algorithm:read`（只读，用于设备新增/更新的算法关联，不授予任何 `algorithm:*_manage` 写权限）；不含用例/任务/报告/用户角色管理 | `true` |
+| 5 | 游客 | `guest` | — | 实际 10 项：报告只读 + 报告对比 + 首页统计 + 状态 + SSE + 认证；不可看日志、不可执行任何写操作 | `true` |
+| 6 | 测试经理 | `test_manager` | 测试经理（含测试团队管理） | 权限集合与 `tester` 完全一致（实际 119 项） | `true` |
+| 7 | 项目经理 | `project_manager` | 项目经理 | 实际 30 项：只读查看任务/已发布任务/用例/音频/被测设备/播放设备/SPL/数字域 SPL/API 配置/报告（含对比与下载日志）/Benchmark/评估/算法/分组/标签/日志/首页/状态/系统选项/SSE + 认证；无任何写权限 | `true` |
+| 8 | 开发经理 | `dev_manager` | 开发经理（含算法与报告管理） | 权限集合与 `algo_engineer` 完全一致（实际 108 项） | `true` |
 
 > 系统内置角色 `is_system=true`，不可删除，但可按需调整权限。未来可新增自定义角色，由 `admin` 分配权限点。
 
@@ -42,9 +47,12 @@
 |---|---|---|
 | 测试工程师 | `tester` | 快速建用例、跑测试、出报告 |
 | 测试主管 | `tester` | 批量任务、无人值守（Solo 模式）、结果对比 |
+| 测试经理 | `test_manager` | 测试团队管理与测试全流程（权限同 tester） |
 | 算法工程师 | `algo_engineer` | 查看报告、结果对比、找优化方向、算法配置 |
 | 质量负责人 | `algo_engineer` | 报告审阅、趋势分析、跨任务对比、报告发布 |
-| 设备管理员 | `device_admin` | 新设备接入、驱动生成、设备健康、SPL 校准 |
+| 开发经理 | `dev_manager` | 算法配置与报告管理（权限同 algo_engineer） |
+| 设备管理员 | `device_admin` | 新设备接入、驱动生成、设备健康、SPL 校准、实验室管理 |
+| 项目经理 | `project_manager` | 只读查看任务、报告与评估进展 |
 
 ## 三、权限点定义
 
@@ -64,6 +72,8 @@
 | `task:batch` | 批量操作任务 | `POST /api/v1/tasks/batch-action`、`PATCH /tasks/{id}/cases` |
 | `task:reextract` | 重新提取设备结果 | `POST /api/v1/tasks/{id}/reextract` |
 | `task:share` | 分享任务（数据可见性，INT-423 行级共享授权） | 由 423-2/3/4 起的数据可见性路由按 `visibility` 行级过滤 |
+
+> 实际权限说明：`task:read_execute_view` 只是只读观察页面的入口码；实际库/种子中 `algo_engineer` / `dev_manager` 同时持有 `task:execute` 等任务写权限（见 §4.1）。后端任务执行类端点只校验 `task:execute`，不会因角色名或本码而降级为只读；前端只读观察需按实际 DB 权限调整。
 
 ### 3.2 测试用例（testcase）
 
@@ -164,6 +174,8 @@
 | `algorithm:param_manage` | 算法参数 CRUD | `POST /algorithm/params`、`PUT /algorithm/params/{id}`、`DELETE /algorithm/params/{id}` |
 | `algorithm:case_param_manage` | 用例算法参数 CRUD | `POST /algorithm/case-params`、`PUT /algorithm/case-params/{id}`、`DELETE /algorithm/case-params/{id}` |
 
+> 实际授权（以库/种子为准）：`algorithm:read` 授予 `tester` / `test_manager` / `algo_engineer` / `dev_manager` / `device_admin` / `project_manager`（`device_admin` 仅因设备算法关联需读取算法选项而获只读码，不授予任何 `algorithm:*_manage`；`project_manager` 仅只读）；`algorithm:definition_manage` / `group_manage` / `param_manage` / `case_param_manage` 授予 `tester` / `test_manager` / `algo_engineer` / `dev_manager`；`guest` 不授予任何算法权限；`admin` 经 `*` 通配。
+
 ### 3.11 用例分组（group）
 
 | 权限点 | 说明 | 对应端点 |
@@ -255,144 +267,194 @@
 
 ### 4.1 完整矩阵
 
-> `✓` = 拥有，`✗` = 无，`R` = 只读。`admin` 持有全部权限（下表统一标 `✓`），不再单列。
+> **事实来源与统计口径（2026-12-30 同步）**：角色-权限矩阵以数据库 `role_permissions` 为唯一事实源，当前与 `scripts/seed_data.json`（RBAC 段，2026-12-11 只读导出快照 + `b802ce33b` 为 `device_admin` 新增 `algorithm:read`）逐项一致；`permissions` 共 134 个权限点，`role_permissions` 共 528 行。
+>
+> 当前 8 个系统角色显式权限点数：`admin` 2 / `tester` 119 / `test_manager` 119 / `algo_engineer` 108 / `dev_manager` 108 / `device_admin` 32 / `project_manager` 30 / `guest` 10。`test_manager` 与 `tester` 权限集合完全相同，`dev_manager` 与 `algo_engineer` 完全相同。
+>
+> `admin` 在 DB 中显式持有 `*`（超级通配，id 130）与 `agent:skill:admin`（id 134）共 2 行；`*` 通配其余全部权限点，故下表 `admin` 列统一标 `✓`。
+>
+> **`algo_engineer` 只读观察口径说明**：该角色在库/种子中实际持有 `task:execute` 以及任务/用例/音频/被测设备/SPL/数字域 SPL/API 配置写等 108 项权限（见下表），**并非只读观察角色**。后端任务执行类端点只校验 `task:execute`，不会因角色名或 `task:read_execute_view` 而降级为只读；`task:read_execute_view` 只是额外授予的只读观察码，无法抵消 `task:execute`。前端「只读观察」逻辑须按 DB 实际权限调整（原 `!task:execute && 角色==algo_engineer` 判定在实际种子下不成立）；后端鉴权口径本次不改，前端 `role.ts` 的静态权限表由前端按 DB/实际种子值同步。
 
-| 权限点 | admin | tester | algo_engineer | device_admin | guest |
-|---|---|---|---|---|---|
-| **任务** | | | | | |
-| task:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| task:create | ✓ | ✓ | ✗ | ✗ | ✗ |
-| task:update | ✓ | ✓ | ✗ | ✗ | ✗ |
-| task:delete | ✓ | ✓ | ✗ | ✗ | ✗ |
-| task:execute | ✓ | ✓ | ✗ | ✗ | ✗ |
-| task:read_execute_view | ✓ | ✗ | ✓ | ✗ | ✗ |
-| task:merge | ✓ | ✓ | ✗ | ✗ | ✗ |
-| task:batch | ✓ | ✓ | ✗ | ✗ | ✗ |
-| task:reextract | ✓ | ✓ | ✗ | ✗ | ✗ |
-| task:share | ✓ | ✓ | ✗ | ✗ | ✗ |
-| **测试用例** | | | | | |
-| testcase:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| testcase:create | ✓ | ✓ | ✗ | ✗ | ✗ |
-| testcase:update | ✓ | ✓ | ✗ | ✗ | ✗ |
-| testcase:delete | ✓ | ✓ | ✗ | ✗ | ✗ |
-| testcase:copy | ✓ | ✓ | ✗ | ✗ | ✗ |
-| testcase:preview | ✓ | ✓ | ✗ | ✗ | ✗ |
-| testcase:import_export | ✓ | ✓ | ✗ | ✗ | ✗ |
-| testcase:share | ✓ | ✓ | ✗ | ✗ | ✗ |
-| **音频** | | | | | |
-| audio:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| audio:upload | ✓ | ✓ | ✗ | ✗ | ✗ |
-| audio:update | ✓ | ✓ | ✗ | ✗ | ✗ |
-| audio:delete | ✓ | ✓ | ✗ | ✗ | ✗ |
-| audio:convert | ✓ | ✓ | ✗ | ✗ | ✗ |
-| audio:folder | ✓ | ✓ | ✗ | ✗ | ✗ |
-| audio:share | ✓ | ✓ | ✗ | ✗ | ✗ |
-| **被测设备** | | | | | |
-| device:read | ✓ | ✓ | ✗ | ✓ | ✗ |
-| device:create | ✓ | ✗ | ✗ | ✓ | ✗ |
-| device:update | ✓ | ✗ | ✗ | ✓ | ✗ |
-| device:delete | ✓ | ✗ | ✗ | ✓ | ✗ |
-| device:control | ✓ | ✗ | ✗ | ✓ | ✗ |
-| **播放设备** | | | | | |
-| playback:read | ✓ | ✗ | ✗ | ✓ | ✗ |
-| playback:create | ✓ | ✗ | ✗ | ✓ | ✗ |
-| playback:update | ✓ | ✗ | ✗ | ✓ | ✗ |
-| playback:delete | ✓ | ✗ | ✗ | ✓ | ✗ |
-| playback:control | ✓ | ✗ | ✗ | ✓ | ✗ |
-| **声压级** | | | | | |
-| spl:read | ✓ | ✗ | ✗ | ✓ | ✗ |
-| spl:create | ✓ | ✗ | ✗ | ✓ | ✗ |
-| spl:update | ✓ | ✗ | ✗ | ✓ | ✗ |
-| spl:delete | ✓ | ✗ | ✗ | ✓ | ✗ |
-| spl:test_tone | ✓ | ✗ | ✗ | ✓ | ✗ |
-| **API 配置** | | | | | |
-| api_config:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| api_config:create | ✓ | ✓ | ✗ | ✗ | ✗ |
-| api_config:update | ✓ | ✓ | ✗ | ✗ | ✗ |
-| api_config:delete | ✓ | ✓ | ✗ | ✗ | ✗ |
-| api_config:test | ✓ | ✓ | ✗ | ✗ | ✗ |
-| **报告** | | | | | |
-| report:read | ✓ | ✓ | ✓ | ✗ | ✓ |
-| report:create | ✓ | ✓ | ✓ | ✗ | ✗ |
-| report:update | ✓ | ✓ | ✓ | ✗ | ✗ |
-| report:delete | ✓ | ✓ | ✗ | ✗ | ✗ |
-| report:publish | ✓ | ✗ | ✓ | ✗ | ✗ |
-| report:compare | ✓ | ✓ | ✓ | ✗ | ✓ |
-| report:download_log | ✓ | ✓ | ✓ | ✗ | ✗ |
-| report:share | ✓ | ✓ | ✓ | ✗ | ✗ |
-| **Benchmark 排行** | | | | | |
-| benchmark:ranking:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| benchmark:ranking:compute | ✓ | ✓ | ✓ | ✗ | ✗ |
-| benchmark:baseline:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| benchmark:baseline:write | ✓ | ✓ | ✓ | ✗ | ✗ |
-| benchmark:baseline:publish | ✓ | ✓ | ✓ | ✗ | ✗ |
-| benchmark:mapping:manage | ✓ | ✓ | ✓ | ✗ | ✗ |
-| benchmark:report:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| benchmark:report:publish | ✓ | ✓ | ✓ | ✗ | ✗ |
-| **评估** | | | | | |
-| evaluation:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| evaluation:execute | ✓ | ✓ | ✗ | ✗ | ✗ |
-| evaluation:dim_manage | ✓ | ✓ | ✓ | ✗ | ✗ |
-| evaluation:category_manage | ✓ | ✓ | ✓ | ✗ | ✗ |
-| evaluation:import_export | ✓ | ✓ | ✓ | ✗ | ✗ |
-| evaluation:share | ✓ | ✓ | ✓ | ✗ | ✗ |
-| **算法配置** | | | | | |
-| algorithm:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| algorithm:definition_manage | ✓ | ✗ | ✓ | ✗ | ✗ |
-| algorithm:group_manage | ✓ | ✗ | ✓ | ✗ | ✗ |
-| algorithm:param_manage | ✓ | ✗ | ✓ | ✗ | ✗ |
-| algorithm:case_param_manage | ✓ | ✓ | ✓ | ✗ | ✗ |
-| **用例分组** | | | | | |
-| group:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| group:create | ✓ | ✓ | ✗ | ✗ | ✗ |
-| group:update | ✓ | ✓ | ✗ | ✗ | ✗ |
-| group:delete | ✓ | ✓ | ✗ | ✗ | ✗ |
-| group:share | ✓ | ✓ | ✗ | ✗ | ✗ |
-| **标签** | | | | | |
-| tag:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| tag:create | ✓ | ✓ | ✗ | ✗ | ✗ |
-| tag:update | ✓ | ✓ | ✗ | ✗ | ✗ |
-| tag:delete | ✓ | ✓ | ✗ | ✗ | ✗ |
-| tag:share | ✓ | ✓ | ✗ | ✗ | ✗ |
-| **日志** | | | | | |
-| log:read | ✓ | ✓ | ✓ | ✗ | ✗ |
-| log:manage | ✓ | ✓ | ✗ | ✗ | ✗ |
-| log:websocket | ✓ | ✓ | ✓ | ✗ | ✗ |
-| **首页** | | | | | |
-| home:read | ✓ | ✓ | ✓ | ✓ | ✓ |
-| home:refresh | ✓ | ✓ | ✗ | ✗ | ✗ |
-| **SSE** | | | | | |
-| sse:read | ✓ | ✓ | ✓ | ✓ | ✓ |
-| **用户/角色/权限管理** | | | | | |
-| user:read | ✓ | ✗ | ✗ | ✗ | ✗ |
-| user:create | ✓ | ✗ | ✗ | ✗ | ✗ |
-| user:update | ✓ | ✗ | ✗ | ✗ | ✗ |
-| user:delete | ✓ | ✗ | ✗ | ✗ | ✗ |
-| user:assign_role | ✓ | ✗ | ✗ | ✗ | ✗ |
-| user:grant_permission | ✓ | ✗ | ✗ | ✗ | ✗ |
-| role:read | ✓ | ✗ | ✗ | ✗ | ✗ |
-| role:create | ✓ | ✗ | ✗ | ✗ | ✗ |
-| role:update | ✓ | ✗ | ✗ | ✗ | ✗ |
-| role:delete | ✓ | ✗ | ✗ | ✗ | ✗ |
-| permission:read | ✓ | ✗ | ✗ | ✗ | ✗ |
-| **认证** | | | | | |
-| auth:login | ✓ | ✓ | ✓ | ✓ | ✓ |
-| auth:callback | ✓ | ✓ | ✓ | ✓ | ✓ |
-| auth:refresh | ✓ | ✓ | ✓ | ✓ | ✓ |
-| auth:logout | ✓ | ✓ | ✓ | ✓ | ✓ |
-| auth:me | ✓ | ✓ | ✓ | ✓ | ✓ |
-| **Agent 模型供应商** | | | | | |
-| agent:provider:manage | ✓ | ✓ | ✓ | ✗ | ✗ |
+| 权限点 | admin | tester | test_manager | algo_engineer | dev_manager | device_admin | project_manager | guest |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **任务管理（task）** | | | | | | | | |
+| task:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| task:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:execute | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:merge | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:batch | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:reextract | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:publish | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:export | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:import | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:cherry_pick | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:share | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task:read_execute_view | ✓ | ✗ | ✗ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **任务结果复核（task.result）** | | | | | | | | |
+| task.result.review | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| task.result.ai_review | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **已发布任务（published_task）** | | | | | | | | |
+| published_task:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| published_task:execute | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| published_task:version | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| published_task:archive | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **测试用例（testcase）** | | | | | | | | |
+| testcase:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| testcase:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| testcase:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| testcase:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| testcase:copy | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| testcase:preview | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| testcase:import_export | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| testcase:share | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **音频管理（audio）** | | | | | | | | |
+| audio:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| audio:upload | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| audio:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| audio:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| audio:convert | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| audio:folder | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| audio:share | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **被测设备（device）** | | | | | | | | |
+| device:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| device:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| device:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| device:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| device:control | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| **播放设备（playback）** | | | | | | | | |
+| playback:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| playback:create | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| playback:update | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| playback:delete | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| playback:control | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| **声压级映射（spl）** | | | | | | | | |
+| spl:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| spl:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| spl:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| spl:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| spl:test_tone | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| **数字域 SPL（digital_spl）** | | | | | | | | |
+| digital_spl:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| digital_spl:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| digital_spl:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| digital_spl:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ |
+| **API 配置（api_config）** | | | | | | | | |
+| api_config:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| api_config:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| api_config:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| api_config:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| api_config:test | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **报告（report）** | | | | | | | | |
+| report:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
+| report:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| report:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| report:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| report:publish | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| report:compare | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ |
+| report:download_log | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| report:share | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **Report Studio（report:studio）** | | | | | | | | |
+| report:studio:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| report:studio:edit | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| report:studio:undo | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| report:studio:export | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **Benchmark 排行（benchmark）** | | | | | | | | |
+| benchmark:ranking:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| benchmark:ranking:compute | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| benchmark:baseline:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| benchmark:baseline:write | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| benchmark:baseline:publish | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| benchmark:mapping:manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| benchmark:report:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| benchmark:report:publish | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **评估维度（evaluation）** | | | | | | | | |
+| evaluation:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| evaluation:execute | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| evaluation:dim_manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| evaluation:category_manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| evaluation:import_export | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| evaluation:share | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **算法配置（algorithm）** | | | | | | | | |
+| algorithm:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| algorithm:definition_manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| algorithm:group_manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| algorithm:param_manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| algorithm:case_param_manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **用例分组（group）** | | | | | | | | |
+| group:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| group:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| group:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| group:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| group:share | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **标签管理（tag）** | | | | | | | | |
+| tag:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| tag:create | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| tag:update | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| tag:delete | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| tag:share | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| **日志（log）** | | | | | | | | |
+| log:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| log:manage | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| log:websocket | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| **首页（home）** | | | | | | | | |
+| home:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| home:refresh | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **实验室（lab）** | | | | | | | | |
+| lab:create | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| lab:update | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| lab:delete | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ |
+| **站点状态与系统选项（status / option）** | | | | | | | | |
+| status:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| option:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| option:write | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **实时事件（sse）** | | | | | | | | |
+| sse:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **用户管理（user）** | | | | | | | | |
+| user:read | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| user:create | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| user:update | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| user:delete | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| user:assign_role | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| user:grant_permission | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **角色管理（role）** | | | | | | | | |
+| role:read | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| role:create | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| role:update | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| role:delete | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **权限点（permission）** | | | | | | | | |
+| permission:read | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **认证与 OAuth（auth）** | | | | | | | | |
+| auth:manage_provider | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| auth:login | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| auth:callback | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| auth:refresh | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| auth:logout | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| auth:me | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **超级通配** | | | | | | | | |
+| * | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| **Agent（agent）** | | | | | | | | |
+| agent:provider:manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| agent:skill:read | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| agent:skill:manage | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| agent:skill:admin | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 
 ### 4.2 角色权限汇总（精简）
 
-| 角色 | 权限范围 | 权限点数 |
-|---|---|---|
-| `admin` | 全部权限 | 全部（含用户/角色/权限管理） |
-| `tester` | 用例/音频/任务/报告/评估/算法参数/Benchmark 排行的读写 + 执行 + Agent 模型供应商管理，不含设备/SPL 管理、算法定义管理、报告发布、用户角色管理 | 92 个 |
-| `algo_engineer` | 报告/评估/算法配置/Benchmark 排行的读写 + 报告发布/对比 + 任务执行只读观察 + Agent 模型供应商管理，不含测试执行（写）、设备管理、用户角色管理 | 49 个 |
-| `device_admin` | 被测设备/播放设备/SPL/首页/SSE 的全权管理，不含用例/任务/报告/算法/用户角色管理 | 31 个 |
-| `guest` | 报告只读 + 报告对比 + 首页统计 + SSE + 认证，不可看日志、不可执行任何写操作 | 10 个 |
+> 统计口径：以下权限点数按 `scripts/seed_data.json`（与数据库 `role_permissions` 一致）的显式行数统计，与 §4.1 矩阵逐项对应；旧版 92/49/31/10 等估算数字已废弃。
+
+| 角色 | 权限点数 | 权限范围（实际库/种子） |
+|---|---:|---|
+| `admin` | 2（`*` 通配全部 134 点） | 显式持有 `*` 与 `agent:skill:admin`；经 `*` 拥有全部权限（含用户/角色/权限管理） |
+| `tester` | 119 | 除 `*`、`agent:skill:admin`、`task:read_execute_view`、`user:*`、`role:*`、`permission:read`、`auth:manage_provider` 外持有其余 119 项：任务/用例/音频/被测设备/播放设备/SPL/数字域 SPL/API 配置/报告（含发布、删除、Report Studio）/Benchmark/评估/算法配置（含定义、分组、参数、用例参数）/分组/标签/日志/首页/实验室/系统选项/Agent 供应商与 Skill + 认证 |
+| `test_manager` | 119 | 与 `tester` 权限集合完全一致（系统角色 id=6） |
+| `algo_engineer` | 108 | 含 `task:execute`、任务/用例/音频/被测设备/SPL/数字域 SPL/API 配置写、算法配置全 5 码、报告发布/删除、评估执行、Benchmark、Agent 供应商与 Skill；另含 `task:read_execute_view`；不含 `home:refresh`、`lab:*`、`log:manage`、`option:write`、播放设备写（`playback:create/update/delete/control`）、`published_task:version/archive`、`user:*`、`role:*`、`permission:read`、`auth:manage_provider`、`*`、`agent:skill:admin`。**实际非只读观察，见 §4.1 口径说明** |
+| `dev_manager` | 108 | 与 `algo_engineer` 权限集合完全一致（系统角色 id=8） |
+| `device_admin` | 32 | 被测设备/播放设备/SPL/数字域 SPL/实验室（`lab:create/update/delete`）写 + `algorithm:read`（只读，无任何 `algorithm:*_manage`）+ 首页/状态/系统选项只读/SSE/认证；不含用例/任务/报告/用户角色管理 |
+| `project_manager` | 30 | 只读：任务/已发布任务/用例/音频/被测设备/播放设备/SPL/数字域 SPL/API 配置/报告（含对比、下载日志）/Benchmark/评估/算法/分组/标签/日志（含 websocket）/首页/状态/系统选项/SSE + 认证；无任何写权限 |
+| `guest` | 10 | 报告只读（`report:read`）+ 报告对比 + 首页统计 + 状态 + SSE + 认证；不可看日志、不可执行任何写操作 |
+
 
 ### 4.3 行级可见性（visibility 与 RBAC 正交叠加）
 
@@ -445,7 +507,7 @@ users ──role_id──> roles ──< role_permissions >── permissions
 
 ### 5.3 种子数据初始化
 
-系统首次部署时应插入以下种子数据（建议在 `auth_service` 初始化脚本或 migration 中执行）：
+当前统一由 `scripts/seed.py`（rbac 段）+ `scripts/seed_data.json` 幂等写入（按自然键 upsert，不删除存量行）；下表为示例：
 
 **权限表（节选示例）**：
 
@@ -454,7 +516,7 @@ INSERT INTO permissions (name, description) VALUES
 ('task:read', '查看任务'),
 ('task:create', '创建任务'),
 ('task:execute', '执行/控制任务'),
--- ... 全部权限点见第三节
+-- ... 全部 134 个权限点见第三节与 scripts/seed_data.json
 ('user:assign_role', '分配用户角色'),
 ('role:delete', '删除角色');
 ```
@@ -467,16 +529,22 @@ INSERT INTO roles (name, description, is_system) VALUES
 ('tester', '测试工程师（含测试主管）', true),
 ('algo_engineer', '算法工程师（含质量负责人）', true),
 ('device_admin', '设备管理员', true),
-('guest', '游客', true);
+('guest', '游客', true),
+('test_manager', '测试经理（含测试团队管理）', true),
+('project_manager', '项目经理（只读查看任务/报告/评估）', true),
+('dev_manager', '开发经理（含算法与报告管理）', true);
 ```
 
-**角色-权限映射**：
+**角色-权限映射**（实际行数与集合以 `scripts/seed_data.json` / 数据库 `role_permissions` 为准，见 §4.1）：
 
-- `admin` → 关联 `name='*'` 的超级权限（或关联全部权限点）
-- `tester` → 关联第四节中 `tester = ✓` 的所有权限点
-- `algo_engineer` → 关联第四节中 `algo_engineer = ✓` 的所有权限点
-- `device_admin` → 关联第四节中 `device_admin = ✓` 的所有权限点
-- `guest` → 关联第四节中 `guest = ✓` 的所有权限点
+- `admin` → 显式关联 `*` 与 `agent:skill:admin`（`*` 通配全部权限点）
+- `tester` → 关联第四节中 `tester = ✓` 的 119 个权限点
+- `test_manager` → 与 `tester` 相同（119 个权限点）
+- `algo_engineer` → 关联第四节中 `algo_engineer = ✓` 的 108 个权限点
+- `dev_manager` → 与 `algo_engineer` 相同（108 个权限点）
+- `device_admin` → 关联第四节中 `device_admin = ✓` 的 32 个权限点（含 `algorithm:read`）
+- `project_manager` → 关联第四节中 `project_manager = ✓` 的 30 个权限点
+- `guest` → 关联第四节中 `guest = ✓` 的 10 个权限点
 
 ## 六、落地实现要点
 

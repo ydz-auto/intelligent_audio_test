@@ -503,7 +503,7 @@ frontend/src/infrastructure/api/benchmarkApi.ts
 
 ## 9. 权限与审计
 
-> 【实现演进裁定 2026-10-16（INT-429 / INT-481）】权限码以 `资源:操作` 冒号风格对齐现有编码（原预留点号形式废弃，见 `docs/RBAC权限划分.md` §3.16 注）。INT-481 补 `benchmark:report:read/publish` 两码并授 tester / algo_engineer。
+> 【实现演进裁定 2026-10-16（INT-429 / INT-481）】权限码以 `资源:操作` 冒号风格对齐现有编码（原预留点号形式废弃，见 `docs/RBAC权限划分.md` §3.16 注）。INT-481 补 `benchmark:report:read/publish` 两码并授 tester / algo_engineer。按当前数据库/种子实际同步：`tester` / `test_manager` / `algo_engineer` / `dev_manager` 均持 `benchmark:report:read` 与 `benchmark:report:publish`；`project_manager` 仅持 `benchmark:report:read`；`device_admin` / `guest` 无。
 
 预留权限编码：
 
