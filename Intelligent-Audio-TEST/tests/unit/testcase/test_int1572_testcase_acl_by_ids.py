@@ -46,8 +46,15 @@ from report_service.infrastructure.acl.testcase_acl_repository import (  # noqa:
 
 @pytest.fixture(autouse=True)
 def _clean_cache(monkeypatch):
-    """每个用例独立缓存；缓存 TTL / 整批截止按用例覆盖；操作人身份复位。"""
+    """每个用例独立缓存；缓存 TTL / 整批截止按用例覆盖；操作人身份复位。
+
+    批量通道 _fetch_batched 会真连 task_service 的 GetTestCasesByIds；单测统一
+    桩成「批量不可用 → 全部回落到单条 _fetch_detail」，避免依赖本机 53061 服务。
+    """
     acl_mod.clear_caches()
+    monkeypatch.setattr(
+        TestCaseConfigAclRepositoryImpl, '_fetch_batched',
+        staticmethod(lambda to_query, result_map, deadline, identity: ([], list(to_query))))
     monkeypatch.setattr(Config, 'TESTCASE_ACL_CACHE_TTL_SECONDS', 120.0)
     monkeypatch.setattr(Config, 'TESTCASE_ACL_NEGATIVE_CACHE_TTL_SECONDS', 30.0)
     monkeypatch.setattr(Config, 'TESTCASE_ACL_LOOKUP_TOTAL_TIMEOUT_SECONDS', 10.0)

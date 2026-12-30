@@ -29,6 +29,11 @@ from report_service.application.services.report_utils import result_data_loader 
 def _clean(monkeypatch):
     acl_mod.clear_caches()
     result_data_loader.clear_missing_cache()
+    # 批量通道真连 task_service 53061；单测桩成批量不可用→全部回落到
+    # _fetch_detail，保持对自适应并发/超时/预算路径的原有断言且不依赖外部服务。
+    monkeypatch.setattr(
+        TestCaseConfigAclRepositoryImpl, '_fetch_batched',
+        staticmethod(lambda to_query, result_map, deadline, identity: ([], list(to_query))))
     monkeypatch.setattr(Config, 'TESTCASE_ACL_CACHE_TTL_SECONDS', 120.0)
     monkeypatch.setattr(Config, 'TESTCASE_ACL_NEGATIVE_CACHE_TTL_SECONDS', 30.0)
     monkeypatch.setattr(Config, 'TESTCASE_ACL_LOOKUP_TOTAL_TIMEOUT_SECONDS', 10.0)
