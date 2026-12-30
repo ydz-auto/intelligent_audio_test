@@ -17,15 +17,16 @@
 ## 隔离门禁（硬门禁）
 
 两个脚本启动前（登录/启动浏览器之前）经 `tests/perf/stack_guard.py` 统一校验 `--base`
-（内部复用 `tests/security/stack_guard.py` 的常量/回环判定/取值口径）：
+（内部复用 `tests/security/stack_guard.py` 新口径 e11c9c481 的常量/回环判定/取值口径）：
 
-1. host 仅允许 `localhost` / `127.0.0.1` / `::1`；仅显式设置 `SEC_ALLOW_NON_LOOPBACK`
-   可放行非回环（输出 `[WARN][GATE]`）；
+1. host 默认仅允许 `localhost` / `127.0.0.1` / `::1`；仅显式设置 `SEC_ALLOW_NON_LOCAL_HOST`
+   可放宽 host 校验（输出 `[WARN][GATE]`），且仅放宽 host；
 2. `GET <base>/health`（前端 nginx 反代到本栈网关）的 `database` 必须等于
-   `shared.constants.database.ISOLATED_TEST_DB_NAME`（`intelligent_audio_test_test`）；仅显式设置
-   `SEC_ALLOW_SHARED_STACK` 可放行共享业务库（输出 `[WARN][GATE]`）；
-3. 两个开关均接受 `1` / `true` / `yes` / `on`，其它值视为未设置；默认 fail-closed，不满足直接
-   `SystemExit`（非 0）并提示先起隔离栈；共享业务库上的探测/故障注入风险由操作者承担。
+   `shared.constants.database.ISOLATED_TEST_DB_NAME`（`intelligent_audio_test_test`）；
+   共享业务库**永不豁免**（`SEC_ALLOW_SHARED_STACK` 已废止、不再读取，旧
+   `SEC_ALLOW_NON_LOOPBACK` 也已失效）；
+3. `SEC_ALLOW_NON_LOCAL_HOST` 接受 `1` / `true` / `yes` / `on`，其它值视为未设置；默认
+   fail-closed，不满足直接 `SystemExit`（非 0）并提示先起隔离栈。
 
 > 为什么不能在共享库上跑：`intelligent_audio_test` 是负责人业务库。CWV 探针会加载真实列表/
 > 报告数据并触发筛选请求，故障注入虽在浏览器侧拦截写入，但仍会把共享栈拖入高并发/429 场景，

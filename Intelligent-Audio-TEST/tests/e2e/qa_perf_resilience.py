@@ -4,9 +4,10 @@
 所有写接口均在浏览器侧拦截：/api/option/ 的任意非 GET 请求一律 fulfill/挂起，
 其余非 GET 请求由兜底路由 abort，绝不把写请求放行到真实后端；只读语义，不写库、不改生产代码。
 
-硬门禁（默认 fail-closed）：--base 必须为回环地址且 <base>/health 的 database ==
-intelligent_audio_test_test（隔离栈）；开关与安全套件同口径（取值 1/true/yes/on）：
-SEC_ALLOW_SHARED_STACK 放行共享库、SEC_ALLOW_NON_LOOPBACK 放行非回环（均告警）。先起隔离栈：
+硬门禁（默认 fail-closed，口径同 tests/security/stack_guard.py 新口径）：--base host 默认
+仅回环且 <base>/health 的 database == intelligent_audio_test_test（隔离栈）；共享业务库
+永不豁免（SEC_ALLOW_SHARED_STACK 已废止、不再读取）；仅 SEC_ALLOW_NON_LOCAL_HOST
+（1/true/yes/on）可放宽 host 校验且数据库隔离仍强制（告警）。先起隔离栈：
 python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev
 
 用法（仓库根目录）::
