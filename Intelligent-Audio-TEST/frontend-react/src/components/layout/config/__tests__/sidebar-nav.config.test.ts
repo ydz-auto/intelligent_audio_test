@@ -64,13 +64,28 @@ describe('ROOT_SIDEBAR_NAV 完整性', () => {
     ])
   })
 
-  it('每个条目必带 icon 与权限判定（requiredPermission 或 requiredPermissions）', () => {
+  it('每个条目必带 icon 与访问判定（requiredPermission / requiredPermissions / access）', () => {
     for (const item of allItems) {
       expect(item.icon).toBeDefined()
-      const hasPermissionGate = Boolean(item.requiredPermission) ||
-        Boolean(item.requiredPermissions?.length)
-      expect(hasPermissionGate).toBe(true)
+      const hasGate = Boolean(item.requiredPermission) ||
+        Boolean(item.requiredPermissions?.length) ||
+        Boolean(item.access?.permissions?.length) ||
+        Boolean(item.access?.roles?.length)
+      expect(hasGate).toBe(true)
     }
+  })
+
+  it('开始测试按实际权限（task:execute / task:read_execute_view）判定，算法配置为 algorithm:read 且排除 device_admin', () => {
+    const startTest = allItems.find((item) => item.url === '/start-test')
+    expect(startTest?.requiredPermissions).toEqual([
+      'task:execute',
+      'task:read_execute_view',
+    ])
+
+    const algorithmConfig = allItems.find((item) => item.url === '/AlgorithmConfig')
+    expect(algorithmConfig?.access?.permissions).toEqual(['algorithm:read'])
+    expect(algorithmConfig?.access?.match).toBe('all')
+    expect(algorithmConfig?.access?.excludeRoles).toEqual(['device_admin'])
   })
 
   it('一级 URL 无重复', () => {

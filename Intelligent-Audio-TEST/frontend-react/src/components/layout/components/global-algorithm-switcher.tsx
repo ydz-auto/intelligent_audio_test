@@ -1,7 +1,8 @@
 /**
  * 全局算法切换器（导航栏右区；02_导航栏.md §2.3/§3.4）。
  * 接线壳 INT-607：数据源换 GET /algorithm/options（algorithm:read，仅在线算法）；
- * 无 algorithm:read（device_admin/guest）整钮隐藏（隐藏而非置灰，基座卡 §9.2）。
+ * 显隐按「algorithm:read 且非 device_admin」收敛（device_admin 的 algorithm:read
+ * 仅供设备表单读取选项，不开放全局算法切换）；无权限/禁用角色整钮隐藏（隐藏而非置灰）。
  * 切换写回 useAlgorithmStore（经 application 层 useGlobalAlgorithm 封装，
  * localStorage iatp:algorithm:v1），一次切换全局生效。
  */
@@ -17,11 +18,14 @@ import {
 } from '@/components/ui/popover'
 import { useAlgorithmOptions } from '@/application/hooks/use-algorithm-options'
 import { useGlobalAlgorithm } from '@/application/hooks/use-global-algorithm'
+import { canAccessAlgorithmFeatures } from '@/domain/models/user'
+import { useAuthStore } from '@/infrastructure/stores/auth-store'
 import { cn } from '@/lib/utils'
 
 export function GlobalAlgorithmSwitcher() {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const user = useAuthStore((s) => s.user)
   const { algorithmId, setAlgorithmId } = useGlobalAlgorithm()
   const { options, isLoading, isError, refetch, canRead } = useAlgorithmOptions()
 
@@ -35,8 +39,8 @@ export function GlobalAlgorithmSwitcher() {
   const isAll = !algorithmId || !current
   const currentLabel = isAll ? '全部算法' : (current?.name ?? '选择算法')
 
-  // 无 algorithm:read（device_admin/guest）：整钮不渲染（隐藏而非置灰）
-  if (!canRead) return null
+  // 无 algorithm:read 或被禁用（device_admin 仅设备关联只读）：整钮不渲染（隐藏而非置灰）
+  if (!canRead || !canAccessAlgorithmFeatures(user)) return null
 
   return (
     <Popover

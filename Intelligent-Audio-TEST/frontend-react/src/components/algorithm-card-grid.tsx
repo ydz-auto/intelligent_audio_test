@@ -3,7 +3,7 @@
  * 非单张「当前算法」卡；用于工作台概览/排行榜/报告展示页算法选择区）。
  * 写回同一全局 store（localStorage iatp:algorithm:v1），一次切换全局生效；
  * 含「全部算法」sentinel 卡（store 空串=全部算法态，列表不附 algorithm_type 过滤）。
- * 无 algorithm:read（device_admin/guest）只读降级：仅显示当前存储值，卡片不可点。
+ * 无 algorithm:read（guest/未登录）只读降级：仅显示当前存储值，卡片不可点。
  */
 import { AlertTriangle, Check, Cpu, Layers } from 'lucide-react'
 import { useMemo } from 'react'
@@ -79,7 +79,7 @@ export function AlgorithmCardGrid({
           <span className='text-muted-foreground text-sm font-medium'>
             当前算法：{isAllAlgorithms ? '全部算法' : algorithmType}
           </span>
-          <span className='text-muted-foreground text-xs'>无算法查看权限，仅显示存储值</span>
+          <span className='text-muted-foreground text-xs'>当前账号不开放算法切换，仅显示存储值</span>
         </div>
       ) : isLoading ? (
         <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'>

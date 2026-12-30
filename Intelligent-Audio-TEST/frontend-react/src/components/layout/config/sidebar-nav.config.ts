@@ -17,6 +17,7 @@ import {
   Tags,
 } from 'lucide-react'
 
+import { ALGORITHM_READ_ACCESS } from '@/domain/models/user'
 import type { NavGroup } from '../types'
 
 /**
@@ -28,8 +29,9 @@ import type { NavGroup } from '../types'
  * INT-1153 二轮返工（2026-10-21 负责人）：「连接你的 agent」入口不再放导航栏
  * （改落 /ai-chat 页右上角 + Agent 工作台浮窗头行），侧栏不保留该条目。
  * 权限码与图标均为规范定稿值；系统设置入口点击进入 drill-in 视图。
- * 开始测试=端到端+API 合并入口（INT-486：一个入口内部两模式）；algo_engineer
- * 只读观察（INT-449）经 algorithm:read 命中（与 task:execute 任一）。
+ * 开始测试=端到端+API 合并入口（INT-486：一个入口内部两模式）；入口按实际权限判定：
+ * 持 task:execute 走完整交互态，持 task:read_execute_view 走只读观察态（INT-449），
+ * 不再以 algorithm:read 推导角色身份（device_admin 无上述权限码不显示该入口）。
  */
 export const ROOT_SIDEBAR_NAV: NavGroup[] = [
   {
@@ -80,7 +82,8 @@ export const ROOT_SIDEBAR_NAV: NavGroup[] = [
         title: '开始测试',
         url: '/start-test',
         icon: Play,
-        requiredPermissions: ['task:execute', 'algorithm:read'],
+        // 按实际权限：task:execute 完整交互态，task:read_execute_view 只读观察（INT-449）
+        requiredPermissions: ['task:execute', 'task:read_execute_view'],
       },
       {
         title: '任务管理',
@@ -132,7 +135,8 @@ export const ROOT_SIDEBAR_NAV: NavGroup[] = [
         title: '算法配置',
         url: '/AlgorithmConfig',
         icon: Box,
-        requiredPermission: 'algorithm:read',
+        // algorithm:read 且非 device_admin（仅设备关联只读，不开放算法配置页）；自定义角色持码放开
+        access: ALGORITHM_READ_ACCESS,
       },
       {
         title: '评估维度',

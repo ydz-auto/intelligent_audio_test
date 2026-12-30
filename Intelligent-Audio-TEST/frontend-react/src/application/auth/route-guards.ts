@@ -3,6 +3,8 @@ import { redirect } from '@tanstack/react-router'
 import {
   hasAnyPermission,
   hasPermission,
+  satisfiesAccess,
+  type AccessRule,
 } from '@/domain/models/user'
 import { useAuthStore } from '@/infrastructure/stores/auth-store'
 
@@ -34,6 +36,21 @@ export function requireAnyPermission(
 ): void {
   const user = useAuthStore.getState().user
   if (!hasAnyPermission(user, permissions)) {
+    throw redirect({ to: '/403', search: { from: location.pathname } })
+  }
+}
+
+/**
+ * beforeLoad 组合访问校验（权限码 / 角色码，任一或同时满足，与侧栏导航同口径）：
+ * 用于按角色判定的入口（如 algo_engineer 只读观察、算法配置角色白名单），
+ * 不再以权限码反推角色身份。不满足 → /403?from。
+ */
+export function requireAccess(
+  rule: AccessRule,
+  location: GuardLocation
+): void {
+  const user = useAuthStore.getState().user
+  if (!satisfiesAccess(user, rule)) {
     throw redirect({ to: '/403', search: { from: location.pathname } })
   }
 }

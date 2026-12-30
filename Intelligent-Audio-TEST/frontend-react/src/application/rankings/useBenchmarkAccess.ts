@@ -4,7 +4,7 @@
  * 14_benchmark排行.md §6.1）——公开页可视稿首屏不空；已登录用户按真实权限码判定，
  * RBAC 分支（无 benchmark:ranking:read → 数据 403 空态；无 compute → 按钮隐藏）仍可演示。
  */
-import { hasPermission } from '@/domain/models/user'
+import { canAccessAlgorithmFeatures, hasPermission } from '@/domain/models/user'
 import { useAuthStore } from '@/infrastructure/stores/auth-store'
 
 export interface BenchmarkAccess {
@@ -14,7 +14,7 @@ export interface BenchmarkAccess {
   canCompute: boolean
   /** 查看报告（report:read）——false 时行尾「查看报告」链接隐藏 */
   canReadReport: boolean
-  /** 算法定义（algorithm:read）——false 时算法网格只读降级条 */
+  /** 算法定义（algorithm:read 且非 device_admin）——false 时算法网格只读降级条 */
   canReadAlgorithm: boolean
 }
 
@@ -29,6 +29,6 @@ export function useBenchmarkAccess(): BenchmarkAccess {
     canRead: hasPermission(user, 'benchmark:ranking:read'),
     canCompute: hasPermission(user, 'benchmark:ranking:compute'),
     canReadReport: hasPermission(user, 'report:read'),
-    canReadAlgorithm: hasPermission(user, 'algorithm:read'),
+    canReadAlgorithm: canAccessAlgorithmFeatures(user),
   }
 }

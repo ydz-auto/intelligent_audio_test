@@ -1,6 +1,8 @@
 import type { LucideIcon } from 'lucide-react'
 import type { LinkProps } from '@tanstack/react-router'
 
+import type { AccessRule } from '@/domain/models/user'
+
 /**
  * 导航类型（本平台适配版，照 newAPI layout/types 结构裁剪）：
  * - 去除 i18n（文案直接用中文常量，红线③）；
@@ -17,6 +19,12 @@ type BaseNavItem = {
   requiredPermission?: string
   /** 持有任一权限码即可见（如系统设置入口） */
   requiredPermissions?: string[]
+  /**
+   * 权限码 / 角色码组合访问规则（与路由守卫 requireAccess 同口径）：
+   * 按角色判定的入口（algo_engineer 只读观察、算法配置角色白名单）走这里，
+   * 不再以权限码反推角色身份。
+   */
+  access?: AccessRule
 }
 
 /** 单链接导航项 */

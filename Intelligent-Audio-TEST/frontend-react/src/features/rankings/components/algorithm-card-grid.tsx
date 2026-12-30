@@ -193,7 +193,7 @@ export function RankingAlgorithmCardGrid(props: { className?: string }) {
   )
 }
 
-/** 无 algorithm:read（device_admin/guest/未登录）只读降级条：首屏不空、榜单浏览不受影响 */
+/** 无 algorithm:read（guest/未登录）只读降级条：首屏不空、榜单浏览不受影响 */
 function ReadonlyAlgorithmBar(props: {
   algorithmType: string | null
   isAllAlgorithms: boolean

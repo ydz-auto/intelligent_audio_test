@@ -27,12 +27,13 @@ vi.mock('@/infrastructure/api/algorithm-api', () => ({
   fetchAlgorithmOptions: vi.fn(),
 }))
 
-function makeUser(permissions: string[]) {
+function makeUser(permissions: string[], roleCode = 'tester') {
   return {
     id: '1',
     username: 'u',
     displayName: 'u',
-    roleName: '',
+    roleName: roleCode,
+    roleCode,
     permissions,
   }
 }
@@ -61,10 +62,31 @@ describe('GlobalAlgorithmSwitcher', () => {
     vi.clearAllMocks()
   })
 
-  it('无 algorithm:read（device_admin/guest）：整钮隐藏', () => {
-    useAuthStore.setState({ user: makeUser(['report:read']) })
+  it('无 algorithm:read（guest 等）：整钮隐藏', () => {
+    useAuthStore.setState({ user: makeUser(['report:read'], 'guest') })
     renderSwitcher()
     expect(screen.queryByRole('button', { name: triggerName })).not.toBeInTheDocument()
+  })
+
+  it('device_admin 持 algorithm:read（仅设备关联只读）：整钮隐藏，不开放全局算法切换', () => {
+    vi.mocked(fetchAlgorithmOptions).mockResolvedValue(REAL_OPTIONS)
+    useAuthStore.setState({
+      user: makeUser(['algorithm:read', 'device:read'], 'device_admin'),
+    })
+    renderSwitcher()
+    expect(screen.queryByRole('button', { name: triggerName })).not.toBeInTheDocument()
+  })
+
+  it('自定义角色持 algorithm:read：正常显示（不被固定角色白名单误拒）', async () => {
+    useAuthStore.setState({
+      user: makeUser(['algorithm:read'], 'custom_role'),
+    })
+    vi.mocked(fetchAlgorithmOptions).mockResolvedValue(REAL_OPTIONS)
+    useAlgorithmStore.setState({ algorithmId: 'asr-v3' })
+    renderSwitcher()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: triggerName })).toHaveTextContent('通用识别引擎')
+    })
   })
 
   it('有 algorithm:read：渲染真实 options 数据（替代 mock 常量）', async () => {

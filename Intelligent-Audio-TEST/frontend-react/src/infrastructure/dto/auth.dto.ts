@@ -5,7 +5,12 @@
  * GET /auth/me → { user_id, username, role_id, permissions }；
  * GET /auth/oauth/providers → { providers: [...] }）。
  */
-import { ROLE_META, type RoleCode } from '@/domain/models/role'
+import {
+  ROLE_META,
+  roleCodeFromId,
+  roleCodeFromName,
+  type RoleCode,
+} from '@/domain/models/role'
 import type { AuthUser } from '@/domain/models/user'
 import type { OAuthProvider, RegistrationPolicy } from '@/domain/models/auth'
 
@@ -83,11 +88,13 @@ function toRoleName(roleCode: string): string {
 
 /** 登录响应内嵌用户 → Domain AuthUser（display_name 优先，空则兜底 username） */
 export function toAuthUser(raw: AuthUserDto): AuthUser {
+  const roleCode = raw.role_name ?? ''
   return {
     id: String(raw.id),
     username: raw.username ?? '',
     displayName: raw.display_name?.trim() || raw.username || '',
-    roleName: toRoleName(raw.role_name ?? ''),
+    roleName: toRoleName(roleCode),
+    roleCode,
     permissions: raw.permissions ?? [],
   }
 }
@@ -111,11 +118,16 @@ export function toAuthUserFromMe(
   raw: AuthMeResultDto,
   fallbackRoleName = ''
 ): AuthUser {
+  // /auth/me 契约无 role_name：角色码优先由会话缓存角色（码或中文名）归一，
+  // 缺失时按 role_id 映射 8 个系统内置角色（自定义角色不猜测，保持空串）。
+  const roleCode =
+    roleCodeFromName(fallbackRoleName) || roleCodeFromId(raw.role_id)
   return {
     id: raw.user_id != null ? String(raw.user_id) : '',
     username: raw.username ?? '',
     displayName: raw.display_name?.trim() || raw.username || '',
     roleName: toRoleName(fallbackRoleName),
+    roleCode,
     permissions: raw.permissions ?? [],
   }
 }

@@ -7,7 +7,7 @@ import { useAuthStore } from '@/infrastructure/stores/auth-store'
 
 /**
  * 全局算法选项 query（application 层，壳 INT-607）。
- * 数据源 GET /algorithm/options（algorithm:read）；无权限（device_admin/guest）
+ * 数据源 GET /algorithm/options（algorithm:read）；无权限（guest 等）
  * 不发起请求（切换器整钮隐藏，此处仅返回空列表供权限判定用）。
  * staleTime 5min（02_导航栏.md §3.4 数据源契约）。
  *
