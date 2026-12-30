@@ -580,3 +580,58 @@ def test_server_metadata_uses_local_repo(monkeypatch):
     assert provider.get_audio(1) == 'local-audio'
     provider.record_playback_history({'audio_id': 1})
     assert repo.calls == [('get', 1), ('history', {'audio_id': 1}), ('commit', None)]
+
+
+# ------------------------------------------------------------ 数据面自环告警（agent 启动）
+
+def test_audio_self_loop_detection_matrix():
+    from audio_service.interfaces.grpc.server import _points_to_local_agent
+
+    assert _points_to_local_agent('127.0.0.1', 50052, 50052) is True
+    assert _points_to_local_agent('localhost', 50052, 50052) is True
+    assert _points_to_local_agent('0.0.0.0', 50052, 50052) is True
+    assert _points_to_local_agent('::1', 50052, 50052) is True
+    assert _points_to_local_agent('host.docker.internal', 50052, 50052) is True
+    assert _points_to_local_agent('127.0.0.1', 50054, 50052) is False
+    # 远端主机同名端口合法（如服务器 audio_service 发布在远端 :50052）
+    assert _points_to_local_agent('10.0.0.9', 50052, 50052) is False
+
+
+def _fake_registry(monkeypatch):
+    import shared.utils.service_registry as registry_mod
+
+    class _Registry:
+        def register(self, *args, **kwargs):
+            return True
+
+    monkeypatch.setattr(registry_mod, 'RedisServiceRegistry', _Registry)
+
+
+def test_audio_agent_self_loop_warns_but_does_not_block(monkeypatch, caplog):
+    import logging
+    from audio_service.interfaces.grpc import server as srv
+
+    _fake_registry(monkeypatch)
+    monkeypatch.setattr(srv.BaseConfig, 'AUDIO_SERVICE_HOST', '127.0.0.1')
+    monkeypatch.setattr(srv.BaseConfig, 'AUDIO_SERVICE_GRPC_PORT', 50052)
+    caplog.set_level(logging.WARNING, logger=srv.logger.name)
+
+    srv._register_audio_agent(50052)
+
+    assert any('自环' in r.getMessage() and '50052' in r.getMessage()
+               for r in caplog.records)
+
+
+def test_audio_agent_no_self_loop_warn_when_data_plane_port_differs(
+        monkeypatch, caplog):
+    import logging
+    from audio_service.interfaces.grpc import server as srv
+
+    _fake_registry(monkeypatch)
+    monkeypatch.setattr(srv.BaseConfig, 'AUDIO_SERVICE_HOST', '127.0.0.1')
+    monkeypatch.setattr(srv.BaseConfig, 'AUDIO_SERVICE_GRPC_PORT', 50054)
+    caplog.set_level(logging.WARNING, logger=srv.logger.name)
+
+    srv._register_audio_agent(50052)
+
+    assert not any('自环' in r.getMessage() for r in caplog.records)
