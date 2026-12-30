@@ -23,9 +23,24 @@ SAMPLE_AUDIO_FILES = ['2026144010.wav', '2026144019.wav', '2026144026.wav']
 
 
 # ── 后端健康检查 ──────────────────────────────────────────
-# 平台版本标记：V9.7.31 网关 /health 返回 version=V9.7.31；同端口可能被
-# V9.7.10 单体版进程占用（返回体无此标记），据此区分避免跨版本误连假失败。
-_PLATFORM_MARKER = 'V9.7.31'
+# 平台版本标记：优先取代码当前平台版本（BaseConfig.PLATFORM_VERSION）；同端口可能被
+# 其它版本进程占用，据此区分避免跨版本误连假失败。
+_DEFAULT_PLATFORM_VERSION = 'V10.11.2'
+
+
+def _platform_version() -> str:
+    version = ''
+    try:
+        from shared.infrastructure.config import BaseConfig
+        version = (BaseConfig.PLATFORM_VERSION or '').strip()
+    except Exception:  # noqa: BLE001 - 单测环境未配置 OSS/DB 时回落默认版本
+        pass
+    return (version
+            or os.environ.get('PLATFORM_VERSION', '').strip()
+            or _DEFAULT_PLATFORM_VERSION)
+
+
+_PLATFORM_MARKER = _platform_version()
 
 
 def _backend_alive() -> bool:
@@ -44,7 +59,7 @@ def _backend_alive() -> bool:
 def _live_stack_gate():
     """实机栈用例默认退出回归（INT-163 隔离规范）。
 
-    本目录全部用例直击运行中的 V9.7.31 实机栈：栈在跑时它们被偶然纳入
+    本目录全部用例直击运行中的实机栈：栈在跑时它们被偶然纳入
     并行回归，与栈的既有业务数据/其它在途验收互相污染，产生大批非确定性
     失败（INT-163 当轮 60+ 假失败）；栈不在跑时又整体 skip——同一命令两
     种结果，回归口径不稳。故默认一律 skip，实机验收显式
@@ -87,11 +102,143 @@ def _live_stack_gate():
 
 @pytest.fixture(scope='session')
 def require_backend():
-    """V9.7.31 后端未运行（或端口被其他版本进程占用）时跳过全部 API 测试。"""
+    """当前平台版本后端未运行（或端口被其他版本进程占用）时跳过全部 API 测试。"""
     if not _backend_alive():
         pytest.skip(
-            f'V9.7.31 后端未运行（/health 无 {_PLATFORM_MARKER} 标记，'
-            '可能为 V9.7.10 单体占用端口），跳过 API 集成测试。')
+            f'后端未运行或版本不符（/health 无 {_PLATFORM_MARKER} 标记），'
+            '跳过 API 集成测试。')
+
+
+def _fetch_auth_mode(client) -> str:
+    """读取公开端点 /auth/mode（off|dev|prod），异常/非法值显式失败。"""
+    try:
+        r = client.get('/auth/mode')
+    except Exception as exc:  # noqa: BLE001
+        pytest.fail(f'AUTH_MODE 探测失败（GET /auth/mode）: {exc}', pytrace=False)
+    if r.status_code != 200:
+        pytest.fail(
+            f'AUTH_MODE 探测失败（GET /auth/mode HTTP {r.status_code}）: '
+            f'{str(getattr(r, "text", ""))[:200]}', pytrace=False)
+    try:
+        body = r.json() or {}
+    except Exception as exc:  # noqa: BLE001
+        pytest.fail(f'/auth/mode 返回非 JSON: {exc}', pytrace=False)
+    if isinstance(body.get('data'), dict):
+        body = body['data']
+    mode = str(body.get('auth_mode') or '').strip().lower()
+    if mode not in ('off', 'dev', 'prod'):
+        pytest.fail(
+            f'/auth/mode 返回非法 auth_mode={mode!r}（期望 off|dev|prod）',
+            pytrace=False)
+    return mode
+
+
+def _assert_isolated_stack_for_login(*, health_url=None, http_get=None) -> None:
+    """dev 自动登录前复核栈库为隔离测试库（非隔离栈拒绝发送凭据）。"""
+    from shared.constants.database import ISOLATED_TEST_DB_NAME
+
+    url = health_url or HEALTH_URL
+    getter = http_get or httpx.get
+    try:
+        r = getter(url, timeout=3, trust_env=False)
+    except Exception as exc:  # noqa: BLE001
+        pytest.fail(f'AUTH_MODE=dev 自动登录前健康检查失败（{url}）: {exc}',
+                    pytrace=False)
+    body = {}
+    if (getattr(r, 'status_code', 0) == 200
+            and 'json' in r.headers.get('content-type', '')):
+        try:
+            body = r.json() or {}
+        except Exception:  # noqa: BLE001
+            body = {}
+    db_name = body.get('database')
+    if db_name != ISOLATED_TEST_DB_NAME:
+        pytest.fail(
+            f'AUTH_MODE=dev 自动登录仅允许隔离测试库 {ISOLATED_TEST_DB_NAME!r}'
+            f'（当前 /health database={db_name!r}），拒绝向非隔离栈发送登录凭据',
+            pytrace=False)
+
+
+def _login_bearer_token(client, *, health_url=None, http_get=None,
+                        username=None, password=None) -> str:
+    """AUTH_MODE 门控下的实机登录。
+
+    - off：免认证，直接返回空串（不读取公钥、不登录）；
+    - prod / 非法模式：fail（禁止自动注入 admin Bearer 或尝试弱口令）；
+    - dev：仅允许隔离测试库栈；凭据只从显式参数或环境变量
+      DEV_DEFAULT_USERNAME / DEV_DEFAULT_PASSWORD 读取（无弱口令回退）；
+      公钥/登录失败、缺少 token 一律显式 fail 并带原因。
+    """
+    mode = _fetch_auth_mode(client)
+    if mode == 'off':
+        return ''
+    if mode != 'dev':
+        pytest.fail(
+            f'AUTH_MODE={mode} 下禁止 tests/api 自动登录取 admin Bearer'
+            '（仅 dev 模式允许；prod 请显式提供凭据或离线运行）',
+            pytrace=False)
+
+    _assert_isolated_stack_for_login(health_url=health_url, http_get=http_get)
+
+    user = username if username is not None else os.environ.get('DEV_DEFAULT_USERNAME', '')
+    pwd = password if password is not None else os.environ.get('DEV_DEFAULT_PASSWORD', '')
+    if not user or not pwd:
+        pytest.fail(
+            'AUTH_MODE=dev 自动登录缺少凭据：请设置 DEV_DEFAULT_USERNAME / '
+            'DEV_DEFAULT_PASSWORD（或显式传入 username/password）；'
+            '不提供硬编码弱口令回退', pytrace=False)
+
+    try:
+        r = client.get('/auth/login/encryption-key')
+    except Exception as exc:  # noqa: BLE001
+        pytest.fail(f'AUTH_MODE=dev 读取登录公钥失败: {exc}', pytrace=False)
+    if r.status_code != 200:
+        pytest.fail(
+            f'AUTH_MODE=dev 读取登录公钥失败（GET /auth/login/encryption-key '
+            f'HTTP {r.status_code}）: {str(getattr(r, "text", ""))[:200]}',
+            pytrace=False)
+    try:
+        info = r.json() or {}
+        if isinstance(info.get('data'), dict):
+            info = info['data']
+    except Exception as exc:  # noqa: BLE001
+        pytest.fail(f'/auth/login/encryption-key 返回非 JSON: {exc}', pytrace=False)
+    if not info.get('enabled'):
+        pytest.fail('AUTH_MODE=dev 但登录加密未启用（encryption-key enabled=false），'
+                    '无法完成自动登录', pytrace=False)
+
+    try:
+        import base64
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        pub = serialization.load_pem_public_key(str(info['public_key']).encode())
+        cipher = base64.b64encode(pub.encrypt(
+            pwd.encode(),
+            padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),
+                         algorithm=hashes.SHA256(), label=None))).decode()
+    except Exception as exc:  # noqa: BLE001
+        pytest.fail(f'AUTH_MODE=dev 登录密码加密失败: {exc}', pytrace=False)
+
+    try:
+        r = client.post('/auth/login', data={
+            'username': user, 'password_encrypted': cipher,
+            'encryption_key_id': info.get('kid')})
+    except Exception as exc:  # noqa: BLE001
+        pytest.fail(f'AUTH_MODE=dev 登录请求失败（user={user!r}）: {exc}',
+                    pytrace=False)
+    if r.status_code != 200:
+        pytest.fail(
+            f'AUTH_MODE=dev 登录失败（user={user!r} HTTP {r.status_code}）: '
+            f'{str(getattr(r, "text", ""))[:200]}', pytrace=False)
+    try:
+        body = r.json() or {}
+    except Exception as exc:  # noqa: BLE001
+        pytest.fail(f'AUTH_MODE=dev 登录响应非 JSON: {exc}', pytrace=False)
+    token = body.get('access_token') or (body.get('data') or {}).get('token') or ''
+    if not token:
+        pytest.fail('AUTH_MODE=dev 登录响应缺少 access_token', pytrace=False)
+    return token
 
 
 # ── httpx 客户端 ──────────────────────────────────────────
@@ -99,13 +246,17 @@ def require_backend():
 def api_client(require_backend):
     # trust_env=False: 忽略系统代理（Windows 注册表代理会劫持 localhost 请求）
     with httpx.Client(base_url=API_BASE, timeout=30, trust_env=False) as client:
+        token = _login_bearer_token(client)
+        if token:
+            client.headers['Authorization'] = f'Bearer {token}'
         yield client
 
 
 # ── 样例音频 fixtures ─────────────────────────────────────
 @pytest.fixture(scope='session')
 def sample_dir():
-    assert os.path.isdir(SAMPLE_DIR), f'样例目录不存在: {SAMPLE_DIR}'
+    if not os.path.isdir(SAMPLE_DIR):
+        pytest.skip(f'样例音频目录缺失（未入库外部素材）: {SAMPLE_DIR}')
     return SAMPLE_DIR
 
 
@@ -115,7 +266,8 @@ def sample_audio_files(sample_dir):
     files = []
     for name in SAMPLE_AUDIO_FILES:
         path = os.path.join(sample_dir, name)
-        assert os.path.isfile(path), f'样例音频不存在: {path}'
+        if not os.path.isfile(path):
+            pytest.skip(f'样例音频缺失（未入库外部素材）: {path}')
         with open(path, 'rb') as f:
             md5 = hashlib.md5(f.read()).hexdigest()
         files.append({

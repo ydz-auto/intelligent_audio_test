@@ -11,6 +11,7 @@
 后端未运行时自动 skip。
 """
 import json
+import os
 import time
 import threading
 import pytest
@@ -21,8 +22,15 @@ import redis as redis_lib
 
 from tests.api.conftest import API_BASE, HEALTH_URL, _backend_alive
 
-SOCKETIO_URL = 'http://localhost:5000'
-REDIS_URL = 'redis://localhost:6379'
+# 支持隔离栈偏移端口：默认沿用 5000 段，可用环境变量覆盖
+SOCKETIO_URL = os.environ.get(
+    'SOCKETIO_URL', API_BASE.replace('/api/v1', ''))
+REDIS_URL = os.environ.get('REDIS_URL', 'redis://localhost:6379')
+E2E_TEST_HTTP_URL = os.environ.get('E2E_TEST_HTTP_URL', 'http://localhost:5002')
+API_TEST_HTTP_URL = os.environ.get(
+    'API_TEST_HTTP_URL', 'http://localhost:5003')
+SSE_RECEIVE_TIMEOUT_SECONDS = float(
+    os.environ.get('SSE_RECEIVE_TIMEOUT_SECONDS', '8'))
 
 
 def _make_sio_client() -> socketio.Client:
@@ -67,11 +75,14 @@ class TestSSE:
         r.publish('report_events', json.dumps(test_event, ensure_ascii=False))
 
         received = False
+        deadline = time.monotonic() + SSE_RECEIVE_TIMEOUT_SECONDS
         try:
             with api_client.stream('GET', '/sse/events', timeout=5) as resp:
                 for line in resp.iter_lines():
                     if line.startswith('event: test_event') or line.startswith('data:'):
                         received = True
+                        break
+                    if time.monotonic() >= deadline:
                         break
         except (httpx.ReadTimeout, httpx.RemoteProtocolError):
             pass  # 连接超时/关闭都是正常行为
@@ -360,14 +371,16 @@ class TestE2ETestService:
 
     def test_e2e_admin_endpoints_accessible(self, require_backend):
         """验证 e2e_test_service admin 端点路由注册正常。"""
-        # 直接访问 e2e_test_service (5002)
+        # 直接访问 e2e_test_service（默认 5002，可经 E2E_TEST_HTTP_URL 覆盖）
         try:
-            resp = httpx.get('http://localhost:5002/e2e/progress?task_id=999999', timeout=5, trust_env=False)
+            resp = httpx.get(
+                f'{E2E_TEST_HTTP_URL}/e2e/progress?task_id=999999',
+                timeout=5, trust_env=False)
             # 非 500 说明服务存活且路由注册
             assert resp.status_code < 500, \
                 f'e2e_test_service 返回 {resp.status_code}'
         except httpx.ConnectError:
-            pytest.skip('e2e_test_service (5002) 不可连接')
+            pytest.skip(f'e2e_test_service ({E2E_TEST_HTTP_URL}) 不可连接')
 
 
 # ── API 测试服务验证 ────────────────────────────────────────
@@ -379,19 +392,20 @@ class TestAPITestService:
         """验证 api_test_service admin 端点可访问。"""
         try:
             resp = httpx.get(
-                'http://localhost:5003/admin/api-tests/tasks/999999/status',
+                f'{API_TEST_HTTP_URL}/admin/api-tests/tasks/999999/status',
                 timeout=5,
                 trust_env=False,
             )
             assert resp.status_code < 500, \
                 f'api_test_service 返回 {resp.status_code}'
         except httpx.ConnectError:
-            pytest.skip('api_test_service (5003) 不可连接')
+            pytest.skip(f'api_test_service ({API_TEST_HTTP_URL}) 不可连接')
 
     def test_api_test_health(self, require_backend):
         """验证 api_test_service 进程存活。"""
         try:
-            resp = httpx.get('http://localhost:5003/health', timeout=5, trust_env=False)
+            resp = httpx.get(
+                f'{API_TEST_HTTP_URL}/health', timeout=5, trust_env=False)
             assert resp.status_code == 200
         except httpx.ConnectError:
-            pytest.skip('api_test_service (5003) 不可连接')
+            pytest.skip(f'api_test_service ({API_TEST_HTTP_URL}) 不可连接')
