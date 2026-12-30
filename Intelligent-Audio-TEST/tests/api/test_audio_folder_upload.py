@@ -183,6 +183,7 @@ class TestFolderUploadGenerateTestCase:
                     'customGroupName': 'API测试_文件夹上传',
                     'inheritTags': True,
                     'dimensions': {},
+                    'algorithmType': 'voice_llm',
                 }
                 if is_final:
                     merge_body['testCaseConfig'] = {

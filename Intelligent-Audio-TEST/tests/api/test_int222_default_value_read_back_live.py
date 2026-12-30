@@ -254,6 +254,9 @@ def dim_id(api_client, auth_headers):
         'name': _DIM_NAME,
         'description': 'INT-222 实机回归（验收后删除）',
         'fieldType': 'number',
+        'associatedAlgorithms': [
+            {'algorithmType': 'voice_llm', 'isDefault': True},
+        ],
         'required_inputs': [
             {'param_code': 'dim_lang', 'param_name': '语言', 'label': '语言',
              'field_type': 'text', 'required': False, 'ui_order': 0},

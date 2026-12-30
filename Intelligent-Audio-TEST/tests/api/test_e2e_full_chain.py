@@ -161,6 +161,7 @@ class TestE2EFullChain:
                     'customGroupName': 'E2E全链路测试',
                     'inheritTags': True,
                     'dimensions': {},
+                    'algorithmType': 'voice_llm',
                 }
                 if is_final:
                     merge_body['testCaseConfig'] = {
