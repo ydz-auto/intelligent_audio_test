@@ -353,9 +353,11 @@ def _quarantine_rows():
 
 def test_quarantine_entries_not_expired():
     assert QUARANTINE_MD.is_file(), 'missing tests/quarantine.md'
+    text = QUARANTINE_MD.read_text(encoding='utf-8')
+    assert '当前隔离清单' in text, 'quarantine 清单缺少「当前隔离清单」章节'
     today = _dt.date.today()
     rows = _quarantine_rows()
-    assert rows, 'quarantine 清单为空或格式不可解析'
+    # 清单允许为空（全部隔离缺陷修复后清零），但登记行格式必须可解析
     expired = []
     for case, registered, deadline in rows:
         if deadline < today or registered > today:

@@ -345,3 +345,77 @@ class TestSourceAndMapping:
         result = service.update_metric_mapping(UpdateBenchmarkMetricMappingCommand(
             mapping_id=1, direction='diagonal'))
         assert result['success'] is False and result['code'] == 100
+
+
+# ==================== gRPC servicer 直接驱动（回归：BaselineDraftEntry 未导入） ====================
+
+class TestGrpcServicerImportBaselines:
+    """直接调用 ``BenchmarkServicer().ImportBenchmarkBaselines``。
+
+    既有用例只覆盖 command / handler / service 层；servicer 模块拆分后漏导入
+    ``BaselineDraftEntry``，请求在 gRPC 入口恒 500（NameError）。
+    """
+
+    def _servicer(self, repo):
+        from types import SimpleNamespace
+        from report_service.interfaces.grpc.servicers import BenchmarkServicer
+        from report_service.application.handlers.benchmark_handlers import (
+            BenchmarkCommandHandler,
+        )
+
+        servicer = BenchmarkServicer()
+        servicer.command_handler = BenchmarkCommandHandler(
+            ranking_service=SimpleNamespace(),
+            baseline_service=BenchmarkBaselineService(repo),
+            report_service=SimpleNamespace(),
+        )
+        return servicer
+
+    def test_import_baselines_success_with_entries(self):
+        import json
+        from shared.proto import report_service_pb2 as report_pb
+
+        repo = FakeRepo()
+        servicer = self._servicer(repo)
+        resp = servicer.ImportBenchmarkBaselines(
+            report_pb.BenchmarkCommandRequest(data=json.dumps({
+                'sourceId': 1,
+                'category': 'asr',
+                'entries': [
+                    {'modelName': 'Deepgram Nova', 'metricCode': 'WER',
+                     'value': 5.6, 'vendor': 'Deepgram', 'unit': '%',
+                     'direction': 'lower_is_better',
+                     'scenarioTags': ['普通话通用'], 'sampleSize': 1000,
+                     'metricDate': '2026-09-01'},
+                    {'model_name': 'Whisper', 'metric_code': 'WER',
+                     'value': 8.1, 'direction': 'lower_is_better'},
+                ],
+                'publishedBy': 'tester',
+            }, ensure_ascii=False)))
+
+        assert resp.success is True, resp.message
+        assert resp.code == 201
+        data = json.loads(resp.data)
+        assert data['entry_count'] == 2
+        assert data['imported'] == 2
+        assert data['errors'] == []
+        assert len(repo.rows) == 2
+
+    @pytest.mark.parametrize('payload', [
+        {'source_id': 1, 'category': 'asr', 'entries': []},
+        {'source_id': 1, 'category': 'asr'},
+    ], ids=['empty-list', 'missing-entries'])
+    def test_import_baselines_empty_entries_rejected_without_name_error(self, payload):
+        import json
+        from shared.proto import report_service_pb2 as report_pb
+
+        repo = FakeRepo()
+        servicer = self._servicer(repo)
+        resp = servicer.ImportBenchmarkBaselines(
+            report_pb.BenchmarkCommandRequest(
+                data=json.dumps(payload, ensure_ascii=False)))
+
+        assert resp.success is False
+        assert resp.code == 103
+        assert '导入条目为空' in resp.message
+        assert repo.rows == []

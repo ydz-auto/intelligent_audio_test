@@ -67,12 +67,23 @@ tool_entry = _tool
 TOOLS: List[dict] = [
     # ---------------- 任务 task（/api/v1/tasks） ----------------
     # 参数名与 REST 契约对齐（INT-1150 审计后修正）：任务列表关键词过滤
-    # 为 search（TaskListQuery.search），分页为 page/per_page（全域统一信封）
-    _tool('task_list', '列出任务（支持 search/status 等过滤参数）',
+    # 为 search（TaskListQuery.search），分页为 page/per_page（全域统一信封）。
+    # tags / device_ids / case_ids 与 intent_tools TASK_QUERY_PARAMS['list']
+    # 同口径：字符串数组，网关按多值查询串解析（build_path 走 doseq 重复参数，
+    # 网关 getlist 合并后即 List[str]）；tags 为 AND 语义，device_ids / case_ids
+    # 为 OR 语义。
+    _tool('task_list', '列出任务（支持 search/status/标签/被测设备/被测用例等过滤参数）',
           {'search': _str('关键词过滤'), 'status': _str('任务状态'),
+           'tags': {'type': 'array', 'items': {'type': 'string'},
+                    'description': '任务标签名过滤（AND 语义：多个标签需同时命中）'},
+           'device_ids': {'type': 'array', 'items': {'type': 'string'},
+                          'description': '被测设备 ID 过滤（OR 语义，字符串数组）'},
+           'case_ids': {'type': 'array', 'items': {'type': 'string'},
+                        'description': '被测用例 ID 过滤（OR 语义，字符串数组）'},
            'page': _int('页码'), 'per_page': _int('每页条数')},
           ['task:read'], 'GET', '/api/v1/tasks',
-          query_params=['search', 'status', 'page', 'per_page']),
+          query_params=['search', 'status', 'tags', 'device_ids', 'case_ids',
+                        'page', 'per_page']),
     _tool('task_get', '获取任务详情',
           {'task_id': _int('任务 ID', True)},
           ['task:read'], 'GET', '/api/v1/tasks/{task_id}',

@@ -17,6 +17,7 @@ from report_service.application.commands.benchmark_commands import (
     ImportBenchmarkBaselinesCommand,
     UpdateBenchmarkMetricMappingCommand,
 )
+from report_service.domain.entities.benchmark import BaselineDraftEntry
 from report_service.application.queries.benchmark_queries import (
     GetBenchmarkRankingQuery,
     GetBenchmarkRankingSubjectsQuery,
