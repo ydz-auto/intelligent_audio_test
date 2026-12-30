@@ -629,6 +629,61 @@ class ReportDataCaseMixin:
         return cases
 
     @staticmethod
+    def _has_reference_params_input(reference_params_col):
+        """判断参考参数入参是否真的携带可解析的参考参数，避免空参调远端。"""
+        if not reference_params_col:
+            return False
+        if isinstance(reference_params_col, dict):
+            if reference_params_col.get('reference_params'):
+                return True
+            if (reference_params_col.get('reference_params_path')
+                    or reference_params_col.get('referenceParamsPath')):
+                return True
+            rounds = reference_params_col.get('rounds')
+            if isinstance(rounds, list):
+                if any(
+                    isinstance(round_item, dict)
+                    and (round_item.get('reference_params_path')
+                         or round_item.get('referenceParamsPath'))
+                    for round_item in rounds
+                ):
+                    return True
+            # 带 rounds / reference_params 结构但无任何参考参数路径 → 空参数
+            if 'rounds' in reference_params_col or \
+                    'reference_params' in reference_params_col:
+                return False
+            # 其他非空参数映射（如已展开的参考参数字典）视为携带参考参数
+            return True
+        if isinstance(reference_params_col, list):
+            return any(
+                not isinstance(item, dict)
+                or item.get('code') is not None
+                or item.get('reference_params_path')
+                or item.get('referenceParamsPath')
+                for item in reference_params_col
+            )
+        return True
+
+    @staticmethod
+    def _fetch_reference_params_for_report(reference_params_col):
+        """获取报告参考参数。
+
+        空参直接返回 {}（不调远端）；algorithm_service 不可达/返回非法时
+        降级为空并记日志，不能阻塞报告构建。
+        """
+        if not ReportDataCaseMixin._has_reference_params_input(
+                reference_params_col):
+            return {}
+        try:
+            params = _grpc_algo_get_reference_params_for_report(
+                reference_params_col)
+        except Exception as exc:
+            logger.warning(
+                '获取报告参考参数失败，降级为空继续构建报告: %s', exc)
+            return {}
+        return params if isinstance(params, dict) else {}
+
+    @staticmethod
     def _get_reference_params(test_case, case_results, result_data_by_id=None):
         # 多设备参考：逐结果取「该设备/结果类型对齐后的参考」并按设备稳定键分组，
         # 不再只取首个非空结果（否则多设备用例只有第一台设备的参考生效）；
@@ -655,14 +710,15 @@ class ReportDataCaseMixin:
 
         if adjusted_by_device:
             if len(adjusted_by_device) == 1:
-                return _grpc_algo_get_reference_params_for_report(
+                return ReportDataCaseMixin._fetch_reference_params_for_report(
                     {'reference_params': next(iter(adjusted_by_device.values()))})
             # 多设备：每台设备的参考单独保留在 __by_device__，同时把各设备参数并回顶层
             # 兼容既有单参数字典读取（前端 toParamDict 会保留该结构）。
             by_device = {}
             merged = {}
             for resource_key, refs in adjusted_by_device.items():
-                params = _grpc_algo_get_reference_params_for_report({'reference_params': refs})
+                params = ReportDataCaseMixin._fetch_reference_params_for_report(
+                    {'reference_params': refs})
                 if not params:
                     continue
                 by_device[resource_key] = params
@@ -674,8 +730,11 @@ class ReportDataCaseMixin:
 
         # 优先从独立列读取，兼容旧 config
         ref_col = getattr(test_case, 'reference_params', None) if not isinstance(test_case, dict) else test_case.get('reference_params')
-        if ref_col:
-            return _grpc_algo_get_reference_params_for_report(ref_col)
-        config_for_ref = test_case.get('config') if isinstance(test_case, dict) else test_case.config
-
-        return _grpc_algo_get_reference_params_for_report(config_for_ref)
+        if ReportDataCaseMixin._has_reference_params_input(ref_col):
+            return ReportDataCaseMixin._fetch_reference_params_for_report(ref_col)
+        config_for_ref = (test_case.get('config') if isinstance(test_case, dict)
+                          else getattr(test_case, 'config', None))
+        if ReportDataCaseMixin._has_reference_params_input(config_for_ref):
+            return ReportDataCaseMixin._fetch_reference_params_for_report(
+                config_for_ref)
+        return {}

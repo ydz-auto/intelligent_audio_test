@@ -77,12 +77,23 @@ def _seed_report(session):
         id=int(report.id) + 50000,
         report_id=report.id, total_cases=10, completed_cases=9, failed_cases=1,
         pass_rate=0.9, metadata={'category': '普通话通用'}))
-    # sqlite 下 BIGINT 主键无自增，显式给 id
+    # 现行 metric_data 形态：资源级 metrics + categories 分组指标
     session.add(ReportMetricStats(
         id=int(report.id) + 100000,
         report_id=report.id,
-        metric_data={'category': '普通话通用', 'avg': 4.2, 'min': 1.0, 'max': 9.8,
-                     'std_dev': 2.1, 'sample_count': 10}))
+        metric_data=[{
+            'resource': 'res-1',
+            'metrics': [
+                {'id': 1, 'metric': 'overall', 'value': 4.2},
+            ],
+            'categories': [{
+                'categoryId': 'cat-1',
+                'categoryName': '普通话通用',
+                'metrics': [
+                    {'id': 1, 'metric': 'overall', 'value': 4.2},
+                ],
+            }],
+        }]))
     session.commit()
     return report.id
 
@@ -289,10 +300,131 @@ class TestChartData:
         bad = svc.get_chart_data({'doc_id': doc_id, 'chart_id': 'nope'})
         assert bad['code'] == 404
 
-        # 越权：ChartSpec 属于其他文档 → 403
-        doc2 = svc.create_document({'report_id': report_id})['data']['doc_id']
+        # 越权：ChartSpec 属于其他文档 → 403（另一份不同正文的文档，避免起草幂等复用）
+        doc2 = svc.create_document({'report_id': report_id,
+                                    'markdown_content': '# 另一份草稿'})['data']['doc_id']
         stolen = svc.get_chart_data({'doc_id': doc2, 'chart_id': 'chart-001'})
         assert stolen['code'] == 404  # doc2 下无该图表
+
+    @staticmethod
+    def _compute_metric_data(metric_data, metric_params, summaries=None):
+        from types import SimpleNamespace
+        from report_service.application.services.report_studio_service import (
+            ReportStudioService,
+        )
+        aggregate = SimpleNamespace(
+            full_summary={'metric_data': metric_data},
+            summaries=summaries or [])
+        doc = SimpleNamespace(doc_id='doc-1', title='图表')
+        spec = SimpleNamespace(chart_id='chart-1', report_id=1, version=1)
+        return ReportStudioService._compute_chart_data(
+            doc, spec, aggregate, metric_params)
+
+    def test_chart_data_normalized_multi_resource_multi_metric_category(self):
+        metric_data = [
+            {
+                'resource': 'res-1',
+                'metrics': [
+                    {'id': 1, 'metric': '逐轮话轮评估', 'value': 4.0},
+                    {'id': 2, 'metric': '响应时延', 'value': 100.0},
+                ],
+                'categories': [
+                    {'categoryId': 'c1', 'categoryName': '话轮接管', 'metrics': [
+                        {'id': 1, 'metric': '逐轮话轮评估', 'value': 4.0},
+                        {'id': 2, 'metric': '响应时延', 'value': 100.0},
+                    ]},
+                    {'categoryId': 'c2', 'categoryName': '打断与恢复', 'metrics': [
+                        {'id': 1, 'metric': '逐轮话轮评估', 'value': 2.0},
+                    ]},
+                ],
+            },
+            {
+                'resource': 'res-2',
+                'metrics': [
+                    {'id': 1, 'metric': '逐轮话轮评估', 'value': 6.0},
+                ],
+                'categories': [
+                    {'categoryId': 'c1', 'categoryName': '话轮接管', 'metrics': [
+                        {'id': 1, 'metric': '逐轮话轮评估', 'value': 6.0},
+                    ]},
+                ],
+            },
+        ]
+        data = self._compute_metric_data(
+            metric_data,
+            {'metrics': ['逐轮话轮评估'], 'group_by': 'category'})
+        assert data['metrics'] == [{
+            'name': '逐轮话轮评估', 'avg': 5.0, 'min': 4.0, 'max': 6.0,
+            'std_dev': 1.0, 'sample_count': 2,
+        }]
+        series = {s['name']: s['metrics'] for s in data['series']}
+        assert series['话轮接管'] == {'逐轮话轮评估': 5.0}
+        assert series['打断与恢复'] == {'逐轮话轮评估': 2.0}
+
+    def test_chart_data_categories_only_shape(self):
+        """仅 categories 形态（无资源级 metrics）：总体值由分组值兜底汇总。"""
+        metric_data = [{
+            'resource': 'res-1',
+            'categories': [
+                {'categoryName': '分组A', 'metrics': [
+                    {'id': 1, 'metric': '维度A', 'value': 1.0}]},
+                {'categoryName': '分组B', 'metrics': [
+                    {'id': 1, 'metric': '维度A', 'value': 3.0}]},
+            ],
+        }]
+        data = self._compute_metric_data(
+            metric_data, {'metrics': ['维度A'], 'group_by': 'category'})
+        assert data['metrics'][0]['name'] == '维度A'
+        assert data['metrics'][0]['avg'] == 2.0
+        assert data['metrics'][0]['min'] == 1.0
+        assert data['metrics'][0]['max'] == 3.0
+        assert data['metrics'][0]['sample_count'] == 2
+        series = {s['name']: s['metrics'] for s in data['series']}
+        assert series == {
+            '分组A': {'维度A': 1.0},
+            '分组B': {'维度A': 3.0},
+        }
+
+    def test_chart_data_resource_metrics_only_minimal_repro(self):
+        """最小复现：现行资源级 metrics 形态不再返回 metrics=[]/series=[]。"""
+        data = self._compute_metric_data(
+            [{'resource': '9-pura90小艺-1.0.0', 'metrics': [
+                {'id': 72, 'metric': '逐轮话轮评估', 'value': 3.5},
+            ]}],
+            {'metrics': ['逐轮话轮评估'], 'group_by': 'category'})
+        assert data['metrics'] and data['metrics'][0]['name'] == '逐轮话轮评估'
+        assert data['metrics'][0]['avg'] == 3.5
+        assert data['series'], '无 categories 时应回退「全部」序列'
+        assert data['series'][0]['metrics']['逐轮话轮评估'] == 3.5
+
+    def test_chart_data_group_by_resource(self):
+        metric_data = [
+            {'resource': '设备A', 'metrics': [
+                {'id': 1, 'metric': '维度A', 'value': 4.2}]},
+            {'resource': '设备B', 'metrics': [
+                {'id': 1, 'metric': '维度A', 'value': 3.0}]},
+        ]
+        data = self._compute_metric_data(
+            metric_data, {'metrics': ['维度A'], 'group_by': 'resource'})
+        series = {s['name']: s['metrics'] for s in data['series']}
+        assert series == {
+            '设备A': {'维度A': 4.2},
+            '设备B': {'维度A': 3.0},
+        }
+
+    def test_chart_data_legacy_flat_metric_shape_compatible(self):
+        """旧扁平摘要形态（metric_name/avg）保留兼容。"""
+        data = self._compute_metric_data(
+            {'metric_name': 'overall', 'category': '普通话通用',
+             'avg': 4.2, 'min': 1.0, 'max': 9.8, 'std_dev': 2.1,
+             'sample_count': 10},
+            {'metrics': ['overall'], 'group_by': 'category'})
+        assert data['metrics'] == [{
+            'name': 'overall', 'avg': 4.2, 'min': 1.0, 'max': 9.8,
+            'std_dev': 2.1, 'sample_count': 10,
+        }]
+        series = {s['name']: s['metrics'] for s in data['series']}
+        assert series == {'普通话通用': {'overall': 4.2}}
 
 
 class TestExportJob:

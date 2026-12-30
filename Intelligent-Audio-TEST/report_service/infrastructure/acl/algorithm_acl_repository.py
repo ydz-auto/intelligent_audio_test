@@ -19,9 +19,46 @@ from shared.utils.dto_utils import dict_to_dto
 
 logger = logging.getLogger(__name__)
 
-# 报告参考参数获取：有限重试后仍失败必须显式报错（报告结论依赖该数据）
+# 报告参考参数获取：有限重试后降级为空并记日志（algorithm_service 不可达
+# 不能阻塞报告构建），空入参直接返回不调远端。
 _REFERENCE_PARAMS_MAX_ATTEMPTS = 3
 _REFERENCE_PARAMS_RETRY_INTERVAL_SECONDS = 0.5
+
+
+def _has_reference_params_input(reference_params_col) -> bool:
+    """入参是否携带可解析的参考参数（与报告侧空参判定同口径）。"""
+    if not reference_params_col:
+        return False
+    if isinstance(reference_params_col, dict):
+        if reference_params_col.get('reference_params'):
+            return True
+        if (reference_params_col.get('reference_params_path')
+                or reference_params_col.get('referenceParamsPath')):
+            return True
+        rounds = reference_params_col.get('rounds')
+        if isinstance(rounds, list):
+            if any(
+                isinstance(round_item, dict)
+                and (round_item.get('reference_params_path')
+                     or round_item.get('referenceParamsPath'))
+                for round_item in rounds
+            ):
+                return True
+        # 带 rounds / reference_params 结构但无任何参考参数路径 → 空参数
+        if 'rounds' in reference_params_col or \
+                'reference_params' in reference_params_col:
+            return False
+        # 其他非空参数映射（如已展开的参考参数字典）视为携带参考参数
+        return True
+    if isinstance(reference_params_col, list):
+        return any(
+            not isinstance(item, dict)
+            or item.get('code') is not None
+            or item.get('reference_params_path')
+            or item.get('referenceParamsPath')
+            for item in reference_params_col
+        )
+    return True
 
 
 def _attach(dto, payload):
@@ -70,9 +107,11 @@ class AlgorithmConfigAclRepositoryImpl(AlgorithmConfigAclRepository):
     def get_reference_params_for_report(self, reference_params_col) -> AlgoReferenceParamsDTO:
         """获取报告参考参数。
 
-        报告结论依赖参考参数，失败时必须显式报错而不是静默返回空；
-        有限重试后仍失败则抛 RuntimeError，由报告生成链路向上暴露。
+        空入参直接返回 None（不调远端）；algorithm_service 不可达或返回非法时
+        有限重试后记录 ERROR 日志并降级返回 None，不阻塞报告构建。
         """
+        if not _has_reference_params_input(reference_params_col):
+            return None
         from shared.clients.grpc_clients import algo_get_reference_params_for_report
         last_error = None
         for attempt in range(1, _REFERENCE_PARAMS_MAX_ATTEMPTS + 1):
@@ -88,8 +127,10 @@ class AlgorithmConfigAclRepositoryImpl(AlgorithmConfigAclRepository):
                 attempt, _REFERENCE_PARAMS_MAX_ATTEMPTS, last_error)
             if attempt < _REFERENCE_PARAMS_MAX_ATTEMPTS:
                 time.sleep(_REFERENCE_PARAMS_RETRY_INTERVAL_SECONDS)
-        raise RuntimeError(
-            f"获取报告参考参数失败（已重试 {_REFERENCE_PARAMS_MAX_ATTEMPTS} 次）: {last_error}")
+        logger.error(
+            "获取报告参考参数失败（已重试 %s 次），降级为空: %s",
+            _REFERENCE_PARAMS_MAX_ATTEMPTS, last_error)
+        return None
 
     def get_full_field_mapping(self, algorithm_type,
                                api_id: Optional[int] = None) -> Optional[AlgoFieldMappingDTO]:
