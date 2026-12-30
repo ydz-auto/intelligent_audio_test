@@ -31,8 +31,10 @@ python stack.py logs audio -f
 
 环境口径由 `scripts/host_services/control.py` 注入：
 - **开发站**：宿主端口取 `docker compose config` 的发布映射；
-- **执行机**（`logs/host_services/remote.env` 存在）：完全不调用 docker，端点全部取
-  `remote.env`。支持两种连接方式：
+- **执行机**（`logs/host_services/remote.env` 存在且未显式关闭，或显式 `IAT_EXECUTOR_MODE=true`）：
+  完全不调用 docker，端点全部取 `remote.env`。方案乙本机 Docker 主栈需在 `remote.env`
+  显式写 `IAT_EXECUTOR_MODE=false` 才走开发站 compose 解析（`remote.env` 仍做覆盖）。
+  支持两种连接方式：
   - 隧道（默认）：`IAT_CONNECT_MODE` 省略，主机 `127.0.0.1` + 隧道端口 `530xx`；
   - 直连：`IAT_CONNECT_MODE=direct` + `IAT_SERVER_HOST=<服务器地址>`，脚本自动把
     数据面端点里的回环地址换成该地址，`stack.py tunnel/--tunnel` 自动跳过。

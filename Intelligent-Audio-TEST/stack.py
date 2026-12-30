@@ -35,7 +35,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO))
 
-from scripts.host_services import control  # noqa: E402
+try:
+    from scripts.host_services import control  # noqa: E402
+except ValueError as exc:
+    # control 导入期校验 IAT_EXECUTOR_MODE 等配置，非法值给一行友好提示而非 traceback
+    print(f'[fail] 宿主服务配置错误: {exc}', file=sys.stderr)
+    raise SystemExit(2)
 from shared.constants.database import ISOLATED_TEST_DB_NAME  # noqa: E402
 
 RUN_STACK = REPO / 'docker' / 'run_stack.py'
@@ -113,7 +118,7 @@ def cmd_up(args) -> int:
         _print(f'[stack] 整栈数据源 = {ISOLATED_TEST_DB_NAME}（隔离测试库）')
     if not args.no_docker:
         if not control.HAS_DOCKER:
-            _print('[skip] 执行机形态（remote.env 存在），跳过 compose，仅起宿主服务')
+            _print('[skip] 执行机形态（数据面在服务器），跳过 compose，仅起宿主服务')
         else:
             extra = ['--build'] if args.build else []
             rc = _docker(['up', *extra])
@@ -149,7 +154,7 @@ def cmd_down(args) -> int:
         rc |= 0 if ok else 1
     if not args.no_docker:
         if not control.HAS_DOCKER:
-            _print('[skip] 执行机形态（remote.env 存在），跳过 compose，仅停宿主服务')
+            _print('[skip] 执行机形态（数据面在服务器），跳过 compose，仅停宿主服务')
         else:
             if args.volumes and not args.yes:
                 _print('[abort] down -v 会删除 postgres/redis/rustfs 数据卷（不可恢复），'
@@ -224,7 +229,7 @@ def cmd_status(args) -> int:
         rc = _docker(['ps'])
     else:
         rc = 0
-        _print('[skip] 执行机形态（remote.env 存在，数据面在服务器），'
+        _print('[skip] 执行机形态（数据面在服务器），'
                '跳过容器状态，只显示宿主服务与隧道')
     _print('\n宿主服务:')
     for name, port, pid in control.status():
@@ -273,7 +278,11 @@ def cmd_health(args) -> int:
     checks: list[tuple[str, int, bool]] = []
     if not ports:
         # 执行机形态：数据面在服务器，端点取 remote.env（隧道 127.0.0.1 / 直连服务器地址）
-        env = control.host_env()
+        try:
+            env = control.host_env()
+        except RuntimeError as exc:
+            _print(f'[fail] {exc}')
+            return 1
         try:
             host = control.data_host()
         except RuntimeError as exc:

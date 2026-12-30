@@ -20,6 +20,7 @@ from typing import Optional
 import grpc
 
 from shared.proto import audio_service_pb2_grpc as audio_grpc
+from shared.utils.host_addr import is_local_host
 from shared.infrastructure.config import BaseConfig
 from shared.infrastructure.grpc_interceptors import (
     server_log_interceptor, server_db_scope_interceptor, server_user_context_interceptor,
@@ -174,6 +175,35 @@ def start_grpc_server(port=AUDIO_SERVICE_GRPC_PORT):
     return server
 
 
+def _points_to_local_agent(host: str | None, data_port: int, agent_port: int) -> bool:
+    """AUDIO_SERVICE_HOST:AUDIO_SERVICE_GRPC_PORT 是否指向本进程监听的 agent 端口。
+
+    agent 监听 ``[::]:agent_port``（全部网卡）：数据面端口与自身端口相同且
+    host 为回环/未指定地址（或 host.docker.internal）时即构成自环；口径与
+    control.host_points_to_local_agent 共用 shared.utils.host_addr.is_local_host。
+    远端主机同名端口是合法配置（如服务器 audio_service 发布在远端 :50052）。
+    """
+    if data_port != agent_port:
+        return False
+    return is_local_host(host)
+
+
+def _warn_if_data_plane_self_loop(agent_port: int) -> None:
+    """执行机 agent 启动时检测数据面配置是否自环，自环只打 WARN（不改行为、不阻断启动）。"""
+    host = BaseConfig.AUDIO_SERVICE_HOST
+    try:
+        data_port = int(BaseConfig.AUDIO_SERVICE_GRPC_PORT)
+    except (TypeError, ValueError):
+        data_port = -1
+    if _points_to_local_agent(host, data_port, int(agent_port)):
+        logger.warning(
+            "检测到数据面自环：AUDIO_SERVICE_HOST:AUDIO_SERVICE_GRPC_PORT = %s:%s "
+            "指向本机 audio_agent 自身监听端口 %s，数据面请求会自环打到 agent"
+            "（出现 NotImplementedError）；请修正 AUDIO_SERVICE_GRPC_PORT"
+            "（数据面发布口，开发栈默认 50054）或 AUDIO_SERVICE_HOST",
+            host, data_port, agent_port)
+
+
 def _register_audio_agent(port: int) -> None:
     """把执行机 audio_agent 注册进 Redis，供网关/服务按 lab 路由试听与播放。
 
@@ -182,6 +212,7 @@ def _register_audio_agent(port: int) -> None:
       指定 —— 服务器容器需要通过该地址回连执行机（反向 SSH 隧道/内网 IP）；
     - 注册失败不阻塞服务启动（此时调用方回退静态 AUDIO_AGENT_HOST）。
     """
+    _warn_if_data_plane_self_loop(port)
     try:
         from shared.utils.service_registry import RedisServiceRegistry
         advertise_host = (os.environ.get('AUDIO_AGENT_ADVERTISE_HOST')

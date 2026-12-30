@@ -5,9 +5,13 @@
 - **开发站（有 Docker）**：宿主端口以 ``docker compose config`` 的解析结果为准（compose
   与脚本用同一份 env 文件），不再在启动脚本里各抄一份宿主端口——历史上
   15432/15435/5432 三份口径漂移，导致宿主 audio_service 连到测试库、音频列表“消失”。
-- **执行机（无 Docker）**：本机只跑硬件面三件套，数据面在服务器。Docker CLI 不存在时
-  完全跳过 compose 解析，端口/地址一律取 ``logs/host_services/remote.env``（正向隧道
-  5433/6379/530xx + COS 直连），不再依赖任何 docker 命令。
+- **执行机（executor）**：本机只跑硬件面三件套，数据面在服务器。存在
+  ``logs/host_services/remote.env`` 且未显式关闭 ``IAT_EXECUTOR_MODE`` 时视为执行机形态
+  （真执行机可能是带 Docker Desktop 的 Windows，方案甲零改动）：跳过 compose 解析，
+  端口/地址以 ``remote.env`` 为准（支持 tunnel/direct 两种连接方式），不调用 docker 命令。
+  显式 ``IAT_EXECUTOR_MODE=true/false``（进程环境优先，其次 ``remote.env`` 内）可覆盖判定；
+  方案乙本机 Docker 主栈需在 ``remote.env`` 显式写 ``IAT_EXECUTOR_MODE=false`` 才按开发站
+  解析 compose 发布口（``remote.env`` 仍会在 ``host_env`` 末尾叠加覆盖）。
 - **DB/Redis/OSS 地址**：开发站由 compose 解析出的宿主端口拼装；执行机由 remote.env
   覆盖（连隧道入口，主库 intelligent_audio_test），不读仓库根 .env 里给 pytest 用的
   测试库地址。
@@ -27,6 +31,8 @@ import sys
 import time
 import urllib.parse
 from pathlib import Path
+
+from shared.utils.host_addr import is_local_host
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -72,12 +78,51 @@ COMPOSE_FILES = [
     REPO / 'docker' / 'docker-compose.dev.yml',
 ]
 LOG_DIR = REPO / 'logs' / 'host_services'
-# 执行机形态标记：remote.env 只存在于“数据面在服务器”的部署（官方覆盖机制），
-# 存在即视为执行机——本机不跑任何容器，也不需要 Docker。此时整体跳过 compose
-# 解析，端口/地址只认 remote.env；开发站没有该文件，仍以 compose 为准。
+# 执行机形态显式开关（进程环境优先，其次 remote.env 内，true/false 布尔口径）。
+# 判定口径（兼容方案甲零改动 + 方案乙本机主栈）：
+# - 显式 IAT_EXECUTOR_MODE 最高优先级；
+# - 未设置且存在 remote.env → 执行机（保持旧行为；真执行机可能是带 Docker Desktop 的
+#   Windows，不能凭“本机有 docker”判开发站）；
+# - 未设置且无 remote.env → 开发站（有 docker 时解析 compose 发布口）；
+# - 方案乙本机 remote.env 需显式写 IAT_EXECUTOR_MODE=false 才走开发站解析。
+EXECUTOR_MODE_ENV = 'IAT_EXECUTOR_MODE'
 REMOTE_ENV = LOG_DIR / 'remote.env'
-EXECUTOR_MODE = REMOTE_ENV.is_file()
-HAS_DOCKER = (not EXECUTOR_MODE) and shutil.which('docker') is not None
+_TRUE_FLAGS = {'1', 'true', 'yes', 'on'}
+_FALSE_FLAGS = {'0', 'false', 'no', 'off'}
+
+
+def _explicit_flag(raw: str | None) -> bool | None:
+    """解析显式布尔开关：未配置/空串返回 None；非法值抛友好 ValueError。"""
+    value = (raw or '').strip().lower()
+    if not value:
+        return None
+    if value in _TRUE_FLAGS:
+        return True
+    if value in _FALSE_FLAGS:
+        return False
+    raise ValueError(
+        f'{EXECUTOR_MODE_ENV} 取值非法: {raw!r}；仅支持 true/false/1/0/yes/no/on/off'
+        '（请在进程环境或 logs/host_services/remote.env 中修正）')
+
+
+def resolve_executor_mode(*, environ=None, remote_values=None,
+                          remote_env_exists: bool = False) -> bool:
+    """判定是否执行机形态（纯函数，参数可注入，单测不依赖本机 docker）。
+
+    优先级：
+    1. 进程环境 ``IAT_EXECUTOR_MODE`` 显式开关；
+    2. ``remote.env`` 内 ``IAT_EXECUTOR_MODE`` 显式开关；
+    3. 未显式设置且存在 remote.env → 执行机（保持旧行为；真执行机可有 Docker CLI）；
+    4. 未显式设置且无 remote.env → 开发站。
+    """
+    env = os.environ if environ is None else environ
+    remote = remote_values or {}
+    explicit = _explicit_flag(env.get(EXECUTOR_MODE_ENV))
+    if explicit is None:
+        explicit = _explicit_flag(remote.get(EXECUTOR_MODE_ENV))
+    if explicit is not None:
+        return explicit
+    return bool(remote_env_exists)
 
 
 def _read_remote_env() -> dict[str, str]:
@@ -94,6 +139,13 @@ def _read_remote_env() -> dict[str, str]:
 
 
 REMOTE_VALUES = _read_remote_env()
+_DOCKER_AVAILABLE = shutil.which('docker') is not None
+EXECUTOR_MODE = resolve_executor_mode(
+    environ=os.environ,
+    remote_values=REMOTE_VALUES,
+    remote_env_exists=REMOTE_ENV.is_file(),
+)
+HAS_DOCKER = (not EXECUTOR_MODE) and _DOCKER_AVAILABLE
 # 执行机数据面连接形态（两种部署都支持）：
 #   tunnel（默认）：本机 SSH 正向隧道，端点 127.0.0.1:5433/6379/530xx；
 #   direct：执行机直连服务器，端点 IAT_SERVER_HOST:<remote.env 里的端口>。
@@ -117,6 +169,10 @@ SHIM_DIR = REPO / 'tests' / 'fixtures' / 'pyaudio_shim'
 
 AUDIO_PORT = 50052
 DEVICE_PORT = 50053
+# 数据面 audio_service 容器在宿主默认发布端口（docker-compose.yml：50054:50052）。
+# 与 AUDIO_PORT（宿主 audio_agent 硬件面）分离：compose 解析不到发布口时必须回退到这里，
+# 不能回退到 AUDIO_PORT，否则 AUDIO_SERVICE_* 自环打到 audio_agent（NotImplementedError）。
+AUDIO_DATA_PLANE_PORT = 50054
 # E2E：HTTP / gRPC 同进程（e2e_test_service.app），固定宿主原生端口。
 # compose 里同名服务已改为 profile 门控（container-e2e），默认由本节拉起。
 E2E_HTTP_PORT = 5002
@@ -154,6 +210,93 @@ _GRPC_ENV_BY_CONTAINER_PORT = {
     51081: 'API_ADAPTER_SERVICE_GRPC_PORT',
     51101: 'TRANSFER_AGENT_GRPC_PORT',
 }
+
+# compose 解析不到发布口时的宿主回退端口（与 docker-compose.yml / docker/.env.dev 口径一致）：
+# - audio_service 数据面由 resolve_audio_service_port 单独处理（默认 50054，不在此表）；
+# - 其余下游服务宿主发布口为容器内 510xx + 2000 = 530xx；e2e 固定宿主原生 50051。
+_GRPC_HOST_PORT_FALLBACK = {
+    50051: E2E_GRPC_PORT,
+    51061: 53061,
+    51067: 53067,
+    51068: 53068,
+    51069: 53069,
+    51091: 53091,
+    51071: 53071,
+    51081: 53081,
+    51101: 53101,
+}
+_CONTAINER_PORT_BY_ENV = {
+    env_name: container_port
+    for container_port, env_name in _GRPC_ENV_BY_CONTAINER_PORT.items()
+}
+
+
+def _looks_like_container_port(env_name: str, value: str) -> bool:
+    """当前值是否明显是容器内口（51xxx 段或与容器内注册口相同）。"""
+    try:
+        port = int(str(value).strip())
+    except (TypeError, ValueError):
+        return False
+    if 51000 <= port <= 51999:
+        return True
+    return port == _CONTAINER_PORT_BY_ENV.get(env_name)
+
+
+def resolve_audio_service_port(ports, *, current=None, explicit=None) -> int:
+    """数据面 audio_service 宿主端口：compose 发布口优先，其次进程环境显式值。
+
+    解析不到时回退独立数据面默认口 50054，绝不回退 AUDIO_PORT（audio_agent 50052）；
+    仓库 .env 里的容器内口 50052 也会被替换为 50054。
+    """
+    ports = ports or {}
+    if 50052 in ports:
+        return int(ports[50052])
+    explicit_raw = str((explicit or {}).get('AUDIO_SERVICE_GRPC_PORT') or '').strip()
+    if explicit_raw:
+        try:
+            return int(explicit_raw)
+        except ValueError as exc:
+            raise ValueError(
+                f'AUDIO_SERVICE_GRPC_PORT 非法: {explicit_raw!r}') from exc
+    current_port = None
+    current_raw = str((current or {}).get('AUDIO_SERVICE_GRPC_PORT') or '').strip()
+    if current_raw:
+        try:
+            current_port = int(current_raw)
+        except ValueError:
+            current_port = None
+    if current_port is not None and current_port != AUDIO_PORT:
+        return current_port
+    return AUDIO_DATA_PLANE_PORT
+
+
+def resolve_grpc_env_ports(ports, *, current=None, explicit=None) -> dict[str, str]:
+    """容器内 gRPC 口 → 宿主服务读取的 gRPC 端口环境变量（纯函数）。
+
+    优先级：compose 发布口（存在即用） > 进程环境显式值（os.environ） >
+    当前值（来自 .env，若缺失或明显是容器内口 51xxx 则丢弃）> 宿主默认回退口。
+    这样硬编码 530xx fallback 不会覆盖 os.environ 显式端口。
+    """
+    ports = ports or {}
+    current = current or {}
+    explicit = explicit or {}
+    resolved: dict[str, str] = {}
+    for container_port, env_name in _GRPC_ENV_BY_CONTAINER_PORT.items():
+        if container_port in ports:
+            resolved[env_name] = str(ports[container_port])
+            continue
+        explicit_raw = str(explicit.get(env_name) or '').strip()
+        if explicit_raw:
+            resolved[env_name] = explicit_raw
+            continue
+        current_raw = str(current.get(env_name) or '').strip()
+        if current_raw and not _looks_like_container_port(env_name, current_raw):
+            resolved[env_name] = current_raw
+            continue
+        fallback = _GRPC_HOST_PORT_FALLBACK.get(container_port)
+        if fallback is not None:
+            resolved[env_name] = str(fallback)
+    return resolved
 
 # 这些服务的 *HOST 统一指向本机（宿主服务经 compose 发布端口访问容器）
 _GRPC_HOST_VARS = (
@@ -193,8 +336,8 @@ DEVICE_STOP_TIMEOUT = 15.0
 def published_ports() -> dict[int, int]:
     """容器内端口 → 宿主发布端口（开发站问 compose，唯一口径）。
 
-    执行机（无 Docker CLI）直接返回空 dict：不执行任何 docker 命令，
-    端口/地址由 ``host_env()`` 末尾的 ``remote.env`` 覆盖提供。
+    执行机形态（EXECUTOR_MODE，或无 Docker CLI）直接返回空 dict：不执行任何 docker
+    命令，端口/地址由 ``host_env()`` 末尾的 ``remote.env`` 覆盖提供。
     """
     if not HAS_DOCKER:
         return {}
@@ -223,9 +366,41 @@ def published_ports() -> dict[int, int]:
     return ports
 
 
+def host_points_to_local_agent(host: str, port: int, agent_port: int) -> bool:
+    """host:port 是否指向本机宿主 audio_agent（与 audio_service 启动告警同一口径）。"""
+    if port != agent_port:
+        return False
+    return is_local_host(host)
+
+
+def validate_audio_endpoints(env: dict) -> None:
+    """校验数据面 audio_service 端点不与宿主 audio_agent 自环（明确报错而非静默打错口）。"""
+    raw_data_port = str(env.get('AUDIO_SERVICE_GRPC_PORT') or AUDIO_DATA_PLANE_PORT).strip()
+    try:
+        data_port = int(raw_data_port)
+    except ValueError as exc:
+        raise RuntimeError(
+            f'AUDIO_SERVICE_GRPC_PORT 非法: {raw_data_port!r}') from exc
+    raw_agent_port = str(env.get('AUDIO_AGENT_GRPC_PORT') or AUDIO_PORT).strip()
+    try:
+        agent_port = int(raw_agent_port)
+    except ValueError as exc:
+        raise RuntimeError(
+            f'AUDIO_AGENT_GRPC_PORT 非法: {raw_agent_port!r}') from exc
+    data_host = str(env.get('AUDIO_SERVICE_HOST') or '').strip()
+    if host_points_to_local_agent(data_host, data_port, agent_port):
+        raise RuntimeError(
+            f'audio_service 数据面端点 {data_host or "localhost"}:{data_port} 指向本机宿主 '
+            f'audio_agent 端口 {agent_port}（自环）：请修正 compose 发布口或 remote.env 的 '
+            f'AUDIO_SERVICE_HOST / AUDIO_SERVICE_GRPC_PORT（数据面默认 '
+            f'{AUDIO_DATA_PLANE_PORT}，须与 AUDIO_AGENT_GRPC_PORT={agent_port} 不同）')
+
+
 def host_env() -> dict:
     """宿主服务子进程环境：仓库根 .env + compose 解析出的宿主端口。"""
-    env = {**_dotenv(), **os.environ}  # 进程环境优先于 .env
+    dotenv = _dotenv()
+    explicit = os.environ
+    env = {**dotenv, **explicit}  # 进程环境优先于 .env
     ports = published_ports()
     infra = {**{k: ports.get(k, v) for k, v in _DEFAULT_INFRA_PORTS.items()}}
 
@@ -243,17 +418,19 @@ def host_env() -> dict:
         env['OSS_ENDPOINT'] = f"http://127.0.0.1:{infra[9000]}"
         env['OSS_PUBLIC_ENDPOINT'] = f"http://127.0.0.1:{infra[9000]}"
 
-    for container_port, env_name in _GRPC_ENV_BY_CONTAINER_PORT.items():
-        if container_port in ports:
-            env[env_name] = str(ports[container_port])
+    env.update(resolve_grpc_env_ports(
+        ports, current=dotenv, explicit=explicit))
     for env_name in _GRPC_HOST_VARS:
         env[env_name] = '127.0.0.1'
 
     # 数据面 audio_service（服务器容器）与硬件面 audio_agent（本机宿主）已拆分：
     # - 宿主 e2e/device 的音频元数据走容器发布端口（compose 映射，dev 默认 50054）；
+    #   解析不到时回退独立数据面默认口 AUDIO_DATA_PLANE_PORT(50054)，绝不回退
+    #   AUDIO_PORT(50052)——那是宿主 audio_agent 自己的监听口，会造成自环。
     # - 播放/试听/SPL 仍走本机 agent :50052。
     env['AUDIO_SERVICE_HOST'] = '127.0.0.1'
-    env['AUDIO_SERVICE_GRPC_PORT'] = str(ports.get(50052, AUDIO_PORT))
+    env['AUDIO_SERVICE_GRPC_PORT'] = str(resolve_audio_service_port(
+        ports, current=dotenv, explicit=explicit))
     env['AUDIO_AGENT_HOST'] = '127.0.0.1'
     env['AUDIO_AGENT_GRPC_PORT'] = str(AUDIO_PORT)
     env['DEVICE_SERVICE_HOST'] = '127.0.0.1'
@@ -263,6 +440,7 @@ def host_env() -> dict:
     # 生产形态：本机只跑硬件服务，数据面（DB/Redis/对象存储）在服务器
     env.update(REMOTE_VALUES)
     _apply_connect_mode(env)
+    validate_audio_endpoints(env)
     env['PYTHONUTF8'] = env.get('PYTHONUTF8', '1')
     return env
 
