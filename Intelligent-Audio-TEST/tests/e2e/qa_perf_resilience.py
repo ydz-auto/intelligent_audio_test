@@ -33,6 +33,10 @@ from stack_guard import assert_isolated_stack  # noqa: E402
 
 ART = os.path.join(PROJECT_ROOT, 'tests', 'ui', 'artifacts', 'qa_perf', 'resilience')
 
+#: 统计徽章行（ReportStatsRow）专属选择器：其按钮带 title「统计随当前关键词/收藏/
+#: 回收站筛选收缩，点击徽章快速筛选」，避免命中 ReportHero 的同名类型 chip。
+STATS_BADGE_SELECTOR = "button[aria-pressed][title*='统计随当前关键词']"
+
 
 def login(page, base, username, password):
     page.goto(base + '/login', wait_until='domcontentloaded')
@@ -78,8 +82,7 @@ def report_filter_snapshot(page):
     return page.evaluate(r"""
     () => ({
       href: location.pathname + location.search,
-      badges: Array.from(document.querySelectorAll('button[aria-pressed]'))
-        .filter(b => /全部报告|已发布|草稿|对比报告/.test(b.innerText || ''))
+      badges: Array.from(document.querySelectorAll("button[aria-pressed][title*='统计随当前关键词']"))
         .map(b => ({label: (b.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 24),
                     pressed: b.getAttribute('aria-pressed') === 'true'})),
       mainText: (((document.querySelector('main') || {}).innerText) || document.body.innerText || '')
@@ -201,10 +204,16 @@ def case_502_testcases_list(browser, base):
 
     def action(page, ctx):
         page.goto(base + '/testcases', wait_until='domcontentloaded')
-        page.wait_for_timeout(3000)
+        # 错误态可能经历前端重试/慢响应才出现：轮询等待错误文案或重试按钮，最多 15s
+        wait_ms = 0
         s = page_summary(page)
+        while wait_ms < 15000 and not (s['errorish'] or s['retryButtons']):
+            page.wait_for_timeout(250)
+            wait_ms += 250
+            s = page_summary(page)
         out = {'textLength': s['textLength'], 'retryButtons': s['retryButtons'],
-               'errorish': s['errorish'], 'bodyHead': s['bodyHead']}
+               'errorish': s['errorish'], 'error_state_wait_ms': wait_ms,
+               'bodyHead': s['bodyHead']}
         out['screenshot'] = shot(page, '502_testcases_list.png')
         out['ok'] = s['textLength'] > 100 and s['errorish']
         return out
@@ -380,21 +389,26 @@ def case_slow_filter_quick_filter(browser, base):
     「对比报告」是统计徽章快速筛选（aria-pressed 按钮，写 type=comparison →
     report_type=comparison）。断言：
     - 仅对 report_type=comparison 的列表请求 fetch 并挂起（首屏全量请求直接放行）；
-    - 点击「对比报告」真实触发并挂起该请求（clicked/delayed_requests/pending>0）；
-    - 快速点「全部报告」后 URL/徽章/主区回到全部报告（回切可能复用首屏 React Query
-      缓存，不强求新网络请求）；
-    - 切换后才放行旧对比响应：被取消（requestfailed/fulfill 失败）或未回写界面
-      （URL/徽章/主区文本不变）；
+    - 点击统计徽章行内「对比报告」真实触发并挂起该请求（clicked/delayed_requests/pending>0）；
+    - 快速点统计徽章行内「全部报告」后 URL/徽章/主区回到全部报告（回切可能复用首屏
+      React Query 缓存，不强求新网络请求）；
+    - 当前 use-report-list.ts 的 queryFn 无 AbortSignal，不做「请求被取消」假设；
+      切换完成后放行旧对比响应，断言界面不回写（before→fulfill→after 的
+      href/徽章/mainText 完全一致）；
     - 以上全部纳入 ok。
     """
-    state = {'held': [], 'seen': [], 'failed': [], 'delayed': 0, 'initial_all_done': False}
+    state = {'held': [], 'seen': [], 'failed': [], 'delayed': 0, 'initial_all_done': False,
+             'counts_done': False, 'fulfilled': 0}
 
     def setup(page, ctx):
         page.on('requestfailed', lambda req: state['failed'].append(
             {'url': req.url.replace(base, '')[:120], 'err': (req.failure or '')[:80]}))
-        page.on('response', lambda resp: state.__setitem__('initial_all_done', True)
-                if '/api/v1/reports?page=1' in resp.url
-                and 'report_type=comparison' not in resp.url else None)
+        def on_response(resp):
+            if '/api/v1/reports?page=1' in resp.url and 'report_type=comparison' not in resp.url:
+                state['initial_all_done'] = True
+            elif '/api/v1/reports/tab-counts' in resp.url:
+                state['counts_done'] = True
+        page.on('response', on_response)
 
         def handler(route):
             url = route.request.url
@@ -417,16 +431,16 @@ def case_slow_filter_quick_filter(browser, base):
 
     def action(page, ctx):
         page.goto(base + '/report-center', wait_until='domcontentloaded')
-        # 等首屏全量列表响应落地（首屏请求由 handler 直接放行），保证后续主区/列表
-        # 文本对比不受首屏慢响应干扰；高负载主机最多等 20s。
+        # 等首屏全量列表与 tab-counts 响应均落地（两者均由 handler 直接放行），保证
+        # 后续主区文本对比不受首屏/计数慢响应干扰；高负载主机最多等 20s。
         deadline0 = time.time() + 20
-        while not state['initial_all_done'] and time.time() < deadline0:
+        while not (state['initial_all_done'] and state['counts_done']) and time.time() < deadline0:
             page.wait_for_timeout(150)
         page.wait_for_timeout(1200)
         clicked = False
         click_err = ''
         try:
-            badge_cmp = page.locator('button[aria-pressed]').filter(has_text='对比报告').first
+            badge_cmp = page.locator(STATS_BADGE_SELECTOR).filter(has_text='对比报告').first
             badge_cmp.wait_for(state='visible', timeout=15000)
             badge_cmp.click(timeout=5000)
             clicked = True
@@ -446,7 +460,7 @@ def case_slow_filter_quick_filter(browser, base):
         final_clicked = False
         final_click_err = ''
         try:
-            badge_all = page.locator('button[aria-pressed]').filter(has_text='全部报告').first
+            badge_all = page.locator(STATS_BADGE_SELECTOR).filter(has_text='全部报告').first
             badge_all.click(timeout=5000)
             final_clicked = True
         except Exception as exc:  # noqa: BLE001
@@ -459,7 +473,8 @@ def case_slow_filter_quick_filter(browser, base):
             try:
                 cur = page.evaluate(
                     "() => ({href: location.pathname + location.search,"
-                    " all_pressed: !!Array.from(document.querySelectorAll('button[aria-pressed]'))"
+                    " all_pressed: !!Array.from(document.querySelectorAll("
+                    "\"button[aria-pressed][title*='统计随当前关键词']\"))"
                     ".find(b => (b.innerText || '').includes('全部报告')"
                     " && b.getAttribute('aria-pressed') === 'true')})")
             except Exception:  # noqa: BLE001
@@ -476,6 +491,7 @@ def case_slow_filter_quick_filter(browser, base):
         for route, resp, url in state['held']:
             try:
                 route.fulfill(response=resp)
+                state['fulfilled'] += 1
             except Exception as exc:  # noqa: BLE001
                 fulfill_errors.append(f'{type(exc).__name__}: {exc}'[:80])
                 state['failed'].append({'url': 'fulfill', 'err': str(exc)[:80]})
@@ -483,16 +499,17 @@ def case_slow_filter_quick_filter(browser, base):
         after = report_filter_snapshot(page)
         end = page_summary(page)
 
-        aborted = len(state['failed']) > 0
-        # 只比较与旧响应回写相关的状态：URL、徽章选中态（不计计数文本变化）、
-        # 列表区域文本（table）；避免页面上其它异步计数刷新造成假差异。
-        before_pressed = [b['pressed'] for b in before['badges']]
-        after_pressed = [b['pressed'] for b in after['badges']]
+        # 当前 use-report-list.ts 的 queryFn 无 AbortSignal，不做「请求被取消」假设；
+        # 切换完成拍 before 快照 → 放行旧对比响应 → 拍 after，断言 href/badges/mainText
+        # 完全不变（旧响应不回写界面）。
+        before_badges = [b['pressed'] for b in before['badges']]
+        after_badges = [b['pressed'] for b in after['badges']]
         stale_ui_changed = (
             after['href'] != before['href']
-            or after_pressed != before_pressed
-            or after.get('listText', '') != before.get('listText', ''))
-        stale_handled = aborted or not stale_ui_changed
+            or after_badges != before_badges
+            or after['mainText'] != before['mainText'])
+        stale_ui_unchanged = not stale_ui_changed
+        fulfilled_ok = state['fulfilled'] == len(state['held']) and state['fulfilled'] >= 1
         final_filter_ok = bool(
             'type=comparison' not in after['href']
             and any(b['label'].startswith('全部报告') and b['pressed']
@@ -507,10 +524,13 @@ def case_slow_filter_quick_filter(browser, base):
                'held_urls': held_urls[:3],
                'first_url_has_comparison': first_url_has_comparison,
                'switched_back': switched_back,
-               'aborted_after_switch': aborted,
+               'counts_done': state['counts_done'],
+               'aborted_after_switch': len(state['failed']) > 0,
+               'fulfilled': state['fulfilled'],
+               'fulfilled_ok': fulfilled_ok,
                'fulfill_errors': fulfill_errors[:3],
                'stale_ui_changed': stale_ui_changed,
-               'stale_response_handled': stale_handled,
+               'stale_response_not_overwritten': stale_ui_unchanged,
                'final_filter_ok': final_filter_ok,
                'loading_seen': during['loading'],
                'errorish_mid': during['errorish'], 'errorish_end': end['errorish'],
@@ -523,7 +543,8 @@ def case_slow_filter_quick_filter(browser, base):
         out['ok'] = bool(
             clicked and final_clicked and switched_back
             and out['delayed_requests'] > 0 and pending_after_first > 0
-            and first_url_has_comparison and final_filter_ok and stale_handled
+            and first_url_has_comparison and final_filter_ok
+            and fulfilled_ok and stale_ui_unchanged
             and end['textLength'] > 100 and not end['errorish'])
         return out
     return run_case(browser, base, 'slow_filter_quick_filter_switch', setup, action)

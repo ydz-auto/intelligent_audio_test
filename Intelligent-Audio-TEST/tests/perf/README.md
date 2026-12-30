@@ -84,7 +84,8 @@ python docker/run_stack_iso.py down --name qa-perf-iso -v --yes
 
 ### 门槛口径（`readonly_load.py`）
 
-- **baseline**：0% `5xx` / 超时 / 网络错误；本地读接口 P95 < 100ms、P99 < 250ms。
+- **baseline**：成功率 100%（0% `4xx` / `5xx` / 超时 / 网络错误）；本地读接口 P95 < 100ms、
+  P99 < 250ms。
 - **burst / recovery**：0 `5xx` / 超时 / 网络错误；状态码仅允许 200 或优雅限流 409/429。
 - 默认仅打印 `PASS/FAIL` 汇总并以 0 退出；加 `--strict` 时任一采样未达门槛退出码为 1
   （适合门禁接入）。

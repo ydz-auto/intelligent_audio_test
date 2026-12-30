@@ -64,9 +64,10 @@ def _write_report(path, data):
 
 
 def _baseline_pass(res):
-    """基线门槛：0% 5xx/超时/网络错误，且本地读接口 P95 < 100ms、P99 < 250ms。"""
-    return (res['server_5xx'] == 0 and res['timeouts'] == 0 and res['net_errors'] == 0
-            and res['p95_ms'] < 100 and res['p99_ms'] < 250)
+    """基线门槛：成功率 100%（0% 4xx/5xx/超时/网络错误），且本地读接口 P95 < 100ms、P99 < 250ms。"""
+    return (res.get('success_rate') == 100 and res['server_5xx'] == 0
+            and res.get('client_4xx', 0) == 0 and res['timeouts'] == 0
+            and res['net_errors'] == 0 and res['p95_ms'] < 100 and res['p99_ms'] < 250)
 
 
 def _burst_pass(res):
@@ -249,8 +250,8 @@ def cmd_baseline(args):
         print(f'{path:46s} {r["success_rate"]:6.2f} {r["p50_ms"]:7.1f} {r["p95_ms"]:7.1f} '
               f'{r["p99_ms"]:7.1f} {r["rps"]:7.1f}  {"PASS" if passed else "FAIL"}')
     if failures:
-        print(f'[thresholds] {len(failures)}/{len(results)} 未达基线门槛（P95<100ms, P99<250ms, '
-              '0% 5xx/超时）；--strict 时退出码 1')
+        print(f'[thresholds] {len(failures)}/{len(results)} 未达基线门槛（成功率 100%，0% '
+              '4xx/5xx/超时/网络错误，P95<100ms, P99<250ms）；--strict 时退出码 1')
     return 1 if (args.strict and failures) else 0
 
 
@@ -296,7 +297,7 @@ def main():
     ap.add_argument('--timeout', type=float, default=15.0,
                     help='单请求读超时（秒）；高负载隔离主机可调大')
     ap.add_argument('--strict', action='store_true',
-                    help='未达门槛时以非 0 退出（基线 P95<100ms/P99<250ms/0 5xx；突发 0 5xx/仅 200|409|429）')
+                    help='未达门槛时以非 0 退出（基线成功率 100、0 4xx/0 5xx/0 超时/P95<100ms/P99<250ms；突发 0 5xx/仅 200|409|429）')
     ap.add_argument('--report', default='')
     args = ap.parse_args()
     _CLIENT['timeout'] = args.timeout

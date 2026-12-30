@@ -10,7 +10,6 @@ SEC_ALLOW_NON_LOOPBACK 放行非回环（取值 1/true/yes/on，均输出告警�
     python tests/perf/microbench_auth.py --api http://127.0.0.1:7800 --iterations 500
 """
 import argparse
-import base64
 import json
 import os
 import statistics

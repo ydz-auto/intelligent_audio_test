@@ -10,7 +10,7 @@
 | 脚本 | 覆盖 | 产物 |
 | --- | --- | --- |
 | `qa_perf_cwv_ux.py` | 10 条主路由冷加载 LCP/CLS、侧栏 SPA 切换 INP、20 次路由切换 JS heap 采样、对比度（浅/深）、重复 `<main>`/无标签控件/破图/脏文本、移动端横向溢出与 <44px 热区 | `tests/ui/artifacts/qa_perf/cwv_ux.json` + 截图 |
-| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留，断言 1 次写请求且收到 503）、慢提交零重复（断言 1 次写请求）、慢「对比报告」筛选（仅挂起 report_type=comparison 请求）+ 快速切回「全部报告」（断言旧响应不回写/被取消）、第三方/CDN 屏蔽 | `tests/ui/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
+| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留，断言 1 次写请求且收到 503）、慢提交零重复（断言 1 次写请求）、慢「对比报告」筛选（仅挂起 report_type=comparison 请求，徽章定位限定统计徽章行）+ 快速切回「全部报告」（断言放行旧响应后 href/徽章/主区文本不回写）、第三方/CDN 屏蔽 | `tests/ui/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
 
 `tests/ui/artifacts/` 已在 `.gitignore` 中忽略。截图与 JSON 仅留工作树，不提交。
 
@@ -76,3 +76,8 @@ python tests/e2e/qa_perf_resilience.py --base http://localhost:15173
 - 弹窗裁切仅尝试打开「新建分组 / 创建新任务」，当前版本未弹出 `role=dialog` 元素，未做完整弹窗裁切矩阵。
 - 内存采样基于 CDP `HeapProfiler.collectGarbage` + `Runtime.getHeapUsage`，同一浏览器上下文 SPA 切换 20 次。
 - 隔离栈若未构建/未启动前端容器，则两个 e2e 脚本无法运行，需在报告中注明跳过原因。
+- 快速筛选用例说明：当前 `application/reports/use-report-list.ts` 的 `queryFn` 不接收/透传
+  AbortSignal（`fetchReportList(query)` 未带 signal），因此不存在「旧请求被取消」分支；
+  用例只验证切换完成后放行旧「对比报告」响应不回写界面（before 快照 → fulfill → after，
+  断言 href / 统计徽章选中态 / 主区文本不变），且回切「全部报告」可能复用首屏 React Query
+  缓存而不产生新网络请求。
