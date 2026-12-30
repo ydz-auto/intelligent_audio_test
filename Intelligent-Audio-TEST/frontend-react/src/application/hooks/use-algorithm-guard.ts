@@ -9,15 +9,38 @@ import { toast } from 'sonner'
 import { useAlgorithmOptions } from '@/application/hooks/use-algorithm-options'
 import { useAlgorithmStore } from '@/infrastructure/stores/algorithm-store'
 
+export interface AlgorithmOptionState {
+  options: readonly { value: string }[]
+  isLoading: boolean
+  isError: boolean
+  canRead: boolean
+}
+
+/**
+ * 解析当前全局算法的有效值（任务列表页 globalAlgorithmValid 与守卫共用同一口径）：
+ * - 无 algorithm:read 权限：选项不下发、恒为空，无法确认持久化值仍在线 → 无效；
+ * - 加载中 / 请求失败：选项未就绪或失败，无法校验在线性 → 无效（避免音频列表/设备抽屉
+ *   带着陈旧的无效 algorithm_type 筛空列表或预填无效算法）；
+ * - 已就绪：必须命中 GET /algorithm/options 返回的在线算法。
+ */
+export function resolveValidAlgorithmId(
+  rawAlgorithmId: string,
+  state: AlgorithmOptionState
+): string {
+  if (!rawAlgorithmId) return ''
+  if (!state.canRead || state.isLoading || state.isError) return ''
+  return state.options.some((o) => o.value === rawAlgorithmId) ? rawAlgorithmId : ''
+}
+
 export function useAlgorithmGuard() {
   const rawAlgorithmId = useAlgorithmStore((s) => s.algorithmId)
-  const { options } = useAlgorithmOptions()
-  // 选项列表已加载时校验当前值仍在线；未加载/无读取权限时按 store 非空放行，
-  // 避免首屏 options 尚未回来就误拦已持久化的有效算法。
-  const valid =
-    Boolean(rawAlgorithmId) &&
-    (options.length === 0 || options.some((o) => o.value === rawAlgorithmId))
-  const algorithmId = valid ? rawAlgorithmId : ''
+  const { options, isLoading, isError, canRead } = useAlgorithmOptions()
+  const algorithmId = resolveValidAlgorithmId(rawAlgorithmId, {
+    options,
+    isLoading,
+    isError,
+    canRead,
+  })
 
   const requireAlgorithm = useCallback(
     (action = '继续操作'): string | null => {

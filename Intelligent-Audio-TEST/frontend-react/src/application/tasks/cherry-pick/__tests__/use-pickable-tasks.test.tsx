@@ -108,6 +108,24 @@ describe('usePickableTasks（阶段 1 数据源）', () => {
     await waitFor(() => expect(result.current.isError).toBe(true))
     expect(result.current.items).toEqual([])
   })
+
+  it('携带全局算法 → 透传 algorithmType 收敛阶段 1 任务清单', async () => {
+    const { result } = renderHook(
+      () =>
+        usePickableTasks({
+          sortBy: 'status' as PickableTaskSortBy,
+          sortOrder: 'asc' as PickableTaskSortOrder,
+          algorithmType: 'voice_llm',
+        }),
+      { wrapper: createWrapper() }
+    )
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+    expect(fetchAllPickableTasksMock).toHaveBeenCalledWith({
+      sortBy: 'status',
+      sortOrder: 'asc',
+      algorithmType: 'voice_llm',
+    })
+  })
 })
 
 describe('usePickFilterOptions（选项全部来自真实数据源）', () => {
@@ -176,5 +194,13 @@ describe('usePickFilterOptions（选项全部来自真实数据源）', () => {
       wrapper: createWrapper(),
     })
     expect(fetchPickableTaskOptionsMock).not.toHaveBeenCalled()
+  })
+
+  it('来源任务选项按全局算法收敛（透传 algorithmType）', async () => {
+    const { result } = renderHook(() => usePickFilterOptions(true, tree, 'voice_llm'), {
+      wrapper: createWrapper(),
+    })
+    await waitFor(() => expect(result.current.tasks).toHaveLength(1))
+    expect(fetchPickableTaskOptionsMock).toHaveBeenCalledWith('voice_llm')
   })
 })

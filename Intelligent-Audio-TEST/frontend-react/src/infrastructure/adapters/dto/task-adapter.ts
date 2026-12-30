@@ -388,6 +388,7 @@ export function toCherryPickContainer(
     })),
     createdAt: dto.created_at ?? '',
     isFavorite: dto.is_favorite ?? false,
+    favoriteUserIds: dto.favorite_user_ids ?? [],
     reports: dto.reports,
   }
 }

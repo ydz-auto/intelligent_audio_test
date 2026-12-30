@@ -69,6 +69,7 @@ export function PickStep({
   onResetFilters,
   onAdded,
   presetTaskIds,
+  algorithmType,
 }: {
   filters: PickFilters
   onFiltersChange: (filters: PickFilters) => void
@@ -77,16 +78,18 @@ export function PickStep({
   onAdded: (addedCount: number, skippedCount: number) => void
   /** 批量「加入挑选」预选任务：非空 → 跳过阶段 1 直达阶段 2（§3.8.2/§6.1） */
   presetTaskIds?: number[]
+  /** 全局算法（与右上角算法选择一致；阶段 1 任务清单/容器排除/来源任务选项按算法收敛） */
+  algorithmType?: string | null
 }) {
   /** 阶段 1 服务端排序（INT-1496 sort_by/sort_order；默认「创建时间 + 倒序」，新跑任务排在前面） */
   const [sortBy, setSortBy] = useState<PickableTaskSortBy>('createdAt')
   const [sortOrder, setSortOrder] = useState<PickableTaskSortOrder>('desc')
   // 阶段 1 任务清单（pickable-tasks 任务级聚合 + 服务端分页排序，不受阶段 2 任务筛选影响）
-  const pickableTasksQuery = usePickableTasks({ sortBy, sortOrder })
+  const pickableTasksQuery = usePickableTasks({ sortBy, sortOrder, algorithmType })
   // §5.5.5（INT-1717）：容器本身不进阶段 1 可挑选清单。后端 pickable-tasks 任务级聚合
   // 本就不含容器（容器无 test_results），这里按既有容器列表再显式过滤一次，保证后端口径
   // 变化时清单仍成立；与页签计数同一 query key → 向导内零新增请求。
-  const containersQuery = useCherryPickContainers({})
+  const containersQuery = useCherryPickContainers({ algorithmType })
   const containerTaskIds = useMemo(
     () => new Set((containersQuery.data?.items ?? []).map((c) => c.id)),
     [containersQuery.data]
@@ -94,11 +97,13 @@ export function PickStep({
   const [phase, setPhase] = useState<'tasks' | 'results'>(
     presetTaskIds && presetTaskIds.length > 0 ? 'results' : 'tasks'
   )
-  // 阶段 2 候选树与筛选选项只在阶段 2 发起：阶段 1 的 Network 只应有 pickable-tasks（INT-1509）
+  // 阶段 2 候选树与筛选选项只在阶段 2 发起：阶段 1 不拉候选树（INT-1509）；
+  // 选定全局算法时额外经 GET /tasks 取同算法任务集合作交集（pickable-tasks 后端无 algorithm_type）
+  // 避免阶段 1 混入其他算法任务。
   const candidatesQuery = useCherryPickCandidateTree(filters, {
     enabled: phase === 'results',
   })
-  const options = usePickFilterOptions(phase === 'results', candidatesQuery.data)
+  const options = usePickFilterOptions(phase === 'results', candidatesQuery.data, algorithmType)
   /** §3.8.3 用例层组织（三视图 + 任务视图三子模式共享：分组/标签 + 平铺/交叉，阶段 2 会话态，usePickOrg） */
   const { org, subView, setOrg, setSubView } = usePickOrg()
   /** 任务视图子模式（任务首级，下分 用例 / 设备 / 结果类型；默认设备） */

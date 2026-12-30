@@ -32,8 +32,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { isFavoritedByUser } from '@/domain/lib/favorite'
 import type { CherryPickContainer } from '@/domain/models/cherryPick'
 import { generateTaskReport, regenerateReport } from '@/infrastructure/api/reports-api'
+import { useAuthStore } from '@/infrastructure/stores/auth-store'
 import { ContainerRenameDialog } from '@/features/tasks/cherry-pick/components/container-rename-dialog'
 import { PublishTaskDialog } from '@/features/tasks/components/publish-task-dialog'
 
@@ -47,7 +49,10 @@ export function ContainerRowActions({
   const { hasPermission } = usePermissions()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const currentUserId = useAuthStore((s) => s.user?.id)
   const actions = useTaskActions()
+  // 收藏全局可见后 is_favorite 为「任一用户收藏」：本人是否已收藏只按 favorite_user_ids 判定
+  const hasFavoritedByMe = isFavoritedByUser(container.favoriteUserIds, currentUserId)
 
   /** 删除确认（INT-1277：确认后才发 DELETE /tasks/{id}，取消不发请求） */
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -214,12 +219,12 @@ export function ContainerRowActions({
           {hasPermission('task:read') && (
             <DropdownMenuItem
               onSelect={() =>
-                container.isFavorite
+                hasFavoritedByMe
                   ? actions.unfavorite.mutate(container.id)
                   : actions.favorite.mutate(container.id)
               }
             >
-              {container.isFavorite ? '取消收藏' : '收藏'}
+              {hasFavoritedByMe ? '取消收藏' : '收藏'}
             </DropdownMenuItem>
           )}
           {hasPermission('task:update') && (

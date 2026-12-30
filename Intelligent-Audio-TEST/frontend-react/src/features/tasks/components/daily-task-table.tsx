@@ -511,15 +511,8 @@ export function DailyTaskTable({
                           title='查看详情'
                         >
                         <span className='flex items-center gap-1.5 font-medium truncate'>
-                          {(task.favoriteUserIds?.length ?? 0) > 0 ? (
+                          {(task.favoriteUserIds?.length ?? 0) > 0 && (
                             <FavoriteUsers userIds={task.favoriteUserIds ?? []} />
-                          ) : (
-                            task.isFavorite && (
-                              <Star
-                                aria-hidden='true'
-                                className='text-warning size-3 shrink-0 fill-current'
-                              />
-                            )
                           )}
                           <span className='truncate'>{task.name}</span>
                           {mergeType && (

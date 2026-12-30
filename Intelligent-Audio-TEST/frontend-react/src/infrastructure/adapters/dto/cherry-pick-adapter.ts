@@ -320,6 +320,8 @@ export function fromContainerDto(
     sourceTasks,
     createdAt: dto.created_at ?? '',
     isFavorite: dto.is_favorite,
+    // 收藏全局可见：本人收藏判定只认 favorite_user_ids（缺字段 → 空数组，不回退 is_favorite）
+    favoriteUserIds: dto.favorite_user_ids ?? [],
     // 容器报告摘要（「查看报告」跳转数据源；后端返 null → 无报告禁用该项）
     reports: dto.reports,
   }

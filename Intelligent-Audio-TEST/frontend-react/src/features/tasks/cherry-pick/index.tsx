@@ -39,6 +39,7 @@ import {
 } from '@/features/tasks/constants'
 import { CartDrawer } from '@/features/tasks/cherry-pick/components/cart-drawer'
 import { ContainerBulkActions } from '@/features/tasks/cherry-pick/components/container-bulk-actions'
+import { ContainerFavoriteStar } from '@/features/tasks/cherry-pick/components/container-favorite-star'
 import { ContainerRowActions } from '@/features/tasks/cherry-pick/components/container-row-actions'
 import { MergeTypeFacet } from '@/features/tasks/cherry-pick/components/merge-type-facet'
 import { PickSetPopover } from '@/features/tasks/cherry-pick/components/pick-set-popover'
@@ -173,6 +174,7 @@ export function CherryPickTab({
           onStepChange={(step) => onWizardOpen(step, wizard.taskIds)}
           onClose={onWizardClose}
           presetTaskIds={wizard.taskIds}
+          algorithmType={algorithmType}
         />
       ) : containersQuery.isLoading ? (
         <div className='rounded-xl border'>
@@ -313,9 +315,7 @@ function ContainerRow({
         </td>
         <td className='max-w-64 px-3 py-2'>
           <span className='flex items-center gap-1.5 truncate font-medium'>
-            {container.isFavorite && (
-              <span className='text-warning size-3 shrink-0 fill-current'>★</span>
-            )}
+            <ContainerFavoriteStar favoriteUserIds={container.favoriteUserIds} />
             {container.name}
           </span>
           <span className='text-muted-foreground block truncate text-xs'>

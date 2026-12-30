@@ -79,6 +79,7 @@ export function CherryPickWizard({
   onStepChange,
   onClose,
   presetTaskIds,
+  algorithmType,
 }: {
   open: boolean
   step: WizardStepKey
@@ -86,6 +87,8 @@ export function CherryPickWizard({
   onClose: () => void
   /** 批量「加入挑选」预选任务（进入向导即预选该批任务） */
   presetTaskIds?: number[]
+  /** 全局算法（列表/计数/挑选向导按算法收敛） */
+  algorithmType?: string | null
 }) {
   const [filters, setFilters] = useState<PickFilters>(EMPTY_PICK_FILTERS)
   const [lastPreset, setLastPreset] = useState<number[] | undefined>(undefined)
@@ -127,6 +130,7 @@ export function CherryPickWizard({
             onResetFilters={() => setFilters(EMPTY_PICK_FILTERS)}
             onAdded={() => onStepChange('cart')}
             presetTaskIds={presetTaskIds}
+            algorithmType={algorithmType}
           />
         )}
         {step === 'cart' && (

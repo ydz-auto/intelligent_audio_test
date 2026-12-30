@@ -229,4 +229,22 @@ describe('fromContainerDto（列表计数口径，INT-1716）', () => {
     expect(container.caseCount).toBe(4)
     expect(container.failedCases).toBe(3)
   })
+
+  it('收藏全局可见：favorite_user_ids 原样映射为 favoriteUserIds', () => {
+    const container = fromContainerDto({
+      ...base,
+      is_favorite: true,
+      favorite_user_ids: [7, 8],
+    })
+    expect(container.favoriteUserIds).toEqual([7, 8])
+  })
+
+  it('缺 favorite_user_ids 时回落空数组，不回退 is_favorite', () => {
+    const container = fromContainerDto({
+      ...base,
+      is_favorite: true,
+      favorite_user_ids: undefined,
+    })
+    expect(container.favoriteUserIds).toEqual([])
+  })
 })

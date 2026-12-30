@@ -34,6 +34,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { isFavoritedByUser } from '@/domain/lib/favorite'
 import type { TaskListItem } from '@/domain/models/task'
 import { generateTaskReport, regenerateReport } from '@/infrastructure/api/reports-api'
 import { useAuthStore } from '@/infrastructure/stores/auth-store'
@@ -237,12 +238,8 @@ export function TaskRowActions({
   const [regenPending, setRegenPending] = useState(false)
   const actions = useTaskActions()
 
-  const favoriteUserIds = task.favoriteUserIds ?? []
-  const hasFavoritedByMe =
-    favoriteUserIds.length > 0
-      ? currentUserId != null &&
-        favoriteUserIds.map(String).includes(String(currentUserId))
-      : Boolean(task.isFavorite)
+  // 收藏全局可见后 is_favorite 为「任一用户收藏」：本人是否已收藏只按 favorite_user_ids 判定
+  const hasFavoritedByMe = isFavoritedByUser(task.favoriteUserIds, currentUserId)
 
   const items = buildDailyItems(task, hasPermission, {
     goDetail: () =>
@@ -442,10 +439,12 @@ export function TaskRowActions({
                 item.onSelect?.()
               }}
             >
-              {item.key === 'favorite' &&
-              ((task.favoriteUserIds?.length ?? 0) > 0 || task.isFavorite) ? (
-                <Star aria-hidden='true' className='size-4 fill-current' />
-              ) : null}
+              {item.key === 'favorite' && (
+                <Star
+                  aria-hidden='true'
+                  className={hasFavoritedByMe ? 'size-4 fill-current' : 'size-4'}
+                />
+              )}
               {item.label}
             </DropdownMenuItem>
           ))}

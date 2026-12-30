@@ -217,20 +217,28 @@ export function useSelectAllCandidates(filters: PickFilters) {
 export function usePickableTasks(params: {
   sortBy: PickableTaskSortBy
   sortOrder: PickableTaskSortOrder
+  /** 全局算法（与右上角算法选择一致；非空时阶段 1 仅保留该算法任务） */
+  algorithmType?: string | null
 }) {
   const queryClient = useQueryClient()
   const [retryNonce, setRetryNonce] = useState(0)
+  const algorithmType = params.algorithmType?.trim() || undefined
   const queryKey = [
     'cherry-pick',
     'pickable-tasks',
     params.sortBy,
     params.sortOrder,
+    algorithmType ?? '',
     retryNonce,
   ] as const
   const query = useQuery({
     queryKey,
     queryFn: () =>
-      fetchAllPickableTasks({ sortBy: params.sortBy, sortOrder: params.sortOrder }),
+      fetchAllPickableTasks({
+        sortBy: params.sortBy,
+        sortOrder: params.sortOrder,
+        ...(algorithmType ? { algorithmType } : {}),
+      }),
     staleTime: 30_000,
   })
   const { isSlow, restartSlow } = useSlowPending(
@@ -258,11 +266,13 @@ export function usePickableTasks(params: {
  *  `enabled=false`（阶段 1）时整组不发起——阶段 1 只允许打一条 pickable-tasks。 */
 export function usePickFilterOptions(
   enabled: boolean,
-  tree: PickCandidateTree | undefined
+  tree: PickCandidateTree | undefined,
+  algorithmType?: string | null
 ) {
+  const normalizedAlgorithmType = algorithmType?.trim() || undefined
   const tasks = useQuery({
-    queryKey: ['cherry-pick', 'options', 'tasks'],
-    queryFn: fetchPickableTaskOptions,
+    queryKey: ['cherry-pick', 'options', 'tasks', normalizedAlgorithmType ?? ''],
+    queryFn: () => fetchPickableTaskOptions(normalizedAlgorithmType),
     staleTime: 60_000,
     enabled,
   })

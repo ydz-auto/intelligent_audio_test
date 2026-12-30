@@ -14,7 +14,7 @@ import { useEffect, useMemo, useState, useCallback } from 'react'
 import { toast } from 'sonner'
 
 import { usePermissions } from '@/application/hooks/use-permissions'
-import { useAlgorithmOptions } from '@/application/hooks/use-algorithm-options'
+import { useAlgorithmGuard } from '@/application/hooks/use-algorithm-guard'
 import { useTasksList, type TaskListFilters } from '@/application/tasks/use-tasks-list'
 import { useCherryPickContainers } from '@/application/tasks/cherry-pick/use-cherry-pick-containers'
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
@@ -22,7 +22,6 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ApiError } from '@/infrastructure/api/api-error'
-import { useAlgorithmStore } from '@/infrastructure/stores/algorithm-store'
 import { fetchPublishedTaskList, publishTask as publishTaskRequest } from '@/infrastructure/api/tasks-list-api'
 import { compareReports } from '@/infrastructure/api/reports-api'
 import type { PublishedTaskItem, TaskListItem } from '@/domain/models/task'
@@ -95,8 +94,9 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
   const { hasPermission } = usePermissions()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const algorithmId = useAlgorithmStore((s) => s.algorithmId)
-  const { options: algorithmOptions } = useAlgorithmOptions()
+  // 全局算法经守卫同一口径裁决：无读取权限 / 选项未就绪或失败 / 陈旧不在线算法一律视为未选
+  // （按「全部算法」查询，避免列表带着无效 algorithm_type 请求而筛空，见 INT-1033）
+  const { algorithmId } = useAlgorithmGuard()
 
   const rawSearch = useSearch({ strict: false }) as TasksUrlSearch
   const rawSearchKey = JSON.stringify(rawSearch)
@@ -211,13 +211,7 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
     })
   }, [tab, wizardParam, navigate, hasPermission])
 
-  // 全局算法不在真实 /algorithm/options 内时视为无效——不继承、按「全部算法」查询
-  // （对齐评估页 globalAlgorithmValid 口径；持久化陈旧算法值会让列表带着无效
-  // algorithm_type 请求而筛空，见 INT-1033）
-  const globalAlgorithmValid = Boolean(
-    algorithmId && algorithmOptions.some((o) => o.value === algorithmId)
-  )
-  const algorithmType = globalAlgorithmValid ? algorithmId : null
+  const algorithmType = algorithmId || null
   const listQuery = useTasksList(tab, {
     ...filters,
     algorithmType: filters.algorithmType ?? algorithmType,

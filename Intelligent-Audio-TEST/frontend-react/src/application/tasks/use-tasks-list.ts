@@ -116,7 +116,7 @@ export function timeRangeToPublishedDateBounds(
       const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000)
       return {
         startDate: formatLocalWallClock(toYmd(yesterday), '00:00:00'),
-        endDate: formatLocalWallClock(toYmd(yesterday), '23:59:59'),
+        endDate: formatLocalWallClock(toYmd(yesterday), '23:59:59.999999'),
       }
     }
     case 'week':
@@ -136,7 +136,7 @@ export function timeRangeToPublishedDateBounds(
     case 'custom':
       return {
         startDate: customStart ? formatLocalWallClock(customStart, '00:00:00') : undefined,
-        endDate: customEnd ? formatLocalWallClock(customEnd, '23:59:59') : undefined,
+        endDate: customEnd ? formatLocalWallClock(customEnd, '23:59:59.999999') : undefined,
       }
     default:
       return {}

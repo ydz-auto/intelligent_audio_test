@@ -213,7 +213,7 @@ export function TaskBulkActions({
                   <TooltipContent>仅已完成/执行失败/已停止的终态任务可挑选（等价旧「合并任务」）</TooltipContent>
                 </Tooltip>
               )}
-              {hasPermission('task:update') && onManageTags && (
+              {hasPermission('task:batch') && onManageTags && (
                 <Button
                   size='sm'
                   variant='outline'

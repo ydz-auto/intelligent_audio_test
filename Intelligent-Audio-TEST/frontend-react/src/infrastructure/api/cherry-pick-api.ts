@@ -46,6 +46,7 @@ import type {
 } from '@/domain/models/cherryPick'
 import { request } from './client'
 import { ApiError } from './api-error'
+import { fetchTaskList } from '@/infrastructure/api/tasks-list-api'
 import type {
   CherryPickAddResultDto,
   CherryPickCandidateDto,
@@ -352,6 +353,12 @@ export interface PickableTaskFilters {
   /** 排序键，缺省 status（权重 completed→failed→stopped，同权重按任务名） */
   sortBy?: PickableTaskSortBy
   sortOrder?: PickableTaskSortOrder
+  /**
+   * 全局算法收敛（与右上角算法选择一致）。
+   * pickable-tasks 后端暂不支持 algorithm_type 参数，这里改经 GET /tasks?algorithm_type
+   * （服务端支持）取该算法的任务 ID 集合作交集，避免阶段 1 混入其他算法任务。
+   */
+  algorithmType?: string | null
 }
 
 export interface PickableTaskQuery extends PickableTaskFilters {
@@ -397,14 +404,43 @@ export async function fetchPickableTaskPage(
  *  不允许只取首页）；`MAX_FULL_PAGES` 防御异常 total 造成的长循环。 */
 const MAX_FULL_PAGES = 10
 
+/** 算法收敛用任务列表分页大小 / 页数上限（与可挑选任务拉齐上限同口径） */
+const ALGO_TASK_PAGE_SIZE = 200
+const MAX_ALGO_TASK_PAGES = 10
+
+/** 取某算法下的任务 ID 集合（GET /tasks 的 algorithm_type 为服务端过滤）。 */
+async function fetchTaskIdsByAlgorithm(algorithmType: string): Promise<Set<number>> {
+  const ids = new Set<number>()
+  for (let page = 1; page <= MAX_ALGO_TASK_PAGES; page += 1) {
+    const { items, total } = await fetchTaskList({
+      algorithmType,
+      page,
+      perPage: ALGO_TASK_PAGE_SIZE,
+    })
+    for (const item of items) ids.add(item.id)
+    if (items.length < ALGO_TASK_PAGE_SIZE || ids.size >= total) break
+  }
+  return ids
+}
+
 export async function fetchAllPickableTasks(
   filters: PickableTaskFilters = {}
 ): Promise<{ items: PickableTask[]; total: number }> {
-  const first = await fetchPickableTaskPage({
-    ...filters,
-    page: 1,
-    perPage: MAX_OPTION_PAGE,
-  })
+  const algorithmType = filters.algorithmType?.trim() || undefined
+  const pageFilters: PickableTaskFilters = {
+    keyword: filters.keyword,
+    status: filters.status,
+    sortBy: filters.sortBy,
+    sortOrder: filters.sortOrder,
+  }
+  const [first, allowedTaskIds] = await Promise.all([
+    fetchPickableTaskPage({
+      ...pageFilters,
+      page: 1,
+      perPage: MAX_OPTION_PAGE,
+    }),
+    algorithmType ? fetchTaskIdsByAlgorithm(algorithmType) : Promise.resolve(null),
+  ])
   const items = [...first.items]
   const pages = Math.min(
     Math.ceil(first.total / MAX_OPTION_PAGE),
@@ -414,7 +450,7 @@ export async function fetchAllPickableTasks(
     const rest = await Promise.all(
       Array.from({ length: pages - 1 }, (_, i) =>
         fetchPickableTaskPage({
-          ...filters,
+          ...pageFilters,
           page: i + 2,
           perPage: MAX_OPTION_PAGE,
         }).catch(() => null)
@@ -424,12 +460,20 @@ export async function fetchAllPickableTasks(
       if (data) items.push(...data.items)
     }
   }
-  return { items, total: first.total }
+  if (!allowedTaskIds) return { items, total: first.total }
+  const filtered = items.filter((task) => allowedTaskIds.has(task.taskId))
+  return { items: filtered, total: filtered.length }
 }
 
 /** 「来源任务」筛选选项（同源 pickable-tasks 全量；与阶段 1 清单同一数据源） */
-export async function fetchPickableTaskOptions(): Promise<{ id: number; name: string }[]> {
-  const { items } = await fetchAllPickableTasks({ sortBy: 'name', sortOrder: 'asc' })
+export async function fetchPickableTaskOptions(
+  algorithmType?: string | null
+): Promise<{ id: number; name: string }[]> {
+  const { items } = await fetchAllPickableTasks({
+    sortBy: 'name',
+    sortOrder: 'asc',
+    algorithmType,
+  })
   return items.map((t) => ({ id: t.taskId, name: t.taskName }))
 }
 

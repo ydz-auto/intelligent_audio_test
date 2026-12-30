@@ -130,4 +130,44 @@ describe('pickable-tasks 阶段 1 数据源（INT-1509）', () => {
     ])
     expect(callUrl().pathname).toBe('/api/v1/tasks/cherry-picks/pickable-tasks')
   })
+
+  it('带全局算法：取 GET /tasks?algorithm_type 的任务 ID 集合与 pickable-tasks 交集', async () => {
+    fetchMock.mockImplementation((raw: string) => {
+      const url = new URL(raw, 'http://localhost')
+      if (url.pathname === '/api/v1/tasks') {
+        expect(url.searchParams.get('algorithm_type')).toBe('voice_llm')
+        return Promise.resolve(
+          jsonResponse({
+            success: true,
+            code: 0,
+            message: 'ok',
+            data: {
+              items: [
+                { id: 419, name: '任务419', status: 'completed', is_favorite: false, favorite_user_ids: [], source_tasks: [], devices: [], apis: [], tags: [], created_at: null, updated_at: null },
+              ],
+              total: 1,
+              page: 1,
+              per_page: 200,
+              pages: 1,
+            },
+          })
+        )
+      }
+      return Promise.resolve(
+        ok({
+          items: [
+            pickableItem(419, '任务419', 138),
+            pickableItem(500, '其他算法任务500', 7),
+          ],
+          total: 2,
+          page: 1,
+          per_page: 200,
+        })
+      )
+    })
+
+    const result = await fetchAllPickableTasks({ algorithmType: 'voice_llm' })
+    expect(result.items.map((t) => t.taskId)).toEqual([419])
+    expect(result.total).toBe(1)
+  })
 })

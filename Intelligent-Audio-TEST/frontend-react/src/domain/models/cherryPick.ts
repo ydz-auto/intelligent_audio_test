@@ -404,7 +404,10 @@ export interface CherryPickContainer {
   sourceTaskIds: number[]
   sourceTasks: CherryPickSourceTask[]
   createdAt: string
+  /** 兼容字段：后端 is_favorite 语义为「任一用户收藏」，不得用于判定本人收藏 */
   isFavorite: boolean
+  /** 收藏全局可见：收藏该容器的所有用户 ID（本人收藏按当前用户 ID 命中；缺字段按空数组） */
+  favoriteUserIds: number[]
   /** 容器报告摘要（「查看报告」跳转 /report/:id 数据源；无报告时 null） */
   reports: { count: number; reports: { id: number; name: string | null }[] } | null
 }

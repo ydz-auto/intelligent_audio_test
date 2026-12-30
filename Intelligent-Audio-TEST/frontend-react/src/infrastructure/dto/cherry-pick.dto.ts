@@ -310,6 +310,8 @@ export interface TaskContainerItemDto {
   failed_cases?: number | null
   created_at: string | null
   is_favorite: boolean
+  /** 收藏全局可见：收藏该容器的所有用户 ID（GET /tasks 列表已下发；is_favorite 是任一用户收藏） */
+  favorite_user_ids?: number[]
   is_cherry_pick: boolean
   /** 容器报告摘要（tasks list 同 TaskListItemDto.reports；「查看报告」跳转数据源） */
   reports: TaskReportsDto | null

@@ -48,8 +48,15 @@ describe('timeRangeToPublishedDateBounds 已发布任务', () => {
       timeRangeToPublishedDateBounds('custom', '2026-10-01', '2026-10-15')
     ).toEqual({
       startDate: '2026-10-01 00:00:00',
-      endDate: '2026-10-15 23:59:59',
+      endDate: '2026-10-15 23:59:59.999999',
     })
+  })
+
+  it('昨日按昨日自然日墙钟首尾边界', () => {
+    const bounds = timeRangeToPublishedDateBounds('yesterday')
+    expect(bounds.startDate).toMatch(/^\d{4}-\d{2}-\d{2} 00:00:00$/)
+    // 结束边界覆盖当日最后一微秒，避免漏掉 23:59:59.xxx 发布的任务
+    expect(bounds.endDate).toMatch(/^\d{4}-\d{2}-\d{2} 23:59:59\.999999$/)
   })
 
   it('全部时间不产生边界', () => {
