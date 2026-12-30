@@ -131,8 +131,10 @@ def test_model_registered_in_create_all_tables():
     module = _load(os.path.join(PROJECT_ROOT, 'scripts',
                                 'create_all_tables.py'),
                    'int2551_create_all')
-    # INT-2601 新增 agent_hidden_message 后 114 → 115
-    assert module.EXPECTED_TABLE_COUNT == 115
+    # INT-2601 新增 agent_hidden_message 后 114 → 115；后续新增（analysis_records /
+    # 用例版本化 test_case_revisions·test_case_versions / user_login_accounts 等）
+    # 累计至 121（以 scripts/create_all_tables.py 常量与仓库 PO 扫描一致为准）
+    assert module.EXPECTED_TABLE_COUNT == 121
     text = open(os.path.join(PROJECT_ROOT, 'scripts',
                              'create_all_tables.py'), encoding='utf-8').read()
     assert 'AgentSkillReview' in text

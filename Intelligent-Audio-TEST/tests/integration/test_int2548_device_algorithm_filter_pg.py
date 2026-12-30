@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """INT-2548 设备列表 ``algorithm_type`` 过滤：PostgreSQL 实方言验收。
 
-SQLite 用例（``tests/unit/test_int2548_device_algorithm_filter.py``）覆盖不出
+SQLite 用例（``tests/unit/algorithm/test_int2548_device_algorithm_filter.py``）覆盖不出
 缺陷本身：JSON 列的 ``contains`` 在 SQLite / PG 上生成的 SQL 不同——PG 退化为
 ``json ~~ text``（无该操作符）→ 400，SQLite 只是普通 LIKE。因此本文件在真实
 PostgreSQL 临时库上复核生产行为：

@@ -246,10 +246,10 @@ message StartE2ETaskRequest {
 ## 10. 验证步骤
 
 1. 单测（在 `Intelligent-Audio-TEST` 根目录）：
-   - `python -m pytest tests/unit/test_int604_serial_gating.py -q`（新增组选择用例）
-   - `python -m pytest tests/unit/test_e2e_group_dispatch.py -q`（新增）
-   - `python -m pytest tests/unit/test_e2e_group_results.py -q`（新增）
-   - `python -m pytest tests/unit/test_e2e_async_dispatch.py -q`（新增：异步派发选择/提交/执行阶段/容量门控）
+   - `python -m pytest tests/unit/task/test_int604_serial_gating.py -q`（新增组选择用例）
+   - `python -m pytest tests/unit/e2e/test_e2e_group_dispatch.py -q`（新增）
+   - `python -m pytest tests/unit/e2e/test_e2e_group_results.py -q`（新增）
+   - `python -m pytest tests/unit/e2e/test_e2e_async_dispatch.py -q`（新增：异步派发选择/提交/执行阶段/容量门控）
    - 回归：`python -m pytest tests/unit -q`（已知环境失败项：`test_int604_execution_mode_create.py` 的 total_cases 断言、`test_int308` 的 Redis/计时断言）
 2. 构建与部署：`docker compose -f docker/docker-compose.yml up -d --build task_service e2e_test_service evaluation_service`
 3. 环境闭环（详见 §13）：宿主 device_service 数据源改回 `localhost:5432` / `redis://localhost:6379` 并重启，`GET /api/v1/laboratories` 200。

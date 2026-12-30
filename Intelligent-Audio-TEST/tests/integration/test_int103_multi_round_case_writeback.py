@@ -8,7 +8,7 @@
 停留 running/pending，同秒刷 334 条等待日志）。
 
 回写字段矩阵与 stopped 保护的单测守卫在
-tests/unit/test_int103_multi_round_case_finalization.py（ACL mock 层）；本文件补
+tests/unit/task/test_int103_multi_round_case_finalization.py（ACL mock 层）；本文件补
 mock 层验证不到的真实集成面：
 - 回写经真实 ACL → gRPC UpdateTaskCaseStatus → task_service 仓储 → Postgres
   全链落库（proto 字段透传、仓储非空字段过滤、status 复合推导等集成缺口）；

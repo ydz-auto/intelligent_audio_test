@@ -37,9 +37,9 @@
 
 ## T4 单测
 
-- [x] `tests/unit/test_int604_serial_gating.py` 新增 `TestGroupExecutionSelection`：同 lab 不同 SN 合组 / 同 SN 不合组 / serial 目标不合组 / lab 为空不合组 / 开关关闭不合组
-- [x] 新增 `tests/unit/test_e2e_group_dispatch.py`：SN 锁全成或全退、抢锁失败整组失败、认领冲突退回单行、行删除跳过收敛
-- [x] 新增 `tests/unit/test_e2e_group_results.py`：`_prepare_rounds` 每设备一条结果、逐设备收口、事件只发一次
+- [x] `tests/unit/task/test_int604_serial_gating.py` 新增 `TestGroupExecutionSelection`：同 lab 不同 SN 合组 / 同 SN 不合组 / serial 目标不合组 / lab 为空不合组 / 开关关闭不合组
+- [x] 新增 `tests/unit/e2e/test_e2e_group_dispatch.py`：SN 锁全成或全退、抢锁失败整组失败、认领冲突退回单行、行删除跳过收敛
+- [x] 新增 `tests/unit/e2e/test_e2e_group_results.py`：`_prepare_rounds` 每设备一条结果、逐设备收口、事件只发一次
 - [x] 既存 mock 契约同步：`test_int158` / `test_int169` / `test_int296` / `test_int308` / `test_int64_e2e_finalization_gate`（result_ids dict、5→4 tuple、逐设备错误文案）
 - 验收：新增用例全绿（22 + 4 + 7 通过；int308 3 项 Redis 缺失环境失败与本次改动无关）
 
@@ -88,7 +88,7 @@
 - [x] 认领留在主线程，`_dispatch_e2e_case` / `_dispatch_e2e_group` 认领后提交线程池，主循环立即返回
 - [x] 并行边界：仅「物理 + 已绑定实验室 + 目标非 serial」异步；serial / 未绑定实验室保持同步就地执行
 - [x] `task_lifecycle` 主循环加容量门控；`task_finalize._cleanup_task_resources` 先 drain 再释放单飞槽位
-- [x] 单测 `tests/unit/test_e2e_async_dispatch.py` 15 项全绿；`test_e2e_group_dispatch` / `test_int80_physical_lock` / `test_int604_serial_gating` / `test_int308` 等回归通过
+- [x] 单测 `tests/unit/e2e/test_e2e_async_dispatch.py` 15 项全绿；`test_e2e_group_dispatch` / `test_int80_physical_lock` / `test_int604_serial_gating` / `test_int308` 等回归通过
 - [x] 镜像重建部署（`intelligent-audio-test-task_service`，healthy；容器内 `TASK_E2E_ASYNC_DISPATCH=True`、workers=4）
 - [x] 跨实验室并行实测（mock 双机双实验室）：任务 737（LAB-A dev12 + LAB-B dev231）→ 两次 `StartE2ETask` 间隔 68ms（改前同场景 23s，即串行），e2e 侧两次 `StartPlayback`/`CreateDriver` 时间窗重叠，`test_results` 2 条逐设备收敛
 - [ ] 真机四实验室并行实测：需 2 个实验室各有在线真机（当前仅 LAB-A 的 1 台鸿蒙机）

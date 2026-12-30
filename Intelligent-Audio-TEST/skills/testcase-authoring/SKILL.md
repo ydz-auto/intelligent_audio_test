@@ -179,7 +179,9 @@ budgets:
 `strategy_id` / `strategy_overrides`（评估策略引用与覆盖）、`created_at` /
 `updated_at`、`is_favorite`、`deleted` / `deleted_at` / `deleted_by_user_id`、
 `total_duration`（音频总时长，秒；无音频为 `null`）、`visibility`、
-`created_by_user_id`、`lab_id` / `lab_name`（通用用例为 `null`）。
+`created_by_user_id`、`updated_by_user_id`、`lab_id` / `lab_name`（通用用例为 `null`）、
+`current_revision_no`（当前版本号）、`current_version_id` / `current_version_name`
+（当前生效版本）、`has_unversioned_changes`（当前内容是否有未成版本的改动）。
 
 ### 详情（TestCaseDetailData）
 

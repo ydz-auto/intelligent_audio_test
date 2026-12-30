@@ -56,6 +56,18 @@ vi.mock('@/application/evaluation/use-dimensions', () => ({
   useAlgorithmDimensions: () => ({ data: [], isLoading: false }),
 }))
 
+// 全局算法必选守卫：AudioUploadDialog 经 useAlgorithmGuard → useAlgorithmOptions
+// 使用 useQuery，本文件不挂 QueryClientProvider，算法选项桩成空即可（不放行校验）。
+vi.mock('@/application/hooks/use-algorithm-options', () => ({
+  useAlgorithmOptions: () => ({
+    options: [],
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+    canRead: false,
+  }),
+}))
+
 const DRAFT: RoundAudioDraft = {
   id: 'a1',
   audioId: 1,

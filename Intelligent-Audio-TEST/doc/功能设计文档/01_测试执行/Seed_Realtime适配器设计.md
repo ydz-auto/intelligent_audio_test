@@ -100,7 +100,7 @@ usage）晚于 audio.done 约 1s，完成判定只由 response.done 驱动，轮
 | `api_test_service/infrastructure/adapters/registry.py` | _FLAT_KEY_DIMENSIONS 两行 |
 | `api_test_service/infrastructure/adapters/realtime/doubao_seed/{__init__,v1/__init__}.py` | 新增：传输子类 + 品牌适配器 |
 | `api_test_service/infrastructure/adapters/__init__.py` | 注册导入一行 |
-| `tests/unit/test_seed_realtime_adapter.py` | 新增：注册分发 / 生命周期 / 别名归一化 / 打断 / 确认事件 |
+| `tests/unit/realtime/test_seed_realtime_adapter.py` | 新增：注册分发 / 生命周期 / 别名归一化 / 打断 / 确认事件 |
 
 ## 4. 验证
 

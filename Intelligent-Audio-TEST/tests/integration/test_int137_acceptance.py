@@ -72,6 +72,9 @@ def harness(mock_rt, audio_pcm, monkeypatch):
     publisher = PublisherStub()
     eval_acl = EvaluationAclStub()
     monkeypatch.setattr(rt_executor_module, '_evaluation_acl', eval_acl)
+    monkeypatch.setattr(rt_executor_module, '_algo_acl', SimpleNamespace(
+        get_field_mappings=lambda *a, **k: {},
+        convert_field_values=lambda items: items))
     monkeypatch.setattr(
         AlgorithmQueryAclRepositoryImpl, 'extract_case_all_params',
         lambda self, params: {'evaluation': {}})
@@ -104,6 +107,7 @@ def harness(mock_rt, audio_pcm, monkeypatch):
     case_config = {'rounds': [
         {'round_number': 1, 'audio_id': 1, 'spl': 65, 'query': '你好'},
         {'round_number': 2, 'audio_id': 1, 'spl': 65, 'is_interruption': True,
+         'timing': 'response',  # 新轮次计划契约：上一轮回复中播=打断轮（is_interruption 仅标注）
          'interruption_delay_ms': 50, 'original_topic': '打断话题'},
     ]}
     yield {
@@ -153,9 +157,11 @@ class TestExecutorAgainstMockRealtime:
         assert algo['barge_in_success'] == 1
         normal_round = algo['rounds'][0]
         assert normal_round['success'] is True
-        assert normal_round['answer_text'] == 'mock 回复文本'
+        # timing=response 计划（0868d36 起）把第 1 轮的等待回复顺延到打断轮，
+        # 回复文本随打断轮收口（第 1 轮 collect 时正文尚未到达，answer_text 允许为空）
         assert normal_round['first_frame_latency_ms'] is not None
         interrupt_round = algo['rounds'][1]
+        assert interrupt_round['answer_text'] == 'mock 回复文本'
         assert interrupt_round['mode'] == 'interruption'
         assert interrupt_round['barge_in_detected'] is True
         assert interrupt_round['ai_renewed'] is True

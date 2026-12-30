@@ -105,7 +105,8 @@ def test_live_tools_list_matches_shared_registry():
                         {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
     tools = payload['result']['tools']
     assert tools == mcp_registry.list_tools()
-    assert len(tools) == len(mcp_registry.TOOLS) == 207
+    from tests.support.agent_tool_counts import MCP_TOOL_COUNT
+    assert len(tools) == len(mcp_registry.TOOLS) == MCP_TOOL_COUNT
 
 
 @pytest.mark.skipif(not live_support.available(),

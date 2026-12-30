@@ -1,8 +1,9 @@
 /**
  * 侧栏视图 RBAC 过滤单测（接线壳 INT-607，00_页面清单与RBAC划分.md §4.1
  * 侧栏树结果行，INT-486 合并后口径）：根导航按权限码逐项过滤、空组整组隐藏；
- * 设置 drill-in 树同过滤。五角色可见性差异（admin 14 / tester 13 / algo 11 /
- * device_admin 3 / guest 3）。
+ * 设置 drill-in 树同过滤。五角色可见性差异（admin 16 / tester 13 / algo 11 /
+ * device_admin 3 / guest 3）。INT-2493 模型供应商（auth:me）与 INT-2550 Skill
+ * 管理（agent:skill:manage）加入 AI 工具组后 admin 14 → 16。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderHook } from '@testing-library/react'
@@ -47,12 +48,14 @@ describe('useSidebarView 根导航 RBAC 过滤', () => {
     useAuthStore.setState({ user: null })
   })
 
-  it("admin（'*'）→ 六组全显 14 项", () => {
+  it("admin（'*'）→ 六组全显 16 项（含模型供应商 / Skill 管理）", () => {
     useAuthStore.setState({ user: makeUser('admin', ['*']) })
     const items = visibleNav()
-    expect(items).toHaveLength(14)
+    expect(items).toHaveLength(16)
     expect(items).toContain('概览')
     expect(items).toContain('灵犀Agent')
+    expect(items).toContain('模型供应商')
+    expect(items).toContain('Skill 管理')
     expect(items).toContain('开始测试')
     expect(items).toContain('任务管理')
     expect(items).toContain('SPL 映射')

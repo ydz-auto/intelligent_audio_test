@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """INT-423 数据可见性基座实方言验收：迁移脚本 + 统一 seed（rbac 段）在真实 PostgreSQL 上复核。
 
-tests/unit/test_int423_visibility_base.py 已验证 shared 层语义（Visibility 枚举 /
+tests/unit/task/test_int423_visibility_base.py 已验证 shared 层语义（Visibility 枚举 /
 visibility_filter 三助手 / AuditEvent）；本文件按 INT-337/INT-364 验收同款方式
 （真实 Postgres 临时库，用后即删）复核数据面落地：
 

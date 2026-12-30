@@ -54,8 +54,9 @@ def test_upstream_contracts(name, permissions):
     assert '## 验收' in body
 
 
-# M2 起 report-studio 声明写工具（INT-2471）；report-compare 仍只声明只读工具。
-STUDIO_WRITE_TOOLS = frozenset({'report_generate', 'report_export'})
+# M2 起 report-studio 声明写工具（INT-2471）；原始报告导出 report_export_raw
+# 同为写工具；report-compare 仍只声明只读工具。
+STUDIO_WRITE_TOOLS = frozenset({'report_generate', 'report_export', 'report_export_raw'})
 
 
 @pytest.mark.parametrize('name,tool', [
@@ -80,7 +81,7 @@ def test_allowed_tools_exist_enabled_and_scoped(name, tool):
 
 
 def metadata_has_write_tools(name, meta):
-    """Studio 必须声明两个写工具；compare 不得声明任何写工具。"""
+    """Studio 必须声明写工具；compare 不得声明任何写工具。"""
     if name == SKILL_STUDIO:
         assert STUDIO_WRITE_TOOLS <= set(meta.allowed_tools)
     else:

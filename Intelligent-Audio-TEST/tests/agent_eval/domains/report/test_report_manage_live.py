@@ -19,7 +19,7 @@ run 结束前删掉；真实报告只读，不改不删。
 注意：docker 栈跑的是 V10.11.2 当前镜像 —— PDF/PPTX 渲染与「重复导出复用
 同一作业」是 INT-2471 新代码，需合入并重建 report_service 镜像后才能实测；
 本文件只覆盖既有镜像已支持的 html 链路（PDF/PPTX/幂等由
-``tests/unit/test_report_studio.py`` 在代码层覆盖）。
+``tests/unit/report/test_report_studio.py`` 在代码层覆盖）。
 """
 import json
 import os

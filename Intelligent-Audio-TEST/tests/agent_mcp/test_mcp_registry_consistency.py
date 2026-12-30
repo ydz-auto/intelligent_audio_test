@@ -16,8 +16,9 @@ from types import SimpleNamespace
 from api_gateway.application.services.mcp import mcp_handler, tools_registry
 from shared.agent_tools import coverage, intent_tools, mcp_registry
 
-# 对外 MCP 工具总数（INT-2453 谱 205 + INT-2461 首页只读 2）
-MCP_TOTAL = 207
+# 对外 MCP 工具总数（以共享注册表为单一事实源；工具总数由 test_int2453_agent_tools
+# 的 MCP_TOOL_COUNT 冻结，本文件校验网关 tools/list 与注册表逐项一致）
+MCP_TOTAL = len(mcp_registry.TOOLS)
 # 权限码形态：资源:操作（可多级，如 report:studio:export）
 PERMISSION_PATTERN = re.compile(r'^[a-z][a-z0-9_]*:[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)*$')
 

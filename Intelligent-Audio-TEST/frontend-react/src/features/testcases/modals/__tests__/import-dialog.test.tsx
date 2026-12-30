@@ -90,7 +90,7 @@ describe('ImportDialog 导入接线', () => {
 
     await user.click(screen.getByRole('button', { name: /开始导入/ }))
 
-    await waitFor(() => expect(mockedImport).toHaveBeenCalledWith(file, 'skip'))
+    await waitFor(() => expect(mockedImport).toHaveBeenCalledWith(file, 'skip', undefined))
     await waitFor(() => expect(screen.getByText(/新增/)).toBeInTheDocument())
     expect(onImported).toHaveBeenCalledTimes(1)
   })
@@ -106,7 +106,7 @@ describe('ImportDialog 导入接线', () => {
     await user.click(screen.getByRole('button', { name: /开始导入/ }))
 
     await waitFor(() =>
-      expect(mockedImport).toHaveBeenCalledWith(expect.any(File), 'overwrite')
+      expect(mockedImport).toHaveBeenCalledWith(expect.any(File), 'overwrite', undefined)
     )
   })
 
@@ -121,7 +121,7 @@ describe('ImportDialog 导入接线', () => {
     await user.click(screen.getByRole('button', { name: /开始导入/ }))
 
     await waitFor(() =>
-      expect(mockedImport).toHaveBeenCalledWith(expect.any(File), 'copy')
+      expect(mockedImport).toHaveBeenCalledWith(expect.any(File), 'copy', undefined)
     )
   })
 
@@ -179,7 +179,7 @@ describe('ImportDialog 导入接线', () => {
     expect(screen.getByText('重复用例处理')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '仍导入其余 1 条' }))
-    await waitFor(() => expect(mockedImport).toHaveBeenCalledWith(file, 'skip'))
+    await waitFor(() => expect(mockedImport).toHaveBeenCalledWith(file, 'skip', undefined))
   })
 
   it('预检全部行报错：不允许导入', async () => {

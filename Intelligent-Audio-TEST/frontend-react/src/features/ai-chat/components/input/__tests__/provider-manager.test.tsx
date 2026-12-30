@@ -10,6 +10,20 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ProviderManager } from '../provider-manager'
 
+// 弹窗内「去模型供应商页」是 TanStack Link（Button render 插槽）：测试不挂
+// RouterProvider，降级为普通 <a>（忽略 to 导航）
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-router')>()
+  return {
+    ...actual,
+    Link: ({
+      children,
+      to: _to,
+      ...props
+    }: React.ComponentProps<'a'> & { to?: unknown }) => <a {...props}>{children}</a>,
+  }
+})
+
 function renderManager() {
   const onAdd = vi.fn()
   render(

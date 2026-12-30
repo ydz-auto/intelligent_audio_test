@@ -55,15 +55,32 @@ def db(monkeypatch, storage_env):
 
     fd, path = tempfile.mkstemp(suffix='.db')
     os.close(fd)
+    old_engine = getattr(database, '_engine', None)
+    old_bind = None
+    try:
+        old_bind = database._SessionFactory.kw.get('bind')
+    except Exception:
+        pass
+    database.remove_db_session()
     engine = create_engine(f'sqlite:///{path}',
                            connect_args={'check_same_thread': False})
     database._engine = engine
     database._SessionFactory.configure(bind=engine)
     database.Base.metadata.create_all(engine)
     yield database
-    database.remove_db_session()
-    engine.dispose()
-    os.remove(path)
+    try:
+        database.remove_db_session()
+    finally:
+        engine.dispose()
+        database._engine = old_engine
+        try:
+            database._SessionFactory.configure(bind=old_bind)
+        except Exception:
+            pass
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 from sqlalchemy import BigInteger

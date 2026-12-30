@@ -7,8 +7,8 @@
 不在此处编造业务数值。
 
 维护约定：新增服务端口、接口前缀或枚举词表时先改代码事实源，再同步本文件；
-``tests/unit/test_int2453_agent_tools.py`` 会核对服务端口与索引完整性，
-``tests/unit/test_int2501_tool_catalog_alignment.py`` 核对接口前缀与网关真实
+``tests/unit/agent/test_int2453_agent_tools.py`` 会核对服务端口与索引完整性，
+``tests/unit/agent/test_int2501_tool_catalog_alignment.py`` 核对接口前缀与网关真实
 路由一致、意图工具权限码出自 RBAC 事实源。
 """
 from __future__ import annotations

@@ -35,7 +35,7 @@ INT-26 遗留项：execute 执行链路在 INT-26 验收时以 fake/集成替身
   （INT-40 已修复：嵌套链路改用独立 Session（shared.models.database
   新增 create_db_session），close 自己的会话不影响外层；同模式隐患点
   _check_queue / _schedule_pending_tasks 一并治理，守卫单测在
-  tests/unit/test_int40_independent_session_nested_chain.py，其测试侧
+  tests/unit/task/test_int40_independent_session_nested_chain.py，其测试侧
   _emit_progress DetachedInstanceError 隔离守卫已物理移除）
 - INT-42：task_service 引擎分发侧失败（_dispatch_api_case 兜底）只置
   execution_status=FAILED，evaluation_status 恒留 pending（计入活跃评估集合）→
@@ -67,13 +67,13 @@ INT-26 遗留项：execute 执行链路在 INT-26 验收时以 fake/集成替身
   （INT-45 已修复：ACL 仓储补 get_full_field_mapping——shared 客户端
   algo_get_full_field_mapping 现成，仅漏 ACL 方法与接口声明；报告快照
   非空断言并入 test_benchmark_score_output_consumable_by_ranking，
-  单测守卫在 tests/unit/test_int45_acl_full_field_mapping.py）
+  单测守卫在 tests/unit/algorithm/test_int45_acl_full_field_mapping.py）
 
 隔离策略（测试侧自愈，不影响产品代码）：int35_quarantine 夹具对上述缺陷做
 "探针检测 + 最小替身"，仅在缺陷仍在时生效（缺陷修复后探针通过、补丁自动卸除，
 回归不会静默绕过修复后的产品代码）。INT-38/39/41/43 曾各有
 xfail(strict) 锁定测试，修复后已全部转为常驻守卫；INT-40 的隔离守卫已随
-修复物理移除（守卫单测在 tests/unit/test_int40_independent_session_nested_chain.py），
+修复物理移除（守卫单测在 tests/unit/task/test_int40_independent_session_nested_chain.py），
 INT-42 为守卫型或非致命缺陷，无独立锁定测试。
 """
 import json
@@ -496,10 +496,17 @@ def _int38_call_site_passes_case_reference_params():
     tree = ast.parse(inspect.getsource(_api_exec))
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == '_run_single_api':
-            for sub in ast.walk(node):
-                if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
-                        and sub.func.attr == '_evaluate_result'):
-                    return any(kw.arg == 'case_reference_params' for kw in sub.keywords)
+            has_eval_call = any(
+                isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
+                and sub.func.attr == '_evaluate_result'
+                for sub in ast.walk(node))
+            # 调用点经 dict(...) 组装 _eval_kwargs 后 ** 展开（026868d36 重构后形态）：
+            # 只要 _run_single_api 内以关键字形式提供 case_reference_params 且存在
+            # _evaluate_result 调用，即视为该参数显式传入。
+            has_ref_param = any(
+                isinstance(sub, ast.keyword) and sub.arg == 'case_reference_params'
+                for sub in ast.walk(node))
+            return has_eval_call and has_ref_param
     return False
 
 
@@ -513,7 +520,7 @@ def int35_quarantine(oss_fast_fail, pg_db):
       不会改变被测链路的可观测行为。
     - INT-40（嵌套链路 close 共享 scoped session）已修复，其 _emit_progress
       DetachedInstanceError 守卫已物理移除，回归由产品代码与
-      tests/unit/test_int40_independent_session_nested_chain.py 守卫承载。
+      tests/unit/task/test_int40_independent_session_nested_chain.py 守卫承载。
     """
     import inspect
 

@@ -143,10 +143,13 @@ class TestGatewayHttpRealChain:
         with zipfile.ZipFile(buf) as zf:
             manifest = json.loads(zf.read('manifest.json'))
             # 整包导出版本随 INT-1811 由 1.0 升到 1.2（包内携带原始报文对象段）
-            from shared.constants.data_transfer import FULL_MANIFEST_VERSION
+            from shared.constants.data_transfer import (
+                FULL_MANIFEST_VERSION, TransferTable,
+            )
             assert manifest['version'] == FULL_MANIFEST_VERSION
             assert manifest['stats']['taskCount'] == 2
-            assert len([n for n in zf.namelist() if n.startswith('db/')]) == 16  # INT-656：新增容器关系表
+            # db/ 逐表导出与 TransferTable 枚举同源（新增表自动随枚举变化，防硬编码漂移）
+            assert len([n for n in zf.namelist() if n.startswith('db/')]) == len(TransferTable)
 
         # ---- POST /import/preview：同库导入 → 任务 ID 冲突清单
         resp = gateway_client.post(

@@ -46,7 +46,9 @@ def benchmark_grpc_servers(db):
     from task_service.interfaces.grpc.published_task_config import (
         PublishedTaskConfigServiceServicer,
     )
-    from report_service.interfaces.grpc.servicers import BenchmarkServicer
+    from report_service.interfaces.grpc.servicers import (
+        BenchmarkServicer, ReportServicer,
+    )
 
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=8),
@@ -55,6 +57,10 @@ def benchmark_grpc_servers(db):
         PublishedTaskConfigServiceServicer(), server)
     report_grpc.add_BenchmarkConfigServiceServicer_to_server(
         BenchmarkServicer(), server)
+    # 发布快照要取报告用例原始 payload（ReportConfigService.GetReportCasesRawPayload），
+    # 同端口需注册完整 ReportConfigService，缺它 UNIMPLEMENTED → 201 变 400。
+    report_grpc.add_ReportConfigServiceServicer_to_server(
+        ReportServicer(), server)
     task_port = server.add_insecure_port('[::]:0')
     report_port = server.add_insecure_port('[::]:0')
     server.start()

@@ -41,6 +41,8 @@ describe('toAlgorithmApiParam（GET /algorithm/params?param_type=api）', () => 
       uiOrder: 21,
       hidden: false,
       fieldPath: null,
+      // 带作用域读取的层来源字段（无作用域读取不下发 resolved_from → undefined）
+      profileParamId: null,
     })
   })
 

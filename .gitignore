@@ -311,3 +311,7 @@ Intelligent-Audio-TEST/docker/eval-out/
 
 # 部署前数据库备份（*.dump 体积大，运行产物不入库）
 Intelligent-Audio-TEST/backups/
+
+# 测试运行缓存与 Report Studio 运行期导出产物（非交付物）
+.pytest_cache/
+Intelligent-Audio-TEST/report_studio_exports/

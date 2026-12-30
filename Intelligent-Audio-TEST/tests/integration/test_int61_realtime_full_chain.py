@@ -26,6 +26,7 @@ RealtimeSessionExecutor（真实执行器 + 真实路由）
 import base64
 import json
 import os
+from types import SimpleNamespace
 import threading
 
 import pytest
@@ -42,7 +43,7 @@ from api_test_service.domain.repositories.acl.audio_render_acl_repository import
     RenderChunkDTO,
 )
 from api_test_service.infrastructure.acl import AlgorithmQueryAclRepositoryImpl
-from tests.unit.test_int61_realtime_ws_client import FakeVendorRealtimeServer
+from tests.unit.realtime.test_int61_realtime_ws_client import FakeVendorRealtimeServer
 
 # 测试提速：20ms 切片推送
 config_manager.config.setdefault('realtime_session', {})['chunk_duration_ms'] = 20
@@ -149,7 +150,8 @@ class ExecutorStub:
 
         def create_multi_round_test_result(self, task_id, test_case_id, api_config_id,
                                            algorithm_type, aggregated, success,
-                                           tc_rel_id=None):
+                                           tc_rel_id=None, reference_params=None,
+                                           rounds_detail=None, **kwargs):
             self._outer.result_calls.append({
                 'task_id': task_id, 'test_case_id': test_case_id,
                 'api_config_id': api_config_id, 'aggregated': aggregated,
@@ -260,6 +262,10 @@ def harness(vendor_server, audio_pcm, monkeypatch):
     publisher = PublisherStub()
     eval_acl = EvaluationAclStub()
     rt_executor_module._evaluation_acl = eval_acl
+    from types import SimpleNamespace as _SN
+    monkeypatch.setattr(rt_executor_module, '_algo_acl', _SN(
+        get_field_mappings=lambda *a, **k: {},
+        convert_field_values=lambda items: items))
 
     monkeypatch.setattr(
         AlgorithmQueryAclRepositoryImpl, 'extract_case_all_params',
@@ -282,7 +288,6 @@ def harness(vendor_server, audio_pcm, monkeypatch):
     render_stub = RenderServiceStub(audio_pcm, chunk_ms=20)
     rt_executor._render_service = render_stub
 
-    from types import SimpleNamespace
     api_config = SimpleNamespace(
         id=7, api_endpoints=[{'endpoint': vendor_server.url}],
         default_max_process=2, meta={'vendor': 'openai'}, max_timeout=30,
@@ -298,6 +303,7 @@ def harness(vendor_server, audio_pcm, monkeypatch):
     case_config = {'rounds': [
         {'round_number': 1, 'audio_id': 1, 'spl': 65, 'query': '你好'},
         {'round_number': 2, 'audio_id': 1, 'spl': 65, 'is_interruption': True,
+         'timing': 'response',  # 新轮次计划契约：上一轮回复中播=打断轮（is_interruption 仅标注）
          'interruption_delay_ms': 50, 'original_topic': '打断话题'},
     ]}
     yield {
