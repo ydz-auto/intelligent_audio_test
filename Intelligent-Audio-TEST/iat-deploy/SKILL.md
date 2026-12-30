@@ -634,9 +634,14 @@ python host_onestart.py tunnel watchdog --once --tunnel-role media            # 
      分组隧道同时运行。
    - **独立失败判据**：
      * 启动时各组分别 `start → wait(本组判据)`，任一组启动失败/未就绪不短路其他组的启动与
-       判定；甲 `media` 组以及 `infra`/`grpc` 为宿主三件套必需组，必需组未就绪才跳过三件套；
-       甲 `reverse` 组、乙 `download`/`reverse` 组失败不阻塞宿主三件套启动，但整体返回非 0
-       并在 health 标 FAIL。
+       判定；**方案甲必需组为 `infra/grpc/media`；方案乙唯一必需组是 `eval`（`download`/
+       `reverse` 失败不阻塞三件套但整体返回非 0）**。`start` 即使 `--tunnel-role` 只选了
+       子集，启动三件套前也会复核本方案全部 `HOST_REQUIRED_ROLES` 就绪（未选中的必需组按
+       本组端口/进程判据检查），必需组未就绪一律跳过三件套；分组单独启停/看护请用 `tunnel`
+       子命令。甲 `reverse` 组、乙 `download`/`reverse` 组失败不阻塞宿主三件套启动，但整体
+       返回非 0 并在 health 标 FAIL。
+     * 直连模式下传入不适用当前方案的 `--tunnel-role` 只打印 `[warn]` 提示、不报错；
+       适用本方案的 `--tunnel-role` 在直连时打印 `[skip]` 提示后照常启动/检查。
      * `health` 按组输出独立 section（`[<分组名>（独立进程）]`）；数据面端点组自动排除
        甲 `media`（53000/53052）与乙 `download`（18889）端口，媒体/下载分组失败不会把
        数据面或其他分组判成 FAIL，反之亦然。
@@ -647,8 +652,8 @@ python host_onestart.py tunnel watchdog --once --tunnel-role media            # 
        在一个循环内分别独立看护。`--once` 跑一轮。
 4. **红线**：`ssh_tunnels.ps1` / `ssh_tunnels_watchdog.ps1` / `scripts/host_services/ssh_tunnel.ps1`
    / `autostart.ps1` 仍一字不改；不在方案乙机器上调用方案甲分组，反之亦然；
-   `stop --tunnel` / `restart tunnel` 只操作本方案分组进程；`--tunnel-role` 不属于当前方案
-   （如甲机传 `download`）直接报错退出。
+   `stop --tunnel` / `restart tunnel` 只操作本方案分组进程；隧道模式下 `--tunnel-role`
+   不属于当前方案（如甲机传 `download`）直接报错退出（直连模式只提示不报错）。
    `ssh_tunnels.ps1` / `ssh_tunnels_local.ps1` 物理文件未修改，作为上述解析模板保留。
 
 remote.env 直连样例（方案甲执行机；`<DB_PASSWORD>` 按实际，敏感文件不入库）：

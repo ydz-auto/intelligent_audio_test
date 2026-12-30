@@ -1314,6 +1314,72 @@ class TestStartOrchestration:
         assert fake.events == []
         assert any('无隧道分组' in line for line in output)
 
+    def test_start_non_required_role_still_requires_all_required_groups(
+            self, tmp_path):
+        """P3：start --tunnel-role 选了非必需子集，也不得在必需组未就绪时起三件套。"""
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'reverse')
+        tunnel = _TunnelRecorder()
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_closed, tunnel_action=tunnel, wait_ready=wait,
+            control_module=fake, printer=output.append, docker_available=False)
+        assert rc == 1
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'reverse')]
+        assert [role for _profile, role in wait.calls] == ['reverse']
+        assert fake.events == []
+        text = '\n'.join(output)
+        assert '必需隧道分组未就绪: infra, grpc, media' in text
+        assert '跳过宿主三件套' in text
+
+    def test_start_non_required_role_proceeds_when_required_groups_ready(
+            self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'reverse')
+        tunnel = _TunnelRecorder()
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        # 必需组探测口（infra 5433 / grpc 53061 / media 53000+53052）与宿主三件套端口可达
+        ready_ports = {5433, 53061, 53000, 53052, 5002, 50051, 50052, 50053}
+        rc = h.cmd_start(
+            args,
+            probe=lambda host, port: port in ready_ports,
+            tunnel_action=tunnel, wait_ready=wait, control_module=fake,
+            printer=output.append, docker_available=False,
+            process_lister=_fake_process_lister('alpha'))
+        assert rc == 0
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'reverse')]
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+
+    def test_start_beta_download_only_still_requires_eval_group(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env', _beta_tunnel_values())
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')
+        tunnel = _TunnelRecorder()
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_closed, tunnel_action=tunnel, wait_ready=wait,
+            control_module=fake, printer=output.append, docker_available=True)
+        assert rc == 1
+        assert tunnel.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'start', 'download')]
+        assert fake.events == []
+        assert '必需隧道分组未就绪: eval' in '\n'.join(output)
+
     def test_start_audio_failure_stops_before_e2e(self, tmp_path):
         remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
         args = _parse('start', '--remote-env', str(remote), '--audio-mode', 'shim')
@@ -1507,6 +1573,80 @@ class TestStatusHealthStopRestart:
         assert '直连 10.0.0.9' in text
         assert 'e2e_test_service' in text and 'UP' in text
         assert '[PASS]' in text
+
+    def test_start_direct_inapplicable_tunnel_role_prints_hint_not_error(
+            self, tmp_path):
+        """P3：direct 模式下传入不适用当前方案的 --tunnel-role 只提示不报错。"""
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')  # download 属于方案乙
+        tunnel = _TunnelRecorder()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, tunnel_action=tunnel,
+            wait_ready=_WaitReady(), control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        assert tunnel.calls == []
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+        text = '\n'.join(output)
+        assert '[warn]' in text
+        assert 'download' in text and '不适用于方案 alpha' in text
+        assert '[fail]' not in text
+        assert '直连可用：不启动 SSH 隧道' in text
+
+    def test_direct_valid_role_prints_skip_hint_without_error(self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('health', '--remote-env', str(remote),
+                      '--tunnel-role', 'media')
+        output = []
+        rc = h.cmd_health(
+            args, probe=_all_open, control_module=_FakeControl(),
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        text = '\n'.join(output)
+        assert '无需操作隧道分组 media' in text
+        assert '[fail]' not in text
+
+    def test_health_direct_inapplicable_role_prints_hint(self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('health', '--remote-env', str(remote),
+                      '--tunnel-role', 'eval')  # eval 属于方案乙
+        output = []
+        rc = h.cmd_health(
+            args, probe=_all_open, control_module=_FakeControl(),
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        text = '\n'.join(output)
+        assert '[warn]' in text and '不适用于方案 alpha' in text
+        assert '[fail]' not in text
+
+    def test_status_and_tunnel_direct_inapplicable_role_prints_hint(
+            self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        status_args = _parse('status', '--remote-env', str(remote),
+                             '--tunnel-role', 'reverse')
+        status_output = []
+        rc = h.cmd_status(
+            status_args, probe=_all_open, tunnel_action=_TunnelRecorder(),
+            control_module=_FakeControl(), printer=status_output.append,
+            docker_available=False)
+        assert rc == 0
+        assert '无需操作隧道分组 reverse' in '\n'.join(status_output)
+
+        tunnel_args = _parse('tunnel', 'start', '--remote-env', str(remote),
+                             '--tunnel-role', 'download')
+        tunnel_output = []
+        recorder = _TunnelRecorder()
+        rc2 = h.cmd_tunnel(
+            tunnel_args, probe=_all_open, tunnel_action=recorder,
+            printer=tunnel_output.append, docker_available=False)
+        assert rc2 == 0
+        assert recorder.calls == []
+        text = '\n'.join(tunnel_output)
+        assert '[warn]' in text and '不适用于方案 alpha' in text
+        assert '[fail]' not in text
 
     def test_status_tunnel_runs_tunnel_status(self, tmp_path):
         remote = _write_remote_env(

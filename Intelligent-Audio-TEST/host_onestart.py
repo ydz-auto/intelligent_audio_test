@@ -1543,6 +1543,25 @@ def _run_health(plan: ConnectPlan, probe, control_module, printer, *,
     return 0 if all(check.ok for check in checks) else 1
 
 
+def _required_roles(profile: TunnelProfile) -> tuple[str, ...]:
+    return HOST_REQUIRED_ROLES.get(profile.scheme, ())
+
+
+def _print_direct_role_hint(plan: ConnectPlan, args, printer) -> None:
+    """direct 模式下 --tunnel-role 仅给提示（不报错）：不适用方案或本次无需操作分组。"""
+    raw = (getattr(args, 'tunnel_role', 'all') or 'all').strip()
+    if raw == 'all':
+        return
+    roles = TUNNEL_GROUP_ROLES.get(plan.scheme, ())
+    if raw not in roles:
+        printer(
+            f'[warn] --tunnel-role {raw} 不适用于方案 {plan.scheme}'
+            f'（该方案分组: all, {", ".join(roles)}）；'
+            '直连模式无需操作隧道，已忽略')
+        return
+    printer(f'[skip] 直连可用：无需操作隧道分组 {raw}')
+
+
 def _execute_plan(plan: ConnectPlan, args, *, probe, tunnel_action,
                   wait_ready, control_module, printer,
                   process_lister=None) -> int:
@@ -1570,10 +1589,22 @@ def _execute_plan(plan: ConnectPlan, args, *, probe, tunnel_action,
                 continue
             results[role] = True
             _report_ready(profile, role, result, printer)
-        required = [item for item in roles
-                    if item in HOST_REQUIRED_ROLES.get(profile.scheme, ())]
-        failed_required = [item for item in required
-                           if not results.get(item)]
+        # 无论 --tunnel-role 选了哪个子集，启动三件套前都要校验本方案全部必需组就绪；
+        # 未选中的必需组按本组就绪判据（端口/进程）复核，避免只起非必需组就拉起三件套。
+        failed_required: list[str] = []
+        for item in _required_roles(profile):
+            if item in results:
+                ready = results[item]
+            else:
+                ready = role_is_ready(
+                    profile, item, probe=probe,
+                    process_lister=process_lister)
+                if not ready:
+                    printer(
+                        f'[warn] 必需隧道分组 {role_label(profile, item)}'
+                        f'（{item}）不在 --tunnel-role 选中集合且本组判据未就绪')
+            if not ready:
+                failed_required.append(item)
         if failed_required:
             printer(
                 '[fail] 必需隧道分组未就绪: '
@@ -1581,6 +1612,7 @@ def _execute_plan(plan: ConnectPlan, args, *, probe, tunnel_action,
             return 1
         tunnel_rc = 0 if all(results.get(item) for item in roles) else 1
     else:
+        _print_direct_role_hint(plan, args, printer)
         printer('[skip] 直连可用：不启动 SSH 隧道')
     rc = start_host_services(plan, args, control_module, printer)
     if rc != 0:
@@ -1649,6 +1681,8 @@ def cmd_health(args, *, probe=None, control_module=None, printer=print,
             return 1
     if getattr(args, 'verbose', False):
         printer(format_plan(plan))
+    if plan.mode == 'direct':
+        _print_direct_role_hint(plan, args, printer)
     return _run_health(
         plan, probe, control_module, printer,
         tunnel_role=getattr(args, 'tunnel_role', 'all') or 'all',
@@ -1663,6 +1697,8 @@ def cmd_plan(args, *, probe=None, printer=print, docker_available=None) -> int:
         printer(f'[fail] {exc}')
         return 1
     printer(format_plan(plan))
+    if plan.mode == 'direct':
+        _print_direct_role_hint(plan, args, printer)
     return 0
 
 
@@ -1680,6 +1716,8 @@ def cmd_status(args, *, probe=None, tunnel_action=None, control_module=None,
         printer(f'[fail] {exc}')
         return 1
     printer(format_plan(plan))
+    if plan.mode == 'direct':
+        _print_direct_role_hint(plan, args, printer)
     printer('\n宿主服务:')
     for name, port, pid in control_module.status():
         state = f'UP pid={pid}' if pid else 'DOWN'
@@ -1773,6 +1811,7 @@ def cmd_restart(args, *, probe=None, tunnel_action=None, wait_ready=None,
             printer(f'[fail] {exc}')
             return 1
         if plan.mode == 'direct':
+            _print_direct_role_hint(plan, args, printer)
             printer('[skip] 直连可用，无需重启 SSH 隧道')
             return 0
         profile = plan.tunnel_profile
@@ -1858,6 +1897,7 @@ def cmd_tunnel(args, *, probe=None, tunnel_action=None, wait_ready=None,
         printer(f'[fail] {exc}')
         return 1
     if plan.mode == 'direct':
+        _print_direct_role_hint(plan, args, printer)
         if action in ('start', 'stop', 'restart'):
             printer('[skip] 直连可用，无需操作 SSH 隧道')
             return 0
