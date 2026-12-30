@@ -58,10 +58,14 @@ class DeviceCommandService:
         """注册新设备（含设备扫描在线检查）"""
         # 算法关联守卫（1b63be8a9 评审 P1）：新增设备必须关联至少一个算法
         from shared.utils.algorithm_association import (
+            AlgorithmExistenceCheckError,
             validate_algorithm_types_exist,
         )
-        algorithms, algo_err = validate_algorithm_types_exist(
-            data.get('supported_algorithms'), 'supported_algorithms', '注册设备')
+        try:
+            algorithms, algo_err = validate_algorithm_types_exist(
+                data.get('supported_algorithms'), 'supported_algorithms', '注册设备')
+        except AlgorithmExistenceCheckError as e:
+            return {'success': False, 'message': str(e), 'data': None, 'code': 503}
         if algo_err:
             return {'success': False, 'message': algo_err, 'data': None, 'code': 400}
         data = dict(data)
@@ -113,11 +117,16 @@ class DeviceCommandService:
             # 更新显式携带 supported_algorithms 时校验非空与算法存在性（缺失=不改）
             if 'supported_algorithms' in validated_dict:
                 from shared.utils.algorithm_association import (
+                    AlgorithmExistenceCheckError,
                     validate_algorithm_types_exist,
                 )
-                algorithms, algo_err = validate_algorithm_types_exist(
-                    validated_dict.get('supported_algorithms'),
-                    'supported_algorithms', '更新设备')
+                try:
+                    algorithms, algo_err = validate_algorithm_types_exist(
+                        validated_dict.get('supported_algorithms'),
+                        'supported_algorithms', '更新设备')
+                except AlgorithmExistenceCheckError as e:
+                    return {'success': False, 'message': str(e),
+                            'data': None, 'code': 503}
                 if algo_err:
                     return {'success': False, 'message': algo_err,
                             'data': None, 'code': 400}

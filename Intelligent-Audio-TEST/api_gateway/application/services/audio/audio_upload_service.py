@@ -223,10 +223,16 @@ class AudioUploadService:
             return error_response(f"参数验证失败: {e}", 400)
 
         # 算法关联守卫（1b63be8a9 评审 P1）：URL 导入必须关联有效算法
-        from shared.utils.algorithm_association import validate_algorithm_type_exists
+        from shared.utils.algorithm_association import (
+            AlgorithmExistenceCheckError,
+            validate_algorithm_type_exists,
+        )
         algo_type = validated.algorithm_type
-        algo_err = validate_algorithm_type_exists(
-            algo_type, 'algorithm_type', 'URL 导入音频')
+        try:
+            algo_err = validate_algorithm_type_exists(
+                algo_type, 'algorithm_type', 'URL 导入音频')
+        except AlgorithmExistenceCheckError as e:
+            return error_response(str(e), 503, http_code=503)
         if algo_err:
             return error_response(algo_err, 400)
         forward_data = dict(data)

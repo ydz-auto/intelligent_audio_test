@@ -516,22 +516,25 @@ class EvaluationCommandService:
             return error_response(f"数据验证失败: {str(e)}")
 
         update_existing = req.update_existing
-        # 导入缺省策略（1b63be8a9 评审 P1）：评估维度导出文件不含关联算法列，
-        # 请求级 default_algorithm_type 为主维度的唯一缺省算法来源；缺失 → 400，
-        # 不存在 → 400。行级 algorithm_type（若文件手工携带）优先。
+        # 导入缺省策略（1b63be8a9 评审 P1/P3）：行级 algorithm_type 优先，
+        # 行内缺失时回落请求级 default_algorithm_type；两者都缺才按行级错误 400。
+        # 请求显式携带 default 时仍校验其存在性（不存在 → 请求级 400），
+        # 行级显式值也单独校验存在性。
         from shared.utils.algorithm_association import (
+            AlgorithmExistenceCheckError,
             normalize_algorithm_type,
             required_algorithm_error,
             validate_algorithm_type_exists,
         )
         default_algorithm_type = normalize_algorithm_type(req.default_algorithm_type)
-        if not default_algorithm_type:
-            return error_response(
-                required_algorithm_error('default_algorithm_type', '导入评估维度'), 400)
-        algo_err = validate_algorithm_type_exists(
-            default_algorithm_type, 'default_algorithm_type', '导入评估维度')
-        if algo_err:
-            return error_response(algo_err, 400)
+        if default_algorithm_type:
+            try:
+                algo_err = validate_algorithm_type_exists(
+                    default_algorithm_type, 'default_algorithm_type', '导入评估维度')
+            except AlgorithmExistenceCheckError as e:
+                return error_response(str(e), 503, http_code=503)
+            if algo_err:
+                return error_response(algo_err, 400)
 
         try:
             if file.filename.endswith('.xlsx') or file.filename.endswith('.xls'):
@@ -550,10 +553,18 @@ class EvaluationCommandService:
                 if not name:
                     continue
 
-                # 行级算法优先，缺省回落默认算法；显式行值也要校验存在性
+                # 行级算法优先，缺省回落默认算法；两者都无 → 行级错误 400；
+                # 显式行值也要校验存在性
                 row_algorithm_type = normalize_algorithm_type(
                     _row_str(row, ['algorithm_type', 'algorithmType', '算法类型']))
                 resolved_algorithm_type = row_algorithm_type or default_algorithm_type
+                if not resolved_algorithm_type:
+                    return error_response(
+                        f'第{row_idx}行: '
+                        + required_algorithm_error('algorithm_type', '导入评估维度')
+                        + '（请在导入文件行内指定 algorithm_type，'
+                        '或在请求中传 default_algorithm_type）',
+                        400)
                 if row_algorithm_type:
                     row_algo_err = validate_algorithm_type_exists(
                         row_algorithm_type, 'algorithm_type', '导入评估维度')
@@ -670,6 +681,8 @@ class EvaluationCommandService:
                 f"导入成功: 新增 {import_count} 条, 更新 {update_count} 条",
             )
 
+        except AlgorithmExistenceCheckError as e:
+            return error_response(str(e), 503, http_code=503)
         except Exception as e:
             return error_response(f"导入失败: {str(e)}")
 

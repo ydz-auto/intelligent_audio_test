@@ -26,6 +26,7 @@ from typing import Any, Dict
 
 from shared.infrastructure.user_context import get_current_user_id
 from shared.models.database import end_read_transaction
+from shared.utils.algorithm_association import AlgorithmExistenceCheckError
 from shared.utils.query_utils import now_cst
 
 from evaluation_service.domain.repositories.evaluation_repository_abc import (
@@ -168,6 +169,9 @@ class EvaluationCommandService(CategoryCommandsMixin, DimensionOpsMixin):
             publish_dimension_config_changed('create', dim_id=new_dim.id)
 
             return command_ok('评分维度创建成功', data={'id': new_dim.id}, code=201)
+        except AlgorithmExistenceCheckError as e:
+            self.repo.rollback()
+            return command_error(str(e), code=503)
         except Exception as e:
             self.repo.rollback()
             logger.error(f"创建评分维度失败: {e}")
@@ -262,6 +266,9 @@ class EvaluationCommandService(CategoryCommandsMixin, DimensionOpsMixin):
             publish_dimension_config_changed('update', dim_id=dim_id)
 
             return command_ok('评分维度更新成功')
+        except AlgorithmExistenceCheckError as e:
+            self.repo.rollback()
+            return command_error(str(e), code=503)
         except Exception as e:
             self.repo.rollback()
             logger.error(f"更新评分维度失败: {e}")

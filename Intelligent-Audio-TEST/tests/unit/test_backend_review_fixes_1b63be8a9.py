@@ -17,6 +17,7 @@ DB：进程级 SQLite（tests/conftest.py 注入），按需建表/清理；算�
 需创建 algorithm_definitions 表并 seed。涉及 gRPC 的路径全部用替身/桩隔离。
 """
 import io
+import logging
 import os
 import tempfile
 from datetime import datetime
@@ -36,6 +37,12 @@ from shared.infrastructure.user_context import (  # noqa: E402
     set_current_user_id,
     set_current_user_is_admin,
     set_current_user_permissions,
+)
+from shared.utils.algorithm_association import (  # noqa: E402
+    AlgorithmExistenceCheckError,
+    algorithm_definition_exists,
+    validate_algorithm_type_exists,
+    validate_algorithm_types_exist,
 )
 
 
@@ -268,8 +275,9 @@ class TestTaskTagsReviewFixes:
         finally:
             _remove_session()
 
-    def test_permission_context_missing_denies_tag_create(self, task_db):
+    def test_permission_context_missing_allows_tag_create_with_warning(self, task_db, caplog):
         from task_service.application.task.task_crud_service import TaskCrudService
+        from task_service.infrastructure.persistence.models import Tag, TaskTag
 
         session = _session()
         task = _add_task(session, '无权限上下文', created_by_user_id=101,
@@ -281,8 +289,76 @@ class TestTaskTagsReviewFixes:
         set_current_user_id(101)
         set_current_user_is_admin(False)
         set_current_user_permissions(None)
-        resp = TaskCrudService().update(tid, {'tags': ['新标签']})
-        assert resp['success'] is False and resp['code'] == 403, resp
+        with caplog.at_level(logging.WARNING,
+                             logger='shared.infrastructure.user_context'):
+            resp = TaskCrudService().update(tid, {'tags': ['新标签']})
+        assert resp['success'] is True, resp
+        assert any(
+            '权限上下文' in rec.getMessage() and 'tag:create' in rec.getMessage()
+            for rec in caplog.records
+        ), caplog.text
+        session = _session()
+        try:
+            tag = session.query(Tag).filter_by(name='新标签').first()
+            assert tag is not None
+            assert session.query(TaskTag).filter_by(task_id=tid).count() == 1
+        finally:
+            _remove_session()
+
+    def test_duplicate_name_soft_deleted_and_active_reuses_active_without_permission(
+            self, task_db):
+        """同名软删 Tag + 有效 Tag 脏数据：优先复用有效行，不要求 tag:create。"""
+        from task_service.application.task.task_crud_service import TaskCrudService
+        from task_service.infrastructure.persistence.models import Tag, TaskTag
+        from task_service.infrastructure.persistence.task_repository import task_repository
+
+        session = _session()
+        task = _add_task(session, '同名脏数据任务', created_by_user_id=101,
+                         visibility='shared')
+        tid = task.id
+        # 先插软删行、再插有效行（旧实现 .first() 会随机命中软删行）
+        soft = Tag(name='重复标签', deleted=True,
+                   deleted_at=datetime(2025, 1, 1, 0, 0, 0))
+        session.add(soft)
+        session.flush()
+        active = Tag(name='重复标签', deleted=False)
+        session.add(active)
+        session.flush()
+        soft_id, active_id = soft.id, active.id
+        assert soft_id != active_id
+        session.commit()
+        _remove_session()
+
+        set_current_user_id(101)
+        set_current_user_is_admin(False)
+        set_current_user_permissions([])
+        resp = TaskCrudService().update(tid, {'tags': ['重复标签']})
+        assert resp['success'] is True, resp
+        session = _session()
+        try:
+            link = session.query(TaskTag).filter_by(task_id=tid).one()
+            assert link.tag_id == active_id, '应关联有效 Tag 行而非软删行'
+            assert session.get(Tag, soft_id).deleted is True, '软删行不应被恢复'
+            assert session.get(Tag, active_id).deleted is False
+        finally:
+            _remove_session()
+
+        # 批量追加路径同样优先复用有效行（无 tag:create）
+        session = _session()
+        try:
+            session.query(TaskTag).filter_by(task_id=tid).delete(
+                synchronize_session=False)
+            session.commit()
+        finally:
+            _remove_session()
+        set_current_user_permissions([])
+        assert task_repository.add_tags_to_tasks([tid], ['重复标签']) == 1
+        session = _session()
+        try:
+            link = session.query(TaskTag).filter_by(task_id=tid).one()
+            assert link.tag_id == active_id
+        finally:
+            _remove_session()
 
     def test_update_tags_non_list_400(self, task_db):
         from task_service.application.task.task_crud_service import TaskCrudService
@@ -500,7 +576,7 @@ class TestTaskTagsReviewFixes:
         finally:
             _remove_session()
 
-    def test_permission_context_helpers_and_metadata(self, task_db):
+    def test_permission_context_helpers_and_metadata(self, task_db, caplog):
         set_current_user_id(101)
         set_current_user_is_admin(False)
         set_current_user_permissions(['task:batch'])
@@ -510,7 +586,13 @@ class TestTaskTagsReviewFixes:
         assert meta.get('x-user-permissions') == '["task:batch"]'
 
         set_current_user_permissions(None)
-        assert has_current_user_permission('task:batch') is False
+        with caplog.at_level(logging.WARNING,
+                             logger='shared.infrastructure.user_context'):
+            assert has_current_user_permission('task:batch') is True
+        assert any(
+            '权限上下文' in rec.getMessage() and 'task:batch' in rec.getMessage()
+            for rec in caplog.records
+        ), caplog.text
         assert permissions_metadata() == []
 
         set_current_user_is_admin(True)
@@ -809,6 +891,73 @@ class TestTestCaseAlgorithmGuard:
         resp = svc.update('c1', {'algorithm_type': 'bogus'})
         assert resp['success'] is False and resp['code'] == 400, resp
         assert '不存在' in resp['message']
+
+    def test_copy_legacy_case_without_algorithm_400_no_new_case(self):
+        """存量 algorithm_type=None 旧用例 copy 走创建守卫，不产生无算法新用例。"""
+        from task_service.application.testcase.testcase_crud_service import (
+            TestCaseCrudService,
+        )
+        repo = _TestCaseRepoStub(_FakeTC('legacy', algorithm_type=None))
+        svc = TestCaseCrudService()
+        svc.repo = repo
+        resp = svc.copy('legacy')
+        assert resp['success'] is False and resp['code'] == 400, resp
+        assert 'algorithm_type' in resp['message']
+        assert '补充算法关联' in resp['message']
+        assert repo.created_payload is None, '不得落库无算法的新用例'
+
+    def test_copy_unknown_algorithm_400(self, algorithm_defs):
+        from task_service.application.testcase.testcase_crud_service import (
+            TestCaseCrudService,
+        )
+        repo = _TestCaseRepoStub(_FakeTC('bad', algorithm_type='bogus'))
+        svc = TestCaseCrudService()
+        svc.repo = repo
+        resp = svc.copy('bad')
+        assert resp['success'] is False and resp['code'] == 400, resp
+        assert 'algorithm_type' in resp['message'] and '不存在' in resp['message']
+        assert repo.created_payload is None
+
+    def test_copy_valid_algorithm_succeeds(self, algorithm_defs):
+        from task_service.application.testcase.testcase_crud_service import (
+            TestCaseCrudService,
+        )
+        repo = _TestCaseRepoStub(_FakeTC('c1', algorithm_type='asr'))
+        svc = TestCaseCrudService()
+        svc.repo = repo
+        resp = svc.copy('c1')
+        assert resp['success'] is True, resp
+        assert repo.created_payload['algorithm_type'] == 'asr'
+
+    def test_copy_legacy_case_algorithm_table_missing_fail_open(self):
+        """算法表缺失（最小化单测环境）fail-open：存量有效 algorithm_type 可复制。"""
+        from task_service.application.testcase.testcase_crud_service import (
+            TestCaseCrudService,
+        )
+        repo = _TestCaseRepoStub(_FakeTC('c1', algorithm_type='asr'))
+        svc = TestCaseCrudService()
+        svc.repo = repo
+        resp = svc.copy('c1')
+        assert resp['success'] is True, resp
+        assert repo.created_payload['algorithm_type'] == 'asr'
+
+    def test_copy_algorithm_check_unavailable_503(self, monkeypatch):
+        """算法存在性校验连接失败：copy 返回 503 且不落库。"""
+        import shared.models.database as db_mod
+        from task_service.application.testcase.testcase_crud_service import (
+            TestCaseCrudService,
+        )
+        repo = _TestCaseRepoStub(_FakeTC('c1', algorithm_type='asr'))
+        svc = TestCaseCrudService()
+        svc.repo = repo
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(
+                RuntimeError('connection refused: algorithm db down')))
+        resp = svc.copy('c1')
+        assert resp['success'] is False and resp['code'] == 503, resp
+        assert '算法存在性校验暂不可用' in resp['message']
+        assert repo.created_payload is None
 
     def test_import_build_payload_row_overrides_default(self):
         from api_gateway.application.services.testcase.testcase_import_service import (
@@ -1127,14 +1276,77 @@ class TestEvaluationDimensionImportReviewFixes:
         finally:
             set_current_request(None)
 
-    def test_import_missing_default_algorithm_400(self, monkeypatch):
+    def test_import_missing_row_and_default_algorithm_400(self, monkeypatch):
         acl = _EvalImportAclStub()
         payload, code = self._run_import(
             monkeypatch, acl,
             [{'名称': '主维度W', '维度类型': '主', '权重': 5}],
             {'update_existing': 'false'})
         assert code == 400 and payload['success'] is False, payload
+        assert 'algorithm_type' in payload['message']
         assert 'default_algorithm_type' in payload['message']
+        assert '第1行' in payload['message']
+        assert acl.created == []
+
+    def test_import_row_algorithm_without_default_succeeds(self, monkeypatch, algorithm_defs):
+        """行内 algorithm_type 优先：请求不带 default 也能导入。"""
+        acl = _EvalImportAclStub()
+        payload, code = self._run_import(
+            monkeypatch, acl,
+            [{'名称': '行内算法主维度', '维度类型': '主', '权重': 5,
+              'algorithm_type': 'asr'}],
+            {'update_existing': 'false'})
+        assert code == 200, payload
+        assert len(acl.created) == 1
+        assert acl.created[0]['associated_algorithms'] == [{
+            'algorithm_type': 'asr', 'is_default': True, 'weight': 1.0}]
+
+    def test_import_row_algorithm_overrides_default(self, monkeypatch, algorithm_defs):
+        """同一批：行内有值优先于 default；行内缺失回落 default。"""
+        from shared.models.database import get_db_session, remove_db_session
+        from algorithm_service.infrastructure.persistence.models import AlgorithmDefinition
+        session = get_db_session()
+        try:
+            session.add(AlgorithmDefinition(
+                type='tts', name='TTS', status='online', deleted=False))
+            session.commit()
+        finally:
+            remove_db_session()
+        acl = _EvalImportAclStub()
+        payload, code = self._run_import(
+            monkeypatch, acl,
+            [{'名称': '行内覆盖主维度', '维度类型': '主', '权重': 5,
+              'algorithm_type': 'tts'},
+             {'名称': '回落默认主维度', '维度类型': '主', '权重': 6}],
+            {'update_existing': 'false', 'default_algorithm_type': 'asr'})
+        assert code == 200, payload
+        assert len(acl.created) == 2
+        assert acl.created[0]['associated_algorithms'][0]['algorithm_type'] == 'tts'
+        assert acl.created[1]['associated_algorithms'][0]['algorithm_type'] == 'asr'
+
+    def test_import_row_missing_algorithm_without_default_400_row_error(
+            self, monkeypatch, algorithm_defs):
+        acl = _EvalImportAclStub()
+        payload, code = self._run_import(
+            monkeypatch, acl,
+            [{'名称': '第一行有算法', '维度类型': '主', 'algorithm_type': 'asr'},
+             {'名称': '第二行缺算法', '维度类型': '主'}],
+            {'update_existing': 'false'})
+        assert code == 400 and payload['success'] is False, payload
+        assert '第2行' in payload['message']
+        assert 'algorithm_type' in payload['message']
+        assert 'default_algorithm_type' in payload['message']
+
+    def test_import_row_unknown_algorithm_with_valid_default_400(
+            self, monkeypatch, algorithm_defs):
+        acl = _EvalImportAclStub()
+        payload, code = self._run_import(
+            monkeypatch, acl,
+            [{'名称': '行内非法算法', '维度类型': '主',
+              'algorithm_type': 'bogus'}],
+            {'update_existing': 'false', 'default_algorithm_type': 'asr'})
+        assert code == 400 and payload['success'] is False, payload
+        assert '第1行' in payload['message'] and '不存在' in payload['message']
         assert acl.created == []
 
     def test_import_invalid_default_algorithm_400(self, monkeypatch, algorithm_defs):
@@ -1145,6 +1357,35 @@ class TestEvaluationDimensionImportReviewFixes:
             {'update_existing': 'false', 'default_algorithm_type': 'bogus'})
         assert code == 400 and payload['success'] is False, payload
         assert '不存在' in payload['message']
+        assert acl.created == []
+
+    def test_import_invalid_default_400_even_with_valid_row(
+            self, monkeypatch, algorithm_defs):
+        """请求显式携带 default 且不存在：即便行内有值仍按请求级 400。"""
+        acl = _EvalImportAclStub()
+        payload, code = self._run_import(
+            monkeypatch, acl,
+            [{'名称': '行内有效算法', '维度类型': '主',
+              'algorithm_type': 'asr'}],
+            {'update_existing': 'false', 'default_algorithm_type': 'bogus'})
+        assert code == 400 and payload['success'] is False, payload
+        assert 'default_algorithm_type' in payload['message']
+        assert '不存在' in payload['message']
+        assert acl.created == []
+
+    def test_import_algorithm_check_error_maps_503(self, monkeypatch):
+        import shared.models.database as db_mod
+        acl = _EvalImportAclStub()
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(
+                RuntimeError('connection refused: algorithm db down')))
+        payload, code = self._run_import(
+            monkeypatch, acl,
+            [{'名称': '主维度W', '维度类型': '主', '权重': 5}],
+            {'update_existing': 'false', 'default_algorithm_type': 'asr'})
+        assert code == 503 and payload['success'] is False, payload
+        assert '算法存在性校验暂不可用' in payload['message']
         assert acl.created == []
 
     def test_import_weight_is_dimension_weight_and_association_weight_default(
@@ -1199,3 +1440,234 @@ class TestEvaluationDimensionImportReviewFixes:
         assert [r['algorithm_type'] for r in rels] == ['tts', 'asr']
         assert rels[0]['is_default'] is True and rels[0]['weight'] == 2.0
         assert rels[1]['is_default'] is False and rels[1]['weight'] == 1.0
+
+
+# ======================================================================
+# P3 收尾：算法存在性 fail-open 收窄（仅表缺失/空表）+ 调用方 503 映射
+# ======================================================================
+
+class TestAlgorithmExistenceFailClosed:
+
+    def test_table_missing_fail_open_returns_none(self):
+        _drop_algorithm_table()
+        assert algorithm_definition_exists('asr') is None
+        assert validate_algorithm_type_exists('asr', 'algorithm_type', '测试') is None
+        assert validate_algorithm_types_exist(
+            ['asr'], 'supported_algorithms', '测试') == (['asr'], None)
+
+    def test_empty_table_fail_open_returns_none(self):
+        from shared.models.database import Base
+        from algorithm_service.infrastructure.persistence.models import (
+            AlgorithmDefinition,
+        )
+        Base.metadata.create_all(
+            bind=_engine(), tables=[AlgorithmDefinition.__table__])
+        assert algorithm_definition_exists('asr') is None
+
+    def test_seeded_table_strict_known_and_unknown(self, algorithm_defs):
+        assert algorithm_definition_exists('asr') is True
+        assert algorithm_definition_exists('bogus') is False
+        assert validate_algorithm_type_exists('asr', 'algorithm_type', '测试') is None
+        err = validate_algorithm_type_exists('bogus', 'algorithm_type', '测试')
+        assert err and '不存在' in err
+
+    def test_connection_error_raises_clear_error_and_logs_original(
+            self, monkeypatch, caplog):
+        import shared.models.database as db_mod
+
+        def _boom(*a, **k):
+            raise RuntimeError('connection refused: algorithm db down')
+
+        monkeypatch.setattr(db_mod, 'get_engine', _boom)
+        with caplog.at_level(logging.ERROR,
+                             logger='shared.utils.algorithm_association'):
+            with pytest.raises(AlgorithmExistenceCheckError) as exc_info:
+                algorithm_definition_exists('asr')
+        assert '算法存在性校验暂不可用' in str(exc_info.value)
+        assert exc_info.value.code == 503
+        assert exc_info.value.cause is not None
+        assert 'connection refused: algorithm db down' in caplog.text
+
+        with pytest.raises(AlgorithmExistenceCheckError):
+            validate_algorithm_type_exists('asr', 'algorithm_type', '测试')
+        with pytest.raises(AlgorithmExistenceCheckError):
+            validate_algorithm_types_exist(['asr'], 'supported_algorithms', '测试')
+
+    def test_connection_error_mentioning_table_name_still_raises(self, monkeypatch):
+        """异常文案含表名但属连接异常（非表缺失）时必须报错而非 fail-open。"""
+        from sqlalchemy.exc import OperationalError
+        import shared.models.database as db_mod
+
+        class _FakeEngine:
+            def connect(self):
+                raise OperationalError(
+                    'SELECT 1 FROM algorithm_definitions', {},
+                    Exception('server closed the connection unexpectedly'))
+
+        monkeypatch.setattr(db_mod, 'get_engine', lambda: _FakeEngine())
+        with pytest.raises(AlgorithmExistenceCheckError):
+            algorithm_definition_exists('asr')
+
+    def test_gateway_device_create_maps_db_error_to_503(self, monkeypatch):
+        from api_gateway.application.services.device import device_command_service as mod
+        from api_gateway.infrastructure.request_adapter import set_current_request
+        import shared.models.database as db_mod
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
+        calls = []
+        old_acl = mod._device_acl
+        mod._device_acl = SimpleNamespace(
+            create=lambda data: calls.append(data) or {'success': True, 'data': {'id': 1}})
+        set_current_request(_fake_request(
+            json_body=_device_create_payload(supported_algorithms=['asr'])))
+        try:
+            payload, http_code = mod.DeviceCommandService.create()
+        finally:
+            mod._device_acl = old_acl
+            set_current_request(None)
+        assert http_code == 503 and payload['success'] is False, payload
+        assert '算法存在性校验暂不可用' in payload['message']
+        assert calls == []
+
+    def test_device_service_create_maps_db_error_to_503(self, monkeypatch):
+        from device_service.application.commands import device_command_service as mod
+        import shared.models.database as db_mod
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
+        repo = _DeviceRepoStub()
+        svc = mod.DeviceCommandService(repo=repo)
+        resp = svc.create(_device_create_payload(supported_algorithms=['asr']))
+        assert resp['success'] is False and resp['code'] == 503, resp
+        assert '算法存在性校验暂不可用' in resp['message']
+        assert repo.created == []
+
+    def test_gateway_testcase_create_maps_db_error_to_503(self, monkeypatch):
+        from api_gateway.application.services.testcase import testcase_command_service as mod
+        from api_gateway.infrastructure.request_adapter import set_current_request
+        import shared.models.database as db_mod
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
+        calls = []
+        old_acl = mod._testcase_acl
+        mod._testcase_acl = SimpleNamespace(
+            create=lambda data: calls.append(data) or {'success': True, 'data': {'id': 'x'}})
+        set_current_request(_fake_request(json_body={
+            'name': 'c', 'group_id': 'g', 'algorithm_type': 'asr'}))
+        try:
+            payload, http_code = mod.TestCaseCommandService.create()
+        finally:
+            mod._testcase_acl = old_acl
+            set_current_request(None)
+        assert http_code == 503 and payload['success'] is False, payload
+        assert '算法存在性校验暂不可用' in payload['message']
+        assert calls == []
+
+    def test_task_service_testcase_create_and_update_map_db_error_to_503(
+            self, monkeypatch):
+        import shared.models.database as db_mod
+        from task_service.application.testcase.testcase_crud_service import (
+            TestCaseCrudService,
+        )
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
+        repo = _TestCaseRepoStub()
+        svc = TestCaseCrudService()
+        svc.repo = repo
+        resp = svc.create({'name': '用例', 'group_id': 'g1',
+                           'config': {'rounds': []}, 'algorithm_type': 'asr'})
+        assert resp['success'] is False and resp['code'] == 503, resp
+        assert '算法存在性校验暂不可用' in resp['message']
+        assert repo.created_payload is None
+
+        repo2 = _TestCaseRepoStub(_FakeTC('c1'))
+        svc2 = TestCaseCrudService()
+        svc2.repo = repo2
+        resp2 = svc2.update('c1', {'algorithm_type': 'asr'})
+        assert resp2['success'] is False and resp2['code'] == 503, resp2
+        assert '算法存在性校验暂不可用' in resp2['message']
+
+    def test_audio_url_import_paths_map_db_error_to_503(self, monkeypatch):
+        import requests
+        import shared.models.database as db_mod
+        from api_gateway.application.services.audio import audio_upload_service as gw_mod
+        from api_gateway.infrastructure.request_adapter import set_current_request
+        from audio_service.application.services.audio_upload.service import (
+            AudioUploadService,
+        )
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
+        called = []
+        monkeypatch.setattr(requests, 'get', lambda *a, **k: called.append(1))
+
+        repo = _AudioRepoStub()
+        svc = AudioUploadService.__new__(AudioUploadService)
+        svc.repo = repo
+        resp = svc.url_import({'url': 'http://x/a.wav', 'algorithm_type': 'asr'})
+        assert resp['success'] is False and resp['code'] == 503, resp
+        assert '算法存在性校验暂不可用' in resp['message']
+        assert called == [] and repo.relations == []
+
+        set_current_request(_fake_request(json_body={
+            'url': 'http://x/a.wav', 'algorithm_type': 'asr'}))
+        try:
+            payload, http_code = gw_mod.AudioUploadService.url_import()
+        finally:
+            set_current_request(None)
+        assert http_code == 503 and payload['success'] is False, payload
+        assert '算法存在性校验暂不可用' in payload['message']
+        assert called == []
+
+    def test_evaluation_dimension_service_maps_db_error_to_503(self, monkeypatch):
+        import shared.models.database as db_mod
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
+        svc, repo = _fake_dimension_service()
+        resp = svc.create_dimension({
+            'name': '主维度', 'type': 'auto', 'result_type': 1,
+            'dimension_type': 'main',
+            'associated_algorithms': [{'algorithm_type': 'asr', 'is_default': True}],
+        })
+        assert resp['success'] is False and resp['code'] == 503, resp
+        assert '算法存在性校验暂不可用' in resp['message']
+        repo.create_dimension.assert_not_called()
+
+        existing = SimpleNamespace(
+            id=101, deleted=False, visibility='shared',
+            created_by_user_id=None, dimension_type='main', api_settings=None)
+        svc2, repo2 = _fake_dimension_service(dimension=existing)
+        resp2 = svc2.update_dimension(101, {
+            'name': '主维度',
+            'associated_algorithms': [{'algorithm_type': 'asr', 'is_default': True}]})
+        assert resp2['success'] is False and resp2['code'] == 503, resp2
+        assert '算法存在性校验暂不可用' in resp2['message']
+        repo2.sync_relations.assert_not_called()
+
+    def test_testcase_import_maps_db_error_to_503(self, monkeypatch, algorithm_defs):
+        from api_gateway.application.services.testcase.testcase_import_service import (
+            TestCaseImportService,
+        )
+        from api_gateway.infrastructure.request_adapter import set_current_request
+        import shared.models.database as db_mod
+        monkeypatch.setattr(
+            db_mod, 'get_engine',
+            lambda *a, **k: (_ for _ in ()).throw(RuntimeError('db down')))
+        monkeypatch.setattr(
+            TestCaseImportService, '_parse_import_file',
+            staticmethod(lambda file: ([{'name': 'x', 'group': 'g'}], None, None)))
+        monkeypatch.setattr(TestCaseImportService, '_validate_import_data',
+                            staticmethod(lambda rows: None))
+        upload = _FakeUpload('cases.json', b'{}')
+        set_current_request(_fake_request(
+            form={'default_algorithm_type': 'asr'}, files={'file': upload}))
+        try:
+            payload, code = TestCaseImportService.import_cases()
+        finally:
+            set_current_request(None)
+        assert code == 503 and payload['success'] is False, payload
+        assert '算法存在性校验暂不可用' in payload['message']

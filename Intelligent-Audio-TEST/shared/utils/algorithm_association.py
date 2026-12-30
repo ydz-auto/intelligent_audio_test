@@ -12,12 +12,60 @@
   3. 最终仍缺失：单文件导入整包返回 400（明确提示两个字段名），逐行导入按
      上行级错误或请求级 400（见对应导入服务注释与契约说明）。
   所有最终使用的算法类型都会做存在性校验。
-- 算法存在性以共享库 ``algorithm_definitions`` 表（未软删）为准。算法表尚未
-  初始化（最小化单测 SQLite 未建该表）或连接不可用等无法核验的场景返回
-  ``None``，调用方降级放行（fail-open），仅保留必选校验；生产库表恒存在，
-  未知算法按 400 拒绝。
+- 算法存在性以共享库 ``algorithm_definitions`` 表（未软删）为准。仅当算法表
+  尚未初始化（最小化单测 SQLite 未建该表）或表空（无任何未软删算法）时返回
+  ``None`` 降级放行（fail-open），仅保留必选校验；数据库连接失败/瞬断等其它
+  异常不再静默放行：记录含原始异常的错误日志并抛出
+  ``AlgorithmExistenceCheckError``，调用方映射为 503 并返回清晰文案。
+  生产库表恒存在，未知算法按 400 拒绝。
 """
+import logging
 from typing import Iterable, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+ALGORITHM_EXISTENCE_UNAVAILABLE_MESSAGE = (
+    '算法存在性校验暂不可用：查询算法定义失败，请稍后重试')
+ALGORITHM_EXISTENCE_UNAVAILABLE_CODE = 503
+
+# 表缺失错误特征（SQLite / PostgreSQL / MySQL 常见文案），仅用于识别「表未建」
+_TABLE_MISSING_MARKERS = (
+    'no such table',
+    'does not exist',
+    'undefinedtable',
+    'undefined_table',
+    'unknown table',
+    "doesn't exist",
+    'table or view not found',
+)
+
+
+class AlgorithmExistenceCheckError(RuntimeError):
+    """算法存在性校验无法完成（算法表连接失败/瞬断等数据库异常）。
+
+    共享库已记录含原始异常的错误日志；调用方应映射为 503（或 500）并透出
+    清晰文案，不得静默放行。
+    """
+
+    code = ALGORITHM_EXISTENCE_UNAVAILABLE_CODE
+
+    def __init__(self, cause: Optional[Exception] = None,
+                 message: str = ALGORITHM_EXISTENCE_UNAVAILABLE_MESSAGE):
+        super().__init__(message)
+        self.cause = cause
+
+
+def _is_algorithm_table_missing(exc: Exception) -> bool:
+    """判断异常是否为「algorithm_definitions 表缺失」（仅此场景允许 fail-open）。"""
+    orig = getattr(exc, 'orig', None)
+    raw = orig if orig is not None else exc
+    raw_cls = raw.__class__.__name__.lower()
+    if 'undefinedtable' in raw_cls or 'undefined_table' in raw_cls:
+        return True
+    message = f'{exc} {raw}'.lower()
+    if 'algorithm_definitions' not in message:
+        return False
+    return any(marker in message for marker in _TABLE_MISSING_MARKERS)
 
 
 def normalize_algorithm_type(value) -> Optional[str]:
@@ -44,7 +92,12 @@ def algorithm_definition_exists(algorithm_type: str) -> Optional[bool]:
     """查询算法定义是否存在（未软删）。
 
     Returns:
-        True 存在；False 明确不存在；None 无法核验（表未建/引擎未初始化/查询异常）。
+        True 存在；False 明确不存在；None 无法核验——仅限算法表缺失/空表
+        （最小化单测环境）时 fail-open。
+
+    Raises:
+        AlgorithmExistenceCheckError: 数据库连接失败/瞬断等异常（已记录含原始
+            异常的错误日志），调用方不得静默放行。
     """
     name = normalize_algorithm_type(algorithm_type)
     if not name:
@@ -55,6 +108,9 @@ def algorithm_definition_exists(algorithm_type: str) -> Optional[bool]:
 
         engine = get_engine()
         if engine is None:
+            logger.warning(
+                "算法定义查询引擎未初始化（无数据库连接），跳过算法存在性校验（fail-open）: %s",
+                name)
             return None
         with engine.connect() as conn:
             # 算法表存在但未初始化（无任何未软删算法，常见于最小化单测共享 SQLite
@@ -76,14 +132,29 @@ def algorithm_definition_exists(algorithm_type: str) -> Optional[bool]:
                 {'algo': name, 'deleted': False},
             ).first()
         return row is not None
-    except Exception:
-        # 表缺失/连接故障：无法核验时 fail-open，由字段必选校验兜底
-        return None
+    except Exception as exc:
+        if _is_algorithm_table_missing(exc):
+            # 表尚未创建（最小化单测 / 未迁移环境）：无法核验时 fail-open
+            logger.warning(
+                "算法定义表 algorithm_definitions 缺失，跳过算法存在性校验（fail-open）: %s",
+                name)
+            return None
+        # 连接失败/瞬断等数据库异常：记录原始异常并拒绝放行，由调用方映射 503
+        logger.error(
+            "查询算法定义失败（algorithm_definitions），拒绝放行算法存在性校验: "
+            "algorithm_type=%s, error=%r",
+            name, exc, exc_info=True)
+        raise AlgorithmExistenceCheckError(cause=exc) from exc
 
 
 def validate_algorithm_type_exists(algorithm_type, field_name: str = 'algorithm_type',
                                    action: str = '继续操作') -> Optional[str]:
-    """校验单个算法类型存在；返回错误文案或 None。"""
+    """校验单个算法类型存在；返回错误文案或 None。
+
+    Raises:
+        AlgorithmExistenceCheckError: 算法存在性无法核验（数据库异常），调用方
+            需映射为 503 并返回清晰文案。
+    """
     normalized = normalize_algorithm_type(algorithm_type)
     if not normalized:
         return required_algorithm_error(field_name, action)
@@ -99,6 +170,10 @@ def validate_algorithm_types_exist(values: Iterable, field_name: str,
 
     Returns:
         (归一后的列表, 错误文案或 None)
+
+    Raises:
+        AlgorithmExistenceCheckError: 算法存在性无法核验（数据库异常），调用方
+            需映射为 503 并返回清晰文案。
     """
     normalized: List[str] = []
     if isinstance(values, (str, bytes)) or values is None:

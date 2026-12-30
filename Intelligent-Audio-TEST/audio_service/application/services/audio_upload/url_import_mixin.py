@@ -35,6 +35,7 @@ class AudioUrlImportMixin:
         # 算法关联守卫（1b63be8a9 评审 P1）：URL 导入必须关联有效算法，
         # 网络下载前拦截，避免无关联音频落库与外部请求副作用。
         from shared.utils.algorithm_association import (
+            AlgorithmExistenceCheckError,
             normalize_algorithm_type,
             required_algorithm_error,
             validate_algorithm_type_exists,
@@ -48,8 +49,11 @@ class AudioUrlImportMixin:
                 'data': None,
                 'code': 400,
             }
-        algo_err = validate_algorithm_type_exists(
-            algorithm_type, 'algorithm_type', 'URL 导入音频')
+        try:
+            algo_err = validate_algorithm_type_exists(
+                algorithm_type, 'algorithm_type', 'URL 导入音频')
+        except AlgorithmExistenceCheckError as e:
+            return {'success': False, 'message': str(e), 'data': None, 'code': 503}
         if algo_err:
             return {'success': False, 'message': algo_err, 'data': None, 'code': 400}
 

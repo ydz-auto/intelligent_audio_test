@@ -126,9 +126,15 @@ class TestCaseCommandService:
         data_dict = data.model_dump(by_alias=False, exclude_none=True)
 
         # 算法关联守卫（1b63be8a9 评审 P1）：新增用例必须关联有效算法
-        from shared.utils.algorithm_association import validate_algorithm_type_exists
-        algo_err = validate_algorithm_type_exists(
-            data_dict.get('algorithm_type'), 'algorithm_type', '新增用例')
+        from shared.utils.algorithm_association import (
+            AlgorithmExistenceCheckError,
+            validate_algorithm_type_exists,
+        )
+        try:
+            algo_err = validate_algorithm_type_exists(
+                data_dict.get('algorithm_type'), 'algorithm_type', '新增用例')
+        except AlgorithmExistenceCheckError as e:
+            return error_response(str(e), 503, http_code=503)
         if algo_err:
             return error_response(algo_err, 400)
 
@@ -156,9 +162,15 @@ class TestCaseCommandService:
 
         # 显式携带 algorithm_type 时校验存在性（未携带=不改，兼容存量用例）
         if data_dict.get('algorithm_type'):
-            from shared.utils.algorithm_association import validate_algorithm_type_exists
-            algo_err = validate_algorithm_type_exists(
-                data_dict.get('algorithm_type'), 'algorithm_type', '更新用例')
+            from shared.utils.algorithm_association import (
+                AlgorithmExistenceCheckError,
+                validate_algorithm_type_exists,
+            )
+            try:
+                algo_err = validate_algorithm_type_exists(
+                    data_dict.get('algorithm_type'), 'algorithm_type', '更新用例')
+            except AlgorithmExistenceCheckError as e:
+                return error_response(str(e), 503, http_code=503)
             if algo_err:
                 return error_response(algo_err, 400)
 
