@@ -144,7 +144,7 @@ export function CaseCard<T extends CaseCardItem>({
       id: -1,
       name,
       description: null,
-      color: '#94a3b8',
+      color: null,
       categoryId: null,
       categoryName: null,
       createdAt: null,
@@ -287,7 +287,11 @@ export function CaseCard<T extends CaseCardItem>({
                       删除时间{' '}
                       {formatDateTime(caseItem.deletedAt)}{' '}
                       · 删除人{' '}
-                      {caseItem.deletedByUserId ? `用户#${caseItem.deletedByUserId}` : '—'}
+                      {caseItem.deletedByUserId ? (
+                        <UserDisplayName userId={caseItem.deletedByUserId} />
+                      ) : (
+                        '—'
+                      )}
                     </p>
                   )}
                 </>

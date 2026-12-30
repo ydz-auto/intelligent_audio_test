@@ -220,7 +220,7 @@ export function TestExecutionPage({
   }
 
   return (
-    <div className='flex size-full min-h-0 flex-col overflow-hidden'>
+    <main id='content' className='flex size-full min-h-0 flex-col overflow-hidden'>
       {/* 顶部条 */}
       <div className='shrink-0 border-b px-4 py-3 sm:px-6'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -446,6 +446,6 @@ export function TestExecutionPage({
           reportStep.doPublish()
         }}
       />
-    </div>
+    </main>
   )
 }

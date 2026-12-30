@@ -37,7 +37,7 @@ export function ForbiddenError({ from }: { from?: string }) {
   }
 
   return (
-    <div className='h-svh'>
+    <main id='content' className='h-svh'>
       <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
         <h1 className='text-[7rem] leading-tight font-bold'>403</h1>
         <span className='font-medium'>禁止访问</span>
@@ -59,6 +59,6 @@ export function ForbiddenError({ from }: { from?: string }) {
           </Button>
         </div>
       </div>
-    </div>
+    </main>
   )
 }

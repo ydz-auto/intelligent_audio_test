@@ -31,9 +31,12 @@ export default function AuthLayout({
           </span>
         </Link>
       </div>
-      <div className='container flex min-h-svh items-center justify-center px-4 pt-24 pb-8 sm:py-24'>
+      <main
+        id='content'
+        className='container flex min-h-svh items-center justify-center px-4 pt-24 pb-8 sm:py-24'
+      >
         {children}
-      </div>
+      </main>
     </div>
   )
 }

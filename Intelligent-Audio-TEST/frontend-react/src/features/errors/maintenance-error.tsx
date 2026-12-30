@@ -25,7 +25,7 @@ export function MaintenanceError() {
   const navigate = useNavigate()
   const { history } = useRouter()
   return (
-    <div className='h-svh'>
+    <main id='content' className='h-svh'>
       <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
         <h1 className='text-[7rem] leading-tight font-bold'>503</h1>
         <span className='font-medium'>系统维护中</span>
@@ -42,6 +42,6 @@ export function MaintenanceError() {
           </Button>
         </div>
       </div>
-    </div>
+    </main>
   )
 }

@@ -1,7 +1,7 @@
 /**
  * 任务信息卡渲染测试（INT-2446）：
- * - 头行「创建人」取真实 created_by_user_id 解析出的显示名，未解析到回退「用户 #id」，
- *   无创建人时为「—」；不得再出现硬编码假名（mock 残留）。
+ * - 头行「创建人」取真实 created_by_user_id 解析出的显示名，未解析到回退「未知用户」，
+ *   无创建人时为「—」；不得再出现硬编码假名（mock 残留）或内部「用户 #id」拼接。
  * - 标签行带「标签」标签名，空态是一个有归属的「—」，不是裸露短横线。
  */
 import { render, screen } from '@testing-library/react'
@@ -57,10 +57,11 @@ describe('TaskInfoCard 创建人', () => {
     expect(screen.queryByText(/张测试/)).toBeNull()
   })
 
-  it('未解析到显示名时回退「用户 #id」而不是留空或写假名', () => {
+  it('未解析到显示名时回退「未知用户」而不是留空、写假名或暴露内部用户 id', () => {
     render(<TaskInfoCard detail={makeDetail({ createdByUserId: 4 })} />)
 
-    expect(screen.getByText(/创建人 用户 #4/)).toBeInTheDocument()
+    expect(screen.getByText(/创建人 未知用户/)).toBeInTheDocument()
+    expect(screen.queryByText(/用户 ?#4/)).toBeNull()
   })
 
   it('无创建人 id 时显示「—」', () => {

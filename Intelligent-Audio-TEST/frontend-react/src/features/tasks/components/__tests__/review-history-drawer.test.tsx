@@ -93,8 +93,10 @@ describe('ReviewHistoryDrawer', () => {
     // 改判：原值 failed（两条行均改判自 failed）+ destructive 箭头「→」
     expect(screen.getAllByText('failed').length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByText('→').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByText('操作人 用户 #5')).toBeInTheDocument()
+    // 操作人经 UserDisplayName 解析；测试环境无 user:read 权限 → 统一中文占位「未知用户」，不暴露「用户 #5」
+    expect(screen.getByText('未知用户')).toBeInTheDocument()
     expect(screen.getByText('操作人 —')).toBeInTheDocument()
+    expect(screen.queryByText(/用户 ?#5/)).toBeNull()
     expect(screen.getByText('人工确认通过')).toBeInTheDocument()
   })
 

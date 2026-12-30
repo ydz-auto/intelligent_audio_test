@@ -26,6 +26,15 @@ describe('TagCell', () => {
     expect(badge).toHaveStyle({ backgroundColor: expect.stringContaining('#14b8a6') })
   })
 
+  it('未登记到标签表的标签使用主题 token 回退色，不再硬编码低对比 #94a3b8', () => {
+    render(<TagCell tagNames={['语义']} tagRegistry={MOCK_TAGS} />)
+    const name = screen.getByText('语义')
+    const badge = name.parentElement as HTMLElement
+    const style = badge.getAttribute('style') ?? ''
+    expect(style).toContain('--muted-foreground')
+    expect(style).not.toContain('#94a3b8')
+  })
+
   it('>2 枚折叠为 +N，展开 tooltip 含全量', () => {
     render(<TagCell tagNames={['音箱', '中文', '客厅', '音乐']} tagRegistry={MOCK_TAGS} />)
     expect(screen.getByText('+2')).toBeInTheDocument()

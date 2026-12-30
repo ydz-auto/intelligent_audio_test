@@ -22,9 +22,14 @@ type MainProps = React.HTMLAttributes<HTMLElement> & {
   fluid?: boolean
 }
 
+/**
+ * 认证页整页唯一 <main> 地标（WCAG 1.3.1；外层 SidebarInset 已降级为 div）。
+ * id='content' 供 SkipToMain 的 #content 跳转目标使用，避免跳过导航链接落空。
+ */
 export function Main({ className, fluid = true, ...props }: MainProps) {
   return (
     <main
+      id='content'
       className={cn(
         'flex min-h-0 flex-1 flex-col overflow-hidden',
         !fluid &&

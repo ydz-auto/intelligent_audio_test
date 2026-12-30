@@ -189,7 +189,7 @@ export function ReportAiAnalysis(props: {
   const status = analysis?.status ?? 'none'
 
   return (
-    <div className='mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6'>
+    <main id='content' className='mx-auto w-full max-w-[1200px] px-4 py-6 sm:px-6'>
       <div className='bg-card flex flex-wrap items-center gap-2 rounded-xl border px-4 py-3'>
         <Button variant='outline' size='sm' onClick={props.onBack}>
           {props.backLabel}
@@ -243,6 +243,6 @@ export function ReportAiAnalysis(props: {
           <ShadowAnalysis html={analysis.html} />
         </div>
       )}
-    </div>
+    </main>
   )
 }

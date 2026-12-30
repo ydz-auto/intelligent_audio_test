@@ -98,7 +98,7 @@ function FavoriteUsers({ userIds }: { userIds: number[] }) {
   return (
     <span
       className='text-muted-foreground inline-flex max-w-56 items-center gap-1 text-[11px]'
-      title={`收藏人（${userIds.length}）：${userIds.map((id) => `用户#${id}`).join('、')}`}
+      title={`收藏人（${userIds.length}）`}
     >
       <Star aria-hidden='true' className='text-warning size-3 shrink-0 fill-current' />
       <span className='truncate'>
@@ -526,11 +526,20 @@ export function DailyTaskTable({
                           )}
                         </span>
                         <span className='text-muted-foreground block truncate'>
-                          {disabled
-                            ? `删除时间 ${formatDateTime(task.deletedAt)} · 删除人 ${task.deletedByUserId ? `用户#${task.deletedByUserId}` : '—'}`
-                            : mergeDesc
-                              ? `${mergeDesc}${task.description ? ` · ${task.description}` : ''}`
-                              : (task.description ?? '')}
+                          {disabled ? (
+                            <>
+                              删除时间 {formatDateTime(task.deletedAt)} · 删除人{' '}
+                              {task.deletedByUserId ? (
+                                <UserDisplayName userId={task.deletedByUserId} />
+                              ) : (
+                                '—'
+                              )}
+                            </>
+                          ) : mergeDesc ? (
+                            `${mergeDesc}${task.description ? ` · ${task.description}` : ''}`
+                          ) : (
+                            (task.description ?? '')
+                          )}
                         </span>
                       </button>
                         {/* 灵犀分析按钮（点开该任务的灵犀分析：任务总结 + 用例分析，可追问） */}

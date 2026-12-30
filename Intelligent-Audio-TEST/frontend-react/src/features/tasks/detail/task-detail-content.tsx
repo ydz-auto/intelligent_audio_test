@@ -70,7 +70,7 @@ export function TaskDetailContent({
   const { hasPermission } = usePermissions()
   const detailQuery = useTaskDetail(taskId)
   // INT-2446：详情只回 created_by_user_id，创建人显示名由 application 层另查用户详情；
-  // 无条件在顶层调用（hook 顺序稳定），无权限/查不到时卡片回退「用户 #id」。
+  // 无条件在顶层调用（hook 顺序稳定），无权限/查不到时卡片回退「未知用户」。
   const creatorName = useUserDisplayName(detailQuery.data?.createdByUserId)
   const actions = useTaskActions()
   // 容器识别 + 组成数据（§5.5.2 ⑤：source 端点 200 → 容器；任意 ApiError → null 静默非容器）

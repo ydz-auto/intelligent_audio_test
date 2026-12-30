@@ -28,7 +28,7 @@ export function GuideLayout({ children }: { children: ReactNode }) {
   return (
     <div className='bg-background min-h-svh'>
       <PublicHeader />
-      <main className='container px-4 py-6 pt-20 md:px-4'>{children}</main>
+      <main id='content' className='container px-4 py-6 pt-20 md:px-4'>{children}</main>
       <PublicFooter />
     </div>
   )
