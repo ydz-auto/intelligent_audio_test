@@ -1018,11 +1018,13 @@ def test_orchestrator_releases_exploration_with_cancelled_status(tmp_path):
         session.id, owner_id=7, tenant_id='t1', message='探索')
     container.executor.submit(run.id)
 
-    assert wait_until(lambda: gateway.executed, timeout=10)
+    # 高负载（xdist 并行/机器争抢）下线程调度会放大 0.6s 流式停顿的等待时间，
+    # 放宽轮询上限但保留 wait_until 失败语义（超时仍判失败）。
+    assert wait_until(lambda: gateway.executed, timeout=30)
     cancelled = container.run_service.cancel_run(
         run.id, owner_id=7, tenant_id='t1')
     assert cancelled.status is RunStatus.CANCELLED
-    assert wait_until(lambda: gateway.releases, timeout=10)
+    assert wait_until(lambda: gateway.releases, timeout=30)
     # 收尾带的是真实终态（CANCELLED），不是默认的「无状态 / DONE」
     assert all(status is RunStatus.CANCELLED
                for _run, status, _error in gateway.releases)

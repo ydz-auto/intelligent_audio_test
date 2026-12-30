@@ -55,6 +55,9 @@ def sqlite_env():
     from shared.models import database
     from device_service.infrastructure.persistence.models import Device, DeviceStatusEvent
 
+    # 同 worker 前序测试可能留下未绑定的线程级 scoped_session：init_db 只重绑
+    # SessionFactory、不会刷新已缓存 session，先 remove 再建库避免 UnboundExecutionError。
+    database.remove_db_session()
     database.init_db()
     engine = database.get_engine()
     database.Base.metadata.create_all(
