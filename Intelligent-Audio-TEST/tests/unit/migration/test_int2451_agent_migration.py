@@ -75,16 +75,8 @@ def test_migration_covers_exactly_the_seven_tables(migration, metadata):
         assert table in metadata.tables
 
 
-@pytest.mark.quarantine(
-    date='2026-12-30',
-    reason='agent_run.provider_id 只在 ORM 与独立迁移 add_agent_run_provider_id.py 中，'
-           '未进 add_agent_runtime_tables 建表 DDL / db_bootstrap 引导链',
-)
 def test_ddl_columns_match_orm(migration, metadata):
-    """7 天隔离（2026-12-30）：疑似生产漏迁移——存量库经引导链不会补 provider_id。
-
-    见 tests/quarantine.md；修复引导链/建表 DDL 后移除标记。
-    """
+    """建表 DDL 与 ORM 元数据逐列对齐（含 agent_run.provider_id）。"""
     for table, sql in migration.CREATE_TABLES:
         orm_table = metadata.tables[table]
         columns = _ddl_columns(sql)

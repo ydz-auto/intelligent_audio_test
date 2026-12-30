@@ -125,10 +125,12 @@ TASK_QUERY_ACTIONS: Dict[str, str] = {
 # 丢弃，放过去会让模型把「全量」当成「过滤结果」，因此在工具层直接拒绝。
 # list 的过滤字段与网关 TaskListQuery 逐字一致（api_gateway/schemas/task.py）。
 TASK_QUERY_PARAMS: Dict[str, Tuple[str, ...]] = {
+    # tags / device_ids / case_ids 为数组过滤（网关按多值查询串解析，支持重复参数
+    # 或逗号分隔）：tags 为 AND 语义，device_ids / case_ids 为 OR 语义。
     'list': ('search', 'status', 'execution_status', 'evaluation_status',
              'algorithm_type', 'start_date', 'end_date', 'favorite', 'deleted',
              'merged', 'cherry_pick', 'merge_type', 'visibility', 'stats',
-             'page', 'per_page'),
+             'tags', 'device_ids', 'case_ids', 'page', 'per_page'),
     'detail': (),
     'progress': (),
     'stats': (),
@@ -222,8 +224,10 @@ REPORT_QUERY_ACTIONS: Dict[str, str] = {
 #   status / task_id / algorithm_type / start_time / end_time / favorite /
 #   deleted；``sort_by`` / ``order`` 网关不往 gRPC 传，故不暴露；
 # - ``ReportCaseListQuery``：page / per_page / keyword / category；
-#   **``tags`` 不暴露**——网关按查询串取到的是字符串，pydantic 要求 List[str]，
-#   带 tags 恒 400（实测），带标签过滤请走 ``cases_search``（JSON body）；
+#   **``tags`` 不暴露**——本接口（报告用例列表）网关只取查询串首值（字符串），
+#   pydantic 要求 List[str]，带 tags 恒 400（实测），带标签过滤请走
+#   ``cases_search``（JSON body）。注意任务列表 ``GET /api/v1/tasks`` 已按多值
+#   查询串解析 tags / device_ids / case_ids（见 TASK_QUERY_PARAMS），两者口径不同；
 # - ``ReportStatisticsQuery``：dimension / start_time / end_time / algorithm_type；
 # - ``ReportSearchCasesRequest`` / ``GetCaseAveragesRequest``：POST body，
 #   字段名与 REST 逐字一致。
@@ -501,9 +505,9 @@ INTENT_TOOLS: List[IntentTool] = [
     IntentTool(
         name='task_query',
         description=('任务只读查询：列表（状态 / 执行状态 / 评估状态 / 时间 / 可见性 / '
-                     '收藏 / 回收站 / 合并容器过滤）、详情、进度、用例统计、任务域聚合'
-                     '统计、用例详情 / 结果、实验室关系。字段口径与 REST /api/v1/tasks '
-                     '一致，不估算、不编造数值。'),
+                     '收藏 / 回收站 / 合并容器 / 标签 / 被测设备 / 被测用例过滤）、'
+                     '详情、进度、用例统计、任务域聚合统计、用例详情 / 结果、实验室'
+                     '关系。字段口径与 REST /api/v1/tasks 一致，不估算、不编造数值。'),
         parameters=_schema({
             'action': _prop('string', '查询动作', required=True,
                             enum=list(TASK_QUERY_ACTIONS)),
@@ -524,6 +528,12 @@ INTENT_TOOLS: List[IntentTool] = [
                                 enum=['whole', 'picked']),
             'visibility': _prop('string', '可见性过滤（list）',
                                 enum=['shared', 'private']),
+            'tags': _prop('array', '任务标签名过滤（list，AND 语义：多个标签需同时命中）',
+                          items={'type': 'string'}),
+            'device_ids': _prop('array', '被测设备 ID 过滤（list，OR 语义；字符串数组）',
+                                items={'type': 'string'}),
+            'case_ids': _prop('array', '被测用例 ID 过滤（list，OR 语义；字符串数组）',
+                              items={'type': 'string'}),
             'stats': _prop('boolean', '返回合并容器统计块（list）'),
             'granularity': _prop('string', '趋势分桶粒度（domain_stats，默认 day）',
                                  enum=list(TASK_DOMAIN_STATS_GRANULARITIES)),

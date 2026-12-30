@@ -93,7 +93,9 @@ budgets:
 `search`、`status`、`execution_status`、`evaluation_status`、`algorithm_type`、
 `start_date` / `end_date`（创建时间，ISO 8601）、`favorite`、`deleted`（回收站）、
 `merged` / `cherry_pick`（合并容器）、`merge_type`（`whole` / `picked`）、
-`visibility`（`shared` / `private`）、`stats`（附带合并容器统计块）、`page` / `per_page`。
+`visibility`（`shared` / `private`）、`tags`（标签名数组，AND 语义）、
+`device_ids`（被测设备 ID 字符串数组，OR 语义）、`case_ids`（被测用例 ID
+字符串数组，OR 语义）、`stats`（附带合并容器统计块）、`page` / `per_page`。
 
 `domain_stats` 只支持 `granularity`（`day` / `week` / `month` / `year`），
 其它过滤参数无效。

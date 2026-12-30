@@ -418,6 +418,13 @@ BOOTSTRAP_STEPS = [
     #     全新库为全 SKIP；默认 dry-run，引导链必须带 --apply。须排在 ㊽
     #     ANALYZE 之前。
     ('python', 'scripts/migrations/202611/add_agent_llm_provider_table.py', '--apply'),
+    # ㊾-8.2 agent_run 补 provider_id 列（对话页供应商下拉）：provider_id 为
+    #     本轮所选文本型供应商 id（可 NULL，空=沿用 owner 默认供应商，存量 run
+    #     不回填）。create_all 只建缺失的表、不给存量表补列，建库早于该列的存量库
+    #     在 build 后读 provider_id 会 UndefinedColumn。幂等（表/列存在即 SKIP；
+    #     全新库由 create_all / ㊾-8 建表 DDL 直接带出，为全 SKIP）；默认即执行，
+    #     引导链带 --apply 显式声明；须排在 ㊾-8 建表之后、㊽ ANALYZE 之前。
+    ('python', 'scripts/migrations/202611/add_agent_run_provider_id.py', '--apply'),
     # ㊾-9 agent_tool_call 补 result_code 审计列（INT-2453 §6.3）：
     #     审计行字段 run_id / tool / args_hash / decision / latency / result_code
     #     齐全。列可 NULL，存量行不迁移；幂等（列存在即 SKIP，全新库 create_all
@@ -584,6 +591,8 @@ PROD_DDL_SCRIPTS = frozenset({
     'scripts/migrations/202611/add_agent_runtime_tables.py',
     # INT-2488 用户模型供应商密钥库（结构 DDL，幂等）
     'scripts/migrations/202611/add_agent_llm_provider_table.py',
+    # agent_run 补 provider_id 列（纯 DDL，幂等）
+    'scripts/migrations/202611/add_agent_run_provider_id.py',
     # INT-2453 agent_tool_call 补 result_code 审计列（纯 DDL，幂等）
     'scripts/migrations/202611/add_agent_tool_call_result_code.py',
     # INT-2516 agent_step / agent_context_snapshot 冗余索引下线（纯 DDL，幂等）

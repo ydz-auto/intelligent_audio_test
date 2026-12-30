@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS agent_run (
     tenant_id VARCHAR(64) NOT NULL,
     status VARCHAR(20) NOT NULL,
     model VARCHAR(100) NOT NULL,
+    provider_id VARCHAR(64) NULL,
     budget JSON NULL,
     token_in INTEGER NOT NULL DEFAULT 0,
     token_out INTEGER NOT NULL DEFAULT 0,

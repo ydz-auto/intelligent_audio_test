@@ -165,16 +165,8 @@ def test_every_task_action_targets_a_registered_gateway_get_route():
             f'{action} -> {mcp_name} 的 {path} 在网关上没有 GET 路由')
 
 
-@pytest.mark.quarantine(
-    date='2026-12-30',
-    reason='TaskListQuery 新增 tags/device_ids/case_ids，但 shared/agent_tools '
-           '的 task_query 契约（TASK_QUERY_PARAMS/intent schema）未同步，疑似 agent 工具缺口',
-)
 def test_task_list_filters_match_gateway_query_schema():
-    """list 的过滤参数与网关 TaskListQuery 逐字一致（不编造、不漏字段）。
-
-    7 天隔离（2026-12-30）：见 tests/quarantine.md；补齐 task_query 工具契约后移除标记。
-    """
+    """list 的过滤参数与网关 TaskListQuery 逐字一致（不编造、不漏字段）。"""
     from api_gateway.schemas.task import TaskListQuery
 
     schema = intent_tools.INTENT_TOOL_BY_NAME['task_query'].parameters
@@ -182,6 +174,54 @@ def test_task_list_filters_match_gateway_query_schema():
     assert set(intent_tools.TASK_QUERY_PARAMS['list']) == set(
         TaskListQuery.model_fields)
     assert set(intent_tools.TASK_QUERY_PARAMS['list']) <= declared
+
+
+def test_task_list_tag_device_case_filters_resolve_to_gateway_query():
+    """tags / device_ids / case_ids 数组过滤按网关多值查询串口径解析。"""
+    import urllib.parse
+    from api_gateway.schemas.task import TaskListQuery
+
+    args = {
+        'action': 'list',
+        'tags': ['远场', '车载'],
+        'device_ids': ['11', '12'],
+        'case_ids': ['case-1'],
+    }
+    tool, merged, error = intent_tools.resolve_rest_call('task_query', args)
+    assert error is None
+    assert tool['name'] == 'task_list'
+    assert merged == {
+        'tags': ['远场', '车载'],
+        'device_ids': ['11', '12'],
+        'case_ids': ['case-1'],
+    }
+
+    path = mcp_registry.build_path(tool, merged)
+    parts = urllib.parse.urlsplit(path)
+    assert parts.path == '/api/v1/tasks'
+    parsed = urllib.parse.parse_qs(parts.query)
+    query = TaskListQuery.model_validate({
+        name: parsed[name] for name in ('tags', 'device_ids', 'case_ids')
+    })
+    assert query.tags == ['远场', '车载']
+    assert query.device_ids == ['11', '12']
+    assert query.case_ids == ['case-1']
+
+
+def test_task_list_filter_arrays_are_declared_as_string_arrays():
+    schema = intent_tools.INTENT_TOOL_BY_NAME['task_query'].parameters
+    for name in ('tags', 'device_ids', 'case_ids'):
+        prop = schema['properties'][name]
+        assert prop['type'] == 'array', name
+        assert prop['items'] == {'type': 'string'}, name
+    assert intent_tools.validate_arguments(
+        schema, {'action': 'list', 'tags': '远场'}) == '参数 tags 类型应为 array'
+    assert intent_tools.validate_arguments(schema, {
+        'action': 'list',
+        'tags': ['远场'],
+        'device_ids': ['11'],
+        'case_ids': ['case-1'],
+    }) is None
 
 
 def test_domain_stats_granularity_matches_gateway_schema():
