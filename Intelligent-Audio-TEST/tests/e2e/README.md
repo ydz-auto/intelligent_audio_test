@@ -87,3 +87,9 @@ python tests/e2e/qa_perf_resilience.py --base http://localhost:15173
 - 统计徽章定位：通过容器定位（`div:has(> button[aria-pressed])` 且直接子按钮文案同时含
   「全部报告」「对比报告」）不依赖 `title` 文案；建议前端后续在 `ReportStatsRow` 根节点补
   `data-slot="report-stats-row"` 稳定属性（本分支不改生产代码）。
+- 隔离栈实跑记录（2026-12-30）：qa-perf-iso（offset 2800，库 intelligent_audio_test_test）
+  实跑 `qa_perf_resilience.py` 结果 **8/8 PASS**（此前 429_dashboard_status_init 的失败系旧前端
+  不含 dashboard 429 降级修复所致）。**被测前端构建 git sha：`eeae0b6de`**（基于 `46d3f8cef`，
+  前端源码与 `46d3f8cef` 一致，含 `935362bf7`/`1991d6502` dashboard 429 显式降级修复；本分支
+  仅改 tests/，不改生产代码）。建议后续 `docker/run_stack_iso.py` 在 plan/日志中记录前端构建
+  git sha，避免旧前端假失败（本分支不改工具）。

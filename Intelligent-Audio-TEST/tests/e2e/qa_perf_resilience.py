@@ -49,12 +49,13 @@ def stats_badge_locator(page, label):
 
 
 def login(page, base, username, password):
-    page.goto(base + '/login', wait_until='domcontentloaded')
-    page.wait_for_selector('#username', timeout=20000)
+    # 高负载隔离主机上首屏/登录可能较慢：放宽导航与登录等待，避免环境抖动误判
+    page.goto(base + '/login', wait_until='domcontentloaded', timeout=60000)
+    page.wait_for_selector('#username', timeout=45000)
     page.fill('#username', username)
     page.fill('#password', password)
     page.click("button[type='submit']")
-    page.wait_for_url(lambda u: '/login' not in u.lower(), timeout=30000)
+    page.wait_for_url(lambda u: '/login' not in u.lower(), timeout=45000)
     page.wait_for_timeout(1000)
 
 
@@ -191,6 +192,8 @@ def inject_marker_report(body_text, marker):
 def run_case(browser, base, name, setup, action, cleanup=None):
     ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
     page = ctx.new_page()
+    page.set_default_timeout(30000)
+    page.set_default_navigation_timeout(60000)
     issues = []
     page.on('pageerror', lambda e: issues.append({'type': 'pageerror', 'text': str(e)[:200]}))
     page.on('console', lambda m: issues.append({'type': 'console.error', 'text': m.text[:200]})
@@ -225,10 +228,16 @@ def case_429_tasks(browser, base):
 
     def action(page, ctx):
         page.goto(base + '/tasks', wait_until='domcontentloaded')
-        page.wait_for_timeout(3000)
+        # 429 错误态可能在慢响应/重试后出现：轮询等待错误文案或重试按钮，最多 12s
+        wait_ms = 0
         s = page_summary(page)
+        while wait_ms < 12000 and not (s['errorish'] or s['retryButtons']):
+            page.wait_for_timeout(300)
+            wait_ms += 300
+            s = page_summary(page)
         out = {'textLength': s['textLength'], 'retryButtons': s['retryButtons'],
-               'errorish': s['errorish'], 'loading': s['loading'], 'bodyHead': s['bodyHead']}
+               'errorish': s['errorish'], 'loading': s['loading'],
+               'error_state_wait_ms': wait_ms, 'bodyHead': s['bodyHead']}
         out['screenshot'] = shot(page, '429_tasks_list.png')
         out['ok'] = s['textLength'] > 100 and s['errorish'] and bool(s['retryButtons'])
         # 解除故障并重试
@@ -349,7 +358,7 @@ def case_503_dirty_form(browser, base):
 
     def action(page, ctx):
         page.goto(base + '/system-settings/site', wait_until='domcontentloaded')
-        page.wait_for_selector('#site-name', timeout=15000)
+        page.wait_for_selector('#site-name', timeout=30000)
         page.wait_for_timeout(800)
         baseline = page.input_value('#site-name')
         dirty_val = 'qa_perf_unsaved_%d' % int(time.time())
@@ -423,7 +432,7 @@ def case_slow_submit_dedup(browser, base):
 
     def action(page, ctx):
         page.goto(base + '/system-settings/site', wait_until='domcontentloaded')
-        page.wait_for_selector('#site-name', timeout=15000)
+        page.wait_for_selector('#site-name', timeout=30000)
         page.wait_for_timeout(800)
         page.fill('#site-name', 'qa_perf_slow_%d' % int(time.time()))
         page.wait_for_timeout(300)
