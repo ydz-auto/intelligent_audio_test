@@ -135,18 +135,32 @@ class ApiClient:
                 time.sleep(0.5)
         raise ApiError(0, f'网关 GET 超时/中断: {last}')
 
+    def _collect_all(self, url: str, params: dict, label: str,
+                     max_pages: int = 100) -> list[dict]:
+        """翻页收集全部列表项（避免单页 100 上限漏检）；非 200 直接抛错。"""
+        out, page = [], 1
+        while True:
+            q = dict(params)
+            q['page'] = page
+            r = self._get_retry(url, params=q)
+            if r.status_code != 200:
+                raise ApiError(r.status_code, f'查询{label}失败: {r.text[:200]}')
+            data = (r.json() or {}).get('data') or {}
+            out.extend(data.get('items') or [])
+            pages = int(data.get('pages') or 1)
+            if page >= pages or page >= max_pages:
+                break
+            page += 1
+        return out
+
     def find_tasks(self, search: str, per_page: int = 100,
                    deleted: bool = False) -> list[dict]:
         """按名称搜索任务；deleted=True 查回收站软删行（GET /tasks?deleted=true）。"""
         url = f'{self.api_url}/api/v1/tasks'
-        params = {'page': 1, 'per_page': per_page, 'search': search}
+        params = {'per_page': per_page, 'search': search}
         if deleted:
             params['deleted'] = 'true'
-        r = self._get_retry(url, params=params)
-        if r.status_code != 200:
-            raise ApiError(r.status_code, f'查询任务列表失败: {r.text[:200]}')
-        data = (r.json() or {}).get('data') or {}
-        items = data.get('items') or []
+        items = self._collect_all(url, params, '任务列表')
         return [i for i in items if search in (i.get('name') or '')]
 
     # ── 用例 ──────────────────────────────────────────────
@@ -188,14 +202,10 @@ class ApiClient:
                    deleted: bool = False) -> list[dict]:
         """按关键字搜索用例；deleted=True 查回收站软删行（only_deleted=true）。"""
         url = f'{self.api_url}/api/v1/testcases'
-        params = {'page': 1, 'per_page': per_page, 'keyword': keyword}
+        params = {'per_page': per_page, 'keyword': keyword}
         if deleted:
             params['only_deleted'] = 'true'
-        r = self._get_retry(url, params=params)
-        if r.status_code != 200:
-            raise ApiError(r.status_code, f'查询用例列表失败: {r.text[:200]}')
-        data = (r.json() or {}).get('data') or {}
-        items = data.get('items') or []
+        items = self._collect_all(url, params, '用例列表')
         return [i for i in items if keyword in (i.get('name') or '')]
 
     def favorite_case(self, case_id, on: bool = True) -> None:
@@ -223,24 +233,26 @@ class ApiClient:
             return False
 
     def find_tags_with_prefix(self, prefix: str) -> list[dict]:
-        res = self.request('GET', '/tags?page=1&per_page=100')
-        data = res.get('data') if isinstance(res, dict) else res
-        items = (data or {}).get('items') or []
-        return [t for t in items if (t.get('name') or '').startswith(prefix)]
+        out, page = [], 1
+        while True:
+            res = self.request('GET', '/tags?page=%d&per_page=100' % page)
+            data = res.get('data') if isinstance(res, dict) else res
+            out.extend((data or {}).get('items') or [])
+            pages = int((data or {}).get('pages') or 1)
+            if page >= pages or page >= 100:
+                break
+            page += 1
+        return [t for t in out if (t.get('name') or '').startswith(prefix)]
 
     # ── 报告 ──────────────────────────────────────────────
     def find_reports(self, keyword: str, per_page: int = 100,
                      deleted: bool = False) -> list[dict]:
         """按关键字查报告；deleted=True 查回收站（GET /reports?deleted=true）。"""
         url = f'{self.api_url}/api/v1/reports'
-        params = {'page': 1, 'per_page': per_page, 'keyword': keyword}
+        params = {'per_page': per_page, 'keyword': keyword}
         if deleted:
             params['deleted'] = 'true'
-        r = self._get_retry(url, params=params)
-        if r.status_code != 200:
-            raise ApiError(r.status_code, f'查询报告列表失败: {r.text[:200]}')
-        data = (r.json() or {}).get('data') or {}
-        items = data.get('items') or []
+        items = self._collect_all(url, params, '报告列表')
         return [i for i in items if keyword in (i.get('name') or '')
                 or keyword in (i.get('task_name') or '')]
 
@@ -299,16 +311,19 @@ class ApiClient:
             raise ApiError(200, f'创建分组响应缺少 id: {str(res)[:200]}')
         return data
 
-    def list_groups(self, only_deleted: bool = False) -> list[dict]:
+    def list_groups(self) -> list[dict]:
+        """全部分页的有效分组。
+
+        注意：后端 GET /groups 恒过滤 deleted=false（only_deleted 仅影响用例计数
+        统计），无法据此检出软删分组行；软删分组残留不能依靠本接口统计。
+        """
         out, page = [], 1
-        suffix = '&only_deleted=true' if only_deleted else ''
         while True:
-            res = self.request('GET', '/groups?page=%d&per_page=100%s' % (page, suffix))
+            res = self.request('GET', '/groups?page=%d&per_page=100' % page)
             data = res.get('data') if isinstance(res, dict) else res
-            items = (data or {}).get('items') or []
-            out.extend(items)
+            out.extend((data or {}).get('items') or [])
             pages = int((data or {}).get('pages') or 1)
-            if page >= pages or page >= 10:
+            if page >= pages or page >= 100:
                 break
             page += 1
         return out
@@ -320,19 +335,20 @@ class ApiClient:
         except ApiError:
             return False
 
-    def find_groups_with_prefix(self, prefix: str, only_deleted: bool = False) -> list[dict]:
-        return [g for g in self.list_groups(only_deleted=only_deleted)
+    def find_groups_with_prefix(self, prefix: str) -> list[dict]:
+        return [g for g in self.list_groups()
                 if (g.get('name') or '').startswith(prefix)]
 
     # ── 本 run 数据清理 ───────────────────────────────────
     def cleanup_prefix(self, prefix: str, extra_task_ids=None, extra_case_ids=None) -> dict:
-        """清理本 run 前缀的任务/用例/标签/分组，并核对 active + 回收站残留。
+        """清理本 run 前缀的任务/用例/标签/分组/报告，并核对可检出的残留。
 
-        - 任务/用例同时清理 active 与 deleted=true（软删未 purge）行；
-        - 残留统计含 tasks_active/tasks_deleted/cases_active/cases_deleted/
-          groups_active/groups_soft_deleted/tags_active；查询失败直接抛错不静默归零；
-        - 分组仅支持后端软删（无 hard-purge），groups_soft_deleted 如实统计并在
-          conftest 中作为显式告警，不冒充 0。
+        - 任务/用例/报告同时清理 active 与 deleted=true（软删未 purge）行并复查残留；
+        - groups/tags 的软删行**无法经 API 检出**（后端 DELETE 仅软删：GET /groups
+          恒过滤 deleted=false、only_deleted 仅影响用例计数统计；GET /tags 无
+          deleted/only_deleted 参数，且均无 purge 端点），因此不写假 0 字段，
+          在 `soft_deleted_undetectable` 中如实说明；active 分组/标签残留仍断言为 0；
+        - 查询失败直接抛错不静默归零。
         """
         report = {
             'tasks_deleted': 0, 'cases_deleted': 0, 'tags_deleted': 0,
@@ -389,10 +405,20 @@ class ApiClient:
             'cases_active': len(self.find_cases(prefix)),
             'cases_deleted': len(self.find_cases(prefix, deleted=True)),
             'groups_active': len(self.find_groups_with_prefix(prefix)),
-            'groups_soft_deleted': len(self.find_groups_with_prefix(prefix, only_deleted=True)),
             'tags_active': len(self.find_tags_with_prefix(prefix)),
             'reports_active': len(self.find_reports(prefix)),
             'reports_deleted': len(self.find_reports(prefix, deleted=True)),
+        }
+        report['soft_deleted_undetectable'] = {
+            'groups': (
+                'API 不可检出：后端 DELETE /groups 仅软删，GET /groups 恒过滤 '
+                'deleted=false（only_deleted 仅影响用例计数统计），无 purge/列表端点；'
+                '软删行仍保留在 DB'
+            ),
+            'tags': (
+                'API 不可检出：后端 DELETE /tags 为软删，GET /tags 无 '
+                'deleted/only_deleted 参数；软删行仍保留在 DB'
+            ),
         }
         return report
 

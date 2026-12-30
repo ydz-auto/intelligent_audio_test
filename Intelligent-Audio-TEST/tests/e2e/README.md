@@ -8,9 +8,9 @@
 ## 套件索引
 
 - `tests/e2e/playwright/`：V10.11.2 真实浏览器 **Playwright E2E 回归套件**（pytest 直接运行，
-  `pytest tests/e2e/playwright -q`），覆盖登录/导航/任务/用例/算法/报告/设置脏表单/故障注入/
+  `E2E_ENABLE=1 pytest tests/e2e/playwright -q`），覆盖登录/导航/任务/用例/算法/报告/设置脏表单/故障注入/
   2-Way 视口×主题矩阵与 P2 正向回归；自带「回环 host + 隔离测试库（共享库永不豁免）」硬门禁、
-  P0–P3 浏览器护栏、失败脱敏截图/Trace 与 `qa_e2e_` 前缀数据自建自清。详见
+  P0–P3 浏览器护栏、失败脱敏截图/Trace 与 `qa_e2e_` 前缀数据自建自清。默认被 `pytest tests` 全量回归 skip，需 `E2E_ENABLE=1` 显式开启；详见
   [`playwright/README.md`](playwright/README.md)。本目录下其余脚本为性能/无障碍/故障注入只读探针，
   两者互相独立。
 - 本目录脚本保持只读探测口径，详见下文。

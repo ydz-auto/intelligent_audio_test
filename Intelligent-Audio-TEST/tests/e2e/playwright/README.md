@@ -2,7 +2,8 @@
 
 对**隔离本地 Docker 测试栈**（回环地址 + 隔离测试库
 `intelligent_audio_test_test`）的真实浏览器回归套件。pytest 直接运行，基于
-Playwright Chromium 同步 API。
+Playwright Chromium 同步 API。**默认被 `pytest tests` 全量回归跳过**，需显式设置
+`E2E_ENABLE=1` 才会执行（见「默认跳过与显式开启」）。
 
 ## 硬门禁（回环地址 + 隔离测试库；共享库永不豁免）
 
@@ -41,13 +42,14 @@ Playwright Chromium 同步 API。
 #    注意：compose project 名只允许 [a-z0-9-]，故用 qa-e2e-iso（不能用下划线）
 python docker/run_stack_iso.py up --name qa-e2e-iso --offset 2600 --auth-mode dev
 
-# 2) 指向偏移端口（前端 10680 / 网关 7600），凭据走环境变量（不落盘/不进日志）
+# 2) 显式开启 E2E 套件 + 指向偏移端口（前端 10680 / 网关 7600），凭据走环境变量
+export E2E_ENABLE=1
 export E2E_BASE_URL=http://127.0.0.1:10680
 export E2E_API_URL=http://127.0.0.1:7600
 export E2E_USERNAME=admin
 export E2E_PASSWORD='<隔离栈 dev 种子口令>'   # docker/.env DEV_DEFAULT_* / 隔离栈种子
 
-# 3) 跑全量（约 2–4 分钟）
+# 3) 跑全量（约 4–6 分钟）
 PYTHONUTF8=1 D:/00_env/conda_envs/intelligent_audio_test/python.exe \
   -m pytest tests/e2e/playwright -q
 
@@ -55,7 +57,17 @@ PYTHONUTF8=1 D:/00_env/conda_envs/intelligent_audio_test/python.exe \
 python docker/run_stack_iso.py down --name qa-e2e-iso -v --yes
 ```
 
-只跑某域：`... -m pytest tests/e2e/playwright/test_auth.py -q`。
+只跑某域：`E2E_ENABLE=1 ... -m pytest tests/e2e/playwright/test_auth.py -q`。
+
+### 默认跳过与显式开启（全量回归安全）
+
+仓库默认全量回归命令为 `pytest tests -q -n 8 --dist loadgroup`：`pytest tests`
+会收集本目录，但 `conftest.py::pytest_collection_modifyitems` 在未设置 `E2E_ENABLE=1`
+时对本目录用例统一加 **skip**（不执行、不 setup ERROR、不影响 `tests/` 其它目录）。
+直接运行 `pytest tests/e2e/playwright` 同样需要 `E2E_ENABLE=1`；未开启时全部 skip。
+硬门禁 `assert_isolated_stack(settings)` 同时放在 `settings` fixture 中，任何入口
+（含 `pytest tests -k ...`、`E2E_ENABLE=1` 选子集）都会在启动浏览器/写操作前执行，
+不依赖 `pytest_sessionstart` 的惰性加载时序。
 
 依赖：`pytest`、`playwright`（1.63，已装 chromium）、`httpx`、`cryptography`
 （均为 `D:/00_env/conda_envs/intelligent_audio_test` 既有依赖）。
@@ -65,19 +77,19 @@ python docker/run_stack_iso.py down --name qa-e2e-iso -v --yes
 
 ```bash
 # 1) 指向共享现役栈（database=intelligent_audio_test）→ exit 2 + 明确提示
-E2E_BASE_URL=http://localhost:15173 E2E_API_URL=http://localhost:15000 \
+E2E_ENABLE=1 E2E_BASE_URL=http://localhost:15173 E2E_API_URL=http://localhost:15000 \
   python -m pytest tests/e2e/playwright -q
 
 # 2) 共享栈 + 已废止 SEC_ALLOW_SHARED_STACK=1 → 打印「已废止」告警，仍 exit 2 拒绝
-E2E_BASE_URL=http://localhost:15173 E2E_API_URL=http://localhost:15000 \
+E2E_ENABLE=1 E2E_BASE_URL=http://localhost:15173 E2E_API_URL=http://localhost:15000 \
   SEC_ALLOW_SHARED_STACK=1 python -m pytest tests/e2e/playwright -q
 
 # 3) 非回环 host 默认拒绝（旧 SEC_ALLOW_NON_LOOPBACK=1 已失效，仍拒绝）
-E2E_BASE_URL=http://<non-local-host>:15173 E2E_API_URL=http://<non-local-host>:15000 \
+E2E_ENABLE=1 E2E_BASE_URL=http://<non-local-host>:15173 E2E_API_URL=http://<non-local-host>:15000 \
   SEC_ALLOW_NON_LOOPBACK=1 python -m pytest tests/e2e/playwright -q
 
 # 4) SEC_ALLOW_NON_LOCAL_HOST=1 仅放宽 host：若目标仍是共享库，数据库门禁仍 exit 2
-E2E_BASE_URL=http://<non-local-host>:15173 E2E_API_URL=http://<non-local-host>:15000 \
+E2E_ENABLE=1 E2E_BASE_URL=http://<non-local-host>:15173 E2E_API_URL=http://<non-local-host>:15000 \
   SEC_ALLOW_NON_LOCAL_HOST=1 python -m pytest tests/e2e/playwright -q
 ```
 
@@ -91,6 +103,7 @@ E2E_BASE_URL=http://<non-local-host>:15173 E2E_API_URL=http://<non-local-host>:1
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
+| `E2E_ENABLE` | 空 | **必须显式设置 `1`（或 true/yes/on）才运行本套件**；未设置时 `pytest tests` 收集到本目录用例统一 skip；与硬门禁相互独立 |
 | `E2E_BASE_URL` | `http://localhost:15173` | React 前端（默认仅回环；非回环需 `SEC_ALLOW_NON_LOCAL_HOST=1`，仍强制隔离库） |
 | `E2E_API_URL` | `http://localhost:15000` | API 网关（回环地址；门禁校验其 `/health.database`） |
 | `E2E_USERNAME` | `admin` | 隔离栈 dev 种子账号（docker/.env `DEV_DEFAULT_USERNAME`） |
@@ -110,10 +123,15 @@ E2E_BASE_URL=http://<non-local-host>:15173 E2E_API_URL=http://<non-local-host>:1
 - 测试数据全部使用 `qa_e2e_<run_id>_` 前缀，用例/会话结束自动清理：
   - 任务：软删 + `DELETE /tasks/{id}/purge` 彻底删除；
   - 用例：软删 + `DELETE /testcases/{id}/purge` 彻底删除；
-  - 标签：删除；
-  - 用例分组：`DELETE /groups/{id}` 按后端语义为**软删除**（`deleted=true`，
-    列表/接口不可见，但无 hard-purge 端点，DB 行仍保留）。
-  只清理该前缀，不碰既有业务数据。
+  - 标签：`DELETE /tags/{id}` 后端为软删，DB 行仍保留；`GET /tags` 无
+    `deleted/only_deleted` 参数，**API 不可检出**软删标签行；
+  - 用例分组：`DELETE /groups/{id}` 后端为**软删除**（`deleted=true`，DB 行仍保留）；
+    `GET /groups` 恒过滤 `deleted=false`（`only_deleted` 仅影响用例计数统计），
+    无 hard-purge/软删列表端点，**API 不可检出**软删分组行。
+  会话末清理断言可检出残留（tasks/cases 的 active+deleted、reports active+deleted、
+  groups/tags 的 active）为 0，并在 `cleanup.json` 的 `soft_deleted_undetectable`
+  中如实说明 groups/tags 软删行不可经 API 检出；不写假 0 计数。只清理该前缀，
+  不碰既有业务数据。
 
 ## 结构
 
@@ -144,11 +162,16 @@ tests/e2e/playwright/
 隔离栈 postgres 为独立数据卷，`db_bootstrap` 只种配置类数据（RBAC、算法定义、
 参数/维度、实验室/设备/API），**没有**任务、用例、用例分组、标签、报告等业务行。
 套件因此在需要业务数据的用例内自建唯一前缀数据并在结束清理，不依赖现役栈：
-- 任务列表/详情/CRUD：`task_factory` 经 API 建 `qa_e2e_<run>_*` 任务（待执行），
-  用 `待执行/已完成` 筛选与「只看收藏」验证列表逻辑；删除用 UI 确认后 API 彻底清理。
+- 任务列表/详情/CRUD：`task_factory` 经 API 建 `qa_e2e_<run>_*` 任务；因 0 用例任务
+  会被调度器自动拉起并快速进入终态，用例显式等待终态并覆盖 9 种执行状态映射
+  （待执行/排队中/执行中/已完成/执行失败/已暂停/已停止/已跳过/已合并），按实际
+  终态验证筛选命中与不匹配状态排除，同时验证「只看收藏」；删除用 UI 确认后
+  API 彻底清理。
 - 用例/分组/标签：`case_factory` 建分组 + 标签 + 用例；分组/标签筛选、编辑抽屉、
   分组 CRUD 均对自建数据断言；全新库无音源时「预览音频」校验禁用态。
-- 报告中心/展示页：隔离全新库 0 报告，只校验空态、计数与筛选骨架；报告详情
+- 报告中心/展示页：隔离全新库 0 报告，只校验空态、计数与筛选骨架；`test_reports.py`
+  的「共 0 个报告」断言**前置条件为全新隔离库**（`down -v` 新建栈，不要复用含历史
+  数据的旧卷）；报告详情
   （`/report/:id`）与导出/分享弹窗依赖任务执行结果落库，当前未自动造数，已在
   `coverage-manifest.json` 明确标注 `empty_state_only` / `uncovered`（不再用条件
   分支伪装 covered）。
@@ -156,17 +179,19 @@ tests/e2e/playwright/
 
 ## 验证记录（2026-12-30）
 
-- 最新全量（评审修复后）：HEAD `3c1a41252`（含 `E2E-KNOWN-008` Sonner toast
-  中文化修复）、隔离栈 `qa-e2e-iso`（offset 2600，库 `intelligent_audio_test_test`，
-  前端按 `3c1a41252` 重新构建 `dist`，入口 `index.9240386cac.js`）：
-  `pytest tests/e2e/playwright -q` → **29 passed / 0 failed / 0 skipped**，
-  耗时 300.55s（用例合计 287.64s），已知基线命中 **无**；其中
-  `test_p2_fixes_regression.py::test_toast_close_button_chinese_a11y_label` 验证
-  toast 关闭按钮可访问名称「关闭提示」、容器 aria-label 含「通知」（Sonner 固定
-  格式「通知 alt+T」）、页面无 `Close toast`。P3 记录 4 条均为本机 Docker 端口
-  转发传输层 reset（`transport_reset`/`chunk_load_error`，不阻塞）。
-- 此前 `b344a7a7c` 隔离栈全量 28 passed 记录（7 项 P2 转正向断言）已被上条覆盖；
-  `report-center`/`reports` 现为 `empty_state_only`，`/report/:id` 标 `uncovered`。
+- 最新全量（复审修复后）：基线 `da9dc5cdc`（`frontend-react`
+  源码与 `3c1a41252` 一致、diff 为空；`dist` 入口 `index.9240386cac.js`）、隔离栈
+  `qa-e2e-iso`（offset 2600，库 `intelligent_audio_test_test`）：
+  `E2E_ENABLE=1 pytest tests/e2e/playwright -q` → **29 passed / 0 failed /
+  0 skipped**，耗时 156.20s（用例合计 147.11s），已知基线命中 **无**，
+  P3 记录 0；`cleanup.json` 可检出残留全 0，并含 `soft_deleted_undetectable`
+  （groups/tags 软删行 API 不可检出说明）。
+- 默认回归隔离：`pytest tests -q -k test_login_page_baseline_and_empty_validation`
+  （未设 `E2E_ENABLE`）→ **1 skipped**（rc=0，不 setup ERROR）；导出
+  `UI_TEST_PASSWORD` 后同样 1 skipped（未 E2E_ENABLE）。`E2E_ENABLE=1` 指向共享栈
+  `localhost:15173/15000`：直接运行与 `pytest tests -k ...` 两条路径均被硬门禁
+  拒绝（Exit，rc=2），未进入浏览器/写操作。
+- `report-center`/`reports` 现为 `empty_state_only`，`/report/:id` 标 `uncovered`。
 - 护栏语义（rebase 到 `28d6295c5` 起直接复用 `tests/security/stack_guard.py`，本次复核）：
   门禁矩阵实测（共享现役栈 `localhost:15000` / 非回环 `198.18.0.1:15000`）：
   - 共享栈默认：**exit 2**（`共享业务库永不豁免`，未执行用例/写入）；

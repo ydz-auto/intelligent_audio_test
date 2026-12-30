@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -36,19 +37,48 @@ VIEWPORTS = {
     'mobile': {'width': 390, 'height': 844},
 }
 
+E2E_ENABLE_ENV = 'E2E_ENABLE'
+SKIP_REASON = (
+    'E2E 套件默认跳过（全量回归 `pytest tests` 不运行本套件）；'
+    f'请设置 {E2E_ENABLE_ENV}=1 显式开启（仅隔离栈，见 tests/e2e/playwright/README.md）'
+)
+
+
+def _e2e_enabled() -> bool:
+    """显式开启开关（1/true/yes/on；默认 fail-closed 跳过收集到的用例）。"""
+    return (os.environ.get(E2E_ENABLE_ENV) or '').strip().lower() in (
+        '1', 'true', 'yes', 'on')
+
 
 def pytest_configure(config):
     config.addinivalue_line('markers', 'e2e: Playwright real-browser E2E against local Docker stack')
 
 
-def pytest_sessionstart(session):
-    """会话启动前硬门禁：仅本地回环地址 + 隔离测试库（否则拒绝执行）。
+def pytest_collection_modifyitems(session, config, items):
+    """未显式开启时对子目录收集到的用例统一 skip（不执行、不 setup ERROR）。
 
-    必须在任何浏览器/API/写操作之前执行：指向共享业务库
-    intelligent_audio_test 时直接拒绝（exit 2 + 明确提示）。
+    `pytest tests` 全量回归会收集本目录；用显式 skip marker（仅作用于本目录
+    fspath 下的用例）保证不触发 settings/auth_session 等 session fixture 与硬门禁，
+    也不影响 tests/ 其它子目录。
+    """
+    if _e2e_enabled():
+        return
+    root = str(HERE).replace('\\', '/').rstrip('/') + '/'
+    for item in items:
+        fspath = str(getattr(item, 'fspath', '')).replace('\\', '/')
+        if fspath.startswith(root):
+            item.add_marker(pytest.mark.skip(reason=SKIP_REASON))
+
+
+def pytest_sessionstart(session):
+    """显式开启时在会话启动做前置硬门禁（仅回环 + 隔离测试库，共享库永不豁免）。
+
+    未设置 E2E_ENABLE 时直接返回（用例由 pytest_collection_modifyitems 统一 skip）。
     """
     global _GATE_INFO
     if session.config.option.collectonly:
+        return
+    if not _e2e_enabled():
         return
     try:
         s = load_settings()
@@ -78,8 +108,15 @@ def _safe_name(name: str) -> str:
 
 @pytest.fixture(scope='session')
 def settings():
-    global _SETTINGS
-    s = load_settings()
+    global _SETTINGS, _GATE_INFO
+    if not _e2e_enabled():
+        pytest.skip(SKIP_REASON)
+    try:
+        s = load_settings()
+        # 硬门禁在任何浏览器/API/写操作之前执行，不依赖 pytest 启动参数/惰性加载时序
+        _GATE_INFO = assert_isolated_stack(s)
+    except GateError as exc:
+        raise pytest.exit(str(exc), returncode=2) from exc
     s.artifact_root.mkdir(parents=True, exist_ok=True)
     (s.artifact_root / 'records').mkdir(parents=True, exist_ok=True)
     _SETTINGS = s
@@ -131,11 +168,6 @@ def api(settings):
                     'reports_active', 'reports_deleted'):
             if residue.get(key):
                 problems.append(f'{key}={residue.get(key)}')
-        if residue.get('groups_soft_deleted'):
-            warn = (f"[E2E][WARN] 软删分组残留 {residue['groups_soft_deleted']} 条"
-                    '（后端 DELETE /groups 仅软删、无 hard-purge 接口；列表已不可见）')
-            print(warn, flush=True)
-            payload['soft_deleted_groups_warning'] = warn
     else:
         problems.append('cleanup_prefix 未返回摘要')
     cleanup_path.write_text(
