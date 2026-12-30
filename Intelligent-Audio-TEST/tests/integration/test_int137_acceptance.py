@@ -157,11 +157,15 @@ class TestExecutorAgainstMockRealtime:
         assert algo['barge_in_success'] == 1
         normal_round = algo['rounds'][0]
         assert normal_round['success'] is True
-        # timing=response 计划（0868d36 起）把第 1 轮的等待回复顺延到打断轮，
-        # 回复文本随打断轮收口（第 1 轮 collect 时正文尚未到达，answer_text 允许为空）
-        assert normal_round['first_frame_latency_ms'] is not None
+        assert normal_round['reply_deferred'] is True
+        # timing=response 计划（0868d36 起）把第 1 轮的等待回复顺延到打断轮：
+        # 第 1 轮 collect 在本轮首帧到达之前完成，因此首帧延迟按当前设计为 None，
+        # 回复文本也允许为空；回复在后续打断轮收口（见下）。
+        assert normal_round['first_frame_latency_ms'] is None
         interrupt_round = algo['rounds'][1]
-        assert interrupt_round['answer_text'] == 'mock 回复文本'
+        # timing=response 顺延轮不重置轮内回复累计（pending_reply）：第 1 轮被顺延的
+        # 回复文本与打断轮新回复都会收口到打断轮输出，两段 mock 文案拼接。
+        assert interrupt_round['answer_text'] == 'mock 回复文本' * 2
         assert interrupt_round['mode'] == 'interruption'
         assert interrupt_round['barge_in_detected'] is True
         assert interrupt_round['ai_renewed'] is True
@@ -174,9 +178,12 @@ class TestExecutorAgainstMockRealtime:
         assert summary['round_count'] == 2
         assert summary['barge_in_total'] == 1
 
-        # 会话成功 → 评估队列提交（test_type='api'，执行器语义不变）
+        # 会话成功 → 评估队列提交（当前契约：eval_params 携带 algorithm_type /
+        # device_type，不再使用旧 test_type 字段，与 int61/int497 口径一致）
         assert len(harness['eval_acl'].calls) == 1
-        assert harness['eval_acl'].calls[0]['eval_params']['test_type'] == 'api'
+        eval_call = harness['eval_acl'].calls[0]
+        assert eval_call['eval_params']['device_type'] == 'websocket_api'
+        assert eval_call['eval_params']['algorithm_type'] == 'voice_llm'
 
     def test_disconnect_injection_converges(self, harness):
         harness['server'].set_behavior({'disconnect_after_events': 3})

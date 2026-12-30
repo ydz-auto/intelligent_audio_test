@@ -27,6 +27,11 @@ def test_eval_baseline_acceptance(tmp_path):
     assert compressed.compaction_count > 0
     assert compressed.fact_recall_rate >= 0.95
     assert compressed.run_failures == 0
+    # 基线（无压缩）用可容纳完整 68 轮历史的窗口，不能因必然超窗而被判退化；
+    # 压缩组仍在原目标窗口上运行并通过 ≤5 点门槛与基线对齐。
+    assert report.baseline_window >= 32768
+    assert report.baseline.run_failures == 0
+    assert report.baseline.success_rate >= 0.95
     assert report.success_delta_points <= 5.0
     assert report.acceptance['passed'] is True
 

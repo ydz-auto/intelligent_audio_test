@@ -251,8 +251,14 @@ class TestOutputDurationInterrupt:
                 assert result['interrupt_mode'] == 'output_duration'
                 assert result['interrupt_after_ms'] == 300
                 assert result['interrupt_trigger_ms'] == 300
-                # 前奏首块 50ms 已被 wait_ai_speaking 消费
-                assert result['ai_response_before_interrupt_size'] == 2400
+                # 当前口径（c8fd253ff）：wait_for_finish 用 client.ai_audio_split['before']，
+                # 统计 commit 前已解析到达的预置前奏音频；mock 以 5ms 间隔异步发送，
+                # 末几块可能在 drain/commit 边界后才解析，故 before 是 300ms 触发阈值
+                # 到 30×2400B 之间的 2400 整数倍（不再回退到旧快照口径 2400）。
+                before_size = result['ai_response_before_interrupt_size']
+                assert before_size >= 300 * _BYTES_PER_MS
+                assert before_size <= 30 * 2400
+                assert before_size % 2400 == 0
                 assert result['barge_in_detected'] is True
                 assert result['success'] is True
             finally:

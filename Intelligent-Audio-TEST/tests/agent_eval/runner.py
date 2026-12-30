@@ -40,6 +40,10 @@ from tests.unit.int2451_agent_fakes import (
 DATASET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            'datasets')
 DEFAULT_WINDOW = 8192
+# 无压缩基线需要容纳 68 轮完整历史（655d89a83 起超窗显式 CONTEXT_OVERFLOW），
+# 否则基线必然大量失败、无法作为压缩质量的对照；压缩组仍使用 DEFAULT_WINDOW
+# 小窗口以强制触发 L1–L3 压缩。
+DEFAULT_BASELINE_WINDOW = 32768
 DEFAULT_OUTPUT_RESERVE = 1024
 DEFAULT_RECENT_TURNS = 3
 
@@ -114,11 +118,13 @@ class EvalReport:
     baseline: ScenarioMetrics
     compressed: ScenarioMetrics
     success_delta_points: float
+    baseline_window: int = 0
     acceptance: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             'window': self.window,
+            'baseline_window': self.baseline_window or self.window,
             'golden': self.golden.to_dict(),
             'long_task': {
                 'baseline_no_compaction': self.baseline.to_dict(),
@@ -132,7 +138,8 @@ class EvalReport:
         lines = [
             '# Agent 评测报告（INT-2454）',
             '',
-            f'- 有效上下文窗口 W：{self.window} tokens',
+            f'- 有效上下文窗口 W：{self.window} tokens'
+            f'（无压缩基线：{self.baseline_window or self.window} tokens）',
             f'- Golden tasks：{self.golden.passed}/{self.golden.total} 通过',
             '',
             '## 50+ 轮跨域长任务',
@@ -193,9 +200,11 @@ class EvalReport:
 class AgentEvalRunner:
     def __init__(self, work_dir: str, *, window: int = DEFAULT_WINDOW,
                  output_reserve: int = DEFAULT_OUTPUT_RESERVE,
-                 keep_recent_turns: int = DEFAULT_RECENT_TURNS):
+                 keep_recent_turns: int = DEFAULT_RECENT_TURNS,
+                 baseline_window: int = DEFAULT_BASELINE_WINDOW):
         self._work_dir = work_dir
         self._window = int(window)
+        self._baseline_window = max(int(baseline_window), 1)
         self._output_reserve = int(output_reserve)
         self._keep_recent = int(keep_recent_turns)
         os.makedirs(self._work_dir, exist_ok=True)
@@ -279,9 +288,13 @@ class AgentEvalRunner:
         model = SimulatedModel(stats)
         gateway = EvalToolGateway()
         name = 'compressed' if compression else 'baseline'
+        # 基线（无压缩）使用足以容纳整段 68 轮历史的窗口，避免把「无压缩必然
+        # 超窗」误算成质量退化；压缩组保持目标窗口以验证压缩后仍不劣化。
+        window = (self._window if compression
+                  else max(self._window, self._baseline_window))
         container = self._container(
             os.path.join(self._work_dir, f'long_{name}.db'), model, gateway,
-            compression=compression)
+            compression=compression, window=window)
         results: List[RoundResult] = []
         run_failures = 0
         try:
@@ -334,16 +347,19 @@ class AgentEvalRunner:
         return EvalReport(
             window=self._window, golden=golden, baseline=baseline,
             compressed=compressed, success_delta_points=delta,
+            baseline_window=max(self._window, self._baseline_window),
             acceptance=acceptance)
 
     # ------------------------------------------------------------ helpers
 
     def _container(self, db_path: str, model: SimulatedModel,
-                   gateway: EvalToolGateway, *, compression: bool):
+                   gateway: EvalToolGateway, *, compression: bool,
+                   window: Optional[int] = None):
         _engine, session_factory = make_engine(db_path)
         provider = default_provider(
             model='sim-eval-model',
-            effective_context_window=self._window,
+            effective_context_window=(
+                self._window if window is None else int(window)),
             max_output_tokens=self._output_reserve)
         resolver = FakeProviderResolver(model, provider=provider)
         settings = CompactionSettings(
@@ -425,6 +441,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument('--out', default=os.path.join(DATASET_DIR, '..', 'out'),
                         help='报告输出目录')
     parser.add_argument('--window', type=int, default=DEFAULT_WINDOW)
+    parser.add_argument('--baseline-window', type=int,
+                        default=DEFAULT_BASELINE_WINDOW)
     parser.add_argument('--output-reserve', type=int,
                         default=DEFAULT_OUTPUT_RESERVE)
     parser.add_argument('--work-dir', default=None,
@@ -432,7 +450,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     work_dir = args.work_dir or tempfile.mkdtemp(prefix='agent_eval_')
     runner = AgentEvalRunner(
-        work_dir, window=args.window, output_reserve=args.output_reserve)
+        work_dir, window=args.window, output_reserve=args.output_reserve,
+        baseline_window=args.baseline_window)
     report = runner.run_all()
     paths = report.write(args.out)
     print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
