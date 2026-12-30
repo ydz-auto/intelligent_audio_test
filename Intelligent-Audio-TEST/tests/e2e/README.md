@@ -10,14 +10,14 @@
 | 脚本 | 覆盖 | 产物 |
 | --- | --- | --- |
 | `qa_perf_cwv_ux.py` | 10 条主路由冷加载 LCP/CLS、侧栏 SPA 切换 INP、20 次路由切换 JS heap 采样、对比度（浅/深）、重复 `<main>`/无标签控件/破图/脏文本、移动端横向溢出与 <44px 热区 | `tests/ui/artifacts/qa_perf/cwv_ux.json` + 截图 |
-| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留，断言 1 次写请求且收到 503）、慢提交零重复（断言 1 次写请求）、慢「对比报告」筛选（仅挂起 report_type=comparison 请求，徽章定位限定统计徽章行）+ 快速切回「全部报告」（断言放行旧响应后 href/徽章/主区文本不回写）、第三方/CDN 屏蔽 | `tests/ui/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
+| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留，断言 1 次写请求且收到 503）、慢提交零重复（断言 1 次写请求）、慢「对比报告」筛选（仅挂起 report_type=comparison 请求，徽章按统计徽章行容器定位）+ 快速切回「全部报告」（放行旧响应前注入唯一标记报告，断言 href/徽章/主区文本不回写且标记不可见）、第三方/CDN 屏蔽 | `tests/ui/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
 
 `tests/ui/artifacts/` 已在 `.gitignore` 中忽略。截图与 JSON 仅留工作树，不提交。
 
 ## 隔离门禁（硬门禁）
 
 两个脚本启动前（登录/启动浏览器之前）经 `tests/perf/stack_guard.py` 统一校验 `--base`
-（口径与安全套件 `tests/security/stack_guard.py` 对齐，后续可收敛）：
+（内部复用 `tests/security/stack_guard.py` 的常量/回环判定/取值口径）：
 
 1. host 仅允许 `localhost` / `127.0.0.1` / `::1`；仅显式设置 `SEC_ALLOW_NON_LOOPBACK`
    可放行非回环（输出 `[WARN][GATE]`）；
@@ -81,3 +81,9 @@ python tests/e2e/qa_perf_resilience.py --base http://localhost:15173
   用例只验证切换完成后放行旧「对比报告」响应不回写界面（before 快照 → fulfill → after，
   断言 href / 统计徽章选中态 / 主区文本不变），且回切「全部报告」可能复用首屏 React Query
   缓存而不产生新网络请求。
+- 空库区分力：隔离栈新库 0 报告时全部/对比列表皆空，fulfill 前会改写旧对比响应体注入一条
+  唯一标记报告（`QA_PERF_STALE_MARKER_<ts>`，`name/task_name` 为该标记），若旧响应被回写
+  界面必然出现标记并改变 mainText；`ok` 要求 `marker_injected` 且 `marker_visible_after=false`。
+- 统计徽章定位：通过容器定位（`div:has(> button[aria-pressed])` 且直接子按钮文案同时含
+  「全部报告」「对比报告」）不依赖 `title` 文案；建议前端后续在 `ReportStatsRow` 根节点补
+  `data-slot="report-stats-row"` 稳定属性（本分支不改生产代码）。

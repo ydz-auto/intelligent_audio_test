@@ -33,9 +33,19 @@ from stack_guard import assert_isolated_stack  # noqa: E402
 
 ART = os.path.join(PROJECT_ROOT, 'tests', 'ui', 'artifacts', 'qa_perf', 'resilience')
 
-#: 统计徽章行（ReportStatsRow）专属选择器：其按钮带 title「统计随当前关键词/收藏/
-#: 回收站筛选收缩，点击徽章快速筛选」，避免命中 ReportHero 的同名类型 chip。
-STATS_BADGE_SELECTOR = "button[aria-pressed][title*='统计随当前关键词']"
+#: 统计徽章行（ReportStatsRow）容器定位：容器直接子按钮带 aria-pressed，且直接子按钮
+#: 文案同时含「全部报告」「对比报告」。不依赖 title 文案；ReportHero 类型 chip 位于
+#: <nav aria-label="报告类型筛选">、状态 chip 位于 role=group，均非该容器直接子按钮。
+#: 若前端后续在 ReportStatsRow 根节点增加 data-slot="report-stats-row"，可进一步简化
+#: 定位（仅建议，本分支不改生产代码）。
+STATS_BADGE_ROW_SELECTOR = "div:has(> button[aria-pressed])"
+
+
+def stats_badge_locator(page, label):
+    """返回统计徽章行容器内文案为 label 的 aria-pressed 按钮 locator。"""
+    row = (page.locator(STATS_BADGE_ROW_SELECTOR)
+           .filter(has_text='全部报告').filter(has_text='对比报告'))
+    return row.locator('button[aria-pressed]').filter(has_text=label).first
 
 
 def login(page, base, username, password):
@@ -78,18 +88,31 @@ def shot(page, name):
 
 
 def report_filter_snapshot(page):
-    """报告中心列表筛选 UI 快照：URL 筛选参数 + 统计徽章选中态 + 主区文本。"""
+    """报告中心列表筛选 UI 快照：URL 筛选参数 + 统计徽章行选中态 + 主区文本。"""
     return page.evaluate(r"""
-    () => ({
-      href: location.pathname + location.search,
-      badges: Array.from(document.querySelectorAll("button[aria-pressed][title*='统计随当前关键词']"))
-        .map(b => ({label: (b.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 24),
-                    pressed: b.getAttribute('aria-pressed') === 'true'})),
-      mainText: (((document.querySelector('main') || {}).innerText) || document.body.innerText || '')
-        .replace(/\s+/g, ' ').slice(0, 1200),
-      listText: ((document.querySelector('table') || {}).innerText || '')
-        .replace(/\s+/g, ' ').slice(0, 800),
-    })
+    () => {
+      const statsRow = Array.from(document.querySelectorAll('div')).find(d => {
+        const btns = Array.from(d.children).filter(
+          c => c.tagName === 'BUTTON' && c.hasAttribute('aria-pressed'));
+        if (!btns.length) return false;
+        const joined = btns.map(b => b.innerText || '').join(' ');
+        return joined.includes('全部报告') && joined.includes('对比报告');
+      });
+      const badges = statsRow
+        ? Array.from(statsRow.children)
+            .filter(c => c.tagName === 'BUTTON' && c.hasAttribute('aria-pressed'))
+            .map(b => ({label: (b.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 24),
+                        pressed: b.getAttribute('aria-pressed') === 'true'}))
+        : [];
+      return {
+        href: location.pathname + location.search,
+        badges,
+        mainText: (((document.querySelector('main') || {}).innerText) || document.body.innerText || '')
+          .replace(/\s+/g, ' ').slice(0, 1200),
+        listText: ((document.querySelector('table') || {}).innerText || '')
+          .replace(/\s+/g, ' ').slice(0, 800),
+      };
+    }
     """)
 
 
@@ -99,6 +122,70 @@ def json_route(status, message):
                       body=json.dumps({'success': False, 'code': status, 'message': message, 'data': None},
                                       ensure_ascii=False))
     return handler
+
+def inject_marker_report(body_text, marker):
+    """在报告列表响应体中注入一条唯一标记报告（name/task_name=marker, type=comparison）。
+
+    用于隔离栈空库（0 报告）时仍可区分「旧响应回写界面」：若旧对比响应被写入当前
+    全部报告视图，界面会出现标记报告并改变 mainText。兼容网关信封
+    {success, code, data:{items,...}}、裸 {items,...} 与裸列表。返回
+    (mutated_body_text, injected)。
+    """
+    try:
+        payload = json.loads(body_text)
+    except Exception:  # noqa: BLE001
+        return body_text, False
+    default_data = {'items': [], 'total': 0, 'page': 1, 'per_page': 20, 'pages': 0}
+    container = None
+    if isinstance(payload, dict):
+        data = payload.get('data')
+        if isinstance(data, dict) and isinstance(data.get('items'), list):
+            container = data
+        elif 'items' in payload and isinstance(payload.get('items'), list):
+            container = payload
+        else:
+            container = default_data
+            if 'data' in payload:
+                payload['data'] = container
+            else:
+                payload = {'success': True, 'code': 0, 'message': '', 'data': container}
+    elif isinstance(payload, list):
+        container = dict(default_data, items=list(payload), total=len(payload))
+        payload = {'success': True, 'code': 0, 'message': '', 'data': container}
+    if container is None:
+        return body_text, False
+    items = list(container.get('items') or [])
+    template = items[0] if items and isinstance(items[0], dict) else None
+    if template is not None:
+        marker_item = dict(template)
+        marker_item['name'] = marker
+        marker_item['task_name'] = marker
+        marker_item['type'] = 'comparison'
+        try:
+            marker_item['id'] = int(template.get('id') or 0) + 900000000
+        except Exception:  # noqa: BLE001
+            marker_item['id'] = 990000001
+    else:
+        marker_item = {
+            'id': 990000001, 'name': marker, 'type': 'comparison', 'task_id': 0,
+            'task_name': marker,
+            'summary': {'total_cases': 1, 'completed_cases': 1, 'failed_cases': 0,
+                        'pass_rate': 100.0},
+            'status': 'published', 'created_at': '2026-12-30T00:00:00',
+            'is_favorite': False,
+        }
+    container['items'] = [marker_item] + items
+    try:
+        total = int(container.get('total') or 0) + 1
+        container['total'] = total
+        per_page = int(container.get('per_page') or 20) or 20
+        container['pages'] = max(1, (total + per_page - 1) // per_page)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        return json.dumps(payload, ensure_ascii=False), True
+    except Exception:  # noqa: BLE001
+        return body_text, False
 
 
 def run_case(browser, base, name, setup, action, cleanup=None):
@@ -393,12 +480,13 @@ def case_slow_filter_quick_filter(browser, base):
     - 快速点统计徽章行内「全部报告」后 URL/徽章/主区回到全部报告（回切可能复用首屏
       React Query 缓存，不强求新网络请求）；
     - 当前 use-report-list.ts 的 queryFn 无 AbortSignal，不做「请求被取消」假设；
-      切换完成后放行旧对比响应，断言界面不回写（before→fulfill→after 的
-      href/徽章/mainText 完全一致）；
+      切换完成后在 fulfill 前改写旧对比响应体注入唯一标记报告，再拍 after，断言
+      界面不回写（before→fulfill→after 的 href/徽章/mainText 完全一致，且标记报告
+      不可见）；空库（0 报告）下若旧响应回写界面也必然出现标记并被抓住；
     - 以上全部纳入 ok。
     """
     state = {'held': [], 'seen': [], 'failed': [], 'delayed': 0, 'initial_all_done': False,
-             'counts_done': False, 'fulfilled': 0}
+             'counts_done': False, 'fulfilled': 0, 'marker': '', 'marker_injected': False}
 
     def setup(page, ctx):
         page.on('requestfailed', lambda req: state['failed'].append(
@@ -418,7 +506,13 @@ def case_slow_filter_quick_filter(browser, base):
                 state['delayed'] += 1
                 try:
                     resp = route.fetch()  # 立即取真实只读响应体，挂起不返回给页面
-                    state['held'].append((route, resp, url))
+                    try:
+                        body_text = resp.text()
+                    except Exception:  # noqa: BLE001
+                        raw = resp.body()
+                        body_text = raw.decode('utf-8', 'replace') if isinstance(raw, (bytes, bytearray)) else str(raw)
+                    state['held'].append({'route': route, 'resp': resp, 'url': url,
+                                          'body': body_text})
                 except Exception as exc:  # noqa: BLE001
                     state['failed'].append({'url': url[:100], 'err': str(exc)[:80]})
                     try:
@@ -440,7 +534,7 @@ def case_slow_filter_quick_filter(browser, base):
         clicked = False
         click_err = ''
         try:
-            badge_cmp = page.locator(STATS_BADGE_SELECTOR).filter(has_text='对比报告').first
+            badge_cmp = stats_badge_locator(page, '对比报告')
             badge_cmp.wait_for(state='visible', timeout=15000)
             badge_cmp.click(timeout=5000)
             clicked = True
@@ -451,7 +545,7 @@ def case_slow_filter_quick_filter(browser, base):
         while not state['held'] and time.time() < deadline:
             page.wait_for_timeout(150)
         pending_after_first = len(state['held'])
-        held_urls = [u for _, _, u in state['held']]
+        held_urls = [h['url'] for h in state['held']]
         first_url_has_comparison = bool(held_urls) and all(
             'report_type=comparison' in u for u in held_urls)
         during = page_summary(page)
@@ -460,7 +554,7 @@ def case_slow_filter_quick_filter(browser, base):
         final_clicked = False
         final_click_err = ''
         try:
-            badge_all = page.locator(STATS_BADGE_SELECTOR).filter(has_text='全部报告').first
+            badge_all = stats_badge_locator(page, '全部报告')
             badge_all.click(timeout=5000)
             final_clicked = True
         except Exception as exc:  # noqa: BLE001
@@ -471,12 +565,20 @@ def case_slow_filter_quick_filter(browser, base):
         switched_back = False
         while time.time() < deadline:
             try:
-                cur = page.evaluate(
-                    "() => ({href: location.pathname + location.search,"
-                    " all_pressed: !!Array.from(document.querySelectorAll("
-                    "\"button[aria-pressed][title*='统计随当前关键词']\"))"
-                    ".find(b => (b.innerText || '').includes('全部报告')"
-                    " && b.getAttribute('aria-pressed') === 'true')})")
+                cur = page.evaluate("""() => {
+                  const row = Array.from(document.querySelectorAll('div')).find(d => {
+                    const bs = Array.from(d.children).filter(
+                      c => c.tagName === 'BUTTON' && c.hasAttribute('aria-pressed'));
+                    if (!bs.length) return false;
+                    const t = bs.map(b => b.innerText || '').join(' ');
+                    return t.includes('全部报告') && t.includes('对比报告');
+                  });
+                  const all = row ? Array.from(row.children)
+                    .filter(c => c.tagName === 'BUTTON' && c.hasAttribute('aria-pressed'))
+                    .find(b => (b.innerText || '').includes('全部报告')) : null;
+                  return {href: location.pathname + location.search,
+                          all_pressed: !!(all && all.getAttribute('aria-pressed') === 'true')};
+                }""")
             except Exception:  # noqa: BLE001
                 cur = {'href': '', 'all_pressed': False}
             if 'type=comparison' not in cur['href'] and cur['all_pressed']:
@@ -486,11 +588,21 @@ def case_slow_filter_quick_filter(browser, base):
         page.wait_for_timeout(1200)
         before = report_filter_snapshot(page)
 
-        # 回切完成后再放行被挂起的旧「对比报告」响应：验证不会回写界面
+        # 回切完成后再放行被挂起的旧「对比报告」响应：fulfill 前在响应体注入一条
+        # 唯一标记报告（隔离栈空库 0 报告时也能区分旧响应是否回写界面）。
+        marker = 'QA_PERF_STALE_MARKER_%d' % int(time.time() * 1000)
+        state['marker'] = marker
         fulfill_errors = []
-        for route, resp, url in state['held']:
+        for held in state['held']:
             try:
-                route.fulfill(response=resp)
+                mutated, injected = inject_marker_report(held['body'], marker)
+                if injected:
+                    state['marker_injected'] = True
+                route = held['route']
+                resp = held['resp']
+                route.fulfill(status=resp.status,
+                              content_type='application/json; charset=utf-8',
+                              body=mutated)
                 state['fulfilled'] += 1
             except Exception as exc:  # noqa: BLE001
                 fulfill_errors.append(f'{type(exc).__name__}: {exc}'[:80])
@@ -498,6 +610,11 @@ def case_slow_filter_quick_filter(browser, base):
         page.wait_for_timeout(1200)
         after = report_filter_snapshot(page)
         end = page_summary(page)
+        try:
+            marker_visible_after = bool(page.evaluate(
+                "m => (document.body.innerText || '').includes(m)", marker))
+        except Exception:  # noqa: BLE001
+            marker_visible_after = False
 
         # 当前 use-report-list.ts 的 queryFn 无 AbortSignal，不做「请求被取消」假设；
         # 切换完成拍 before 快照 → 放行旧对比响应 → 拍 after，断言 href/badges/mainText
@@ -529,6 +646,9 @@ def case_slow_filter_quick_filter(browser, base):
                'fulfilled': state['fulfilled'],
                'fulfilled_ok': fulfilled_ok,
                'fulfill_errors': fulfill_errors[:3],
+               'stale_marker': state['marker'],
+               'marker_injected': state['marker_injected'],
+               'marker_visible_after': marker_visible_after,
                'stale_ui_changed': stale_ui_changed,
                'stale_response_not_overwritten': stale_ui_unchanged,
                'final_filter_ok': final_filter_ok,
@@ -544,7 +664,8 @@ def case_slow_filter_quick_filter(browser, base):
             clicked and final_clicked and switched_back
             and out['delayed_requests'] > 0 and pending_after_first > 0
             and first_url_has_comparison and final_filter_ok
-            and fulfilled_ok and stale_ui_unchanged
+            and fulfilled_ok and out['marker_injected']
+            and not marker_visible_after and stale_ui_unchanged
             and end['textLength'] > 100 and not end['errorish'])
         return out
     return run_case(browser, base, 'slow_filter_quick_filter_switch', setup, action)

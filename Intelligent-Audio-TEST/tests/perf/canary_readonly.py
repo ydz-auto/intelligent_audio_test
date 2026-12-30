@@ -33,6 +33,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+sys.path.insert(0, __file__.rsplit('tests', 1)[0])
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from stack_guard import assert_isolated_stack, assert_loopback, env_flag  # noqa: E402
