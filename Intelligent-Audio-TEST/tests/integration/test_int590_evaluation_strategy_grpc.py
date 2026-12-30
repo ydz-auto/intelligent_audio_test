@@ -281,7 +281,8 @@ class TestEvaluationStrategyGrpcChain:
 
         resp = case_stub.CreateTestCaseConfig(task_pb.CreateTestCaseConfigRequest(
             data=_json_dumps({
-                'name': '引用用例', 'group_id': group_id, 'strategy_id': sid,
+                'name': '引用用例', 'group_id': group_id,
+                'algorithm_type': 'asr', 'strategy_id': sid,
             })
         ))
         assert resp.success, resp.message
@@ -302,6 +303,27 @@ class TestEvaluationStrategyGrpcChain:
         item = lst['items'][0]
         assert item['id'] == sid
         assert item['referenced_case_count'] == 1
+
+    def test_create_case_without_algorithm_type_rejected_via_grpc(self, grpc_mesh):
+        """1b63be8a9 算法关联守卫：新增用例缺 algorithm_type 返回 400。"""
+        from shared.clients.grpc_clients import (
+            get_task_data_service_stub,
+            get_testcase_config_service_stub,
+        )
+        from shared.proto import task_service_pb2 as task_pb
+
+        case_stub = get_testcase_config_service_stub()
+        group_id = 'INT590_GRPC_GROUP_NO_ALGO'
+        resp = get_task_data_service_stub().CreateTestCaseGroup(
+            task_pb.CreateTestCaseGroupRequest(name=group_id, group_id=group_id))
+        assert resp.success, resp.message
+
+        resp = case_stub.CreateTestCaseConfig(task_pb.CreateTestCaseConfigRequest(
+            data=_json_dumps({'name': '缺算法用例', 'group_id': group_id})
+        ))
+        assert not resp.success
+        assert 'algorithm_type' in resp.message
+        assert json.loads(resp.data).get('code') == 400
 
     def test_list_filters_and_pagination(self, grpc_mesh):
         from shared.clients.grpc_clients import get_evaluation_strategy_service_stub
