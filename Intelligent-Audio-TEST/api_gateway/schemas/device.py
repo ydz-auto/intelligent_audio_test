@@ -14,6 +14,26 @@ def _normalize_device_system(value):
     return DeviceSystem.normalize(value).value
 
 
+def _normalize_supported_algorithms(value):
+    """supported_algorithms 写入校验：非空字符串数组，去首尾空白。
+
+    服务端算法关联守卫（1b63be8a9 评审 P1）：显式携带空数组/空串一律拒绝；
+    创建时缺失由 DeviceCommandService / device_service 服务入口拦截（返回 400）。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise ValueError('supported_algorithms 必须为非空字符串数组：请选择有效算法')
+    cleaned = []
+    for raw in value:
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError('supported_algorithms 必须为非空字符串数组：请选择有效算法')
+        cleaned.append(raw.strip())
+    if not cleaned:
+        raise ValueError('supported_algorithms 不能为空：请至少为设备关联一个算法')
+    return cleaned
+
+
 class DeviceListQuery(APIModel):
     page: int = Field(1)
     per_page: int = Field(10)
@@ -64,6 +84,11 @@ class DeviceCreateSchema(APIModel):
     def _normalize_system(cls, value):
         return _normalize_device_system(value)
 
+    @field_validator('supported_algorithms', mode='before')
+    @classmethod
+    def _validate_supported_algorithms(cls, value):
+        return _normalize_supported_algorithms(value)
+
 
 class DeviceUpdateSchema(APIModel):
     name: Optional[str] = Field(None)
@@ -91,6 +116,11 @@ class DeviceUpdateSchema(APIModel):
     @classmethod
     def _normalize_system(cls, value):
         return _normalize_device_system(value)
+
+    @field_validator('supported_algorithms', mode='before')
+    @classmethod
+    def _validate_supported_algorithms(cls, value):
+        return _normalize_supported_algorithms(value)
 
 
 class DeviceItem(APIModel):

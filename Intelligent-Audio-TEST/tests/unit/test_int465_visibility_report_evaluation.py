@@ -518,7 +518,8 @@ class TestEvaluationDimensionVisibility:
         # ---- 私有维度：创建 → 创建者本人全操作 ----
         ok = evaluation_command_service.create_dimension(
             {'name': '新建私有维度', 'type': 'auto', 'result_type': 1,
-             'visibility': 'private'})
+             'visibility': 'private',
+             'associated_algorithms': [{'algorithm_type': 'asr', 'is_default': True}]})
         assert ok['success'] is True
         dim_id = ok['data']['id']
 
@@ -567,7 +568,8 @@ class TestEvaluationDimensionVisibility:
         set_current_user_id(USER_A)
         ok = evaluation_command_service.create_dimension(
             {'name': 'A私有维度', 'type': 'auto', 'result_type': 1,
-             'visibility': 'private'})
+             'visibility': 'private',
+             'associated_algorithms': [{'algorithm_type': 'asr', 'is_default': True}]})
         assert ok['success'] is True
         dim_id = ok['data']['id']
 

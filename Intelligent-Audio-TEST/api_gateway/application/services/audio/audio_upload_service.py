@@ -220,9 +220,19 @@ class AudioUploadService:
         try:
             validated = URLImportRequest.model_validate(data)
         except ValidationError as e:
-            return error_response(f"参数验证失败: {e}")
+            return error_response(f"参数验证失败: {e}", 400)
 
-        result = _audio_acl.url_import(data)
+        # 算法关联守卫（1b63be8a9 评审 P1）：URL 导入必须关联有效算法
+        from shared.utils.algorithm_association import validate_algorithm_type_exists
+        algo_type = validated.algorithm_type
+        algo_err = validate_algorithm_type_exists(
+            algo_type, 'algorithm_type', 'URL 导入音频')
+        if algo_err:
+            return error_response(algo_err, 400)
+        forward_data = dict(data)
+        forward_data['algorithm_type'] = algo_type
+
+        result = _audio_acl.url_import(forward_data)
         if result.get('success'):
             return success_response(result.get('data'), result.get('message', 'URL 导入成功'), http_code=201)
         return error_response(result.get('message', '导入失败'), code=result.get('code', 400))

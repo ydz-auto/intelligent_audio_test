@@ -238,7 +238,8 @@ class TestEvaluationServiceUpdateVisibilityPassthrough:
         )
         return evaluation_command_service.create_dimension(
             {'name': name, 'type': 'auto', 'result_type': 1,
-             'visibility': visibility})
+             'visibility': visibility,
+             'associated_algorithms': [{'algorithm_type': 'asr', 'is_default': True}]})
 
     def _create_category(self, name='私有分类', visibility='private'):
         from evaluation_service.application.commands.evaluation_command_service import (
@@ -275,7 +276,8 @@ class TestEvaluationServiceUpdateVisibilityPassthrough:
             evaluation_command_service,
         )
         ok = evaluation_command_service.create_dimension(
-            {'name': '默认共享维度', 'type': 'auto', 'result_type': 1})
+            {'name': '默认共享维度', 'type': 'auto', 'result_type': 1,
+             'associated_algorithms': [{'algorithm_type': 'asr', 'is_default': True}]})
         dim_id = ok['data']['id']
 
         from evaluation_service.infrastructure.persistence.orm_models import Dimension

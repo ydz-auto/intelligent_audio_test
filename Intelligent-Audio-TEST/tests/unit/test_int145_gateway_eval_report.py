@@ -231,7 +231,7 @@ class TestImportParentChild:
         monkeypatch.setattr(eval_cmd_mod, '_evaluation_acl',
                             _StubAcl(dimensions=[]))
         set_current_request(_fake_request(
-            files={'file': upload}, form={'update_existing': 'false'}))
+            files={'file': upload}, form={'update_existing': 'false', 'default_algorithm_type': 'asr'}))
 
         try:
             result, http_code = eval_cmd_mod.EvaluationCommandService.import_from_file()
@@ -262,7 +262,7 @@ class TestImportParentChild:
         monkeypatch.setattr(eval_cmd_mod, '_evaluation_acl',
                             _StubAcl(dimensions=[]))
         set_current_request(_fake_request(
-            files={'file': upload}, form={'update_existing': 'false'}))
+            files={'file': upload}, form={'update_existing': 'false', 'default_algorithm_type': 'asr'}))
 
         try:
             eval_cmd_mod.EvaluationCommandService.import_from_file()
@@ -287,7 +287,7 @@ class TestImportParentChild:
         ])
         monkeypatch.setattr(eval_cmd_mod, '_evaluation_acl', stub)
         set_current_request(_fake_request(
-            files={'file': upload}, form={'update_existing': 'true'}))
+            files={'file': upload}, form={'update_existing': 'true', 'default_algorithm_type': 'asr'}))
 
         try:
             eval_cmd_mod.EvaluationCommandService.import_from_file()

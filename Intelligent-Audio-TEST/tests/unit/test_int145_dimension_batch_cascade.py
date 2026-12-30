@@ -238,7 +238,9 @@ class TestReorderSegmentedEncoding:
     def test_create_main_appends_new_segment(self, db, svc):
         """创建主维度未指定排序：追加到主维度段末尾（段末 + SORT_STEP）。"""
         result = svc.create_dimension(
-            {'name': '新主维度', 'type': 'auto', 'result_type': 1, 'category_id': 1})
+            {'name': '新主维度', 'type': 'auto', 'result_type': 1, 'category_id': 1,
+             'associated_algorithms': [
+                 {'algorithm_type': 'asr', 'is_default': True}]})
 
         assert result['success'] is True
         session = db.get_db_session()

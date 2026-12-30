@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Dict, List, Optional, Union
-from pydantic import AliasChoices, BeforeValidator, Field, field_validator
+from pydantic import AliasChoices, BeforeValidator, Field, field_validator, model_validator
 
 from api_gateway.schemas.base import APIModel
 from api_gateway.schemas.common import PaginatedData
@@ -222,6 +222,24 @@ class URLImportRequest(APIModel):
     relative_path: Optional[str] = Field(None)
     audio_type: Optional[str] = Field('dry')
     algorithm_type: Optional[str] = Field(None, description='关联算法类型（写入音频算法关联）')
+
+    @field_validator('algorithm_type', mode='before')
+    @classmethod
+    def _normalize_url_import_algorithm(cls, value):
+        """算法关联守卫（1b63be8a9 评审 P1）：URL 导入必须关联算法。"""
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError('algorithm_type 必须为非空字符串：请先选择算法后再导入音频')
+        value = value.strip()
+        return value or None
+
+    @model_validator(mode='after')
+    def _require_url_import_algorithm(self):
+        if not self.algorithm_type:
+            raise ValueError(
+                '缺少 algorithm_type：URL 导入音频必须关联算法，请先选择算法后再导入')
+        return self
 
 
 class ConvertFormatRequest(APIModel):

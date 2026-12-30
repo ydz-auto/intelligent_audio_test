@@ -32,7 +32,26 @@ class AudioUrlImportMixin:
         url = data.get('url')
         relative_path = data.get('relative_path', '') or ''
         audio_type = data.get('audio_type', data.get('audioType', 'dry'))
-        algorithm_type = data.get('algorithm_type') or data.get('algorithmType')
+        # 算法关联守卫（1b63be8a9 评审 P1）：URL 导入必须关联有效算法，
+        # 网络下载前拦截，避免无关联音频落库与外部请求副作用。
+        from shared.utils.algorithm_association import (
+            normalize_algorithm_type,
+            required_algorithm_error,
+            validate_algorithm_type_exists,
+        )
+        algorithm_type = normalize_algorithm_type(
+            data.get('algorithm_type') or data.get('algorithmType'))
+        if not algorithm_type:
+            return {
+                'success': False,
+                'message': required_algorithm_error('algorithm_type', 'URL 导入音频'),
+                'data': None,
+                'code': 400,
+            }
+        algo_err = validate_algorithm_type_exists(
+            algorithm_type, 'algorithm_type', 'URL 导入音频')
+        if algo_err:
+            return {'success': False, 'message': algo_err, 'data': None, 'code': 400}
 
         if not url:
             return {'success': False, 'message': '缺少 url 参数', 'data': None, 'code': 400}
@@ -50,13 +69,13 @@ class AudioUrlImportMixin:
             meta['audio_type'] = audio_type
 
             new_audio = self.repo.create_audio(meta)
-            if algorithm_type:
-                self.repo.create_audio_algorithm_relation(new_audio.id, {
-                    'algorithm_type': algorithm_type,
-                    'is_primary': True,
-                    'weight': 1.0,
-                    'params': None,
-                })
+            # URL 导入必关联算法（已在前置校验保证非空且有效）
+            self.repo.create_audio_algorithm_relation(new_audio.id, {
+                'algorithm_type': algorithm_type,
+                'is_primary': True,
+                'weight': 1.0,
+                'params': None,
+            })
             self.repo.commit()
 
             self._attach_url_import_tags(new_audio, relative_path)

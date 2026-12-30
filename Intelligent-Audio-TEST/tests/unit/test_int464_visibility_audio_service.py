@@ -47,10 +47,10 @@ def db():
     assert ':memory:' not in str(engine.url), '需要文件型 sqlite（跨线程共享表）'
     remove_db_session()
     from audio_service.infrastructure.persistence.models import Audio
-    from task_service.infrastructure.persistence.models import TestCase
+    from task_service.infrastructure.persistence.models import TestCase, TestCaseGroup
     Base.metadata.create_all(
         bind=engine,
-        tables=[Audio.__table__, TestCase.__table__],
+        tables=[Audio.__table__, TestCase.__table__, TestCaseGroup.__table__],
     )
     yield
     remove_db_session()
@@ -391,6 +391,7 @@ class TestTestCaseCrudCreateSyncHook:
             'group_id': 'grp-test',
             'audios': [{'audio_id': 401, 'spl': 70, 'play_order': 1}],
             'visibility': 'private',
+            'algorithm_type': 'asr',
         })
         assert result.get('success') is True
         assert calls == [(401, 'private')]
@@ -417,6 +418,7 @@ class TestTestCaseCrudCreateSyncHook:
             'group_id': 'grp-test',
             'audios': [{'audio_id': 402, 'spl': 70, 'play_order': 1}],
             'visibility': 'shared',
+            'algorithm_type': 'asr',
         })
         assert result.get('success') is True
         assert calls == [(402, 'shared')]

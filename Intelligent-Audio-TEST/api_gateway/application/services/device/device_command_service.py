@@ -40,6 +40,19 @@ class DeviceCommandService:
 
         data_dict = req.model_dump(by_alias=False, exclude_none=True)
 
+        # 算法关联守卫（1b63be8a9 评审 P1）：新增设备必须关联至少一个算法
+        from shared.utils.algorithm_association import (
+            required_algorithm_error,
+            validate_algorithm_types_exist,
+        )
+        if not req.supported_algorithms:
+            return error_response(
+                required_algorithm_error('supported_algorithms', '注册设备'), 400)
+        _, algo_err = validate_algorithm_types_exist(
+            req.supported_algorithms, 'supported_algorithms', '注册设备')
+        if algo_err:
+            return error_response(algo_err, 400)
+
         result = _device_acl.create(data_dict)
 
         if not result.get('success'):
@@ -60,6 +73,17 @@ class DeviceCommandService:
             return error_response(f"请求数据验证失败: {str(e)}", 400)
 
         validated_dict = req.model_dump(by_alias=False, exclude_none=True)
+
+        # 更新显式携带 supported_algorithms 时校验非空与算法存在性（缺失=不改）
+        if 'supported_algorithms' in validated_dict:
+            from shared.utils.algorithm_association import (
+                validate_algorithm_types_exist,
+            )
+            _, algo_err = validate_algorithm_types_exist(
+                validated_dict.get('supported_algorithms'),
+                'supported_algorithms', '更新设备')
+            if algo_err:
+                return error_response(algo_err, 400)
 
         result = _device_acl.update(device_id, validated_dict)
 

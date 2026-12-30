@@ -37,8 +37,11 @@ from shared.utils import testcase_helpers as common
 
 
 class _FakeRequest:
-    def __init__(self, files):
-        self.state = type('_State', (), {'_files': files})()
+    def __init__(self, files, form=None):
+        self.state = type('_State', (), {
+            '_files': files,
+            '_form_data': form or {},
+        })()
 
 
 class _FakeUpload:
@@ -193,7 +196,9 @@ def _stub_import_side_effects(monkeypatch, persisted, existing_ids):
 
 def _run_import(monkeypatch, filename, data, persisted, existing_ids=()):
     _stub_import_side_effects(monkeypatch, persisted, existing_ids)
-    set_current_request(_FakeRequest({'file': _FakeUpload(filename, data)}))
+    set_current_request(_FakeRequest(
+        {'file': _FakeUpload(filename, data)},
+        {'default_algorithm_type': 'asr'}))
     try:
         payload, code = TestCaseImportService.import_cases()
     finally:

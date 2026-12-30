@@ -513,6 +513,23 @@ class TestCaseCreateSchema(APIModel):
             ]
         return v
 
+    @field_validator('algorithm_type', mode='before')
+    @classmethod
+    def normalize_algorithm_type(cls, v):
+        """算法关联守卫（1b63be8a9 评审 P1）：新增用例必须关联算法。"""
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            raise ValueError('algorithm_type 必须为非空字符串：请先选择算法后再保存用例')
+        v = v.strip()
+        return v or None
+
+    @model_validator(mode='after')
+    def require_algorithm_type(self):
+        if not self.algorithm_type:
+            raise ValueError('缺少 algorithm_type：新增用例必须关联算法，请先选择算法后再保存用例')
+        return self
+
     def get_algorithm_params_dict(self) -> Optional[List[Dict[str, Any]]]:
         """返回按轮分组的 algorithm_params
 
@@ -665,6 +682,20 @@ class TestCaseUpdateSchema(APIModel):
                 {'field_code': k, 'field_value': val}
                 for k, val in v.items()
             ]
+        return v
+
+    @field_validator('algorithm_type', mode='before')
+    @classmethod
+    def normalize_algorithm_type(cls, v):
+        """更新未携带 algorithm_type 不强制（兼容存量）；显式携带空串/非法值 400。"""
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            raise ValueError('algorithm_type 必须为字符串：请先选择算法后再保存用例')
+        v = v.strip()
+        if not v:
+            raise ValueError(
+                'algorithm_type 不能为空：更新用例必须关联算法，请选择算法（不修改请勿传该字段）')
         return v
 
     def get_algorithm_params_dict(self) -> Optional[List[Dict[str, Any]]]:

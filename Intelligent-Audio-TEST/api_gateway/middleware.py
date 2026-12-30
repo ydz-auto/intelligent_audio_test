@@ -152,6 +152,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         from shared.infrastructure.user_context import (
             set_current_user_id, set_current_user_is_admin,
+            set_current_user_permissions,
         )
 
         auth_header = request.headers.get('Authorization', '')
@@ -172,11 +173,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     request.state.permissions = ['audio:read']
                     set_current_user_id(None)
                     set_current_user_is_admin(False)
+                    set_current_user_permissions(request.state.permissions)
                     try:
                         return await call_next(request)
                     finally:
                         set_current_user_id(None)
                         set_current_user_is_admin(False)
+                        set_current_user_permissions(None)
 
         # off 模式：可选认证（INT-774 方案 A，INT-751 拍板）——Bearer 有合法
         # 身份注入真实 user_id；无/无效 token 保持 None 空态。Bearer 身份优先
@@ -197,11 +200,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
                     set_current_user_id(request.state.user_id)
                     set_current_user_is_admin(
                         '*' in (request.state.permissions or []))
+                    set_current_user_permissions(request.state.permissions)
                     try:
                         return await call_next(request)
                     finally:
                         set_current_user_id(None)
                         set_current_user_is_admin(False)
+                        set_current_user_permissions(None)
             # 无/无效 token → None 空态（user_id=0 归一化为 None，不充当真实
             # 操作人；dev 身份 permissions=['*'] → admin，出站 gRPC 自动透传）
             request.state.user_id = 0
@@ -210,11 +215,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.permissions = ['*']
             set_current_user_id(None)
             set_current_user_is_admin(True)
+            set_current_user_permissions(request.state.permissions)
             try:
                 return await call_next(request)
             finally:
                 set_current_user_id(None)
                 set_current_user_is_admin(False)
+                set_current_user_permissions(None)
 
         # 白名单路由：跳过认证
         if self._is_public_path(request.url.path):
@@ -242,11 +249,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # x-user-is-admin metadata，下游服务据此填 CUD 操作人列与 purge 鉴权）
         set_current_user_id(request.state.user_id)
         set_current_user_is_admin('*' in (request.state.permissions or []))
+        set_current_user_permissions(request.state.permissions)
         try:
             return await call_next(request)
         finally:
             set_current_user_id(None)
             set_current_user_is_admin(False)
+            set_current_user_permissions(None)
 
     @staticmethod
     def _resolve_bearer(request, token):

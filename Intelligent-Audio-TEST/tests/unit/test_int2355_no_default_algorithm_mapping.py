@@ -81,8 +81,11 @@ _PAYLOAD = {
 
 class TestCreateDimensionWithoutAlgorithm:
     def test_no_relations_writes_no_param_mappings(self):
+        # 主维度新建已要求必须关联算法（1b63be8a9 评审 P1），无关联映射场景
+        # 由子维度覆盖（子维度不强制关联、继承父维度）
         svc, repo = _fake_service()
-        resp = svc.create_dimension(dict(_PAYLOAD, associated_algorithms=[]))
+        resp = svc.create_dimension(dict(
+            _PAYLOAD, dimension_type='sub', associated_algorithms=[]))
 
         assert resp['success'] is True
         # input / output 两个方向都不写映射
@@ -93,7 +96,7 @@ class TestCreateDimensionWithoutAlgorithm:
 
     def test_missing_relations_key_also_writes_no_mappings(self):
         svc, repo = _fake_service()
-        resp = svc.create_dimension(dict(_PAYLOAD))
+        resp = svc.create_dimension(dict(_PAYLOAD, dimension_type='sub'))
 
         assert resp['success'] is True
         assert repo.sync_param_mappings.call_count == 0

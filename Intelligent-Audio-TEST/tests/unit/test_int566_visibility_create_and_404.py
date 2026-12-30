@@ -108,7 +108,8 @@ class TestGatewayCreateVisibilityPassthrough:
     def test_testcase_create_request_carries_visibility(self, monkeypatch):
         _reset = _set_request(permissions=['testcase:create'],
                               json_body={'name': 'tc1', 'group_id': 'g1',
-                                         'visibility': 'private'})
+                                         'visibility': 'private',
+                                         'algorithm_type': 'asr'})
         try:
             from api_gateway.application.services.testcase import testcase_command_service as tc_mod
             class _FakeAcl:
@@ -160,6 +161,7 @@ class TestTestCaseCreateVisibility:
             'name': 'tc-private',
             'group_id': group['id'],
             'visibility': 'private',
+            'algorithm_type': 'asr',
         })
         assert resp['success'] is True, resp
         session = get_db_session()
@@ -178,6 +180,7 @@ class TestTestCaseCreateVisibility:
         resp = testcase_crud_service.create({
             'name': 'tc-shared',
             'group_id': group['id'],
+            'algorithm_type': 'asr',
         })
         assert resp['success'] is True, resp
         session = get_db_session()
@@ -196,6 +199,7 @@ class TestTestCaseCreateVisibility:
             'name': 'tc-auto-grp',
             'group': '自动组',
             'visibility': 'private',
+            'algorithm_type': 'asr',
         })
         assert resp['success'] is True, resp
         session = get_db_session()
@@ -215,6 +219,7 @@ class TestTestCaseCreateVisibility:
             'name': 'tc-origin',
             'group_id': group['id'],
             'visibility': 'private',
+            'algorithm_type': 'asr',
         })
         copied = testcase_crud_service.copy(created['data']['id'])
         assert copied['success'] is True, copied

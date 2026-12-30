@@ -40,6 +40,22 @@ class MissingDeviceTypeError(ValueError):
     """
 
 
+class TagCreatePermissionDenied(PermissionError):
+    """自由输入标签需要新建或恢复标签但当前操作人无 tag:create 权限。
+
+    1b63be8a9 评审 P2：任务标签复用已有标签不要求 tag:create；只有在标签
+    不存在或已被软删（需恢复）时才校验 tag:create，无权限由应用层映射 403。
+    """
+
+    def __init__(self, tag_names):
+        names = [str(n) for n in (tag_names or []) if str(n).strip()]
+        joined = '、'.join(names)
+        super().__init__(
+            f"缺少 tag:create 权限：标签「{joined}」不存在或已删除，"
+            "请先在标签管理中创建标签后再关联任务")
+        self.tag_names = names
+
+
 def resolve_api_affinity_token(api_ids) -> str:
     """按任务关联 API 的 `streaming` 派生执行亲和域令牌（INT-1799）。
 
@@ -625,11 +641,39 @@ class TaskCrudMixin:
         return result
 
     @staticmethod
+    def _ensure_tag_create_permission(session, names) -> None:
+        """新建/恢复标签前校验 tag:create 权限（已存在的有效标签无需该权限）。"""
+        from shared.infrastructure.user_context import has_current_user_permission
+        from task_service.infrastructure.persistence.models import Tag
+        names = [n for n in (names or []) if n]
+        if not names:
+            return
+        active = {
+            row[0] for row in session.query(Tag.name).filter(
+                Tag.name.in_(names), Tag.deleted == False).all()  # noqa: E712
+        }
+        missing = [name for name in names if name not in active]
+        if not missing:
+            return
+        if not has_current_user_permission('tag:create'):
+            raise TagCreatePermissionDenied(missing)
+
+    @staticmethod
     def _get_or_create_task_tag(session, name: str):
-        """按名称取标签，不存在则创建（含 flush，未 commit）；软删标签复用并恢复。"""
-        from shared.infrastructure.user_context import get_current_user_id
+        """按名称取标签，不存在则创建（含 flush，未 commit）；软删标签复用并恢复。
+
+        1b63be8a9 评审 P2：新建或恢复标签要求 tag:create，无权限抛
+        TagCreatePermissionDenied（应用层映射 403）；复用已有标签行为不变。
+        """
+        from shared.infrastructure.user_context import (
+            get_current_user_id, has_current_user_permission,
+        )
         from task_service.infrastructure.persistence.models import Tag
         tag = session.query(Tag).filter(Tag.name == name).first()
+        needs_create = tag is None
+        needs_restore = tag is not None and bool(getattr(tag, 'deleted', False))
+        if (needs_create or needs_restore) and not has_current_user_permission('tag:create'):
+            raise TagCreatePermissionDenied([name])
         if tag is None:
             tag = Tag(name=name, created_by_user_id=get_current_user_id())
             session.add(tag)
@@ -649,6 +693,7 @@ class TaskCrudMixin:
             task = session.get(Task, task_id)
             if task is None:
                 return False
+            self._ensure_tag_create_permission(session, names)
             session.query(TaskTag).filter(TaskTag.task_id == task_id).delete(
                 synchronize_session=False)
             now = utcnow()
@@ -670,7 +715,11 @@ class TaskCrudMixin:
             session.close()
 
     def add_tags_to_tasks(self, task_ids: List[int], tag_names) -> int:
-        """为多个任务追加标签（已存在则跳过），返回受影响任务数。"""
+        """为多个任务追加标签（已存在则跳过）。
+
+        返回实际新增的任务-标签关联条数（1b63be8a9 评审 P3）；仅对确有新增
+        关联的任务刷新 updated_at / updated_by_user_id，无变化不刷新。
+        """
         from shared.infrastructure.user_context import get_current_user_id
         ids = [int(i) for i in (task_ids or [])]
         names = self._normalize_tag_names(tag_names)
@@ -680,10 +729,15 @@ class TaskCrudMixin:
         try:
             tasks = session.query(Task).filter(
                 Task.id.in_(ids), Task.deleted == False).all()  # noqa: E712
+            if not tasks:
+                return 0
+            self._ensure_tag_create_permission(session, names)
             now = utcnow()
             uid = get_current_user_id()
+            added_count = 0
             for task in tasks:
                 existing = {tag.name for tag in task.tags}
+                task_added = 0
                 for name in names:
                     if name in existing:
                         continue
@@ -692,10 +746,14 @@ class TaskCrudMixin:
                         task_id=task.id, tag_id=tag.id,
                         created_by_user_id=uid, created_at=now,
                     ))
-                task.updated_by_user_id = uid
-                task.updated_at = now
+                    existing.add(name)
+                    task_added += 1
+                if task_added:
+                    task.updated_by_user_id = uid
+                    task.updated_at = now
+                    added_count += task_added
             session.commit()
-            return len(tasks)
+            return added_count
         except Exception:
             session.rollback()
             raise
@@ -703,7 +761,11 @@ class TaskCrudMixin:
             session.close()
 
     def remove_tags_from_tasks(self, task_ids: List[int], tag_names) -> int:
-        """从多个任务移除指定标签，返回受影响任务数。"""
+        """从多个任务移除指定标签。
+
+        返回实际删除的任务-标签关联条数（1b63be8a9 评审 P3）；已不存在/匹配
+        不到标签的关联跳过，仅对确有删除关联的任务刷新 updated_at。
+        """
         from shared.infrastructure.user_context import get_current_user_id
         from task_service.infrastructure.persistence.models import Tag
         ids = [int(i) for i in (task_ids or [])]
@@ -714,20 +776,31 @@ class TaskCrudMixin:
         try:
             tasks = session.query(Task).filter(
                 Task.id.in_(ids), Task.deleted == False).all()  # noqa: E712
+            if not tasks:
+                return 0
             tag_ids = [row[0] for row in session.query(Tag.id).filter(
                 Tag.name.in_(names)).all()]
-            if tag_ids:
-                session.query(TaskTag).filter(
-                    TaskTag.task_id.in_([t.id for t in tasks]),
-                    TaskTag.tag_id.in_(tag_ids),
-                ).delete(synchronize_session=False)
+            if not tag_ids:
+                return 0
+            links = session.query(TaskTag).filter(
+                TaskTag.task_id.in_([t.id for t in tasks]),
+                TaskTag.tag_id.in_(tag_ids),
+            ).all()
+            if not links:
+                return 0
+            changed_task_ids = {link.task_id for link in links}
+            removed_count = len(links)
+            session.query(TaskTag).filter(
+                TaskTag.id.in_([link.id for link in links]),
+            ).delete(synchronize_session=False)
             now = utcnow()
             uid = get_current_user_id()
             for task in tasks:
-                task.updated_by_user_id = uid
-                task.updated_at = now
+                if task.id in changed_task_ids:
+                    task.updated_by_user_id = uid
+                    task.updated_at = now
             session.commit()
-            return len(tasks)
+            return removed_count
         except Exception:
             session.rollback()
             raise

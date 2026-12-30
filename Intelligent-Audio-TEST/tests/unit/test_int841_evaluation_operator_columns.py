@@ -157,6 +157,7 @@ class TestDimensionOperatorColumns:
     def _create(self, svc, name='int841-dim'):
         return svc.create_dimension({
             'name': name, 'type': 'auto', 'result_type': 1,
+            'associated_algorithms': [{'algorithm_type': 'asr', 'is_default': True}],
         })
 
     def test_create_sets_created_by(self, db, svc):

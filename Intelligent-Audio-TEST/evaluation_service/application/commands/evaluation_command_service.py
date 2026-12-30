@@ -109,6 +109,34 @@ class EvaluationCommandService(CategoryCommandsMixin, DimensionOpsMixin):
             # 不得改可见性——可见性修改走专用 share 端点 INT-466）
             create_data['visibility'] = data.get('visibility') or 'shared'
 
+            # ===== 算法关联守卫（1b63be8a9 评审 P1） =====
+            # 主维度新建必须关联至少一个算法（前端守卫的服务端兜底）；子维度可继承父
+            # 维度配置、不强制。先校验再落库，失败不产生任何写入。
+            effective_type = create_data.get('dimension_type') or (
+                'sub' if create_data.get('parent_dimension_id') else DIMENSION_TYPE_MAIN)
+            associated_present = False
+            raw_associated = None
+            for key in ('associatedAlgorithms', 'associated_algorithms'):
+                if key in data:
+                    associated_present = True
+                    raw_associated = data.get(key)
+                    break
+            if raw_associated is not None and not isinstance(raw_associated, list):
+                return command_error(
+                    'associated_algorithms 必须为数组：请传入关联算法列表', code=400)
+            relations = extract_associated_relations(raw_associated or [])
+            if effective_type == DIMENSION_TYPE_MAIN and not relations:
+                from shared.utils.algorithm_association import required_algorithm_error
+                return command_error(required_algorithm_error(
+                    'associated_algorithms', '新建主维度',
+                    empty=associated_present), code=400)
+            from shared.utils.algorithm_association import validate_algorithm_type_exists
+            for rel in relations:
+                algo_err = validate_algorithm_type_exists(
+                    rel.get('algorithm_type'), 'associated_algorithms', '新建主维度')
+                if algo_err:
+                    return command_error(algo_err, code=400)
+
             # 未指定排序时，按层级追加到末尾（主/子分段编码，对齐旧库）：
             # 有父维度 → 挂到父维度段内末尾；否则主维度新开一段（段末 + SORT_STEP）
             if 'sort_order' not in create_data or create_data.get('sort_order') is None:
@@ -122,8 +150,6 @@ class EvaluationCommandService(CategoryCommandsMixin, DimensionOpsMixin):
             new_dim = self.repo.create_dimension(create_data)
 
             # 关联算法（gRPC 同步：先清空再插入）
-            raw_associated = data.get('associatedAlgorithms') or data.get('associated_algorithms') or []
-            relations = extract_associated_relations(raw_associated)
             self.repo.sync_relations(new_dim.id, relations)
 
             # 参数与 ParamMapping 同步（input + output）
@@ -174,8 +200,6 @@ class EvaluationCommandService(CategoryCommandsMixin, DimensionOpsMixin):
             if err:
                 return err
 
-            self._apply_dimension_fields(dim, data)
-
             # 关联算法（payload 未携带时不改关联；显式空列表 = 清空关联）
             # INT-2355：区分「未携带」与「空列表」，后者此前被 `or` 吞掉成
             # None，既不清关联也不该写映射。
@@ -184,8 +208,32 @@ class EvaluationCommandService(CategoryCommandsMixin, DimensionOpsMixin):
                 if key in data:
                     raw_associated = data.get(key)
                     break
+            relations = None
             if raw_associated is not _UNSET:
-                relations = extract_associated_relations(raw_associated)
+                if raw_associated is not None and not isinstance(raw_associated, list):
+                    return command_error(
+                        'associated_algorithms 必须为数组：请传入关联算法列表', code=400)
+                relations = extract_associated_relations(raw_associated or [])
+                # 主维度更新显式携带空关联 → 400（前端守卫的服务端兜底）；
+                # 显式清空只允许历史未定类型的数据（dimension_type 非 main）。
+                target_type = data.get('dimension_type')
+                if target_type is None:
+                    target_type = getattr(dim, 'dimension_type', None)
+                if target_type == DIMENSION_TYPE_MAIN and not relations:
+                    from shared.utils.algorithm_association import required_algorithm_error
+                    return command_error(required_algorithm_error(
+                        'associated_algorithms', '更新主维度',
+                        empty=True), code=400)
+                from shared.utils.algorithm_association import validate_algorithm_type_exists
+                for rel in relations:
+                    algo_err = validate_algorithm_type_exists(
+                        rel.get('algorithm_type'), 'associated_algorithms', '更新主维度')
+                    if algo_err:
+                        return command_error(algo_err, code=400)
+
+            self._apply_dimension_fields(dim, data)
+
+            if raw_associated is not _UNSET:
                 self.repo.sync_relations(dim.id, relations)
                 algo_type = get_default_algorithm_type(relations)
             else:
