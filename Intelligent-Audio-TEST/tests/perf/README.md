@@ -15,8 +15,10 @@
 ## 隔离门禁（硬门禁）
 
 `readonly_load.py`、`microbench_auth.py`、`canary_readonly.py`（以及 `tests/e2e` 两个脚本）
-共用 `tests/perf/stack_guard.py`（口径与安全套件 `tests/security/stack_guard.py` 对齐——该文件
-目前在安全分支，本分支先放公共模块，后续合并时可收敛为同一实现），启动前统一执行：
+共用 `tests/perf/stack_guard.py`，该模块已直接复用安全套件 `tests/security/stack_guard.py`
+的常量（隔离库名/环境变量名）、`is_loopback_url` 回环判定、`_env_flag` 取值口径与
+`validate_health_database` 共享库拒绝语义，仅额外封装 `/health` 探测重试与 `allow_*`
+调用方开关（canary `--allow-remote`）；启动前统一执行：
 
 1. **仅回环地址**：目标 host 必须是 `localhost` / `127.0.0.1` / `::1`；仅显式设置
    `SEC_ALLOW_NON_LOOPBACK` 可放行非回环（输出 `[WARN][GATE]`）。
@@ -84,8 +86,8 @@ python docker/run_stack_iso.py down --name qa-perf-iso -v --yes
 
 ### 门槛口径（`readonly_load.py`）
 
-- **baseline**：成功率 100%（0% `4xx` / `5xx` / 超时 / 网络错误）；本地读接口 P95 < 100ms、
-  P99 < 250ms。
+- **baseline**：全部请求 200（直接判 `ok == total`，不依赖四舍五入后的 `success_rate`），
+  且 `client_4xx == 0`、`server_5xx == 0`、无超时/网络错误；本地读接口 P95 < 100ms、P99 < 250ms。
 - **burst / recovery**：0 `5xx` / 超时 / 网络错误；状态码仅允许 200 或优雅限流 409/429。
 - 默认仅打印 `PASS/FAIL` 汇总并以 0 退出；加 `--strict` 时任一采样未达门槛退出码为 1
   （适合门禁接入）。
