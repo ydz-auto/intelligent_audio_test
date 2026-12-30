@@ -11,7 +11,7 @@ description: >-
   触发词：部署、发版、上线、回滚、生产环境、15000、5700、18888、18889、执行机、反向隧道、
   ssh_tunnels、ssh_tunnels_local、隧道断了、COS 下载、音频播放、流代理、18990、/media、
   本地缓存、audio-cache、gRPC 不通、容器 unhealthy、compose、host_onestart、一键启动、
-  IAT_DEPLOY_SCHEME、直连、隧道回退、
+  IAT_DEPLOY_SCHEME、直连、隧道回退、隧道分组、独立 ssh 进程、
   iat-deploy、10.0.0.9、50051/50052/50053。
   不适用：业务功能开发、接口字段查询（platform-reference）、日志检索（log-diagnostics）。
 version: 1.3.0
@@ -67,8 +67,10 @@ version: 1.3.0
 方案甲的仓库资产（**禁止改动**，保留给原机器）：
 
 - `ssh_tunnels.ps1`：正/反向隧道 start/stop/status（`-L 53052/53000`，
-  `-R 10.0.0.9:50051-50053`）。
-- `ssh_tunnels_watchdog.ps1`：每 20s 探测本地 `5433`，断了自动重启隧道。
+  `-R 10.0.0.9:50051-50053`）。**一字不改**；`host_onestart.py` 在方案甲回退隧道时
+  只读解析它并把转发拆成 4 组独立 ssh 进程（见 §4.6），不再调用它的 start/stop。
+- `ssh_tunnels_watchdog.ps1`：每 20s 探测本地 `5433`，断了自动重启隧道（仅随旧版
+  单进程脚本使用；不要与 `host_onestart.py` 分组隧道同时跑）。
 - `scripts/host_services/ssh_tunnel.ps1`：登录自启的隧道（`-L 15432/16379/15443/15361/15052` +
   `-R 172.18.0.1:50052/50053`），**文件必须保持 ASCII**（PowerShell 5.1 按 ANSI 读非 BOM 文件）。
 - `scripts/host_services/autostart.ps1`：方案甲的登录自启（隧道 + `stack.py up --no-docker`）。
@@ -118,6 +120,9 @@ version: 1.3.0
 方案乙的仓库资产：
 
 - `ssh_tunnels_local.ps1` / `ssh_tunnels_local_watchdog.ps1`：当前机器隧道与守护（探 `18888`）。
+  本轮保持脚本原样作为端口解析模板；`host_onestart.py` 在方案乙回退隧道时只读解析它并
+  拆成 3 组独立 ssh 进程（reverse/eval/download，见 §4.6），不调用脚本 start/stop；
+  旧版脚本/守护仅用于手工单进程运维，不要与 `host_onestart.py` 分组隧道同时跑。
 - `scripts/host_services/ssh_tunnel_local.ps1` / `autostart_local.ps1`：当前机器登录自启
   （Startup 的 `IAT-SSHTunnel.vbs`、`IAT-SSHTunnel-Watchdog.vbs`、`IAT-HostServices.vbs`
   与计划任务 `IAT-SSHTunnel-KeepAlive` 均指向 local 版）。
@@ -142,7 +147,7 @@ version: 1.3.0
    **两套方案互不影响**：方案乙的一切改动只走 `*_local` 脚本与 `docker/.env`；方案甲依赖的
    `ssh_tunnels.ps1`、`ssh_tunnels_watchdog.ps1`、`scripts/host_services/ssh_tunnel.ps1`、
    executor 默认 `API_TEST_ADVERTISE_HOST=10.0.0.9`、`OSS_DOWNLOAD_PROXY_URL` 默认空，
-   都不许改。方案乙的 COS 下载必须经云端代理（`18889`），不允许直连公网 COS 绕开内网计费口径；
+   都不许改（`host_onestart.py` 对两份隧道脚本只读解析，不写入、不修改）；方案乙的 COS 下载必须经云端代理（`18889`），不允许直连公网 COS 绕开内网计费口径；
    音频播放必须走云端流代理（`MEDIA_STREAM_PUBLIC_BASE` → `/media` → `18990`），不得回退经本机隧道。
 2. **远程命令必须有界**：SSH 断线后子进程会挂到 PID 1 常驻。所有非平凡远程脚本都用
    `timeout --kill-after=10s <秒>s` 包裹。
@@ -486,6 +491,11 @@ pwsh -File ssh_tunnels.ps1 stop       # 按命令行匹配 106.54.49.79 精确�
 - 守护：`ssh_tunnels_watchdog.ps1`（20s 探 5433，断了自动 start）。
 - 失败判据：`logs/ssh_tunnels.err.log`、`logs/host_services/ssh_tunnel.log`。
 - `ExitOnForwardFailure=yes` 下端口冲突会直接退出：先确认没有第二份隧道进程。
+- **一键入口已分组化**：`host_onestart.py` 回退方案甲隧道时不再调用 `ssh_tunnels.ps1`
+  start/stop，而是只读解析其 `-L/-R`，按 §4.6 的 4 组分别起独立 ssh 进程（独立日志
+  `logs/ssh_tunnels_<role>.err.log`）。`ssh_tunnels.ps1` 本体作为禁止改动资产保持原样，
+  仅用于旧机器/手工单进程运维；两者不要同时运行（旧脚本 stop 会按 `106.54.49.79`
+  匹配全部 ssh 进程）。
 
 ### 4.2 服务器侧检查反向隧道
 
@@ -544,58 +554,102 @@ pwsh -File ssh_tunnels_local.ps1 stop
 - 守护 `ssh_tunnels_local_watchdog.ps1`（20s 探 `18888`）；登录自启见 §2D。
 - 排障入口：`Get-NetTCPConnection -State Listen -LocalPort 18888,18889`；云端
   `curl -fsS http://172.18.0.1:5700/health` 与 `journalctl -u iat-cos-proxy -n 50`。
+- **一键入口已分组化**：`host_onestart.py` 回退方案乙隧道时只读解析
+  `ssh_tunnels_local.ps1`，拆成 reverse/eval/download 3 组独立 ssh 进程（见 §4.6，
+  日志 `logs/ssh_tunnels_local_<role>.err.log`），不调用脚本 start/stop；脚本保持原样，
+  旧版脚本/守护仅用于手工运维，不要与 host_onestart 分组隧道同时跑。
 - **不要**在方案乙机器上跑方案甲的 `ssh_tunnels.ps1`：它的 `-L 5433/6379` 会与本机 PG/Redis 冲突，
   `-R 10.0.0.9:50051-50053` 也不是当前机制的入口。
 
-### 4.6 宿主三件套一键启动（直连优先 + 方案甲/乙隧道隔离）
+### 4.6 宿主三件套一键启动（直连优先 + 方案甲/乙隧道分组隔离）
 
 仓库根 `host_onestart.py` 是本地执行器三件套（e2e / audio_agent / device）的一键入口。
 启停仍委托 `scripts/host_services/control.py`（与 `stack.py` 同款函数/顺序），不碰 compose、
-不重启线上、不改任何方案甲资产。
+不重启线上、不修改任何隧道脚本。
 
 ```powershell
-python host_onestart.py                      # 默认 = start：直连优先，必要时起本方案隧道，起后健康检查
+python host_onestart.py                      # 默认 = start：直连优先，直连不通才起本方案分组隧道
 python host_onestart.py start --audio-mode shim   # 无声卡环境影子音频（同 stack.py）
-python host_onestart.py plan                 # 只解析并打印选中的连接方案与端点，不启动
-python host_onestart.py status               # 宿主服务 PID/端口 + 隧道 + 数据面端点
-python host_onestart.py health               # 宿主三件套 + 数据面 gRPC/基础设施探测（PASS/FAIL）
+python host_onestart.py plan                 # 只解析并打印连接方案、分组与端点，不启动
+python host_onestart.py status               # 宿主服务 PID/端口 + 各隧道分组状态 + 数据面端点
+python host_onestart.py health               # 宿主三件套 + 数据面 + 各隧道分组独立判据（PASS/FAIL）
 python host_onestart.py restart host         # 只重启三件套
-python host_onestart.py restart tunnel       # 只重启本方案隧道
-python host_onestart.py restart all          # 三件套 + 本方案隧道
+python host_onestart.py restart tunnel       # 重启本方案全部隧道分组（可加 --tunnel-role）
+python host_onestart.py restart all          # 三件套 + 本方案隧道分组
 python host_onestart.py stop                 # 只停三件套
-python host_onestart.py stop --tunnel        # 先停三件套，再停本方案隧道脚本
+python host_onestart.py stop --tunnel        # 先停三件套，再停本方案隧道分组
+# 单独启停/查看/看护某一个隧道分组（独立 ssh 进程）：
+python host_onestart.py tunnel start --tunnel-role media
+python host_onestart.py tunnel restart --tunnel-role download --scheme beta
+python host_onestart.py tunnel stop --tunnel-role grpc --scheme alpha
+python host_onestart.py tunnel status --tunnel-role reverse
+python host_onestart.py tunnel health --tunnel-role eval
+python host_onestart.py tunnel watchdog --tunnel-role download --interval 20   # 只探本组端口
+python host_onestart.py tunnel watchdog --once --tunnel-role media            # 单轮自检/重启
 ```
 
 通用参数：`--mode auto|direct|tunnel`（默认 `auto`）、`--scheme alpha|beta`、
-`--remote-env <路径>`、`--probe-timeout <秒>`、`--tunnel-timeout <秒>`。
+`--remote-env <路径>`、`--probe-timeout <秒>`、`--tunnel-timeout <秒>`、
+`--tunnel-role all|infra|grpc|media|reverse|eval|download`（缺省 `all`）。
 
 **部署口径（owner 裁定）**：
 
-1. **方案甲/乙都优先直连**：`logs/host_services/remote.env` 配
+1. **方案甲/乙都优先直连，直连可达就不起任何隧道**：`logs/host_services/remote.env` 配
    `IAT_CONNECT_MODE=direct` + `IAT_SERVER_HOST=<服务器地址>`，端口写服务器**实际发布端口**。
    脚本按 `control.py` 同一口径把数据面端点（`DATABASE_URL` / `REDIS_URL` /
    `STORAGE_SERVER_FETCH_URL` 与 `*_SERVICE_HOST` + `*_GRPC_PORT`）里的回环地址换成
-   `IAT_SERVER_HOST` 后逐个 TCP 探测；**全部可达才算直连可用，直连可用就不启动 SSH 隧道**。
-   `AUDIO_SERVICE_HOST` 与 `control.py` 一样不参与直连改写，直连执行机须在 remote.env
-   显式写服务器地址/端口；指向本机回环 `50052`（audio_agent 端口）会被判定为自环并拒绝直连。
-   若服务器 `audio_service` 只发布在 `127.0.0.1:50052`，直连探测会因该端点不可达而回退隧道，属预期。
-2. **直连不通才回退隧道**：`IAT_CONNECT_MODE=tunnel`，数据面统一 `127.0.0.1`。方案甲按
-   `ssh_tunnels.ps1` 的 `-L` 反查把服务器发布口换算成本机隧道口
-   （`5432→5433`、`50052→53052`、`15000→53000`，`53061/53067/53068/53069/53091` 不变）。
-   回退**不改写 remote.env**，只在本次启动进程内把换算后的端点注入 `control.py`；
+   `IAT_SERVER_HOST` 后逐个 TCP 探测；**全部可达才算直连可用，直连可用就不启动任何
+   SSH 隧道分组（甲 4 组/乙 3 组都不起）**。未写 `IAT_CONNECT_MODE` 但给了
+   `IAT_SERVER_HOST` 时 `auto` 同样先探测直连；`--mode direct` 强制直连、探测失败直接报错
+   **不回退隧道**。`AUDIO_SERVICE_HOST` 与 `control.py` 一样不参与直连改写，直连执行机
+   须在 remote.env 显式写服务器地址/端口；指向本机回环 `50052`（audio_agent 端口）会被
+   判定为自环并拒绝直连。若服务器 `audio_service` 只发布在 `127.0.0.1:50052`，直连探测
+   会因该端点不可达而回退隧道，属预期。
+2. **直连探测不通/失败才回退隧道**：`IAT_CONNECT_MODE=tunnel`（或 `auto` 下直连探测失败），
+   数据面统一 `127.0.0.1`。方案甲按 `ssh_tunnels.ps1` 的 `-L` 反查把服务器发布口换算成本机
+   隧道口（`5432→5433`、`50052→53052`、`15000→53000`，`53061/53067/53068/53069/53091`
+   不变）。回退**不改写 remote.env**，只在本次启动进程内把换算后的端点注入 `control.py`；
    下次执行仍先探测直连。
-3. **方案甲/乙隧道严格分开、不混用、不互相占端口**：
-   - 方案甲（`IAT_DEPLOY_SCHEME=alpha`，别名 `a/甲/cloud`）只选 `ssh_tunnels.ps1`，
-     本地端口 `5433 / 6379 / 53052 / 53061 / 53067 / 53068 / 53069 / 53091 / 53000`；
-   - 方案乙（`IAT_DEPLOY_SCHEME=beta`，别名 `b/乙/local`）只选 `ssh_tunnels_local.ps1`，
-     本地端口仅 `18888 / 18889`（数据面在本机主栈，保持 127.0.0.1 原端口，不走隧道换算）；
-   - 脚本启动时会解析所选隧道脚本的 `-L` 做校验：必需端口缺失或混入另一方案端口直接报错退出。
-   - 未写 `IAT_DEPLOY_SCHEME` 的推断顺序：`IAT_SERVER_HOST` 非回环 → alpha；有 Docker CLI
-     或回环主机 → beta；其余 → alpha。**建议两套方案都显式写 `IAT_DEPLOY_SCHEME`。**
+3. **隧道分组（各自独立 ssh 进程、独立启停/标识/日志/就绪判据）**：
+   两套隧道脚本只读解析为转发/反向模板，由 `host_onestart.py` 按分组分别起独立 ssh 进程
+   （命令行带 `-o SendEnv=IAT_TUNNEL_<SCHEME>_<ROLE>` 进程标识；stop/status 只按本组
+   标识匹配进程，不误杀其他分组/方案；配置与探测端口不符直接报错）：
+
+   | 方案 | 分组 role | 转发/反向 | 独立就绪判据（watchdog 只探本组端口） | 日志（`logs/`） |
+   |---|---|---|---|---|
+   | 甲 alpha | `infra` | `-L 5433→PG(5432)`、`-L 6379→Redis(6379)` | 探 `5433` | `ssh_tunnels_infra.err.log` |
+   | 甲 alpha | `grpc` | `-L 53061/53067/53068/53069/53091` | 探 `53061` | `ssh_tunnels_grpc.err.log` |
+   | 甲 alpha | `media` | `-L 53000→网关 15000`（音频下载代理）+ `-L 53052→audio_service`（流音频字节） | 探 `53000`、`53052` | `ssh_tunnels_media.err.log` |
+   | 甲 alpha | `reverse` | `-R 10.0.0.9:50051 e2e`、`:50052 audio_agent`、`:50053 device`、`:51071 api_test` | 独立 ssh 进程存活（启动前清理服务器残留反向绑定） | `ssh_tunnels_reverse.err.log` |
+   | 乙 beta | `reverse` | `-R 172.18.0.1:5700`、`127.0.0.1:15000`、`172.18.0.1:6379` | 独立 ssh 进程存活 | `ssh_tunnels_local_reverse.err.log` |
+   | 乙 beta | `eval` | `-L 18888→eval_server(8888)` | 探 `18888` | `ssh_tunnels_local_eval.err.log` |
+   | 乙 beta | `download` | `-L 18889→iat-cos-proxy(18889)`（独占） | 探 `18889` | `ssh_tunnels_local_download.err.log` |
+
+   - 方案甲/乙两套环境完全独立，各自不混用、不共进程、不互相占端口：甲只允许
+     5433/6379/530xx/53000，乙只允许 18888/18889；脚本校验必需端口齐全且不含另一方案端口，
+     并校验每个端口恰好落在本方案某个分组内。
+   - **甲/乙脚本保持原样**：`ssh_tunnels.ps1`（禁止改动资产）与 `ssh_tunnels_local.ps1`
+     一字不改，只读解析；`host_onestart.py` 不再调用两份脚本的 start/stop/status。
+     旧版脚本/`ssh_tunnels*.ps1` watchdog 仅用于手工单进程运维，不要与 `host_onestart.py`
+     分组隧道同时运行。
+   - **独立失败判据**：
+     * 启动时各组分别 `start → wait(本组判据)`，任一组启动失败/未就绪不短路其他组的启动与
+       判定；甲 `media` 组以及 `infra`/`grpc` 为宿主三件套必需组，必需组未就绪才跳过三件套；
+       甲 `reverse` 组、乙 `download`/`reverse` 组失败不阻塞宿主三件套启动，但整体返回非 0
+       并在 health 标 FAIL。
+     * `health` 按组输出独立 section（`[<分组名>（独立进程）]`）；数据面端点组自动排除
+       甲 `media`（53000/53052）与乙 `download`（18889）端口，媒体/下载分组失败不会把
+       数据面或其他分组判成 FAIL，反之亦然。
+     * `status` 分别显示各分组 UP/DOWN、pid、本组端口 OPEN/closed；`tunnel status/health`
+       只报告所选 `--tunnel-role`。
+     * `tunnel watchdog [--tunnel-role <role>]`：只探该组端口（反向组只看独立进程存活），
+       仅重启坏掉的那一组；可为每个分组各起一个 watchdog 进程，或用 `--tunnel-role all`
+       在一个循环内分别独立看护。`--once` 跑一轮。
 4. **红线**：`ssh_tunnels.ps1` / `ssh_tunnels_watchdog.ps1` / `scripts/host_services/ssh_tunnel.ps1`
-   / `autostart.ps1` 仍一字不改；不在方案乙机器上调用 `ssh_tunnels.ps1`，反之亦然；
-   `stop --tunnel` / `restart tunnel` 也只调用本方案脚本。注意现有两份隧道脚本的 `stop`
-   都按 `106.54.49.79` 匹配 ssh 进程（历史行为，方案甲资产不改），同机另一方案隧道在用时不执行。
+   / `autostart.ps1` 仍一字不改；不在方案乙机器上调用方案甲分组，反之亦然；
+   `stop --tunnel` / `restart tunnel` 只操作本方案分组进程；`--tunnel-role` 不属于当前方案
+   （如甲机传 `download`）直接报错退出。
+   `ssh_tunnels.ps1` / `ssh_tunnels_local.ps1` 物理文件未修改，作为上述解析模板保留。
 
 remote.env 直连样例（方案甲执行机；`<DB_PASSWORD>` 按实际，敏感文件不入库）：
 
