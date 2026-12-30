@@ -15,7 +15,7 @@ export function useHomeStats() {
   const user = useAuthStore((s) => s.user)
   return useQuery({
     queryKey: ['home', 'stats-details'],
-    queryFn: fetchHomeStatsDetails,
+    queryFn: ({ signal }) => fetchHomeStatsDetails({ signal }),
     staleTime: 30_000,
     enabled: !!user,
   })

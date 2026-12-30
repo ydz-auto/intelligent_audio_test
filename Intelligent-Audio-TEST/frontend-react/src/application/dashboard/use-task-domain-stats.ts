@@ -41,7 +41,7 @@ export function useTaskDomainStats(
   const canRead = options?.enabled ?? hasPermission('task:read')
   const query = useQuery({
     queryKey: ['tasks', 'domain-stats', granularity],
-    queryFn: () => fetchTaskDomainStats(granularity),
+    queryFn: ({ signal }) => fetchTaskDomainStats(granularity, { signal }),
     staleTime: 30_000,
     // INT-1289：/tasks/stats 属 task:read 接口——无权限置 disabled，消费侧降级空 sparkline / 整行隐藏
     enabled: canRead,

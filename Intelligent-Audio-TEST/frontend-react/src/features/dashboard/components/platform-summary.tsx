@@ -22,6 +22,8 @@ import {
   CardStaggerContainer as StaggerContainer,
   CardStaggerItem as StaggerItem,
 } from '@/features/dashboard/components/page-transition'
+import { DashboardQueryError } from '@/features/dashboard/components/dashboard-query-error'
+import { pickDashboardError } from '@/features/dashboard/lib/query-error'
 import {
   formatDateTime,
   getTaskStatusLabel,
@@ -97,6 +99,19 @@ export function PlatformSummary() {
   const canOpenTask = hasPermission('task:read')
   const loading =
     statsQuery.isLoading || domainStatsQuery.isLoading || summaryQuery.isLoading
+  const queryErrors = [statsQuery, summaryQuery, domainStatsQuery]
+  const hasError = queryErrors.some((query) => query.isError)
+  const combinedError = pickDashboardError(
+    queryErrors.map((query) => query.error)
+  )
+  const retrying =
+    hasError && queryErrors.some((query) => query.isError && query.isFetching)
+
+  const handleRetry = () => {
+    void statsQuery.refetch()
+    void summaryQuery.refetch()
+    if (canOpenTask) void domainStatsQuery.refetch()
+  }
 
   const devices = details?.devices
   const healthLevel = getDeviceHealthLevel(
@@ -104,8 +119,9 @@ export function PlatformSummary() {
     devices?.offline ?? 0,
     devices?.total ?? 0
   )
-  const healthLabel =
-    healthLevel === 'caution'
+  const healthLabel = !details
+    ? '--'
+    : healthLevel === 'caution'
       ? `${devices?.offline ?? 0} 台离线`
       : HEALTH_CONFIG[healthLevel].label
 
@@ -116,7 +132,10 @@ export function PlatformSummary() {
       : '--'
 
   return (
-    <div className='bg-card overflow-hidden rounded-2xl border shadow-xs'>
+    <div
+      className='bg-card overflow-hidden rounded-2xl border shadow-xs'
+      aria-busy={loading}
+    >
       <div className='grid xl:grid-cols-[minmax(0,1fr)_19rem]'>
         <div className='flex flex-col gap-2.5 p-3 sm:gap-3 sm:p-5'>
           <div className='flex flex-col gap-1'>
@@ -125,13 +144,29 @@ export function PlatformSummary() {
               监控任务、资产与设备状态
             </p>
           </div>
+          {loading && (
+            <span role='status' className='sr-only'>
+              统计加载中
+            </span>
+          )}
+          {hasError && (
+            <DashboardQueryError
+              error={combinedError}
+              onRetry={handleRetry}
+              retrying={retrying}
+            />
+          )}
           <StaggerContainer className='grid grid-cols-3 gap-1.5 sm:gap-3'>
             <StaggerItem>
               <OverviewTile link={canOpenTask ? { kind: 'tasks-list' } : undefined}>
                 <StatCard
                   title='任务总数'
-                  value={details?.tasks.total ?? 0}
-                  description={`${details?.tasks.completed ?? 0} 个已完成`}
+                  value={details ? details.tasks.total : '--'}
+                  description={
+                    details
+                      ? `${details.tasks.completed} 个已完成`
+                      : '统计暂不可用'
+                  }
                   icon={ClipboardList}
                   tone='accent-1'
                   sparkline={domainStatsQuery.taskTrendSparkline}

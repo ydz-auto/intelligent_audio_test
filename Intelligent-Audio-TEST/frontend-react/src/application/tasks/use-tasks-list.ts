@@ -149,7 +149,7 @@ export function useTasksList(tab: TasksTabKey, filters: TaskListFilters) {
 
   return useQuery({
     queryKey,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       switch (tab) {
         case 'published': {
           const bounds = timeRangeToPublishedDateBounds(
@@ -164,6 +164,7 @@ export function useTasksList(tab: TasksTabKey, filters: TaskListFilters) {
             ptStatus: filters.ptStatus,
             algorithmType: filters.algorithmType,
             ...bounds,
+            signal,
           })
         }
         case 'cherry-picks':
@@ -188,6 +189,7 @@ export function useTasksList(tab: TasksTabKey, filters: TaskListFilters) {
               filters.startDate,
               filters.endDate
             ),
+            signal,
           })
       }
     },

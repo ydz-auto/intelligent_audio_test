@@ -7,7 +7,7 @@
  * + 批量浮条（§5.6）+ 分页 Portal（§3.9）。
  * 数据经 infrastructure/api/audios-api.ts（INT-645 切真实后端，client.ts 统一 fetch）。
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Download, FolderOpen, List, MoreHorizontal, Plus, RefreshCw, Tags, Trash2, UploadCloud } from 'lucide-react'
 
@@ -44,16 +44,6 @@ import { AudioFolderView } from '@/features/audio-import/components/audio-folder
 import { AudioBulkActions } from '@/features/audio-import/components/audio-bulk-actions'
 import { UploadProgressCard } from '@/features/audio-import/components/upload-progress-card'
 import { PaginationBar } from '@/features/audio-import/components/pagination-bar'
-import { AudioUploadDialog } from '@/features/audio-import/components/modals/audio-upload-dialog'
-import { AudioFolderImportDialog } from '@/features/audio-import/components/modals/audio-folder-import-dialog'
-import { AudioUrlImportDialog } from '@/features/audio-import/components/modals/audio-url-import-dialog'
-import { AudioBatchAnnotationDialog } from '@/features/audio-import/components/modals/audio-batch-annotation-dialog'
-import { AudioPreviewDialog } from '@/features/audio-import/components/modals/audio-preview-dialog'
-import { AudioMetadataDialog } from '@/features/audio-import/components/modals/audio-metadata-dialog'
-import { AudioConvertDialog } from '@/features/audio-import/components/modals/audio-convert-dialog'
-import { AudioFeatureAnalysisDialog } from '@/features/audio-import/components/modals/audio-feature-analysis-dialog'
-import { AudioBatchTagsDialog } from '@/features/audio-import/components/modals/audio-batch-tags-dialog'
-import { AudioBatchOperationDialog } from '@/features/audio-import/components/modals/audio-batch-operation-dialog'
 import type { AudioAsset } from '@/domain/models/audio'
 import type {
   AudioBulkDialogState,
@@ -61,6 +51,61 @@ import type {
   AudioRowDialogState,
   AudioViewMode,
 } from '@/features/audio-import/types'
+
+/**
+ * 弹窗群全部路由级懒加载：首屏只加载列表骨架，点开具体弹窗才按需拉取对应 chunk
+ * （含上传/文件夹导入/批量标注/特征分析等大组件，避免拖慢 /audio-import 首次 SPA 切换）。
+ */
+const AudioUploadDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-upload-dialog').then(
+    (module) => ({ default: module.AudioUploadDialog })
+  )
+)
+const AudioFolderImportDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-folder-import-dialog').then(
+    (module) => ({ default: module.AudioFolderImportDialog })
+  )
+)
+const AudioUrlImportDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-url-import-dialog').then(
+    (module) => ({ default: module.AudioUrlImportDialog })
+  )
+)
+const AudioBatchAnnotationDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-batch-annotation-dialog').then(
+    (module) => ({ default: module.AudioBatchAnnotationDialog })
+  )
+)
+const AudioPreviewDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-preview-dialog').then(
+    (module) => ({ default: module.AudioPreviewDialog })
+  )
+)
+const AudioMetadataDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-metadata-dialog').then(
+    (module) => ({ default: module.AudioMetadataDialog })
+  )
+)
+const AudioConvertDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-convert-dialog').then(
+    (module) => ({ default: module.AudioConvertDialog })
+  )
+)
+const AudioFeatureAnalysisDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-feature-analysis-dialog').then(
+    (module) => ({ default: module.AudioFeatureAnalysisDialog })
+  )
+)
+const AudioBatchTagsDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-batch-tags-dialog').then(
+    (module) => ({ default: module.AudioBatchTagsDialog })
+  )
+)
+const AudioBatchOperationDialog = lazy(() =>
+  import('@/features/audio-import/components/modals/audio-batch-operation-dialog').then(
+    (module) => ({ default: module.AudioBatchOperationDialog })
+  )
+)
 
 const DEFAULT_FILTERS: AudioListFilters = {
   search: '',
@@ -526,50 +571,93 @@ export function AudioImportPage() {
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
-      {/* 弹窗群（§6，Context Provider 挂页级） */}
-      <AudioUploadDialog open={uploadOpen} onOpenChange={setUploadOpen} />
-      <AudioFolderImportDialog
-        open={folderImportOpen}
-        onOpenChange={setFolderImportOpen}
-      />
-      <AudioUrlImportDialog open={urlImportOpen} onOpenChange={setUrlImportOpen} />
-      <AudioBatchAnnotationDialog
-        open={batchAnnotationOpen}
-        onOpenChange={setBatchAnnotationOpen}
-      />
-      <AudioPreviewDialog
-        open={rowDialog?.kind === 'preview'}
-        onOpenChange={(open) => !open && setRowDialog(null)}
-        audio={currentRowAudio}
-      />
-      <AudioMetadataDialog
-        open={rowDialog?.kind === 'metadata'}
-        onOpenChange={(open) => !open && setRowDialog(null)}
-        audio={currentRowAudio}
-      />
-      <AudioConvertDialog
-        open={rowDialog?.kind === 'convert'}
-        onOpenChange={(open) => !open && setRowDialog(null)}
-        audio={currentRowAudio}
-      />
-      <AudioFeatureAnalysisDialog
-        open={rowDialog?.kind === 'feature-analysis'}
-        onOpenChange={(open) => !open && setRowDialog(null)}
-        audio={currentRowAudio}
-      />
+      {/* 弹窗群（§6，Context Provider 挂页级）；按打开状态条件挂载 + 懒加载 */}
+      {uploadOpen && (
+        <Suspense fallback={null}>
+          <AudioUploadDialog open={uploadOpen} onOpenChange={setUploadOpen} />
+        </Suspense>
+      )}
+      {folderImportOpen && (
+        <Suspense fallback={null}>
+          <AudioFolderImportDialog
+            open={folderImportOpen}
+            onOpenChange={setFolderImportOpen}
+          />
+        </Suspense>
+      )}
+      {urlImportOpen && (
+        <Suspense fallback={null}>
+          <AudioUrlImportDialog
+            open={urlImportOpen}
+            onOpenChange={setUrlImportOpen}
+          />
+        </Suspense>
+      )}
+      {batchAnnotationOpen && (
+        <Suspense fallback={null}>
+          <AudioBatchAnnotationDialog
+            open={batchAnnotationOpen}
+            onOpenChange={setBatchAnnotationOpen}
+          />
+        </Suspense>
+      )}
+      {rowDialog?.kind === 'preview' && (
+        <Suspense fallback={null}>
+          <AudioPreviewDialog
+            open
+            onOpenChange={(open) => !open && setRowDialog(null)}
+            audio={currentRowAudio}
+          />
+        </Suspense>
+      )}
+      {rowDialog?.kind === 'metadata' && (
+        <Suspense fallback={null}>
+          <AudioMetadataDialog
+            open
+            onOpenChange={(open) => !open && setRowDialog(null)}
+            audio={currentRowAudio}
+          />
+        </Suspense>
+      )}
+      {rowDialog?.kind === 'convert' && (
+        <Suspense fallback={null}>
+          <AudioConvertDialog
+            open
+            onOpenChange={(open) => !open && setRowDialog(null)}
+            audio={currentRowAudio}
+          />
+        </Suspense>
+      )}
+      {rowDialog?.kind === 'feature-analysis' && (
+        <Suspense fallback={null}>
+          <AudioFeatureAnalysisDialog
+            open
+            onOpenChange={(open) => !open && setRowDialog(null)}
+            audio={currentRowAudio}
+          />
+        </Suspense>
+      )}
 
-      <AudioBatchTagsDialog
-        open={bulkTagsOpen}
-        onOpenChange={setBulkTagsOpen}
-        count={selectedIds.size}
-        ids={[...selectedIds]}
-      />
-      <AudioBatchOperationDialog
-        state={bulkDialog}
-        onOpenChange={(open) => !open && setBulkDialog(null)}
-        count={selectedIds.size}
-        ids={[...selectedIds]}
-      />
+      {bulkTagsOpen && (
+        <Suspense fallback={null}>
+          <AudioBatchTagsDialog
+            open={bulkTagsOpen}
+            onOpenChange={setBulkTagsOpen}
+            count={selectedIds.size}
+            ids={[...selectedIds]}
+          />
+        </Suspense>
+      )}
+      {bulkDialog != null && (
+        <Suspense fallback={null}>
+          <AudioBatchOperationDialog
+            state={bulkDialog}
+            onOpenChange={(open) => !open && setBulkDialog(null)}
+            count={selectedIds.size}
+            ids={[...selectedIds]}
+          />
+        </Suspense>
+      )}
 
       <ConfirmDialog
         open={deleteTarget != null}

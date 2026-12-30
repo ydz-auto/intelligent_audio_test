@@ -68,12 +68,12 @@ export function mergeDimensionRequiresAudio(
 export function useEvaluationDimensions() {
   const listQuery = useQuery({
     queryKey: ['evaluation', 'dimensions'],
-    queryFn: fetchEvaluationDimensions,
+    queryFn: ({ signal }) => fetchEvaluationDimensions({ signal }),
     staleTime: 30_000,
   })
   const audioFlagsQuery = useQuery({
     queryKey: ['evaluation', 'dimensions', 'audio-flags'],
-    queryFn: fetchDimensionAudioFlags,
+    queryFn: ({ signal }) => fetchDimensionAudioFlags({ signal }),
     staleTime: 5 * 60_000,
   })
   const data = useMemo(
@@ -97,7 +97,8 @@ export function useDimensionOptions(
 ) {
   return useQuery({
     queryKey: ['evaluation', 'dimensions', 'options', algorithmType ?? 'all'],
-    queryFn: () => fetchDimensionOptions(algorithmType ?? undefined),
+    queryFn: ({ signal }) =>
+      fetchDimensionOptions(algorithmType ?? undefined, { signal }),
     staleTime: 30_000,
     enabled,
   })
@@ -128,7 +129,7 @@ export function useEvaluationDimensionDetail(id: number | string | null) {
 export function useEvaluationCategories() {
   return useQuery({
     queryKey: ['evaluation', 'categories'],
-    queryFn: fetchEvaluationCategories,
+    queryFn: ({ signal }) => fetchEvaluationCategories({ signal }),
     staleTime: 5 * 60_000,
   })
 }
@@ -137,7 +138,7 @@ export function useEvaluationCategories() {
 export function useAlgorithmOptions() {
   return useQuery({
     queryKey: ['algorithm', 'options'],
-    queryFn: fetchAlgorithmOptions,
+    queryFn: ({ signal }) => fetchAlgorithmOptions({ signal }),
     staleTime: 5 * 60_000,
   })
 }
@@ -207,7 +208,8 @@ export function useAlgorithmDimensionIndex() {
   const combined = useQueries({
     queries: algorithms.map((algorithm) => ({
       queryKey: ['algorithm', 'dimensions', algorithm.value],
-      queryFn: () => fetchAlgorithmDimensionLinks(algorithm.value),
+      queryFn: ({ signal }) =>
+        fetchAlgorithmDimensionLinks(algorithm.value, { signal }),
       staleTime: 60_000,
     })),
     combine: combineAlgorithmAssociationIndex,

@@ -14,9 +14,17 @@ import { request } from '@/infrastructure/api/client'
  * INT-1225：skipAuthRedirect——首页门户公开页匿名 401 不触发 sessionExpired
  * 整页跳登录，规模条按「未登录整条替换为登录引导」降级（03_首页.md §3.1/§5）。
  */
-export async function fetchHomeStatsDetails(): Promise<HomeStatsDetails> {
-  const dto = await request<HomeStatsDetailsDto>('GET', '/home/stats/details', undefined, {
-    skipAuthRedirect: true,
-  })
+export interface HomeStatsRequestOptions {
+  /** React Query 取消信号（路由切走/查询键变化时中止在途请求） */
+  signal?: AbortSignal
+}
+
+export async function fetchHomeStatsDetails(
+  options: HomeStatsRequestOptions = {}
+): Promise<HomeStatsDetails> {
+  const requestOptions = options.signal
+    ? { skipAuthRedirect: true, signal: options.signal }
+    : { skipAuthRedirect: true }
+  const dto = await request<HomeStatsDetailsDto>('GET', '/home/stats/details', undefined, requestOptions)
   return toHomeStatsDetails(dto)
 }

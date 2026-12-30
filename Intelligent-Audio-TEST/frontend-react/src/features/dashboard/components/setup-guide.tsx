@@ -341,19 +341,21 @@ export function SetupGuide(props: SetupGuideProps) {
     () => [
       {
         label: '设备接入',
-        value: `${props.details?.devices.online ?? 0} 台在线`,
+        value: props.details
+          ? `${props.details.devices.online} 台在线`
+          : '--',
         icon: Headphones,
         tone: 'info',
       },
       {
         label: '用例就绪',
-        value: `${props.details?.testCases.total ?? 0} 条`,
+        value: props.details ? `${props.details.testCases.total} 条` : '--',
         icon: ListChecks,
         tone: 'success',
       },
       {
         label: '报告产出',
-        value: `${props.details?.reports ?? 0} 份`,
+        value: props.details ? `${props.details.reports} 份` : '--',
         icon: FileBarChart,
         tone: 'chart-4',
       },

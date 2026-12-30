@@ -92,6 +92,8 @@ export interface FetchAudiosParams {
   visibility?: 'shared' | 'private'
   /** 全局算法筛选（服务端过滤算法关联） */
   algorithmType?: string | null
+  /** 中止信号（Tab/筛选快速切换时取消旧请求） */
+  signal?: AbortSignal
 }
 
 /**
@@ -117,6 +119,8 @@ export async function fetchAudios(
     // INT-2197：visibility 走服务端筛选（空 = 全部；后端 _normalize_visibility_filter 同口径）
     visibility: params.visibility || undefined,
     algorithm_type: params.algorithmType || undefined,
+  }, {
+    signal: params.signal,
   })
   return {
     items: (dto?.items ?? []).map(audioFromDto),
@@ -129,8 +133,12 @@ export async function fetchAudios(
 }
 
 /** 标签列表（GET /audios/tags；INT-297 PaginatedData 信封，取 data.items） */
-export async function fetchAudioTags(): Promise<string[]> {
-  const dto = await request<AudioTagListDto>('GET', '/audios/tags')
+export async function fetchAudioTags(options: {
+  signal?: AbortSignal
+} = {}): Promise<string[]> {
+  const dto = await request<AudioTagListDto>('GET', '/audios/tags', undefined, {
+    signal: options.signal,
+  })
   return dto?.items ?? []
 }
 
@@ -175,9 +183,13 @@ export async function fetchAudiosByMd5(
 }
 
 /** 文件夹树（POST /audios/folder-tree；depth=10 全量渲染，响应信封内 data.tree.folders 为顶层节点） */
-export async function fetchFolderTree(): Promise<AudioFolderNode[]> {
+export async function fetchFolderTree(options: {
+  signal?: AbortSignal
+} = {}): Promise<AudioFolderNode[]> {
   const dto = await request<FolderTreeDto>('POST', '/audios/folder-tree', {
     depth: 10,
+  }, {
+    signal: options.signal,
   })
   return (dto?.tree?.folders ?? []).map((node) => folderNodeFromDto(node, 1))
 }

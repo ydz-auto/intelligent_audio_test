@@ -186,6 +186,7 @@ export function ResultSection({
               )
             }
             className='w-48'
+            aria-label='权重'
           />
           <span className='tabular-nums'>{watch('weight')}</span>
         </div>

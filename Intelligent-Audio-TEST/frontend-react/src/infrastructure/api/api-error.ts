@@ -8,6 +8,7 @@ import {
   ApiErrorCode,
   API_ERROR_COPY,
   HTTP_STATUS_COPY,
+  HttpStatus,
 } from '@/domain/models/api'
 import { NETWORK_FAILED_COPY } from '@/domain/models/auth'
 
@@ -119,4 +120,12 @@ export class ApiError extends Error {
       isNetworkError: this.isNetworkError,
     })
   }
+}
+
+/** 429 限流判定：HTTP 429 统一按限流降级（页面给中文限流提示 + 重试，不显示误导 0 值） */
+export function isRateLimitError(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    error.httpStatus === HttpStatus.TOO_MANY_REQUESTS
+  )
 }

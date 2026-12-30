@@ -11,7 +11,7 @@ import { fetchHomeStatsDetails } from '@/infrastructure/api/home'
 export function useDashboardStats() {
   return useQuery({
     queryKey: ['home', 'stats-details'],
-    queryFn: fetchHomeStatsDetails,
+    queryFn: ({ signal }) => fetchHomeStatsDetails({ signal }),
     staleTime: 30_000,
   })
 }

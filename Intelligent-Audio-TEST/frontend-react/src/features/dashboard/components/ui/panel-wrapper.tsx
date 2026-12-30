@@ -29,6 +29,9 @@ interface PanelWrapperProps {
   title: ReactNode
   description?: ReactNode
   loading?: boolean
+  /** 请求失败：显式错误态（不回落空态，避免把 429/失败误示为「暂无数据」） */
+  error?: boolean
+  errorContent?: ReactNode
   empty?: boolean
   emptyMessage?: string
   height?: string
@@ -80,6 +83,21 @@ export function PanelWrapper(props: PanelWrapperProps) {
         <PanelHeader title={props.title} description={props.description} />
         <div className={cn('p-4 sm:p-5', props.contentClassName)}>
           <Skeleton className={`w-full ${height}`} />
+        </div>
+      </div>
+    )
+  }
+
+  if (props.error) {
+    return (
+      <div className={frameClassName}>
+        <PanelHeader
+          title={props.title}
+          description={props.description}
+          actions={props.headerActions}
+        />
+        <div className={cn('p-4 sm:p-5', props.contentClassName)}>
+          {props.errorContent}
         </div>
       </div>
     )
