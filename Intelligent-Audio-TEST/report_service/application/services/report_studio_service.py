@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import math
 import os
 import threading
 import uuid
@@ -605,48 +606,283 @@ class ReportStudioService:
         }
 
     @staticmethod
+    def _chart_number(value):
+        """把指标取值安全转为有限 float；缺失/非法值返回 None。"""
+        if value is None or isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            num = float(value)
+        else:
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                return None
+        return num if math.isfinite(num) else None
+
+    @staticmethod
+    def _iter_metric_pairs(metrics):
+        """遍历现行 [{id, metric, value}] 或旧 {metric: value} 指标集合。"""
+        if isinstance(metrics, dict):
+            for name, value in metrics.items():
+                if name is not None:
+                    yield str(name), value
+            return
+        if not isinstance(metrics, list):
+            return
+        for item in metrics:
+            if not isinstance(item, dict):
+                continue
+            name = item.get('metric')
+            if name is None:
+                name = item.get('metric_name') or item.get('name')
+            if name is None:
+                continue
+            yield str(name), item.get('value')
+
+    @staticmethod
+    def _metric_data_items(raw_metric_data):
+        """把 metric_data 归一为条目列表，兼容现行数组与历史 dict/扁平形态。"""
+        if isinstance(raw_metric_data, dict):
+            if not raw_metric_data:
+                return []
+            if any(k in raw_metric_data for k in ('metrics', 'categories')):
+                return [raw_metric_data]
+            if any(k in raw_metric_data for k in (
+                    'metric_name', 'avg', 'min', 'max', 'std_dev', 'sample_count')):
+                return [raw_metric_data]
+            if 'value' in raw_metric_data and (
+                    'metric' in raw_metric_data or 'name' in raw_metric_data):
+                return [raw_metric_data]
+            values = list(raw_metric_data.values())
+            if not values or not all(isinstance(v, dict) for v in values):
+                return [raw_metric_data]
+            # 历史 dict：{resource: {metric: value}}
+            if all(not isinstance(vv, dict) for v in values for vv in v.values()):
+                return [
+                    {'resource': str(resource), 'metrics': [
+                        {'metric': str(metric), 'value': value}
+                        for metric, value in metrics.items()
+                    ]}
+                    for resource, metrics in raw_metric_data.items()
+                ]
+            # 历史 dict：{category: {resource: {metric: value}}}
+            items = []
+            for category, res_map in raw_metric_data.items():
+                if not isinstance(res_map, dict):
+                    continue
+                for resource, metrics in res_map.items():
+                    if not isinstance(metrics, dict):
+                        continue
+                    items.append({
+                        'resource': str(resource),
+                        'categories': [{
+                            'categoryName': str(category),
+                            'metrics': [
+                                {'metric': str(metric), 'value': value}
+                                for metric, value in metrics.items()
+                            ],
+                        }],
+                    })
+            return items
+        if isinstance(raw_metric_data, list):
+            return raw_metric_data
+        return []
+
+    @staticmethod
     def _compute_chart_data(doc, spec, aggregate, metric_params: Dict[str, Any]) -> Dict[str, Any]:
         """按当前报告事实 + ChartSpec 生成图表数据（服务端重新校验指标）。
 
         仅读取报告 7 表既有统计（full_summary.metric_data / summaries），
         不执行任何用户输入的 JS/SQL/URL 脚本。
+
+        full_summary.metric_data 现行结构为：
+          - [{resource, metrics: [{id, metric, value}]}]（资源级总体值）
+          - [{resource, categories: [{categoryName, metrics: [...]}]}]（分组值）
+        历史扁平形态（metric_name/avg 行）仍保留兼容。
         """
-        wanted = [str(m) for m in (metric_params.get('metrics') or [])]
+        wanted_raw = metric_params.get('metrics') or []
+        if isinstance(wanted_raw, str):
+            wanted_raw = [wanted_raw]
+        wanted = [str(m) for m in wanted_raw]
         group_by = metric_params.get('group_by') or 'category'
 
-        # 总体指标：报告完整视图 metric_data（dict 单组或 list 多组）
-        metrics = []
+        def _accept(name):
+            return not wanted or name in wanted
+
+        overall_values: Dict[str, List[float]] = {}
+        legacy_metrics: List[Dict[str, Any]] = []
+        group_values: Dict[str, Dict[str, List[float]]] = {}
+
+        def _add_overall(name, value):
+            num = ReportStudioService._chart_number(value)
+            if num is None or not _accept(name):
+                return
+            overall_values.setdefault(name, []).append(num)
+
+        def _add_group(group_name, name, value):
+            num = ReportStudioService._chart_number(value)
+            if num is None or not _accept(name):
+                return
+            gname = str(group_name) if group_name not in (None, '') else '全部'
+            group_values.setdefault(gname, {}).setdefault(name, []).append(num)
+
         full = aggregate.full_summary or {}
-        metric_data = full.get('metric_data') or {}
-        if isinstance(metric_data, dict):
-            metric_data = [metric_data]
-        for md in metric_data if isinstance(metric_data, list) else []:
-            if not isinstance(md, dict):
+        metric_items = ReportStudioService._metric_data_items(
+            full.get('metric_data') or {})
+
+        for item in metric_items:
+            if not isinstance(item, dict):
                 continue
-            name = str(md.get('metric_name') or md.get('name') or 'overall')
-            if wanted and name not in wanted:
+            is_container = (isinstance(item.get('metrics'), (list, dict))
+                            or isinstance(item.get('categories'), list))
+            if is_container:
+                resource = item.get('resource')
+                resource = str(resource) if resource not in (None, '') else ''
+                top_pairs = list(ReportStudioService._iter_metric_pairs(
+                    item.get('metrics')))
+                categories = item.get('categories')
+                categories = categories if isinstance(categories, list) else []
+                cat_entries = []
+                for cat in categories:
+                    if not isinstance(cat, dict):
+                        continue
+                    pairs = list(ReportStudioService._iter_metric_pairs(
+                        cat.get('metrics')))
+                    if pairs or (
+                            cat.get('categoryName') is not None
+                            or cat.get('category_name') is not None
+                            or cat.get('categoryId') is not None
+                            or cat.get('category_id') is not None):
+                        cat_entries.append((cat, pairs))
+                # 总体指标：优先资源级 metrics，缺失时用分组值兜底
+                if top_pairs:
+                    for name, value in top_pairs:
+                        _add_overall(name, value)
+                else:
+                    for _cat, pairs in cat_entries:
+                        for name, value in pairs:
+                            _add_overall(name, value)
+                # 分组序列
+                if group_by == 'resource':
+                    gname = resource or str(
+                        item.get('category') or item.get('categoryName')
+                        or item.get('category_name') or '全部')
+                    if top_pairs:
+                        for name, value in top_pairs:
+                            _add_group(gname, name, value)
+                    else:
+                        for _cat, pairs in cat_entries:
+                            for name, value in pairs:
+                                _add_group(gname, name, value)
+                elif cat_entries and group_by == 'category':
+                    for cat, pairs in cat_entries:
+                        gname = (cat.get('categoryName') or cat.get('category_name')
+                                 or cat.get('categoryId') or cat.get('category_id')
+                                 or cat.get('name') or '全部')
+                        for name, value in pairs:
+                            _add_group(gname, name, value)
+                elif cat_entries:
+                    for cat, pairs in cat_entries:
+                        gname = (cat.get(group_by) or item.get(group_by)
+                                 or cat.get('categoryName')
+                                 or cat.get('category_name')
+                                 or cat.get('categoryId')
+                                 or cat.get('category_id') or '全部')
+                        for name, value in pairs:
+                            _add_group(gname, name, value)
+                else:
+                    if group_by == 'category':
+                        gname = (item.get('category') or item.get('categoryName')
+                                 or item.get('category_name')
+                                 or item.get('categoryId')
+                                 or item.get('category_id') or '全部')
+                    else:
+                        gname = (item.get(group_by) or item.get('category')
+                                 or item.get('categoryName')
+                                 or item.get('category_name')
+                                 or resource or '全部')
+                    for name, value in top_pairs:
+                        _add_group(gname, name, value)
                 continue
+
+            # 扁平行：{metric, value, category/resource...}
+            if 'metric' in item or (
+                    'value' in item and 'avg' not in item):
+                name = (item.get('metric') or item.get('metric_name')
+                        or item.get('name'))
+                if name is None:
+                    continue
+                name = str(name)
+                if not _accept(name):
+                    continue
+                value = item.get('value')
+                _add_overall(name, value)
+                resource = item.get('resource')
+                if group_by == 'resource':
+                    gname = (resource or item.get(group_by)
+                             or item.get('category') or '全部')
+                elif group_by == 'category':
+                    gname = (item.get('category') or item.get('category_name')
+                             or item.get('categoryName')
+                             or item.get('categoryId')
+                             or item.get('category_id')
+                             or item.get(group_by) or resource or '全部')
+                else:
+                    gname = (item.get(group_by) or item.get('category')
+                             or item.get('category_name')
+                             or item.get('categoryName')
+                             or resource or '全部')
+                _add_group(gname, name, value)
+                continue
+
+            # 历史扁平摘要行：{metric_name/name, avg, min, max, std_dev, sample_count}
+            name = str(item.get('metric_name') or item.get('name') or 'overall')
+            if not _accept(name):
+                continue
+            avg = ReportStudioService._chart_number(item.get('avg')) or 0.0
+            row = {
+                'name': name,
+                'avg': avg,
+                'min': ReportStudioService._chart_number(item.get('min')) or 0.0,
+                'max': ReportStudioService._chart_number(item.get('max')) or 0.0,
+                'std_dev': ReportStudioService._chart_number(
+                    item.get('std_dev')) or 0.0,
+                'sample_count': int(item.get('sample_count') or 0),
+            }
+            legacy_metrics.append(row)
+            if group_by == 'resource':
+                gname = (item.get('resource') or item.get(group_by)
+                         or item.get('category') or '全部')
+            else:
+                gname = (item.get(group_by) or item.get('category')
+                         or item.get('category_name') or item.get('categoryName')
+                         or '全部')
+            _add_group(gname, name, avg)
+
+        # 总体指标：历史摘要行原样透出，现行结构按资源值汇总
+        metrics = list(legacy_metrics)
+        for name, values in overall_values.items():
+            if not values:
+                continue
+            avg = sum(values) / len(values)
+            variance = sum((value - avg) ** 2 for value in values) / len(values)
             metrics.append({
                 'name': name,
-                'avg': float(md.get('avg') or 0.0),
-                'min': float(md.get('min') or 0.0),
-                'max': float(md.get('max') or 0.0),
-                'std_dev': float(md.get('std_dev') or 0.0),
-                'sample_count': int(md.get('sample_count') or 0),
+                'avg': avg,
+                'min': min(values),
+                'max': max(values),
+                'std_dev': variance ** 0.5,
+                'sample_count': len(values),
             })
 
-        # 分组维度（category/device 等）：优先 metric_data 行内 category 键，
-        # 其次 summaries.metadata（报告摘要行不含 category 时归入「全部」）
+        # 分组维度（category/resource/其他）：同一分组下多资源取平均
         groups: Dict[str, Dict[str, Any]] = {}
-        for md in metric_data if isinstance(metric_data, list) else []:
-            if not isinstance(md, dict):
-                continue
-            name = str(md.get('metric_name') or md.get('name') or 'overall')
-            if wanted and name not in wanted:
-                continue
-            gname = str(md.get(group_by) or md.get('category') or '全部')
+        for gname, metric_values in group_values.items():
             bucket = groups.setdefault(gname, {'name': gname, 'metrics': {}})
-            bucket['metrics'][name] = float(md.get('avg') or 0.0)
+            for name, values in metric_values.items():
+                if values:
+                    bucket['metrics'][name] = sum(values) / len(values)
+
         for s in (aggregate.summaries or []):
             if wanted and s.metric_name not in wanted:
                 continue
