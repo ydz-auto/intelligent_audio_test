@@ -16,7 +16,7 @@ FAILED、原因写 error_message、逐用例 CASE_FAILED + 任务级 TASK_FAILED
 验收标准对应（INT-120）：
 1. 日志不洪泛：等待日志按 wait_max_interval 节流，本用例窗口内条数
    ≤ 窗口秒数/30 + 2（等价 5 分钟 < 20 条的验收口径；完整 5 分钟假
-   时钟守卫由 tests/unit/test_int120_evaluation_hang_arbitration.py 承载）；
+   时钟守卫由 tests/unit/evaluation/test_int120_evaluation_hang_arbitration.py 承载）；
 2. 任务在配置的超时阈值后自动收敛终态，无需人工 UPDATE；
 3. 正常评估路径不受影响：由 test_task_execute_real_chain 的 happy path
    回归承载（评估秒级完成时不触发仲裁）。

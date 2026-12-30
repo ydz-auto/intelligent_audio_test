@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """INT-337 实方言验收：任务/用例 purge 孙代下探（TRD）在真实 PostgreSQL 上复核。
 
-tests/unit/test_int337_purge_trd_cascade.py 已在 SQLite 上验证语义（含红绿：
+tests/unit/transfer/test_int337_purge_trd_cascade.py 已在 SQLite 上验证语义（含红绿：
 摘除修复后 2 例失败、恢复后全绿）；本文件按 INT-364 验收同款方式（真实
 Postgres 临时库，用后即删）复核生产方言行为：
 

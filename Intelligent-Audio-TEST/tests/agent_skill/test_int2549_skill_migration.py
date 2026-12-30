@@ -159,7 +159,8 @@ def test_rbac_registers_skill_permissions():
 def test_no_scope_status_magic_strings():
     """验收 10：枚举化 —— 代码与接口里不出现作用域 / 状态魔法字符串。"""
     relative = [
-        'agent_service/application/skill_service.py',
+        'agent_service/application/skill_service/__init__.py',
+        'agent_service/application/skill_service/helpers.py',
         'agent_service/application/skill_guard.py',
         'agent_service/application/skill_registry.py',
         'agent_service/domain/services/skill_visibility.py',

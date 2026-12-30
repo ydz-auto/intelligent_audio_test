@@ -502,7 +502,7 @@ BOOTSTRAP_STEPS = [
     #     单表失败只 WARN 不阻断部署。默认 dry-run，引导链必须带 --apply。
     #     必须留在引导链末尾（INT-1741 单测断言）：ANALYZE 之后再有 DDL/写入会
     #     立刻作废统计，INT-1770 的 apis UPDATE 因此排在它前面。
-    #     必须是引导链最后一步（tests/unit/test_int1741_analyze_stale_statistics.py
+    #     必须是引导链最后一步（tests/unit/migration/test_int1741_analyze_stale_statistics.py
     #     的 test_bootstrap_step_is_last 钉死）：分析完若再跑 DDL，统计又会过期。
     #     必须保持 BOOTSTRAP_STEPS 末位（新增 DDL 步骤一律插到本步之前）。
     ('python', 'scripts/migrations/202610/analyze_stale_statistics_int1741.py', '--apply'),

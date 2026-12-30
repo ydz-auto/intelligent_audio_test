@@ -631,7 +631,7 @@ SPLMapping 页面为本轮前端四层的**对称模板**，API 测试页按其�
 
 ## 9. 测试与维护
 
-- **单元测试**：适配器归一化（RealtimeFrameType 全覆盖）、`spl_to_gain` 多点插值边界、OpenAI 密钥链回退顺序；密钥池（INT-1173/1177/1178）：`resolve_rotating` 轮换/冷却/全冷却回退/跨协议同源（`test_int70_api_key_chain.py`）、端点级 CRUD 校验 + 逐端点摘要（`test_int1177_api_keys_crud.py`）、Realtime 握手 401/403/429 轮换（`test_int497_realtime_adapter_base.py`）、HTTP 内嵌路径失败降级重试（`test_int1178_api_http_rotation_retry.py`）、前端 DTO⇄Domain 密钥池映射（`apiConfigKeys.spec.ts`）；网络代理（INT-839）：CRUD 校验（含 scheme 前缀拒绝 / 端口数字 / user:pass 必填）、URL 拼接、websocket-client 参数分解（含 realtime_ws_client）、requests proxies 注入、adapter 透传白名单 merge、socks 类型可用性（`tests/unit/test_int839_api_proxy.py` / `test_int847_adapter_proxy.py` / `test_int848_*`）；
+- **单元测试**：适配器归一化（RealtimeFrameType 全覆盖）、`spl_to_gain` 多点插值边界、OpenAI 密钥链回退顺序；密钥池（INT-1173/1177/1178）：`resolve_rotating` 轮换/冷却/全冷却回退/跨协议同源（`test_int70_api_key_chain.py`）、端点级 CRUD 校验 + 逐端点摘要（`test_int1177_api_keys_crud.py`）、Realtime 握手 401/403/429 轮换（`test_int497_realtime_adapter_base.py`）、HTTP 内嵌路径失败降级重试（`test_int1178_api_http_rotation_retry.py`）、前端 DTO⇄Domain 密钥池映射（`apiConfigKeys.spec.ts`）；网络代理（INT-839）：CRUD 校验（含 scheme 前缀拒绝 / 端口数字 / user:pass 必填）、URL 拼接、websocket-client 参数分解（含 realtime_ws_client）、requests proxies 注入、adapter 透传白名单 merge、socks 类型可用性（`tests/unit/gateway/test_int839_api_proxy.py` / `test_int847_adapter_proxy.py` / `test_int848_*`）；
 - **集成测试**：api_gateway ↔ task_service ↔ api_test_service 双副本链路；EventBus → Socket.IO 房间隔离（UC-1001）；RenderAudioStream 分片连续性；
 - **灰度策略**：device_type 白名单开关，旧 `task.type` 路径并行运行直至废弃清单收尾（先重构，再管消费方）；
 - **监控维护**：task:queue 深度、worker 心跳 TTL、锁等待时长、replicas 副本均衡。

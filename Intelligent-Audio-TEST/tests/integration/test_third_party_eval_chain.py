@@ -65,8 +65,8 @@ from transfer_agent.domain.events.transfer_events import (
 from transfer_agent.domain.services.signature_service import SignatureService
 from transfer_agent.domain.services.zone_route_policy import ZoneRoutePolicy
 from transfer_agent.infrastructure.acl.c_api_client import ThirdPartyCAPIClient
-from tests.unit.test_transfer_handlers import FakeChunkRepo, FakeRecordRepo
-from tests.unit.test_transfer_relay_execution import RelayCapableRecordRepo
+from tests.unit.transfer.test_transfer_handlers import FakeChunkRepo, FakeRecordRepo
+from tests.unit.transfer.test_transfer_relay_execution import RelayCapableRecordRepo
 
 TOKENS = {'A_B': 'secret-ab', 'B_C': 'secret-bc'}
 CHUNK = 1024

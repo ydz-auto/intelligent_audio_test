@@ -4,9 +4,9 @@
 
 ## 口径
 
-- 外部 MCP 工具 **207** 个（INT-2453 迁移谱 205 + INT-2461 首页只读 2）。
-- 意图工具 **31** 个（方案 §6.1；含 `tool_search`，业务意图工具 25 个）。
-- 内部归属 **198** 个，仅外部 MCP **9** 个。
+- 外部 MCP 工具 **208** 个（INT-2453 迁移谱 205 + INT-2461 首页只读 2）。
+- 意图工具 **32** 个（方案 §6.1；含 `tool_search`，业务意图工具 25 个）。
+- 内部归属 **199** 个，仅外部 MCP **9** 个。
 - 结论枚举：`内部归属（<意图工具>）` / `仅外部 MCP（不内部暴露）`。
 - M1 阶段写 / 破坏性 MCP 工具即使可检索，执行仍被只读门禁拒绝（`APPROVAL_REQUIRED`）；M2 按本矩阵落到意图工具动作。
 
@@ -14,8 +14,8 @@
 
 | 指标 | 数值 |
 |---|---|
-| MCP 工具总数 | 207 |
-| 内部归属 | 198 |
+| MCP 工具总数 | 208 |
+| 内部归属 | 199 |
 | 仅外部 MCP | 9 |
 | 归属到意图工具 | 20 个 |
 
@@ -23,7 +23,7 @@
 
 以下意图工具是本地能力（平台口径 / 检索 / 本地聚合 / 预留 Schema），不直接绑定 MCP 工具：
 
-`api_spec`, `driver_propose`, `memory_search`, `memory_write`, `platform_contract`, `spl_calibrate`, `task_diagnose`, `testcase_generate`, `tool_search`, `ui_action`, `ui_tree`
+`api_spec`, `driver_propose`, `memory_search`, `memory_write`, `platform_contract`, `report_export_raw`, `spl_calibrate`, `task_diagnose`, `testcase_generate`, `tool_search`, `ui_action`, `ui_tree`
 
 ## 仅外部 MCP（不内部暴露）
 
@@ -168,7 +168,6 @@
 | `report_secondary_compare` | POST | report:compare | WRITE | 内部归属（`report_compare`） | mcp | 二次对比只读取数 |
 | `report_regenerate` | POST | report:create | WRITE | 内部归属（`report_generate`） | mcp | 重新生成报告 |
 | `report_export` | POST | report:read | WRITE | 内部归属（`report_export`） | intent | 导出 PDF / PPTX / HTML / MD |
-| `report_export_raw` | POST | report:studio:export | WRITE | 内部归属（`report_export_raw`） | intent | 平台原始报告导出（含全量用例明细，HTML / MD） |
 | `report_case_averages` | POST | report:read | WRITE | 内部归属（`report_query`） | mcp | POST 但按过滤条件取用例平均值、权限仅 report:read |
 | `report_cases` | GET | report:read | READ | 内部归属（`report_query`） | mcp | report 域GET，归 report_query |
 | `report_cases_search` | POST | report:read | WRITE | 内部归属（`report_query`） | mcp | POST 但只搜索报告内用例、权限仅 report:read |
@@ -249,7 +248,7 @@
 | `report_studio_get_document` | GET | report:read | READ | 内部归属（`report_query`） | mcp | 读取 Studio 文档，只读 |
 | `report_studio_update_document` | PUT | report:studio:edit | WRITE | 内部归属（`report_generate`） | mcp | 编辑 Studio 文档（M2） |
 | `report_studio_export_document` | POST | report:studio:export | WRITE | 内部归属（`report_export`） | mcp | Studio 导出作业 |
-| `report_studio_export_raw_report` | POST | report:studio:export | WRITE | 内部归属（`report_export_raw`） | mcp | 原始报告导出（同步渲染） |
+| `report_studio_export_raw_report` | POST | report:studio:export | WRITE | 内部归属（`report_generate`） | mcp | report 域写动作，归 report_generate |
 | `log_list` | GET | log:read | READ | 内部归属（`log_diagnose`） | mcp | log 域GET，归 log_diagnose |
 | `log_stats` | GET | log:read | READ | 内部归属（`log_diagnose`） | mcp | log 域GET，归 log_diagnose |
 | `home_stats_details` | GET | home:read | READ | 内部归属（`dashboard_query`） | mcp | home 域GET，归 dashboard_query |

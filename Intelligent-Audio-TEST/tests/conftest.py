@@ -15,6 +15,27 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+
+def pytest_configure(config):
+    """注册自定义标记（支持门禁口径 --strict-markers）。
+
+    - quarantine：7 天隔离制（清单与根因见 tests/quarantine.md）。隔离用例保留
+      失败、不永久 skip：CI 门禁用 ``-m "not quarantine"`` 排除，nightly 另设独立
+      非阻断步骤跑 ``-m "quarantine"`` 暴露真实状态；登记后 7 天内必须修复
+      （生产代码缺陷则转缺陷卡并保留隔离，不得续期或仅删用例）。
+    - docker_required / t2_required：沙箱门禁用例的运行前提标记。
+    - timeout / xdist_group：既有插件与并行分组标记的显式声明。
+    """
+    for marker, description in (
+        ('quarantine',
+         '7 天隔离用例（标记须带 date/reason；清单见 tests/quarantine.md）'),
+        ('docker_required', '需要本机 Docker 守护进程/镜像（无则跳过）'),
+        ('t2_required', '需要 gVisor runsc 运行时（T2 沙箱用例）'),
+        ('timeout', 'pytest-timeout 单用例超时预算（秒）'),
+        ('xdist_group', 'pytest-xdist --dist loadgroup 分组名'),
+    ):
+        config.addinivalue_line('markers', f'{marker}: {description}')
+
 # 进程级 DATABASE_URL 兜底（INT-55 缺陷一）：BaseConfig.DATABASE_URL 为类属性、
 # 进程内首次导入即冻结，先序测试文件的 setdefault 会替全进程决定库型。
 # sqlite:///:memory: 下每个 engine 都是独立空库，后续任何「init_db + 跨线程
@@ -146,19 +167,20 @@ if os.path.isdir(PROTO_DIR) and PROTO_DIR not in sys.path:
 # 依赖播种顺序的族，必须跨文件同组。规范详见 tests/README.md。
 _XDIST_GROUP_RULES = (
     # auth sqlite e2e 族：guest/admin 种子在进程级共享库内按收集序幂等播种
-    ('tests/unit/test_auth_', 'auth_e2e'),
-    ('tests/unit/test_local_oauth_dev_bootstrap', 'auth_e2e'),
+    # （tests/unit 按模块重组后文件位于 auth/ 目录）
+    ('tests/unit/auth/test_auth_', 'auth_e2e'),
+    ('tests/unit/auth/test_local_oauth_dev_bootstrap', 'auth_e2e'),
     # G3 HTTP e2e 族：注册默认角色 guest 的种子方，与 auth 族共享进程级库
-    ('tests/unit/test_g3_', 'g3_e2e'),
+    ('tests/unit/auth/test_g3_', 'g3_e2e'),
     # INT-147 认证对齐族：与 G3 同款进程级库 + 真实 servicer 模式；
     # 首个用户 admin 用例会清空/快照恢复 users 表，按收集序排在
     # 同组 test_g3_* 之后执行（g < int147），避免插入他例之间
-    ('tests/unit/test_int147_', 'g3_e2e'),
+    ('tests/unit/auth/test_int147_', 'g3_e2e'),
     # INT-72 适配器族：UC-1003 验收演练 fixture 以固定仓库内路径向 adapters
     # 包写入新厂商模块并 reload（跨 worker 共享文件，非进程安全），同文件
     # 用例被拆分并发执行会在 fixture 前置断言撞车；同族 adapter_class_channel
     # 亦断言单例默认快照，一并同组保证其导入先于演练写入完成
-    ('tests/unit/test_int72_', 'int72_adapters'),
+    ('tests/unit/api_test/test_int72_', 'int72_adapters'),
 )
 # 注：transfer gRPC e2e（tests/integration/test_data_transfer_*）同为进程级
 # 共享库消费者，但三个文件均按「可单文件独立运行」设计（模块级 setdefault

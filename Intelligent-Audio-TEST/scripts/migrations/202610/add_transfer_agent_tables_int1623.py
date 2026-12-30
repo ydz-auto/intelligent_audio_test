@@ -17,7 +17,7 @@
   表，执行本脚本为全 [SKIP]。
 
 DDL 与 transfer_agent ORM 元数据逐列对齐（真实库 intelligent_audio_test 实测
-一致：口径见 tests/unit/test_int1623_transfer_tables_migration.py 的静态比对）：
+一致：口径见 tests/unit/migration/test_int1623_transfer_tables_migration.py 的静态比对）：
     transfer_records（19 列）
         id SERIAL PK / transfer_id VARCHAR(64) NOT NULL
         pkg_type VARCHAR(32) / src_zone VARCHAR(8) / dst_zone VARCHAR(8)

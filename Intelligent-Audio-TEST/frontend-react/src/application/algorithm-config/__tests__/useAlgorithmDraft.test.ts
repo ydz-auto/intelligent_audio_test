@@ -122,11 +122,11 @@ describe('useAlgorithmDraft', () => {
     const input = draft.saveDraft.mock.calls[0][0] as {
       type: string
       name: string
-      deviceParams: unknown[]
     }
     expect(input.type).toBe('asr-v3')
     expect(input.name).toBe('语音识别-v2')
-    expect(input.deviceParams).toEqual([])
+    // 设备参数已迁到「设备管理 → 参数配置」：表单/草稿聚合载荷不再携带 deviceParams
+    expect(input).not.toHaveProperty('deviceParams')
     // 30s 自动保存静默：不弹 toast
     expect(toast.success).not.toHaveBeenCalledWith(DRAFT_MESSAGES.saved)
     // 快照重置：isDirty 归零（脏态守卫不再误弹），编辑值保留，Sheet 未关

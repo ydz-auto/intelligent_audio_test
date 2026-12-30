@@ -98,8 +98,8 @@ budgets:
 ## 分组字段（GroupItem）
 
 `id`（字符串 UUID）、`name`、`description`、`algorithm_type`、
-`test_case_count`、`created_at`、`updated_at`、`visibility`、
-`created_by_user_id`。
+`test_case_count`、`total_duration`（分组内用例音频总时长，秒）、`created_at`、
+`updated_at`、`visibility`、`created_by_user_id`。
 
 - `test_case_count` 是接口给的计数，直接引用，不要用列表长度推算；
 - 分组名允许重复（历史数据存在同名分组），要区分请带上 `id`；

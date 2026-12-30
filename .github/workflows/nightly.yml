@@ -41,17 +41,42 @@ jobs:
           pip install -r requirements.txt
           pip install pytest-cov
 
-      # 全量 tests/unit 存在既有基线失败（过时断言/环境差异），夜间任务不阻断合并，
-      # 但结果与覆盖率会作为 artifact 留存供次日排查。
+      # 门禁口径：quarantine 隔离用例在门禁步骤排除，由下方独立非阻断步骤跑 -m quarantine 暴露真实状态；
+      # 其它真实失败不再 continue-on-error 掩盖。
+      - name: Coverage matrix drift check
+        run: python -m shared.agent_tools.coverage --check
+
+      - name: Collection determinism check (double run)
+        env:
+          PYTHONUTF8: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          # 只比较 nodeid 行：末行「N tests collected in X.XXs」含耗时，不能参与比较
+          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider 2>/dev/null \
+            | grep -F '::' | LC_ALL=C sort > /tmp/collect_a.txt
+          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider 2>/dev/null \
+            | grep -F '::' | LC_ALL=C sort > /tmp/collect_b.txt
+          test -s /tmp/collect_a.txt
+          diff -u /tmp/collect_a.txt /tmp/collect_b.txt
+
       - name: Run full backend unit tests with coverage
-        continue-on-error: true
         env:
           PYTHONUTF8: '1'
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           python -m pytest tests/unit -q --tb=short \
-            -n 8 --dist loadgroup \
+            -n 8 --dist loadgroup --strict-markers -m "not quarantine" \
             --cov --cov-report=term --cov-report=xml:coverage.xml
+
+      # 隔离用例不进门禁但要在夜间暴露真实状态：独立非阻断步骤（失败不阻断 job）。
+      - name: Run quarantined tests (non-blocking, expose real status)
+        continue-on-error: true
+        env:
+          PYTHONUTF8: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m pytest tests/unit tests/agent_eval -q --tb=short \
+            -n 8 --dist loadgroup --strict-markers -m "quarantine"
 
       - name: Upload backend coverage
         if: always()
@@ -88,7 +113,6 @@ jobs:
         run: pnpm build
 
       - name: Run full frontend tests with coverage
-        continue-on-error: true
         run: |
           pnpm vitest run --pool=threads \
             --coverage \

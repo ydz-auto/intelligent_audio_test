@@ -107,7 +107,7 @@ Content-Type: application/json
 
 ## 五、测试
 
-`tests/unit/test_int1772_api_parse_preview.py`：
+`tests/unit/gateway/test_int1772_api_parse_preview.py`：
 
 1. `result_parser` 指向 `a.b[0].c` / `a.b.1.c`、嵌套数组 → 正确值；点号与 `[n]` 等价；
 2. 越界下标 / 缺失键 → 进 `unresolved`，接口 200；去重保序；空串/None 视为未配置；

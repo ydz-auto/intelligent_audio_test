@@ -773,9 +773,9 @@ describe('CaseDetailDialog 分节①「人工复核 / AI 复核」入口（INT-1
     })
     fetchTaskMock.mockResolvedValue(taskTerminal)
     renderDialog()
-    // 时间轴对比：stm 结果字段触发 + 段文本渲染（富面板分段文案在 title 上）
+    // 时间轴对比：stm 结果字段触发 + 段文本渲染（富面板分段文案在 aria-label 上）
     expect(await screen.findByText('时间轴对比')).toBeInTheDocument()
-    expect(screen.getByTitle(/你好内容/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/你好内容/)).toBeInTheDocument()
     // 音频时间轴卡片已下线：输入音频并入时间轴对比的「参考 · user」轨；
     // 「参考音频（用例输入）」列表项 title=文件名仍保留
     expect(screen.queryByText('音频时间轴')).not.toBeInTheDocument()

@@ -68,8 +68,13 @@ TESTCASE_ITEM = {
     'total_duration': 3.212,
     'visibility': 'shared',
     'created_by_user_id': 1,
+    'updated_by_user_id': 1,
     'lab_id': None,
     'lab_name': None,
+    'current_revision_no': 1,
+    'current_version_id': '5f8d0c1a-3e1e-4c1a-9b6a-0f5a2b7c9d11',
+    'current_version_name': 'v1',
+    'has_unversioned_changes': False,
 }
 
 # 详情（GET /api/v1/testcases/{tc_id} -> data）：多 group / audios / dimensions

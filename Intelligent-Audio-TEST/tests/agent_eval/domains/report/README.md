@@ -62,7 +62,7 @@ AGENT_LIVE_GATEWAY=http://127.0.0.1:15000 python -m pytest \
   → Studio 起草 → 编辑 → 恢复 → 导出 html → 鉴权下载」链路；只写
   `接线测试_INT2471_` 前缀数据，run 结束按 doc_id 精确清理。
   PDF/PPTX 渲染与「重复导出复用同一作业」需新镜像（合入后重建 report_service）
-  才能在 docker 上实测，代码层由 `tests/unit/test_report_studio.py` 覆盖。
+  才能在 docker 上实测，代码层由 `tests/unit/report/test_report_studio.py` 覆盖。
 
 ### 手工清理（导出产物）
 

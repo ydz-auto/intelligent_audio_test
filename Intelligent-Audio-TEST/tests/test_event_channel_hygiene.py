@@ -3,14 +3,14 @@
 
 验收要求「全代码库无裸字符串频道名」。本测试静态扫描后端源码：
 
-1. EventChannel 枚举必须恰好五个频道（TASK/CASE/DEVICE/REPORT/CONFIG）；
+1. EventChannel 枚举必须恰好六个频道（TASK/CASE/DEVICE/REPORT/CONFIG/ANALYSIS）；
 2. Redis 频道发布/订阅调用（RedisPubSub.publish / .subscribe / EventBus 转发层）
-   的字面量频道参数必须取自 EventChannel 五值，禁止裸字符串
+   的字面量频道参数必须取自 EventChannel 六值，禁止裸字符串
    （task_logs / task_progress / import_progress / sse_events / device_status 等
    历史裸频道名一律不得回潮）。
 
-扫描范围：shared/、各微服务、api_gateway、run_all.py、scripts/（排除
-__pycache__ 与 tests —— tests 中的发布仅允许五通道值，同样受规则 2 约束）。
+扫描范围：shared/、各微服务、api_gateway、scripts/（排除
+__pycache__ 与 tests —— tests 中的发布仅允许六通道值，同样受规则 2 约束）。
 """
 import os
 import re
@@ -28,19 +28,21 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCAN_DIRS = [
     'shared', 'api_gateway', 'task_service', 'e2e_test_service', 'api_test_service',
     'evaluation_service', 'report_service', 'device_service', 'algorithm_service',
-    'auth_service', 'audio_service', 'scripts',
+    'auth_service', 'audio_service', 'agent_service', 'analysis_service',
+    'transfer_agent', 'scripts',
 ]
-SCAN_FILES = ['run_all.py']
 
-# 五通道合法值（与 shared/utils/redis_pubsub.EventChannel 对齐）
-LEGAL_CHANNELS = {'task_events', 'case_events', 'device_events', 'report_events', 'config_events'}
+# 六通道合法值（与 shared/utils/redis_pubsub.EventChannel 对齐；
+# ANALYSIS 通道由 analysis_service 的 LLM 分析事件使用）
+LEGAL_CHANNELS = {'task_events', 'case_events', 'device_events', 'report_events',
+                  'config_events', 'analysis_events'}
 
 # 发布/订阅调用的字面量频道参数（单行近似匹配）
 _PUBLISH_LIT = re.compile(r"\.publish\(\s*['\"]([A-Za-z0-9_:.]+)['\"]")
 _SUBSCRIBE_LIT = re.compile(r"\.subscribe\(\s*[\[\(]?\s*['\"]([A-Za-z0-9_:.]+)['\"]")
 
 # 历史裸频道名（任何 publish/subscribe 字面量参数中出现即违规，
-# 连法定的五值之外的字符串也不允许作为频道字面量）
+# 连法定的六值之外的字符串也不允许作为频道字面量）
 _BARE_CHANNEL_NAMES = re.compile(r"['\"](task_logs|task_progress|import_progress|sse_events|device_status)['\"]")
 
 
@@ -53,10 +55,6 @@ def _iter_backend_py_files():
             if '__pycache__' in p.parts:
                 continue
             yield p
-    for f in SCAN_FILES:
-        p = PROJECT_ROOT / f
-        if p.exists():
-            yield p
 
 
 def _test_channel_hygiene_source_files():
@@ -65,14 +63,14 @@ def _test_channel_hygiene_source_files():
     return files
 
 
-def test_event_channel_enum_has_exactly_five_channels():
+def test_event_channel_enum_has_exactly_six_channels():
     from shared.utils.redis_pubsub import EventChannel
     assert {m.value for m in EventChannel} == LEGAL_CHANNELS
-    assert len(EventChannel) == 5
+    assert len(EventChannel) == 6
 
 
 def test_no_bare_string_channel_in_publish_subscribe_calls():
-    """publish/subscribe 的字面量频道必须取自五通道值，历史裸频道名不得回潮。"""
+    """publish/subscribe 的字面量频道必须取自六通道值，历史裸频道名不得回潮。"""
     offenders = []
     for p in _iter_backend_py_files():
         try:

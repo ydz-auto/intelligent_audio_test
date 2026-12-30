@@ -368,7 +368,7 @@ rounds[i].output = {target_param: value}      ← 评估侧唯一读取的口径
 ### 10.5 迁移、引导链与部署顺序
 
 - 脚本 `scripts/migrations/202610/add_api_id_scope_int1751.py`：默认 dry-run、`--apply` 执行、`--rollback [--apply]` 回滚；幂等（列/索引存在即 SKIP）；`SET lock_timeout='10s'`，等锁超时抛 `55P03` 原样上抛不吞；执行前统计两个层级的重复组，有重复直接 `[FAIL]` 退出（码 2）。
-- 已接入引导链 `docker/db_bootstrap_entrypoint.py:206`（㊻，带 `--apply`），排在 ㊽ `analyze_stale_statistics_int1741.py` **之前**（ANALYZE 必须保持末位，`tests/unit/test_int1741_analyze_stale_statistics.py` 钉死）。
+- 已接入引导链 `docker/db_bootstrap_entrypoint.py:206`（㊻，带 `--apply`），排在 ㊽ `analyze_stale_statistics_int1741.py` **之前**（ANALYZE 必须保持末位，`tests/unit/migration/test_int1741_analyze_stale_statistics.py` 钉死）。
 - 后续两步（2026-11-02）同排在 ㊽ 之前：㊾-6 `add_param_change_history.py`（建历史表）、㊾-7 `restore_api_algorithm_level.py`（恢复算法级默认层并解绑 default 策略）。
 - 部署：`db_bootstrap` 是 compose 门控服务（`service_completed_successfully`），重建 db_bootstrap 镜像后随 `docker compose up` 对目标库执行本步；**未跑本步的库上新镜像读参数表会 `UndefinedColumn`**，因此 `db_bootstrap` 必须先于各服务完成。
 - 存量安全（2026-10-25 主库只读实测）：`param_mappings` 未删除 959 行（其中 `dimension_id IS NULL` 1 行）、`algorithm_api_params` 未删除 7 行；按两条新算法级唯一键统计**重复组均为 0**，加索引不会产生重复键失败。主库当前仍是迁移前形态（无 `api_id` 列、旧两条唯一索引），迁移随部署执行。

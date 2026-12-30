@@ -102,9 +102,64 @@ worker 各自重跑 module fixture（全新种子库），凡测试间存在序�
 
 ## 新增用例 checklist
 
-- [ ] 单文件运行全绿（`python -m pytest tests/unit/test_xxx.py -q`）
+- [ ] 单文件运行全绿（`python -m pytest tests/unit/<module>/test_xxx.py -q`）
 - [ ] 无跨用例序依赖；magic id 用例内幂等自播种
 - [ ] 断言基线相对或按唯一名过滤；不假设共享库为空
 - [ ] 不触真实 Redis（或走 scratch 键 + 清理 + 不可用 skip）
 - [ ] 不要求 shell 预置环境变量
 - [ ] 实机栈用例放 tests/api 并接受 RUN_LIVE_STACK 门控
+
+## tests/unit 模块目录（按被测领域归类）
+
+`tests/unit/` 按领域分 21 个模块目录；测试文件放对应模块下的 `test_*.py`，共享夹具/替身
+留在 `tests/unit/` 根（`conftest.py`、`int2451_agent_fakes.py`、`oauth_fixture_cleanup.py`）。
+新增用例请放进对应模块目录（模块归属 = 主要被测服务/域；跨服务纯函数助手放 `common/`）：
+
+| 目录 | 覆盖领域 |
+|---|---|
+| `agent/` | agent_service：Agent Loop、Skill/MCP、工具网关、审批流、Auto 模式、Provider、记忆、沙箱 |
+| `auth/` | auth_service / OAuth / RBAC / 登录 / token / 用户与租户 |
+| `task/` | task_service：任务执行/调度/取消停止、重新评估/重提取、cherry-pick、日志分页与生命周期可见性 |
+| `testcase/` | 用例 CRUD / 导入导出 / 收藏回收站 / 标签分组 / 版本修订 / 快照 |
+| `evaluation/` | evaluation_service：评估维度/分类、评估策略、turn_eval、评分与重评估执行 |
+| `algorithm/` | algorithm_service：算法定义、参数策略、参考参数、字段映射、输出字段配置 |
+| `report/` | report_service：报告生成/详情/对比/分享、Report Studio 文档与导出、统计 |
+| `benchmark/` | Benchmark 排行/基线导入/发布报告 |
+| `audio/` | audio_service：音频 CRUD/导入/标签/可见性、SPL/RMS 换算、播放与渲染 |
+| `device/` | device_service：设备/驱动/环境设备、拒识轮驱动、同 SN 步骤锁、设备 UI |
+| `api_test/` | api_test_service：API 任务执行器/轮次驱动、适配器注册表、协议流式 |
+| `realtime/` | Realtime（WS/VAD/调速/打断）测试（API/E2E 侧与 mock 传输） |
+| `e2e/` | e2e_test_service：E2E 执行器/轮次/播放设备/结果收口 |
+| `gateway/` | api_gateway：路由/校验/鉴权中间件/代理/健康检查/部署接线 |
+| `transfer/` | transfer_agent：数据包导出/导入/增量传输/分片/恢复 |
+| `storage/` | 对象存储/本地存储/归档/日志落盘与审计读取 |
+| `grpc/` | gRPC 传输/协议/超时与消息上限/proto 兼容 |
+| `migration/` | 建表/迁移脚本、表数守卫、引导链注册 |
+| `analysis/` | analysis_service：LLM 分析结论解析/数据版本/归属 |
+| `common/` | 跨服务纯函数助手（service_helpers_batch*、refactor_helpers 等） |
+| `infra/` | shared 基础设施：配置/环境/日志/DB 会话/脚本入口与**用例卫生守卫** |
+
+`tests/unit/infra/test_hygiene_guards.py` 为轻量防腐守卫（静态扫描 + quarantine 校验），
+日常跑 `python -m pytest tests/unit/infra/test_hygiene_guards.py -q --strict-markers`。
+
+## 用例维护 / 7 天隔离制 / 防腐红线
+
+- 清单与规则见 [quarantine.md](quarantine.md)（`@pytest.mark.quarantine` 标记，
+  CI 门禁用 `-m "not quarantine"` 排除；nightly 另有独立非阻断步骤跑 `-m "quarantine"`
+  暴露真实状态；登记后 7 天内必须修复，确认为生产缺陷则转缺陷卡并保留隔离，**守卫会检查过期**）。
+- **禁止项（守卫静态扫描）**：
+  - 无理由的永久 `@pytest.mark.skip` / 无 `reason` 的 `skipif`/`xfail`、无消息的 `pytest.skip`；
+  - 在断言里硬编码注册表计数（如 `len(mcp_registry.TOOLS) == 208`）：统一从
+    `tests/support/agent_tool_counts.py` 常量或运行时注册表推导；
+  - 参数化 `ids` 依赖时间戳/随机值/内存地址/对象字节（如 xlsx 二进制）：必须给稳定 `ids`；
+  - 引用已删除/改名的模块或仓库路径（守卫扫描 import 与路径字面量，合成路径走白名单）；
+  - quarantine 登记/标记一致性与 7 天过期、README 模块目录完整性。
+- **评审约定（人工复核，守卫暂未自动扫描）**：
+  - `time.sleep` 盲等（只等明确 UI/网络/事件信号；现有 sleep 属基线存量，新增需说明）；
+  - 测试写仓库根目录（产物/导出目录必须落 `tmp_path`，如 `REPORT_STUDIO_EXPORT_DIR`）；
+  - 依赖共享 sqlite 执行顺序/全局状态：需要独立 DB 的用例用 `isolated_sqlite_db` 夹具
+    （`tests/unit/conftest.py`，`tmp_path` 文件库 + 完整恢复全局 engine/SessionFactory）。
+- 新增/重命名/删除生产模块、注册表、表结构或文档时：**同 PR** 同步更新/迁移对应测试与
+  `tests/README.md` / `tests/quarantine.md`；CI 门禁口径见 `.github/workflows/{ci,nightly}.yml`
+  （PR 跑核心子集+守卫+收集一致性；nightly 跑 `tests/unit -n 8 --dist loadgroup -m "not quarantine"
+  --strict-markers` 全量，并另设非阻断步骤跑 `-m "quarantine"` 暴露隔离用例真实状态）。

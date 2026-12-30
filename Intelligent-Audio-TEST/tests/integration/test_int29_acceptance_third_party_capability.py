@@ -52,7 +52,7 @@ from evaluation_service.infrastructure.acl.third_party_outbound_adapter import (
     ThirdPartyEvalAdapterFactory,
 )
 from evaluation_service.infrastructure.acl.transfer_eval_client import TransferEvalClient
-from tests.unit.test_transfer_handlers import FakeChunkRepo, FakeRecordRepo, FakeStorage
+from tests.unit.transfer.test_transfer_handlers import FakeChunkRepo, FakeRecordRepo, FakeStorage
 
 TOKENS = {'A_B': 'secret-ab', 'B_C': 'secret-bc'}
 CHUNK = 1024

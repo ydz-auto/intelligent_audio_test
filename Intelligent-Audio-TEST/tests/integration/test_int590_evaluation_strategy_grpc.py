@@ -27,6 +27,7 @@ _TABLES = None
 
 
 def _ensure_db():
+    remove_db_session()  # 先清掉上一个用例/文件可能残留的旧 engine 会话绑定
     init_db(pool_size=2)
 
 
@@ -122,6 +123,8 @@ def grpc_mesh():
 
     for clear in _channel_caches + _stub_caches:
         clear()
+    mp.undo()  # 归还 channels_mod.TASK_GRPC_ADDR，避免泄漏给同 worker 后续文件
+    task_server.stop(grace=None).wait(timeout=5)
 
 
 def _json_dumps(data):

@@ -7,7 +7,7 @@
 2. 评估仅回写（execution_status 不回写）不动兄弟路由执行状态；
 3. GetTestResultsByTaskAndCase 路由过滤（device_type/device_id）；
 4. target_modes 目标级门控真实 DB 选行：Task.config['target_modes'] 读取 +
-   真实 SQLAlchemy 查询（双道纯逻辑分支已由 tests/unit/test_int604_serial_gating.py
+   真实 SQLAlchemy 查询（双道纯逻辑分支已由 tests/unit/task/test_int604_serial_gating.py
    覆盖，本文件验证真实 DB/gRPC 链路）。
 """
 import uuid
@@ -197,7 +197,7 @@ class TestGetResultsRouteFilter:
 class TestSerialGatingRealDb:
     """target_modes 目标级门控真实 DB 选行：Task.config 读取 + 真实 SQLAlchemy 查询。
 
-    双道语义的纯逻辑分支已由 tests/unit/test_int604_serial_gating.py 覆盖，
+    双道语义的纯逻辑分支已由 tests/unit/task/test_int604_serial_gating.py 覆盖，
     本文件验证真实 DB/gRPC 链路（Task.config['target_modes'] + 真实 SQLAlchemy 查询）。
     """
 

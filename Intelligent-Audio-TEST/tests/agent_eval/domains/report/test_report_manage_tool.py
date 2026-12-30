@@ -76,7 +76,8 @@ def test_tool_search_index_prefers_intent_over_same_name_mcp_write():
     assert names.count('report_export') == 1
     # 外部 MCP 契约不因本卡变化
     assert mcp_registry.get_tool('report_export')['method'] == 'POST'
-    assert len(mcp_registry.TOOLS) == 207
+    from tests.support.agent_tool_counts import MCP_TOOL_COUNT
+    assert len(mcp_registry.TOOLS) == MCP_TOOL_COUNT
 
 
 def test_agent_only_studio_targets_not_in_mcp_contract():

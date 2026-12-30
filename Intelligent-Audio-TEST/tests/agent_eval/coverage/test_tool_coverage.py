@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
-"""INT-2465 覆盖率报告：207 个外部 MCP 工具 100% 有归属结论。
+"""INT-2465 覆盖率报告：外部 MCP 工具 100% 有归属结论。
 
 验收锚点（卡面 1 / 拍板增补 2）：
-- ``shared/agent_tools/COVERAGE.md`` 与 ``coverage.py`` 同源，207 项逐行有结论；
+- ``shared/agent_tools/COVERAGE.md`` 与 ``coverage.py`` 同源，注册表逐项有结论；
 - 每项结论是「内部归属（某意图工具）」或「仅外部 MCP（不内部暴露）」；
-- 归属的意图工具必须在 31 个注册表内，且结论不随注册表漂移。
+- 归属的意图工具必须在意图工具注册表内，且结论不随注册表漂移。
+
+计数均从运行时注册表 / 归属矩阵推导（不写死总数），新增工具时只需改
+注册表与归属矩阵，测试期望自动跟随。
 """
 import io
 import os
@@ -15,12 +18,9 @@ from shared.agent_tools import coverage, intent_tools, mcp_registry
 
 COVERAGE_FILE = coverage.coverage_path()
 
-MCP_TOTAL = 207          # INT-2453 谱 205 + INT-2461 首页只读 2
-# tool_search 的 MCP 索引视图：去掉宿主语境通道（audio_get_by_ids）与已被
-# 已启用意图工具顶替的同名 MCP 项（report_compare、INT-2471 的 report_export）
-LONG_TAIL_INDEX = 204
-OWNED_TOTAL = 198
-EXTERNAL_TOTAL = 9
+MCP_TOTAL = len(mcp_registry.TOOLS)
+EXTERNAL_TOTAL = len(coverage.EXTERNAL_ONLY)
+OWNED_TOTAL = MCP_TOTAL - EXTERNAL_TOTAL
 
 
 def _read_coverage_md() -> str:
@@ -56,7 +56,7 @@ def test_coverage_summary_matches_matrix():
     assert stats['owned'] == OWNED_TOTAL
     assert stats['external'] == EXTERNAL_TOTAL
     assert stats['owned'] + stats['external'] == stats['mcp_total']
-    assert stats['intent_total'] == 31
+    assert stats['intent_total'] == len(intent_tools.INTENT_TOOLS)
     assert set(stats['by_intent']) | set(stats['intent_none']) == {
         tool.name for tool in intent_tools.INTENT_TOOLS}
     assert not (set(stats['by_intent']) & set(stats['intent_none']))
@@ -85,9 +85,15 @@ def test_external_only_tools_have_explicit_reasons():
 
 
 def test_long_tail_index_view_counts():
-    """tool_search 的 MCP 视图 204 项 + 31 个意图名称（含顶替项）。"""
+    """tool_search 的 MCP 视图：剔除宿主语境通道与已被已启用意图工具顶替的同名项。"""
     mcp_entries = [e for e in intent_tools.TOOL_INDEX if e.get('kind') == 'mcp']
-    assert len(mcp_entries) == LONG_TAIL_INDEX
+    enabled_intents = {t.name for t in intent_tools.INTENT_TOOLS if t.enabled}
+    expected_mcp = [
+        t['name'] for t in mcp_registry.TOOLS
+        if t['name'] not in intent_tools.AGENT_UNEXPOSED_MCP_TOOLS
+        and t['name'] not in enabled_intents
+    ]
+    assert len(mcp_entries) == len(expected_mcp)
     names = [entry['name'] for entry in intent_tools.TOOL_INDEX]
     assert len(names) == len(set(names))
     assert set(names) == {t.name for t in intent_tools.INTENT_TOOLS} | {

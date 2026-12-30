@@ -105,10 +105,10 @@
 ### R4 测试与清理
 
 - 单测：
-  - `tests/unit/test_param_profile_resolve.py`：覆盖「实例覆盖 > 策略 > 空」三档 + `api_id=None` 返回空 + WARNING；
-  - `tests/unit/test_param_profile_crud.py`：策略 save/clone/delete/bind/overrides 的原子性与唯一键冲突；
-  - `tests/unit/test_param_profile_migration.py`：迁移幂等、dry-run、`apis` 跨库跳过回填、回滚；
-  - 回归：`tests/unit/test_int1756_api_id_scope.py`、`tests/unit/test_int1757_api_id_call_sites.py`。
+  - `tests/unit/algorithm/test_param_profile_resolve.py`：覆盖「实例覆盖 > 策略 > 空」三档 + `api_id=None` 返回空 + WARNING；
+  - `tests/unit/algorithm/test_param_profile_crud.py`：策略 save/clone/delete/bind/overrides 的原子性与唯一键冲突；
+  - `tests/unit/migration/test_param_profile_migration.py`：迁移幂等、dry-run、`apis` 跨库跳过回填、回滚；
+  - 回归：`tests/unit/algorithm/test_int1756_api_id_scope.py`、`tests/unit/algorithm/test_int1757_api_id_call_sites.py`。
 - 清理死代码：`api_gateway/application/services/algorithm/algorithm_common.py:61-70`（按 `param_type == 'device'/'api'` 分类，实际 `param_type` 是值类型，全仓无引用）。
 
 ### R5 策略整份保存的字段语义（INT-2268 写死）

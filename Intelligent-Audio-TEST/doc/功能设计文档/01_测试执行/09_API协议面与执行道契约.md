@@ -243,7 +243,7 @@ def route_executor(self, lane): ...  # lane 非法 → ValueError
 | `domain/entities/api.py:146` | `device_type` 字段 | **废弃**，加两新字段 |
 | `infrastructure/persistence/api_test_repository.py:82,279,334-360` | 读/建/列表 | **改**：两新列；列表加过滤 |
 | `infrastructure/adapters/registry.py:515-536` | `infer_protocol` 三来源 | **改**：只读 `protocol` 列 |
-| `domain/repositories/acl/audio_render_acl_repository.py:71-85` | `route_render_mode(device_type, stream)` | **改**：形参改 `streaming: bool`（`true→'stream'`，`false→'file'`，physical 拒绝不变）；现无业务调用方、仅单测 `tests/unit/test_int67_render_acl.py` 与 `tests/integration/test_int67_render_dual_end_smoke.py` 引用，同步改单测 |
+| `domain/repositories/acl/audio_render_acl_repository.py:71-85` | `route_render_mode(device_type, stream)` | **改**：形参改 `streaming: bool`（`true→'stream'`，`false→'file'`，physical 拒绝不变）；现无业务调用方、仅单测 `tests/unit/audio/test_int67_render_acl.py` 与 `tests/integration/test_int67_render_dual_end_smoke.py` 引用，同步改单测 |
 | `core/realtime_session_executor.py:4`、`core/api_test_service.py:100-140`、`interfaces/grpc/servicers.py:120-129`、`application/commands/api_test_commands.py:24-30`、`application/handlers/command_handlers.py:82-92` | `device_type` 透传（亲和令牌） | **不改**（只改注释语义） |
 | `security/`、`audio` 渲染调用 | 无 `device_type` 依赖 | **不改** |
 
@@ -401,7 +401,7 @@ def route_executor(self, lane): ...  # lane 非法 → ValueError
 | `report_service/application/services/benchmark_ranking_service.py` | 按 `streaming` 派生被测主体类型 |
 | `scripts/migrations/202610/add_api_protocol_streaming_int1798.py` | 新增迁移 |
 | `docker/db_bootstrap_entrypoint.py` | `BOOTSTRAP_STEPS` 在 INT-1741 之前插入本迁移 |
-| 单测 | 新增道映射、可用矩阵、迁移映射、单道断言；改 `tests/unit/test_int67_render_acl.py`、`tests/integration/test_int67_render_dual_end_smoke.py` |
+| 单测 | 新增道映射、可用矩阵、迁移映射、单道断言；改 `tests/unit/audio/test_int67_render_acl.py`、`tests/integration/test_int67_render_dual_end_smoke.py` |
 
 ### 5.2 明确不动
 
@@ -423,7 +423,7 @@ def route_executor(self, lane): ...  # lane 非法 → ValueError
 8. **单道**：任务内混选流式与非流式 API → 任务创建 400；绕过校验直接构造数据 → 执行用例失败且原因写明「同一任务内 API 流式性不一致」。
 9. **动态加用例**：向流式 API 任务动态加用例 → `task_case_relations.device_type='websocket_api'`；ACL 失败 → 400 且不落行。
 10. **报告**：新生成报告 `summary.apis[].protocol/streaming` 存在；benchmark 排行被测主体类型按 `streaming` 得 `websocket_api`/`http_api`。
-11. **回归**：A0 §3.7 第 6 条清单（`tests/unit/test_int511_api_http_ws.py`、`tests/unit/test_int123_round_output_normalization.py` + 各 1 张存量 HTTP/WS 用例结果逐字段 diff 为空）。
+11. **回归**：A0 §3.7 第 6 条清单（`tests/unit/api_test/test_int511_api_http_ws.py`、`tests/unit/evaluation/test_int123_round_output_normalization.py` + 各 1 张存量 HTTP/WS 用例结果逐字段 diff 为空）。
 
 ---
 
@@ -827,5 +827,5 @@ message ParseProtoResponse {
 - mock 服务：`mock_services/mock_ws_request_response_api.py`（WS 请求-响应式
   替身，`:5095`，`MOCK_WS_REQUEST_RESPONSE_API_PORT`），请求-响应语义
   （发一条 JSON → 回一条 JSON → 关闭；行为可配置）。
-- 单测：`tests/unit/test_int2079_ws_non_streaming.py`（矩阵 / CRUD / 路由 /
+- 单测：`tests/unit/realtime/test_int2079_ws_non_streaming.py`（矩阵 / CRUD / 路由 /
   注册表分发 / 请求-响应全链 / 失败收敛）。

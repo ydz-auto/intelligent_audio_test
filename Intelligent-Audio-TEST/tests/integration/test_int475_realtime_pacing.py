@@ -73,7 +73,9 @@ class ExecutorStub:
             self._outer = outer
 
         def create_multi_round_test_result(self, task_id, test_case_id, api_config_id,
-                                           algorithm_type, aggregated, success):
+                                           algorithm_type, aggregated, success,
+                                           tc_rel_id=None, reference_params=None,
+                                           rounds_detail=None, **kwargs):
             self._outer.result_calls.append({
                 'task_id': task_id, 'test_case_id': test_case_id,
                 'api_config_id': api_config_id, 'aggregated': aggregated,
@@ -166,6 +168,10 @@ def harness(rt_config, monkeypatch):
     publisher = PublisherStub()
     eval_acl = EvaluationAclStub()
     rt_executor_module._evaluation_acl = eval_acl
+    from types import SimpleNamespace as _SN
+    monkeypatch.setattr(rt_executor_module, '_algo_acl', _SN(
+        get_field_mappings=lambda *a, **k: {},
+        convert_field_values=lambda items: items))
     monkeypatch.setattr(
         AlgorithmQueryAclRepositoryImpl, 'extract_case_all_params',
         lambda self, params: {'evaluation': {}})

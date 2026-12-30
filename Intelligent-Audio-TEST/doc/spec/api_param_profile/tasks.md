@@ -43,17 +43,17 @@
 
 | # | 任务 | 文件 | 变更 | 验证 |
 |---|---|---|---|---|
-| [x] T5.1 | 解析优先级单测 | `tests/unit/test_param_profile_resolve.py`（新建） | 覆盖 / 策略 / 空三档 + `api_id=None` + WARNING | `pytest tests/unit/test_param_profile_resolve.py -q` |
-| [x] T5.2 | 策略 CRUD 单测 | `tests/unit/test_param_profile_crud.py`（新建） | save/clone/delete/bind/overrides 原子性与唯一键 | 同上 |
-| [x] T5.3 | 迁移单测 | `tests/unit/test_param_profile_migration.py`（新建） | dry-run / 幂等 / 跨库跳过 / rollback | 同上 |
-| [x] T5.4 | 回归 | `tests/unit/test_int1756_api_id_scope.py`、`test_int1757_api_id_call_sites.py` | 保持通过 | `pytest tests/unit -q -k "int1756 or int1757"` |
+| [x] T5.1 | 解析优先级单测 | `tests/unit/algorithm/test_param_profile_resolve.py`（新建） | 覆盖 / 策略 / 空三档 + `api_id=None` + WARNING | `pytest tests/unit/algorithm/test_param_profile_resolve.py -q` |
+| [x] T5.2 | 策略 CRUD 单测 | `tests/unit/algorithm/test_param_profile_crud.py`（新建） | save/clone/delete/bind/overrides 原子性与唯一键 | 同上 |
+| [x] T5.3 | 迁移单测 | `tests/unit/migration/test_param_profile_migration.py`（新建） | dry-run / 幂等 / 跨库跳过 / rollback | 同上 |
+| [x] T5.4 | 回归 | `tests/unit/algorithm/test_int1756_api_id_scope.py`、`test_int1757_api_id_call_sites.py` | 保持通过 | `pytest tests/unit -q -k "int1756 or int1757"` |
 | [x] T5.5 | 死代码清理 | `api_gateway/application/services/algorithm/algorithm_common.py:61-70` | 删除无引用的 `_serialize_algorithm` 分类逻辑 | 全仓 grep 无引用 |
 
 ## Phase 6 — 验收补齐（读路径复核后新增）
 
 | # | 任务 | 文件 | 变更 | 验证 |
 |---|---|---|---|---|
-| [x] T6.1 | 用例参数提取带 api_id | `algorithm_service/application/queries/case_parameter_queries.py` | `case_config['api_id']` → `get_api_params(api_id)` / `get_param_mapping(..., 'evaluation', api_id)`；无 api_id 时返回空且不触发 WARN | `tests/unit/test_case_params_api_scope.py` |
+| [x] T6.1 | 用例参数提取带 api_id | `algorithm_service/application/queries/case_parameter_queries.py` | `case_config['api_id']` → `get_api_params(api_id)` / `get_param_mapping(..., 'evaluation', api_id)`；无 api_id 时返回空且不触发 WARN | `tests/unit/algorithm/test_case_params_api_scope.py` |
 | [x] T6.2 | 评估提交/重评补传 api_id | `api_test_service/core/{api_session_executor,stream_session_executor,api_executor,api_result_processor,evaluation_submitter}.py`、`evaluation_service/.../reevaluation_executor.py`、`reevaluation_service._build_case_info` | `full_case_params` 携带 `api_id`（API 结果取 test_results.api_id） | 同上 + 回归 |
 | [x] T6.3 | 物理链热路径去噪 | `shared/infrastructure/base_executor/_results_mixin.py`、`_db_mixin.py`、`config_cache.get_algorithm_params` | 不再把 api params 并入 device（每用例一次 `GetApiParamsList(None)` + WARN） | `test_int1666` 调用数 8 → 10（策略 +2，与算法数无关） |
 | [x] T6.4 | 潜伏 RPC 补 api_id | `ExtractResultFields` / `GetTimelineFields` / `BuildApiRequestData`（proto + pb2 + servicer + 客户端） | `optional int32 api_id` 透传到输出声明解析；顺带修正三处 servicer 参数错位（`algorithm_type` 未传） | import 冒烟 + `HasField('api_id')` |

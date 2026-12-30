@@ -13,8 +13,8 @@
 
 | 宿主 | Skill | 工具通道 |
 |---|---|---|
-| 平台内置 Agent | 直接装载 `skills/`（L1 列表 + L2 正文 + L3 references） | 31 个意图工具（延迟加载 + `tool_search`） |
-| 外部 Claude Code / Codex 等 | `GET /api/v1/agent/skill` 下载平台包（根级 `SKILL.md` + `references/` + `assets/mcp.json`），解压即用 | `POST /api/v1/mcp`（JSON-RPC 2.0，207 个工具，1:1 映射既有 REST） |
+| 平台内置 Agent | 直接装载 `skills/`（L1 列表 + L2 正文 + L3 references） | 32 个意图工具（延迟加载 + `tool_search`） |
+| 外部 Claude Code / Codex 等 | `GET /api/v1/agent/skill` 下载平台包（根级 `SKILL.md` + `references/` + `assets/mcp.json`），解压即用 | `POST /api/v1/mcp`（JSON-RPC 2.0，208 个工具，1:1 映射既有 REST） |
 
 平台下载包与用户自定义 Skill 的导入 / 导出包**同一结构**（成员集合一致、根级
 `SKILL.md`、不套外层目录、资源只放 `references/ scripts/ assets/`），但**不承诺
@@ -50,8 +50,8 @@ Skill 只能「从内置 fork」生成 `USER` 副本。此依据同时写在 `te
 
 | 项 | 值 | 来源 |
 |---|---|---|
-| 对外 MCP 工具数 | 207 | `shared/agent_tools/mcp_registry.py` |
-| 内部意图工具数 | 31 | `shared/agent_tools/intent_tools.py` |
+| 对外 MCP 工具数 | 208 | `shared/agent_tools/mcp_registry.py` |
+| 内部意图工具数 | 32 | `shared/agent_tools/intent_tools.py` |
 | MCP 单次工具转发超时 | 60 秒 | `api_gateway/application/services/mcp/mcp_handler.py` |
 | Skill `SKILL.md` 上限 | 64 KB | `shared/skill_package.SkillPackageLimits` |
 | 单资源上限 | 512 KB | 同上 |
@@ -62,7 +62,7 @@ Skill 只能「从内置 fork」生成 `USER` 副本。此依据同时写在 `te
 
 MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 `security.rate_limit`（若开启）。
 
-## 4. 对外 MCP 工具（207 个）
+## 4. 对外 MCP 工具（208 个）
 
 ### 4.1 按域汇总
 
@@ -74,7 +74,7 @@ MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 
 | audio | 25 | 8 | `audio:convert`, `audio:delete`, `audio:folder`, `audio:read`, `audio:update`, `audio:upload` |
 | device | 37 | 12 | `device:control`, `device:create`, `device:delete`, `device:read`, `device:update` |
 | evaluation | 9 | 3 | `evaluation:category_manage`, `evaluation:dim_manage`, `evaluation:execute`, `evaluation:read`, `evaluation:share` |
-| report | 31 | 12 | `report:compare`, `report:create`, `report:delete`, `report:publish`, `report:read`, `report:share`, `report:studio:create`, `report:studio:edit`, `report:studio:export`, `report:update` |
+| report | 32 | 12 | `report:compare`, `report:create`, `report:delete`, `report:publish`, `report:read`, `report:share`, `report:studio:create`, `report:studio:edit`, `report:studio:export`, `report:update` |
 | algorithm | 44 | 16 | `algorithm:case_param_manage`, `algorithm:definition_manage`, `algorithm:group_manage`, `algorithm:param_manage`, `algorithm:read` |
 | tag | 6 | 2 | `tag:create`, `tag:delete`, `tag:read`, `tag:share`, `tag:update` |
 | group | 5 | 1 | `group:create`, `group:delete`, `group:read`, `group:share`, `group:update` |
@@ -83,7 +83,7 @@ MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 
 | benchmark | 4 | 3 | `benchmark:baseline:read`, `benchmark:ranking:compute`, `benchmark:ranking:read`, `benchmark:report:read` |
 | log | 2 | 2 | `log:read` |
 | home | 2 | 2 | `home:read` |
-| **合计** | **207** | **74** | — |
+| **合计** | **208** | **74** | — |
 
 「只读」只按 HTTP 方法判定（74 个 GET 工具）——`task_favorite` 这类
 写动作声明的是读权限，按权限码判会误标，故不采用。
@@ -295,6 +295,7 @@ MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 
 | `report_studio_get_document` | GET | 只读 | `report:read` | 获取 Report Studio 文档 |
 | `report_studio_update_document` | PUT | 写 | `report:studio:edit` | 编辑 Report Studio 文档 |
 | `report_studio_export_document` | POST | 写 | `report:studio:export` | Report Studio 导出作业 |
+| `report_studio_export_raw_report` | POST | 写 | `report:studio:export` | 导出平台原始报告（含全量用例明细） |
 | `log_list` | GET | 只读 | `log:read` | 查看测试执行日志（级别 / 模块 / 任务 / 用例 / 时间过滤） |
 | `log_stats` | GET | 只读 | `log:read` | 日志级别统计（total / debug / info / warning / error / critical） |
 | `home_stats_details` | GET | 只读 | `home:read` | 首页统计详情（用例 / 任务 / 设备 / 音频 / API / 报告 / 维度汇总） |
@@ -320,7 +321,7 @@ MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 
 | `benchmark_baselines` | Benchmark 域不在 §6.1 工具表内 |
 | `benchmark_reports` | Benchmark 域不在 §6.1 工具表内 |
 
-## 6. 内部意图工具（31 个）与外部对照
+## 6. 内部意图工具（32 个）与外部对照
 
 | 意图工具 | 风险 | 启用 | 权限 | 对应外部 MCP 工具数 |
 |---|---|---|---|---|
@@ -351,14 +352,15 @@ MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 
 | `task_run` | WRITE | 是 | `task:create`, `task:execute`, `task:merge`, `task:reextract` | 18 |
 | `spl_calibrate` | WRITE | 是 | `spl:create`, `spl:update`, `spl:delete`, `spl:test_tone`, `digital_spl:create`, `digital_spl:update`, `digital_spl:delete` | 本地能力（无外部 MCP 对应） |
 | `device_control` | DESTRUCTIVE | 是 | `device:control` | 25 |
-| `report_generate` | WRITE | 是 | `report:create`, `report:studio:create`, `report:studio:edit`, `report:studio:undo` | 12 |
+| `report_generate` | WRITE | 是 | `report:create`, `report:studio:create`, `report:studio:edit`, `report:studio:undo` | 13 |
 | `report_compare` | READ | 是 | `report:compare` | 2 |
 | `report_export` | WRITE | 是 | `report:studio:export` | 3 |
+| `report_export_raw` | WRITE | 是 | `report:studio:export` | 本地能力（无外部 MCP 对应） |
 | `driver_propose` | WRITE | 是 | `device:update` | 本地能力（无外部 MCP 对应） |
 
 归属关系的逐项理由见 `shared/agent_tools/COVERAGE.md`（由 `coverage.py` 生成，禁止手改）。
 
-## 7. 平台内置 Skill（15 个）
+## 7. 平台内置 Skill（19 个）
 
 | Skill | 版本 | 触发 / 用途（description） | allowed-tools |
 |---|---|---|---|
@@ -377,6 +379,10 @@ MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 
 | `tag-group` | 1.1.0 | 标签与用例分组口径速查：标签列表与分类归属、标签 / 分组可见性、用例分组列表 与用例数，以及经提案 + 审批执行的标签 / 分组写操作（新增、修改、删除、批量 打标与标签改名）。 触发词：标签、标签列表、标签分类、标签归属、标签可见性、批量打标、打标策略、 重命名标签、新建标签、删除标签、用例分组、分组、分组列表、分组下、分组里、 分组可见性、分组用例数、新建分组、修改分组、删除分组。 不适用：用例本身的编制与轮次配置（testcase-authoring）；音频标签的素材元数据 （audio-import）。 | `tool_search`, `platform_contract`, `tag_group_manage` |
 | `task-operations` | 1.1.0 | 任务域的查询、失败诊断与写操作：任务列表与过滤、任务详情与用例清单、实时执行 进度、用例统计与通过率、用例执行详情 / 结果、关联实验室，失败用例 + 真实错误 日志的归因和重测建议；创建 / 启动 / 停止 / 重试 / 合并 / 重提取经提案 + 审批 后执行。 触发词：任务列表、任务详情、执行进度、任务进度、任务统计、通过率、失败用例、 失败原因、任务诊断、任务诊断报告、重测建议、用例结果、任务实验室、重试任务、 合并任务、创建任务、启动任务、停止任务、重新提取、重新执行。 不适用：日志全文检索 / 日志级别统计 / 日志来源归因（log-diagnostics）、 报告与指标取数（report-studio）、音频导入与标注（audio-import）、评估维度配置 （evaluation-config）、算法参数与表单（algorithm-config）。 | `task_query`, `task_diagnose`, `task_run`, `log_diagnose`, `tool_search` |
 | `testcase-authoring` | 1.1.0 | 用例编制口径速查：用例列表与详情、轮次配置（config.rounds 的音频 / 声压 / 播放设备 / 逐轮评估维度）、评估维度挂载（逐轮与多轮整体）、用例算法参数、 轮次参考参数、导入导出状态与统计；并支持由音频标注推导用例草案（只读生成， 不落库）。用例写操作（新建、修改、复制、删除、加 / 去标签）经提案 + 审批后 执行。 触发词：用例、用例列表、用例详情、用例轮次、轮次配置、轮次参考参数、轮的参考参数、 参考参数、用例参考参数、参考参数刷新、刷新状态、用例导出、导出作业、评估维度挂载、 用例参数、用例统计、按分组、分组下的用例、分组里的用例、标注生成用例、 生成用例草案、复制用例、用例变体、新建用例、创建用例、修改用例、编辑用例、 删除用例、给用例加标签、给用例去标签。 不适用：标签字典与用例分组管理、跨用例批量打标（tag-group）；算法参数定义 （algorithm-config）；用例执行与结果（task-operations）。 | `testcase_query`, `testcase_generate`, `testcase_write`, `tool_search` |
+| `case-evaluation-analysis` | 1.0.0 | 用例评估质量结论：在单个用例评估完成后，基于维度得分、判分理由与报文， 判定低分维度、判分理由与分数矛盾、疑似误判与同类异常模式，并给出复核建议。 只做分析与建议，不改判分、不采纳/驳回复核。 触发词：评估分析、质量分析、低分原因、判分矛盾、分数与理由不一致、疑似误判、 维度异常、评估结论、AI 分析。 不适用：执行层失败归因（case-execution-analysis）、任务级汇总 （task-summary-analysis）、维度配置（evaluation-config）。 | `report_query`, `task_diagnose`, `log_diagnose`, `tool_search` |
+| `case-execution-analysis` | 1.0.0 | 用例执行层异常归因：在单个用例执行完成后，基于执行结果、算法结果与日志， 判定失败类型（超时 / 错误码 / 空响应 / 断联 / 抓取不完整 / 响应时间离群）， 给出根因线索、注意事项与下一步动作建议。只做分析与建议，不改任务、不改用例、 不触发重跑。 触发词：执行分析、失败归因、用例为什么失败、执行异常、超时分析、空响应、 断联、抓取不完整、响应时间异常、AI 分析、执行结果分析。 不适用：评估维度判分与质量结论（case-evaluation-analysis）、任务级汇总 （task-summary-analysis）、直接查询日志（log-diagnostics）。 | `task_diagnose`, `log_diagnose`, `tool_search` |
+| `report-analysis` | 1.0.0 | 报告级灵犀分析：读取任务报告/对比报告的统计数据与异常用例，输出一份自包含的 HTML 分析报告（结论、关键指标、风险与异常、行动建议），用于报告页优先展示。 只做分析与呈现，不改报告数据、不生成用例、不发起测试。 触发词：报告分析、报告总结、AI 报告、HTML 分析报告、灵犀分析、报告结论。 不适用：单用例执行失败归因（case-execution-analysis）、单用例质量结论 （case-evaluation-analysis）、任务级总结（task-summary-analysis）。 | `report_query`, `report_compare`, `task_diagnose`, `log_diagnose` |
+| `task-summary-analysis` | 1.0.0 | 任务级测试总结：在任务执行与评估全部收敛后，汇总失败分布、维度均分与趋势、 异常用例清单、复现与优化建议，输出可直接用于汇报与验收决策的结论。 只做总结与建议，不改任务、不生成/修改报告。 触发词：任务总结、任务分析、整体结论、失败分布、维度趋势、复现建议、 回归建议、测试总结、汇报结论、AI 分析。 不适用：单用例执行失败归因（case-execution-analysis）、单用例质量结论 （case-evaluation-analysis）、报告生成（report-studio）。 | `report_query`, `report_compare`, `task_diagnose`, `log_diagnose`, `tool_search` |
 
 平台下载包（`GET /api/v1/agent/skill`）以 `platform-reference` 的正文与 references 为
 底，追加「外部 Agent 接入」「只读能力」与完整工具目录；包内 Skill 名为
@@ -384,9 +390,9 @@ MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 
 
 ## 8. 对照结论（无暗能力）
 
-- 对外 MCP 207 个工具逐项都有归属结论（内部归属 198 / 仅外部 9），
+- 对外 MCP 208 个工具逐项都有归属结论（内部归属 199 / 仅外部 9），
   见 `COVERAGE.md`；
-- 内部 31 个意图工具全部在上面第 6 节列出，没有未登记的隐藏工具；
+- 内部 32 个意图工具全部在上面第 6 节列出，没有未登记的隐藏工具；
 - 对外 `tools/list` 只暴露 name / description / inputSchema，权限声明留在注册表与
   第 4 节表中，两者同源（`shared/agent_tools/mcp_registry.py`）；
 - `tests/agent_mcp` 逐项比对名称集合与 Schema / 权限，注册表新增工具而本文件未更新即失败。
@@ -419,3 +425,13 @@ MCP 端点未单独设按用户配额，沿用网关通用鉴权与系统选项 
   权限与上游状态返回。
 - 灰度切换由平台运维按 `.env` 重启网关完成，外部接入方无需改配置；被移出灰度的账号
   不会追溯取消其已创建的 run。
+
+### 9.3 能力面增量（2026-12，随代码同步）
+
+- 对外 MCP 工具 207 → **208**（新增 `report_studio_export_raw_report`：导出平台原始报告，含全量用例明细）；
+  内部意图工具 31 → **32**（新增 `report_export_raw`，WRITE，提案 + 审批后执行）；
+  归属矩阵同步为内部归属 **199** / 仅外部 9（`COVERAGE.md` 由 `coverage.py` 重新生成）。
+- 平台内置 Skill 15 → **19**（新增分析类平台 Skill：`case-evaluation-analysis`、
+  `case-execution-analysis`、`report-analysis`、`task-summary-analysis`，均只读分析与建议）。
+- `report-studio` 的 allowed-tools 增加写工具 `report_export_raw`（与 `report_generate` /
+  `report_export` 同属写提案链路）；`report-compare` 仍只声明只读工具。

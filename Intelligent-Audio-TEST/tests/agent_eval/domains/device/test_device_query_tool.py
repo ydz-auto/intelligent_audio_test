@@ -199,9 +199,10 @@ def test_spl_actions_are_agent_only_readonly_targets():
 
 
 def test_external_mcp_surface_is_unchanged():
-    # INT-2453 谱的 205 项 + INT-2461 追加的 2 个首页只读工具（home_stats_details /
-    # home_stats_summary），与 tests/unit/test_int2453_agent_tools.MCP_TOOL_COUNT 同口径
-    assert len(mcp_registry.TOOLS) == 207
+    # 工具总数冻结：INT-2453 谱 205 + INT-2461 追加 2 个首页只读 + 原始报告导出 1 个
+    # = 208（与 tests/unit/test_int2453_agent_tools.MCP_TOOL_COUNT 同口径）
+    from tests.support.agent_tool_counts import MCP_TOOL_COUNT
+    assert len(mcp_registry.TOOLS) == MCP_TOOL_COUNT
     mcp_names = {tool['name'] for tool in mcp_registry.TOOLS}
     for target in device_tools.DEVICE_SPL_TARGETS.values():
         assert target['name'] not in mcp_names

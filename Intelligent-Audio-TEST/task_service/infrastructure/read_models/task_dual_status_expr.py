@@ -11,7 +11,7 @@ reevaluate_queued/reevaluating 表达评估侧），本模块用例级 TaskCase 
   保证「徽章展示」与「筛选命中」口径严格一致。
 
 与 shared.utils.status_utils.derive_task_dual_status 逻辑严格同构
-（优先级序一致），两侧由单元测试互锁（tests/unit/test_int301_task_dual_status.py）。
+（优先级序一致），两侧由单元测试互锁（tests/unit/task/test_int301_task_dual_status.py）。
 
 评估侧优先级：evaluating（评估过渡态或存在进行中评估） > failed（执行
 未失败而评估失败） > skipped（手动停止中断评估 / 执行失败评估未发生——

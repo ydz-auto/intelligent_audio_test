@@ -192,15 +192,16 @@ describe('DimensionMutateDrawer 回填（INT-1660）', () => {
     detailStore.current = {}
     const { rerender } = render(<Harness dimension={LIST_ROW} />)
 
-    // 首次打开：详情未命中 → 列表行数据 + 空表单默认行
+    // 首次打开：详情未命中 → 列表行数据；编辑态不再兜底默认输入行（INT-2248）
     await user.click(screen.getByRole('button', { name: '编辑维度' }))
     await waitFor(() =>
       expect(screen.getByLabelText(/维度名称/)).toHaveValue(LIST_ROW.name)
     )
     await user.click(screen.getByRole('tab', { name: 'API配置' }))
     await waitFor(() =>
-      expect(screen.getByLabelText('输入参数键名 1')).toHaveValue('asr_result')
+      expect(screen.getByText('所需输入配置')).toBeInTheDocument()
     )
+    expect(screen.queryByLabelText('输入参数键名 1')).not.toBeInTheDocument()
 
     // 详情接口返回 → 抽屉 re-render（hook 返回详情对象）再同步一次全量配置
     detailStore.current = { '101': DETAIL }

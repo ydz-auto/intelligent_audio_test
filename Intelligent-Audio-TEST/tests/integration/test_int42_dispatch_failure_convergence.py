@@ -12,7 +12,7 @@ _handle_no_pending_case 判定 evaluating>0 → 死等 _wait_completion_event �
 derive_task_case_status 推导为 failed（终态）→ 主循环退出 → 任务收敛 failed。
 
 本文件验证端到端收敛与落库终态契约；兜底语义矩阵与两条失败路径的单测守卫在
-tests/unit/test_int42_dispatch_failure_evaluation_status.py。
+tests/unit/evaluation/test_int42_dispatch_failure_evaluation_status.py。
 
 已知缺陷隔离：沿用本目录 INT-35 套件的 int35_quarantine —— INT-38/39/41/43 已修复
 （探针通过、替身自动失效）；INT-40 仍在开发（backlog 卡），_emit_progress 脱管守卫

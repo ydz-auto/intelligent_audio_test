@@ -2,7 +2,7 @@
 """INT-364 实机验收：幽灵行清理 + 逐轮失败兜底 + 无维度可提交收敛
 （真实 Postgres + 进程内 gRPC mesh + 评估端点替身全链）
 
-单测（tests/unit/test_int364_reeval_ghost_rows_and_fallback.py）以 ACL 桩验证
+单测（tests/unit/evaluation/test_int364_reeval_ghost_rows_and_fallback.py）以 ACL 桩验证
 三机制语义矩阵；本文件按 INT-103/INT-120 验收同款方式补真实链路集成面：
 
 - 场景 A（验收标准#1，幽灵行）：E2E 用例每轮未配评估维度 + 顶层整体维度 +

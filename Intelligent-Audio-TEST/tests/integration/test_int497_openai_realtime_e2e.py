@@ -96,7 +96,9 @@ class ExecutorStub:
 
         def create_multi_round_test_result(self, task_id, test_case_id,
                                            api_config_id, algorithm_type,
-                                           aggregated, success, tc_rel_id=None):
+                                           aggregated, success, tc_rel_id=None,
+                                           reference_params=None,
+                                           rounds_detail=None, **kwargs):
             self._outer.result_calls.append({
                 'task_id': task_id, 'test_case_id': test_case_id,
                 'api_config_id': api_config_id, 'aggregated': aggregated,
@@ -204,6 +206,10 @@ def harness(mock_rt, audio_pcm, monkeypatch):
     publisher = PublisherStub()
     eval_acl = EvaluationAclStub()
     rt_executor_module._evaluation_acl = eval_acl
+    from types import SimpleNamespace as _SN
+    monkeypatch.setattr(rt_executor_module, '_algo_acl', _SN(
+        get_field_mappings=lambda *a, **k: {},
+        convert_field_values=lambda items: items))
 
     from api_test_service.infrastructure.acl import AlgorithmQueryAclRepositoryImpl
     monkeypatch.setattr(
@@ -218,9 +224,11 @@ def harness(mock_rt, audio_pcm, monkeypatch):
     resolve_calls = []
     original_resolve = rt_executor_module.vendor_adapter_registry.resolve
 
-    def recording_resolve(protocol, vendor=None, *, fallback=True):
+    def recording_resolve(protocol, vendor=None, *, algorithm_type=None,
+                          fallback=True):
         resolve_calls.append((protocol, vendor, fallback))
-        return original_resolve(protocol, vendor, fallback=fallback)
+        return original_resolve(protocol, vendor, algorithm_type=algorithm_type,
+                                fallback=fallback)
 
     monkeypatch.setattr(rt_executor_module.vendor_adapter_registry, 'resolve',
                         recording_resolve)
@@ -249,6 +257,7 @@ def harness(mock_rt, audio_pcm, monkeypatch):
     case_config = {'vendor_adapter': 'openai_realtime', 'rounds': [
         {'round_number': 1, 'audio_id': 1, 'spl': 65, 'query': '你好'},
         {'round_number': 2, 'audio_id': 1, 'spl': 65, 'is_interruption': True,
+         'timing': 'response',  # 新轮次计划契约：上一轮回复中播=打断轮（is_interruption 仅标注）
          'interruption_delay_ms': 50, 'original_topic': '打断话题'},
     ]}
     yield {
