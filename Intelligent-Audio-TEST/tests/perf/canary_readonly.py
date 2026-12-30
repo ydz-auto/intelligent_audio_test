@@ -7,12 +7,13 @@
   3. 静态资源缓存头：带 hash 资源是否 immutable / 压缩（br|gzip），index.html 是否 no-cache；
   4. 安全响应头现状（已知 SEC-10：缺失安全头，顺带记录，不判失败）。
 
-硬门禁（默认 fail-closed）：目标仅允许回环地址（localhost/127.0.0.1/::1），且 API
-/health.database 必须为隔离测试库 intelligent_audio_test_test。与非回环/共享库相关的显式
-开关与安全套件同口径（取值 1/true/yes/on）：
-  - SEC_ALLOW_NON_LOOPBACK：放行非回环目标；
-  - SEC_ALLOW_SHARED_STACK：放行共享业务库；
-  - ``--allow-remote``：同时放行非回环与共享库校验（并在输出/报告 target 字段标注风险）。
+硬门禁（默认 fail-closed，口径同 tests/security/stack_guard.py e11c9c481）：
+  - API /health.database 必须为隔离测试库 intelligent_audio_test_test；
+    共享业务库**永不豁免**（SEC_ALLOW_SHARED_STACK 已废止、不再读取）；
+  - host 默认仅允许本机回环地址（localhost/127.0.0.1/::1）；仅以下开关（取值
+    1/true/yes/on）可放宽 host 校验且**仅放宽 host**（数据库隔离校验仍生效）：
+    · SEC_ALLOW_NON_LOCAL_HOST：环境变量开关；
+    · ``--allow-remote``：命令行等价开关（并输出告警/在报告 target 字段标注风险）。
 
 用法（仓库根目录；隔离栈 offset 2800 示例）::
 
@@ -20,9 +21,9 @@
         --frontend http://127.0.0.1:10880 --api http://127.0.0.1:7800 \
         --report tests/ui/artifacts/qa_perf/canary.json
 
-说明：真实生产金丝雀需要**生产地址与书面授权**（脚本默认拒绝非 localhost 目标，
-需显式 --allow-remote 才放行；生产还可能需要认证/灰度头/内网出口）。本机只能做
-本地替身；本脚本只做只读探测，不触发任何写接口。
+说明：真实生产金丝雀需要**生产地址与书面授权**（脚本默认拒绝非本机目标，
+需显式 --allow-remote 或 SEC_ALLOW_NON_LOCAL_HOST 才放宽 host，且目标 /health 仍须为
+隔离测试库；生产还可能需要认证/灰度头/内网出口）。本机只能做本地替身；本脚本只做只读探测，不触发任何写接口。
 """
 import argparse
 import json
@@ -36,7 +37,10 @@ import httpx
 sys.path.insert(0, __file__.rsplit('tests', 1)[0])
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from stack_guard import assert_isolated_stack, assert_loopback, env_flag  # noqa: E402
+from stack_guard import (  # noqa: E402
+    ALLOW_NON_LOCAL_HOST_ENV, DEPRECATED_SHARED_STACK_ENV,
+    assert_isolated_stack, assert_loopback, env_flag,
+)
 
 _CLIENT = dict(timeout=10, trust_env=False, follow_redirects=False)
 SECURITY_HEADERS = (
@@ -136,30 +140,29 @@ def main():
     ap.add_argument('--frontend', default='http://localhost:15173')
     ap.add_argument('--api', default='http://localhost:15000')
     ap.add_argument('--allow-remote', action='store_true',
-                    help='显式允许远程/共享库目标：同时放行非回环与共享库校验'
-                         '（生产金丝雀需要生产地址与书面授权）')
+                    help='显式允许远程/非本机目标：仅放宽 host 校验，数据库仍必须为隔离测试库'
+                         '（共享业务库永不豁免；生产金丝雀需要生产地址与书面授权）')
     ap.add_argument('--report', default='')
     args = ap.parse_args()
     allow_remote = bool(args.allow_remote)
     if allow_remote:
-        print('[WARN][GATE] canary 已启用 --allow-remote：同时放行非回环与共享库校验；'
-              '生产/远程巡检需生产地址与书面授权，风险由操作者承担！', flush=True)
-    frontend_bypassed_non_loopback = assert_loopback(
-        args.frontend, '前端', allow_non_loopback=allow_remote)
+        print('[WARN][GATE] canary 已启用 --allow-remote：仅放宽 host 校验（数据库仍必须为隔离'
+              '测试库，共享业务库永不豁免）；生产/远程巡检需生产地址与书面授权，风险由操作者承担！',
+              flush=True)
+    frontend_bypassed_non_local = assert_loopback(
+        args.frontend, '前端', allow_non_local_host=allow_remote)
     gate_info = assert_isolated_stack(
-        args.api, 'API 网关', allow_shared=allow_remote,
-        allow_non_loopback=allow_remote)
+        args.api, 'API 网关', allow_non_local_host=allow_remote)
     report = {
         'target': {
             'frontend': args.frontend, 'api': args.api,
             'note': '本地 Docker 栈替身（非生产）；生产金丝雀需生产地址与授权',
             'allow_remote': allow_remote,
-            'bypassed_non_loopback': bool(
-                frontend_bypassed_non_loopback or gate_info.get('bypassed_non_loopback')),
-            'bypassed_shared_stack': bool(gate_info.get('bypassed_shared')),
+            'bypassed_non_local_host': bool(
+                frontend_bypassed_non_local or gate_info.get('bypassed_non_local_host')),
             'health_database': gate_info.get('database'),
-            'env_allow_shared_stack': env_flag('SEC_ALLOW_SHARED_STACK'),
-            'env_allow_non_loopback': env_flag('SEC_ALLOW_NON_LOOPBACK'),
+            'env_allow_non_local_host': env_flag(ALLOW_NON_LOCAL_HOST_ENV),
+            'deprecated_allow_shared_stack_env_ignored': env_flag(DEPRECATED_SHARED_STACK_ENV),
         },
         'api': check_api(args.api.rstrip('/')),
         'frontend': check_frontend(args.frontend.rstrip('/')),

@@ -3,8 +3,9 @@
 
 不写任何存储、不发业务请求；只量纯 CPU 路径的单次耗时。启动前仍过隔离门禁：
 --api（默认 QA_PERF_API_BASE 或 127.0.0.1:15000）指向的栈 /health.database 必须为
-intelligent_audio_test_test；开关与安全套件同口径：SEC_ALLOW_SHARED_STACK 放行共享库、
-SEC_ALLOW_NON_LOOPBACK 放行非回环（取值 1/true/yes/on，均输出告警，默认 fail-closed）。
+intelligent_audio_test_test；共享业务库永不豁免（SEC_ALLOW_SHARED_STACK 已废止、不再读取）；
+仅 SEC_ALLOW_NON_LOCAL_HOST（取值 1/true/yes/on）可放宽 host 校验且数据库隔离仍强制，
+告警；默认 fail-closed。
 用法（仓库根目录）::
 
     python tests/perf/microbench_auth.py --api http://127.0.0.1:7800 --iterations 500
