@@ -590,11 +590,22 @@ class TestSecurityStackGuard:
             G.validate_target_urls('http://localhost:15000',
                                    'https://demo.example',
                                    'http://localhost:15009', env={})
-        # 显式允许后才放行非回环
+        # scheme 仅允许 http/https
+        with pytest.raises(G.StackGuardError):
+            G.validate_target_urls('ftp://localhost:15000',
+                                   'http://localhost:15173',
+                                   'http://localhost:15009', env={})
+        # 旧开关名 SEC_ALLOW_NON_LOOPBACK 已废弃，不再放行
+        with pytest.raises(G.StackGuardError, match='回环'):
+            G.validate_target_urls('http://192.168.1.20:15000',
+                                   'http://localhost:15173',
+                                   'http://localhost:15009',
+                                   env={'SEC_ALLOW_NON_LOOPBACK': '1'})
+        # 显式 SEC_ALLOW_NON_LOCAL_HOST=1 才放行非本机
         G.validate_target_urls('http://192.168.1.20:15000',
                                'http://localhost:15173',
                                'http://localhost:15009',
-                               env={'SEC_ALLOW_NON_LOOPBACK': '1'})
+                               env={'SEC_ALLOW_NON_LOCAL_HOST': '1'})
 
     def test_health_database_requires_isolated_test_db(self):
         from tests.security import stack_guard as G
@@ -606,9 +617,18 @@ class TestSecurityStackGuard:
             with pytest.raises(G.StackGuardError,
                                match='intelligent_audio_test_test'):
                 G.validate_health_database(bad, env={})
-        # 显式风险开关才放行共享库
+        # 共享业务库永不豁免（INT-246）：SEC_ALLOW_SHARED_STACK 已废止，
+        # 即使显式设置也不能放行共享库
+        for env in ({'SEC_ALLOW_SHARED_STACK': '1'},
+                    {'SEC_ALLOW_SHARED_STACK': '1',
+                     'SEC_ALLOW_NON_LOCAL_HOST': '1'}):
+            with pytest.raises(G.StackGuardError,
+                               match='intelligent_audio_test_test'):
+                G.validate_health_database(
+                    {'database': 'intelligent_audio_test'}, env=env)
+        # 隔离库在带风险开关时仍通过
         G.validate_health_database(
-            {'database': 'intelligent_audio_test'},
+            {'database': 'intelligent_audio_test_test'},
             env={'SEC_ALLOW_SHARED_STACK': '1'})
 
     def test_validate_stack_health_checks_url_before_network(self):
@@ -655,21 +675,27 @@ class TestSecurityStackGuard:
         # 栈不可用 skip
         with pytest.raises(Skipped):
             G.guarded_stack(_FakeHelpers({}), env={})
-        # 非回环需显式 SEC_ALLOW_NON_LOOPBACK，只开共享库风险开关仍被拦
+        # 非本机需显式 SEC_ALLOW_NON_LOCAL_HOST；旧 SEC_ALLOW_NON_LOOPBACK
+        # 不再生效，只开已废止的 SEC_ALLOW_SHARED_STACK 也被拦
         non_loopback = _FakeHelpers(
             {'database': 'intelligent_audio_test_test'})
         non_loopback.GATEWAY = 'http://192.168.1.30:15000'
         with pytest.raises(Failed, match='回环'):
+            G.guarded_stack(non_loopback, env={})
+        with pytest.raises(Failed, match='回环'):
+            G.guarded_stack(non_loopback, env={'SEC_ALLOW_NON_LOOPBACK': '1'})
+        with pytest.raises(Failed, match='回环'):
             G.guarded_stack(non_loopback, env={'SEC_ALLOW_SHARED_STACK': '1'})
         assert G.guarded_stack(
-            non_loopback, env={'SEC_ALLOW_NON_LOOPBACK': '1'}) is non_loopback
-        # 两个风险开关同时显式开启才允许非回环共享库
+            non_loopback,
+            env={'SEC_ALLOW_NON_LOCAL_HOST': '1'}) is non_loopback
+        # 共享库永不豁免：即使两个开关同时设置仍失败
         only_shared = _FakeHelpers({'database': 'intelligent_audio_test'})
-        assert G.guarded_stack(
-            only_shared, env={'SEC_ALLOW_SHARED_STACK': '1'}) is only_shared
-        assert G.guarded_stack(
-            only_shared, env={'SEC_ALLOW_SHARED_STACK': '1',
-                              'SEC_ALLOW_NON_LOOPBACK': '1'}) is only_shared
+        for env in ({'SEC_ALLOW_SHARED_STACK': '1'},
+                    {'SEC_ALLOW_SHARED_STACK': '1',
+                     'SEC_ALLOW_NON_LOCAL_HOST': '1'}):
+            with pytest.raises(Failed, match='intelligent_audio_test_test'):
+                G.guarded_stack(only_shared, env=env)
 
 
 class TestTokenStoreRedisHardening:

@@ -11,6 +11,7 @@ import hmac as _hmac
 import json
 import os
 import time
+from urllib.parse import urlsplit
 
 import requests
 from cryptography.hazmat.primitives import hashes, serialization
@@ -106,6 +107,26 @@ def stack_ready() -> bool:
         return r.status_code == 200
     except Exception:  # noqa: BLE001
         return False
+
+
+def gateway_offset():
+    """由网关端口推导隔离栈 offset（base 5000 + offset）；无法推导返回 None。"""
+    try:
+        port = urlsplit(GATEWAY).port
+    except ValueError:
+        return None
+    if port is None or port < 5000:
+        return None
+    return port - 5000
+
+
+def direct_service_ports():
+    """隔离栈各直连 HTTP 服务端口（与 docker/run_stack_iso.HTTP_PORTS 同源）。"""
+    offset = gateway_offset()
+    if offset is None:
+        return None
+    return [5009 + offset, 5001 + offset, 5006 + offset, 5007 + offset,
+            5004 + offset]
 
 
 def health_doc() -> dict:
