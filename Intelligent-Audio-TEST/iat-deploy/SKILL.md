@@ -10,10 +10,11 @@ description: >-
   含构建→备份→发布→验证→回滚全流程与故障速查。
   触发词：部署、发版、上线、回滚、生产环境、15000、5700、18888、18889、执行机、反向隧道、
   ssh_tunnels、ssh_tunnels_local、隧道断了、COS 下载、音频播放、流代理、18990、/media、
-  本地缓存、audio-cache、gRPC 不通、容器 unhealthy、compose、
+  本地缓存、audio-cache、gRPC 不通、容器 unhealthy、compose、host_onestart、一键启动、
+  IAT_DEPLOY_SCHEME、直连、隧道回退、
   iat-deploy、10.0.0.9、50051/50052/50053。
   不适用：业务功能开发、接口字段查询（platform-reference）、日志检索（log-diagnostics）。
-version: 1.2.0
+version: 1.3.0
 ---
 
 # iat-deploy
@@ -196,6 +197,9 @@ python stack.py health        # HTTP /health + gRPC/基础设施 TCP
 python stack.py logs audio    # e2e/audio_agent/device（audio_agent.log / audio_agent_shim.log）
 python stack.py restart host  # 只重启宿主三件套
 python stack.py down          # 停宿主 + compose（保留数据卷）
+
+# 只看宿主三件套的一键入口（直连优先、不通才起对应方案隧道，见 §4.6）：
+python host_onestart.py
 ```
 
 - 宿主服务解释器：`D:\00_env\conda_envs\intelligent_audio_test\python.exe`
@@ -229,6 +233,8 @@ docker compose -p intelligent-audio-test -f docker/docker-compose.yml \
   -f docker/docker-compose.prod.yml -f docker/docker-compose.audio-cache.yml up -d
 # 4) 宿主三件套（--no-docker；--audio-mode real 使用真实声卡）
 python stack.py up --no-docker --audio-mode real
+#    或一键入口（直连优先/按需起方案乙隧道，见 §4.6）：
+#    python host_onestart.py
 # 5) 自检
 python stack.py health
 ```
@@ -540,6 +546,104 @@ pwsh -File ssh_tunnels_local.ps1 stop
   `curl -fsS http://172.18.0.1:5700/health` 与 `journalctl -u iat-cos-proxy -n 50`。
 - **不要**在方案乙机器上跑方案甲的 `ssh_tunnels.ps1`：它的 `-L 5433/6379` 会与本机 PG/Redis 冲突，
   `-R 10.0.0.9:50051-50053` 也不是当前机制的入口。
+
+### 4.6 宿主三件套一键启动（直连优先 + 方案甲/乙隧道隔离）
+
+仓库根 `host_onestart.py` 是本地执行器三件套（e2e / audio_agent / device）的一键入口。
+启停仍委托 `scripts/host_services/control.py`（与 `stack.py` 同款函数/顺序），不碰 compose、
+不重启线上、不改任何方案甲资产。
+
+```powershell
+python host_onestart.py                      # 默认 = start：直连优先，必要时起本方案隧道，起后健康检查
+python host_onestart.py start --audio-mode shim   # 无声卡环境影子音频（同 stack.py）
+python host_onestart.py plan                 # 只解析并打印选中的连接方案与端点，不启动
+python host_onestart.py status               # 宿主服务 PID/端口 + 隧道 + 数据面端点
+python host_onestart.py health               # 宿主三件套 + 数据面 gRPC/基础设施探测（PASS/FAIL）
+python host_onestart.py restart host         # 只重启三件套
+python host_onestart.py restart tunnel       # 只重启本方案隧道
+python host_onestart.py restart all          # 三件套 + 本方案隧道
+python host_onestart.py stop                 # 只停三件套
+python host_onestart.py stop --tunnel        # 先停三件套，再停本方案隧道脚本
+```
+
+通用参数：`--mode auto|direct|tunnel`（默认 `auto`）、`--scheme alpha|beta`、
+`--remote-env <路径>`、`--probe-timeout <秒>`、`--tunnel-timeout <秒>`。
+
+**部署口径（owner 裁定）**：
+
+1. **方案甲/乙都优先直连**：`logs/host_services/remote.env` 配
+   `IAT_CONNECT_MODE=direct` + `IAT_SERVER_HOST=<服务器地址>`，端口写服务器**实际发布端口**。
+   脚本按 `control.py` 同一口径把数据面端点（`DATABASE_URL` / `REDIS_URL` /
+   `STORAGE_SERVER_FETCH_URL` 与 `*_SERVICE_HOST` + `*_GRPC_PORT`）里的回环地址换成
+   `IAT_SERVER_HOST` 后逐个 TCP 探测；**全部可达才算直连可用，直连可用就不启动 SSH 隧道**。
+   `AUDIO_SERVICE_HOST` 与 `control.py` 一样不参与直连改写，直连执行机须在 remote.env
+   显式写服务器地址/端口；指向本机回环 `50052`（audio_agent 端口）会被判定为自环并拒绝直连。
+   若服务器 `audio_service` 只发布在 `127.0.0.1:50052`，直连探测会因该端点不可达而回退隧道，属预期。
+2. **直连不通才回退隧道**：`IAT_CONNECT_MODE=tunnel`，数据面统一 `127.0.0.1`。方案甲按
+   `ssh_tunnels.ps1` 的 `-L` 反查把服务器发布口换算成本机隧道口
+   （`5432→5433`、`50052→53052`、`15000→53000`，`53061/53067/53068/53069/53091` 不变）。
+   回退**不改写 remote.env**，只在本次启动进程内把换算后的端点注入 `control.py`；
+   下次执行仍先探测直连。
+3. **方案甲/乙隧道严格分开、不混用、不互相占端口**：
+   - 方案甲（`IAT_DEPLOY_SCHEME=alpha`，别名 `a/甲/cloud`）只选 `ssh_tunnels.ps1`，
+     本地端口 `5433 / 6379 / 53052 / 53061 / 53067 / 53068 / 53069 / 53091 / 53000`；
+   - 方案乙（`IAT_DEPLOY_SCHEME=beta`，别名 `b/乙/local`）只选 `ssh_tunnels_local.ps1`，
+     本地端口仅 `18888 / 18889`（数据面在本机主栈，保持 127.0.0.1 原端口，不走隧道换算）；
+   - 脚本启动时会解析所选隧道脚本的 `-L` 做校验：必需端口缺失或混入另一方案端口直接报错退出。
+   - 未写 `IAT_DEPLOY_SCHEME` 的推断顺序：`IAT_SERVER_HOST` 非回环 → alpha；有 Docker CLI
+     或回环主机 → beta；其余 → alpha。**建议两套方案都显式写 `IAT_DEPLOY_SCHEME`。**
+4. **红线**：`ssh_tunnels.ps1` / `ssh_tunnels_watchdog.ps1` / `scripts/host_services/ssh_tunnel.ps1`
+   / `autostart.ps1` 仍一字不改；不在方案乙机器上调用 `ssh_tunnels.ps1`，反之亦然；
+   `stop --tunnel` / `restart tunnel` 也只调用本方案脚本。注意现有两份隧道脚本的 `stop`
+   都按 `106.54.49.79` 匹配 ssh 进程（历史行为，方案甲资产不改），同机另一方案隧道在用时不执行。
+
+remote.env 直连样例（方案甲执行机；`<DB_PASSWORD>` 按实际，敏感文件不入库）：
+
+```dotenv
+IAT_DEPLOY_SCHEME=alpha
+IAT_CONNECT_MODE=direct
+IAT_SERVER_HOST=106.54.49.79
+DATABASE_URL=postgresql://intelligent_audio_test:<DB_PASSWORD>@127.0.0.1:5432/intelligent_audio_test
+REDIS_URL=redis://127.0.0.1:6379
+STORAGE_SERVER_FETCH_URL=http://127.0.0.1:15000
+TASK_SERVICE_HOST=127.0.0.1
+TASK_SERVICE_GRPC_PORT=53061
+ALGORITHM_SERVICE_HOST=127.0.0.1
+ALGORITHM_SERVICE_GRPC_PORT=53067
+REPORT_SERVICE_HOST=127.0.0.1
+REPORT_SERVICE_GRPC_PORT=53068
+AUTH_SERVICE_HOST=127.0.0.1
+AUTH_SERVICE_GRPC_PORT=53069
+EVALUATION_SERVICE_HOST=127.0.0.1
+EVALUATION_SERVICE_GRPC_PORT=53091
+AUDIO_SERVICE_HOST=106.54.49.79
+AUDIO_SERVICE_GRPC_PORT=50052
+AUDIO_AGENT_GRPC_PORT=50052
+```
+
+remote.env 直连样例（方案乙本机主栈；跨机执行机把 `IAT_SERVER_HOST` 与端口换成主栈实际地址/发布口）：
+
+```dotenv
+IAT_DEPLOY_SCHEME=beta
+IAT_CONNECT_MODE=direct
+IAT_SERVER_HOST=127.0.0.1
+DATABASE_URL=postgresql://intelligent_audio_test:<DB_PASSWORD>@127.0.0.1:5433/intelligent_audio_test
+REDIS_URL=redis://127.0.0.1:6379
+STORAGE_SERVER_FETCH_URL=http://127.0.0.1:5700
+TASK_SERVICE_HOST=127.0.0.1
+TASK_SERVICE_GRPC_PORT=53061
+ALGORITHM_SERVICE_HOST=127.0.0.1
+ALGORITHM_SERVICE_GRPC_PORT=53067
+REPORT_SERVICE_HOST=127.0.0.1
+REPORT_SERVICE_GRPC_PORT=53068
+AUTH_SERVICE_HOST=127.0.0.1
+AUTH_SERVICE_GRPC_PORT=53069
+EVALUATION_SERVICE_HOST=127.0.0.1
+EVALUATION_SERVICE_GRPC_PORT=53091
+AUDIO_SERVICE_HOST=127.0.0.1
+AUDIO_SERVICE_GRPC_PORT=53052
+AUDIO_AGENT_GRPC_PORT=50052
+```
 
 ## 5. 前端发布
 
