@@ -61,6 +61,7 @@ python docker/run_stack.py down -v --yes
 | audio_agent (gRPC-only，硬件面) | 50052（宿主进程） | — |
 | device_service (gRPC-only) | 50053 | 50053 |
 | frontend (nginx) | **8080** | 80 |
+| eval_server (dev) | 8888（`EVAL_SERVER_PORT`） | 8888 |
 | postgres | 5432 | 5432 |
 | redis | 6379 | 6379 |
 | rustfs | 9000 (S3) / 9001 (Console) | 同左 |
@@ -69,7 +70,11 @@ python docker/run_stack.py down -v --yes
 `shared/config/service_ports.py` 为唯一注册表
 （51061-51101 为 Hyper-V 排除段规避后的现役注册值）。宿主端口全部可用环境
 变量覆盖（`*_PORT`，见 `.env.dev.example`）——切换窗口期与宿主旧栈并存
-验证时，用端口覆盖拉第二套栈即可。
+验证时，用端口覆盖拉第二套栈即可。隔离栈（`docker/run_stack_iso.py`）对全部
+宿主发布口统一按 `--offset` 偏移，包括宿主口与容器内口不同的
+`AUDIO_SERVICE_PUBLISHED_PORT`（缺省 50054）与 dev 叠加层的 `EVAL_SERVER_PORT`
+（缺省 8888）；`--profile container-e2e` 以全局选项置于 `up` 之前（Docker
+Compose v5 要求），`--name` 仅接受 `^[a-z0-9][a-z0-9-]*$`（不接受下划线）。
 
 ## 运行时纪律（成员裁定口径）
 

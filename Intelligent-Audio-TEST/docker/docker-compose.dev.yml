@@ -186,7 +186,9 @@ services:
     restart: unless-stopped
     image: intelligent-audio-test-eval_server:latest
     ports:
-      - "8888:8888"
+      # 宿主发布口参数化：隔离栈按 --offset 偏移（run_stack_iso 注入 EVAL_SERVER_PORT），
+      # 缺省 8888 与现役 dev 栈兼容；容器内仍监听 8888。
+      - "${EVAL_SERVER_PORT:-8888}:8888"
     environment:
       ASR_SERVER_URL: ${ASR_SERVER_URL:-http://host.docker.internal:10095}
       ASR_TIMEOUT: "120"
