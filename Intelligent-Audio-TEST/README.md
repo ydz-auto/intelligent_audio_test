@@ -196,7 +196,7 @@ python scripts/create_all_tables.py
 | 202608 | [add_reevaluated_at.py](scripts/migrations/202608/add_reevaluated_at.py) | `test_tasks` 重新评估标记列（reevaluated_at / reevaluation_count） |
 | 202608 | [fix_audio_tags_types.py](scripts/migrations/202608/fix_audio_tags_types.py) | 修复 audio_tags 类型不一致 |
 | 202608 | [fix_partial_unique_indexes.py](scripts/migrations/202608/fix_partial_unique_indexes.py) | 修复局部唯一索引与软删除冲突 |
-| 202608 | [seed.py](scripts/seed.py) | 统一配置种子（替换原 19 个 `seed_*.py`）：RBAC / 用户 / 算法定义与参数 / 评估维度与参数 / 参数映射 / 参数策略与绑定 / 系统选项 / 实验室与设备，数据源 [seed_data.json](scripts/seed_data.json)；默认只读预览，`--apply` 执行，`--only <段>` 只跑指定段 |
+| 202608 | [seed.py](scripts/seed.py) | 统一配置种子（替换原 19 个 `seed_*.py`）：RBAC / 用户 / 算法定义与参数 / 评估维度与参数 / 参数映射 / 参数策略与绑定 / 系统选项 / 实验室与设备，数据源 [seed_data.json](scripts/seed_data.json)；按目标库列类型序列化 JSON/JSONB 列（含 system_options.value 等），默认只读预览，`--apply` 执行，`--only <段>` 只跑指定段 |
 | 202609 | [add_pass_threshold_to_eval_params.py](scripts/migrations/202609/add_pass_threshold_to_eval_params.py) | 评估参数 pass_threshold 列 |
 | 202610 | [drop_apis_api_url.py](scripts/migrations/202610/drop_apis_api_url.py) | 移除被测 API Master 入口 URL（先回填 api_endpoints 首项，后删 `apis.api_url`；INT-1361） |
 

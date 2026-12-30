@@ -6,14 +6,17 @@
 #   - 库隔离：每栈独立 compose project → 独立 postgres 数据卷（docker volume），
 #     POSTGRES_DB=intelligent_audio_test_test 覆盖后验收 gate 口径（/health
 #     database==隔离库名）原样满足（INT-597 §2 裁定：volume 独立库实例）
-#   - 端口隔离：base 全部宿主端口均经 `*_PORT` 环境变量覆盖（run_stack_iso _stack_env）
+#   - 端口隔离：base/dev 全部宿主发布端口均经 `*_PORT` 环境变量覆盖（run_stack_iso
+#     _stack_env 按 offset 统一偏移，含 AUDIO_SERVICE_PUBLISHED_PORT 与 EVAL_SERVER_PORT）
 #   - 容器名隔离：rustfs 在 base 中是固定 container_name（rustfs-server），
 #     第二/三套栈必须改名，否则 container_name 全局冲突导致 compose 拒绝起栈
 #   - 自举链：db_bootstrap 门控（base 已含），EVAL_SERVER_URL 指向本栈 mock 评估
 #     替身——维度种子指向本栈，报告链无需外部算法服务（历史端点 100.70.20.135:8888 已下线）
 #
-# 运行（见 docker/run_stack_iso.py 用法）：
-#   docker compose -p <project> -f docker/docker-compose.yml -f docker/docker-compose.iso.yml up -d
+# 运行（见 docker/run_stack_iso.py 用法；--profile 为全局选项，须置于 up 之前）：
+#   docker compose -p <project> --profile container-e2e \
+#     -f docker/docker-compose.yml -f docker/docker-compose.dev.yml \
+#     -f docker/docker-compose.iso.yml up -d
 services:
   rustfs:
     container_name: ${ISO_STACK_NAME:-intelligent-audio-test}-rustfs

@@ -34,16 +34,19 @@ intelligent_audio_test_test（SHIFT 写死、DATABASE_URL 指向共享宿主 Pos
     python docker/run_stack_iso.py ps [--name <project>]
     python docker/run_stack_iso.py down --name <project> [-v|--volumes] [--yes]
 
-项目名规则：^[a-z0-9][a-z0-9-]*$（docker compose project 约束）。
+项目名规则：^[a-z0-9][a-z0-9-]*$（docker compose project 约束，不允许下划线 _）。
 端口段：默认自动探测第一个全空段（offset 2000→14000，步长 500）；
---offset N 显式指定时所有宿主端口 = base+N（HTTP 5000-5010/8080、gRPC 50051-51069、
+--offset N 显式指定时所有宿主发布端口 = base+N（HTTP 5000-5010/8080、
+gRPC 50051-51069、数据面 audio 50054、dev eval_server 8888、
 infra 5432/6379/9000/9001；api_test_service 宿主不发布端口，容器网络内探测）。
+container-e2e profile 由 run_stack_iso 以全局选项形式传入（--profile 在 up 之前）。
 栈计划（project/offset/auth/db/端口）持久化在 logs/iso_stacks/<project>.json，
 health/smoke/env/down 从该计划恢复参数（logs/ 为 gitignored 运行产物）。
 """
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -71,10 +74,9 @@ HTTP_PORTS = {
     'AUTH_SERVICE_HTTP_PORT': 5009,
     'FRONTEND_PORT': 8080,
 }
-# 宿主可覆盖的 gRPC 端口环境变量 → base 端口
+# 宿主可覆盖的 gRPC 端口环境变量 → base 端口（容器内监听口 = 宿主发布口）
 GRPC_PORTS = {
     'E2E_TEST_GRPC_PORT': 50051,
-    'AUDIO_SERVICE_GRPC_PORT': 50052,
     'DEVICE_SERVICE_GRPC_PORT': 50053,
     'TASK_SERVICE_GRPC_PORT': 50061,
     'ALGORITHM_SERVICE_GRPC_PORT': 50067,
@@ -82,6 +84,16 @@ GRPC_PORTS = {
     'AUTH_SERVICE_GRPC_PORT': 51069,
     'EVALUATION_SERVICE_GRPC_PORT': 50091,
     'API_TEST_SERVICE_GRPC_PORT': 50071,  # api_test_service 宿主不发布端口（UC-1001）
+}
+# 宿主发布口与容器内监听口不同的服务：compose ports 映射变量 → base 宿主端口。
+# 这些端口同样必须随 offset 偏移，否则第二套栈会与现役 dev 栈的固定发布口冲突：
+#   - AUDIO_SERVICE_PUBLISHED_PORT 缺省 50054（容器内 50052；避开宿主 audio_agent）
+#   - EVAL_SERVER_PORT 缺省 8888（dev 叠加层 eval_server 宿主发布口）
+PUBLISHED_TCP_PORTS = {
+    'AUDIO_SERVICE_PUBLISHED_PORT': 50054,
+}
+PUBLISHED_HTTP_PORTS = {
+    'EVAL_SERVER_PORT': 8888,
 }
 # infra
 INFRA_PORTS = {
@@ -93,13 +105,38 @@ INFRA_PORTS = {
 # api_test_service 宿主不发布端口，探测走 compose exec 容器内 TCP
 API_TEST_CONTAINER_GRPC_PORT = 50071
 # 最大 host base 端口（gRPC 51069），偏移上限保证 base+offset <= 65535
-MAX_BASE_PORT = max([*HTTP_PORTS.values(), *GRPC_PORTS.values(), *INFRA_PORTS.values()])
+MAX_BASE_PORT = max([
+    *HTTP_PORTS.values(), *GRPC_PORTS.values(), *PUBLISHED_TCP_PORTS.values(),
+    *PUBLISHED_HTTP_PORTS.values(), *INFRA_PORTS.values(),
+])
+# Docker Compose project 名：仅小写字母、数字、连字符，首字符为字母/数字；不允许下划线
+PROJECT_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]*$')
+
+
+def project_name_error(name: str):
+    """校验 compose project 名；合法返回 None，非法返回明确提示文案。
+
+    Docker Compose 项目名只允许小写字母、数字和连字符（且首字符为字母/数字），
+    不接受下划线（``^[a-z0-9][a-z0-9-]*$``）。
+    """
+    if not name:
+        return '非法项目名：--name 不能为空（须 ^[a-z0-9][a-z0-9-]*$）'
+    if '_' in name:
+        suggestion = name.replace('_', '-')
+        return (f'非法项目名 {name!r}：Docker Compose 项目名不允许下划线 _'
+                f'（仅允许小写字母、数字和连字符 -，须匹配 ^[a-z0-9][a-z0-9-]*$）；'
+                f'请改用连字符，如 {suggestion!r}')
+    if not PROJECT_NAME_RE.fullmatch(name):
+        return (f'非法项目名 {name!r}：Docker Compose 项目名仅允许小写字母、数字和'
+                f'连字符 -（首字符须为字母或数字，不允许下划线），须匹配 '
+                f'^[a-z0-9][a-z0-9-]*$')
+    return None
 
 
 def _validate_project(name: str):
-    import re
-    if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', name):
-        sys.exit(f'[ISO-STACK] 非法项目名 {name!r}（须 ^[a-z0-9][a-z0-9-]*$）')
+    error = project_name_error(name)
+    if error:
+        sys.exit(f'[ISO-STACK] {error}')
 
 
 def _tcp_open(host: str, port: int, timeout: float = 2.0) -> bool:
@@ -141,6 +178,8 @@ def _required_host_ports(offset: int) -> list:
     ports = [b + offset for b in HTTP_PORTS.values()]
     ports += [b + offset for b in GRPC_PORTS.values()
               if b != 50071]  # api_test_service 宿主不发布端口
+    ports += [b + offset for b in PUBLISHED_TCP_PORTS.values()]
+    ports += [b + offset for b in PUBLISHED_HTTP_PORTS.values()]
     ports += [b + offset for b in INFRA_PORTS.values()]
     return sorted(set(ports))
 
@@ -181,14 +220,31 @@ def _stack_env(project: str, offset: int, auth_mode: str, db: str) -> dict:
         env[var] = str(base + offset)
     for var, base in GRPC_PORTS.items():
         env[var] = str(base + offset)
+    for var, base in PUBLISHED_TCP_PORTS.items():
+        env[var] = str(base + offset)
+    for var, base in PUBLISHED_HTTP_PORTS.items():
+        env[var] = str(base + offset)
     for var, base in INFRA_PORTS.items():
         env[var] = str(base + offset)
     return env
 
 
-def _compose(project: str, args: list, env: dict) -> int:
-    cmd = ['docker', 'compose', '-p', project,
-           '-f', COMPOSE_FILE, '-f', DEV_OVERRIDE, '-f', ISO_OVERRIDE] + args
+def _compose_command(project: str, args: list, profiles=None) -> list:
+    """拼装 docker compose 命令：--profile 等全局选项必须在子命令（up 等）之前。
+
+    Docker Compose v5 起把 ``--profile`` 当作全局选项解析，若放在 ``up`` 后
+    （``docker compose ... up -d --profile container-e2e``）会报 unknown flag。
+    """
+    cmd = ['docker', 'compose', '-p', project]
+    for profile in profiles or ():
+        cmd += ['--profile', profile]
+    cmd += ['-f', COMPOSE_FILE, '-f', DEV_OVERRIDE, '-f', ISO_OVERRIDE]
+    cmd += list(args)
+    return cmd
+
+
+def _compose(project: str, args: list, env: dict, profiles=None) -> int:
+    cmd = _compose_command(project, args, profiles=profiles)
     print(f'[ISO-STACK] {" ".join(cmd)}', flush=True)
     return subprocess.run(cmd, env=env).returncode
 
@@ -288,7 +344,8 @@ def cmd_up(args):
           f'postgres=:{5432 + offset} db={ISOLATED_TEST_DB_NAME} auth={args.auth_mode}',
           flush=True)
     build_args = [] if args.no_build else ['--build']
-    rc = _compose(project, ['up', '-d', '--profile', 'container-e2e'] + build_args, env)
+    rc = _compose(project, ['up', '-d'] + build_args, env,
+                  profiles=('container-e2e',))
     if rc != 0:
         sys.exit('[ISO-STACK] compose up 失败（见上；端口冲突不清理、交执行者处置）')
     _save_plan(project, offset, args.auth_mode, ISOLATED_TEST_DB_NAME,
@@ -327,6 +384,12 @@ def _health_check(project: str, env: dict, quiet: bool = False) -> bool:
             continue
         host = int(env[var])
         checks.append((f'{var} :{host}', lambda p=host: _tcp_open('127.0.0.1', p)))
+    for var, base in PUBLISHED_TCP_PORTS.items():
+        host = int(env[var])
+        checks.append((f'{var} :{host}', lambda p=host: _tcp_open('127.0.0.1', p)))
+    for var, base in PUBLISHED_HTTP_PORTS.items():
+        host = int(env[var])
+        checks.append((f'{var} :{host}', lambda p=host: _http_health(p)))
     checks.append((f'api_test gRPC :{API_TEST_CONTAINER_GRPC_PORT}(容器内)',
                    lambda: _compose_exec_tcp(project, 'api_test_service',
                                              API_TEST_CONTAINER_GRPC_PORT, env)))
@@ -433,7 +496,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
 
     p_up = sub.add_parser('up', help='起一套隔离栈（默认自动探测空闲端口段并 --build）')
-    p_up.add_argument('--name', required=True, help='compose project 名（^[a-z0-9][a-z0-9-]*$）')
+    p_up.add_argument('--name', required=True, help='compose project 名（^[a-z0-9][a-z0-9-]*$，不允许下划线）')
     p_up.add_argument('--offset', type=int, default=None, help='端口段整体偏移（缺省自动探测）')
     p_up.add_argument('--auth-mode', default='dev', choices=['off', 'dev'],
                       help='认证模式（dev=表单登录，off=免认证）；缺省 dev')
@@ -469,6 +532,8 @@ def main():
     p_down.set_defaults(func=cmd_down)
 
     args = parser.parse_args()
+    # 所有子命令统一校验 --name（避免 health/down 等绕过，导致越界路径或 compose 报错）
+    _validate_project(args.name)
     sys.exit(args.func(args))
 
 

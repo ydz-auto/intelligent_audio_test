@@ -14,6 +14,8 @@
   - 脱敏列（users 密码哈希 / 邮箱 / oauth_*、apis.meta / api_endpoints）**只在
     INSERT 时写**，UPDATE 时不动 —— 重跑不会抹掉库里已有的真实凭据。
   - 全程单事务，任一步失败整体回滚。
+  - JSON/JSONB 列按目标库列类型统一 json.dumps 序列化写入（psycopg2 不适配
+    dict/list，bool/int 直传 JSON 列会报 DatatypeMismatch）；普通列按原类型写入。
 
 用法：
     python scripts/seed.py                        # 预览（只读，不写库）
@@ -153,6 +155,26 @@ def table_columns(cur, table):
     return {name: nullable == 'YES' for name, nullable in cur.fetchall()}
 
 
+def table_json_columns(cur, table):
+    """目标库该表的 JSON/JSONB 列名集合（缺表或无 JSON 列返回空 set）。"""
+    cur.execute(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema = %s AND table_name = %s "
+        "AND data_type IN ('json', 'jsonb')", (SCHEMA, table))
+    return {row[0] for row in cur.fetchall()}
+
+
+def encode_value(value, is_json_column):
+    """按目标列类型编码写入值。
+
+    JSON/JSONB 列：None 保持 SQL NULL，其余一律 json.dumps（bool → true/false、
+    int → 数字、str → JSON 字符串、dict/list → JSON 对象/数组）；普通列原样返回。
+    """
+    if value is None or not is_json_column:
+        return value
+    return json.dumps(value, ensure_ascii=False)
+
+
 def order_rows(spec, rows):
     """自引用表按层级排序，保证父行先处理。"""
     if not spec.self_parent:
@@ -256,6 +278,7 @@ def run(cur, data, sections, apply):
         if not cols:
             warn((spec.table, 'missing'), f'{spec.table}: 目标库缺表，整表跳过')
             continue
+        json_cols = table_json_columns(cur, spec.table)
         idmap.setdefault(spec.table, {})
         counter = stats.setdefault(spec.table, {'rows': 0, 'insert': 0, 'update': 0, 'skip': 0})
 
@@ -288,7 +311,7 @@ def run(cur, data, sections, apply):
                         val = None
                     else:
                         val = resolved
-                values[col] = val
+                values[col] = encode_value(val, col in json_cols)
             if dropped:
                 counter['skip'] += 1
                 continue

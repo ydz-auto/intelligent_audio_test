@@ -218,7 +218,7 @@ services:
     restart: unless-stopped
     mem_limit: ${EVAL_SERVER_MEM_LIMIT:-512m}
     ports:
-      - "8888:8888"
+      - "${EVAL_SERVER_PORT:-8888}:8888"
     environment:
       ASR_SERVER_URL: http://${ASR_TAILSCALE_IP}:10095
       ASR_TIMEOUT: "120"

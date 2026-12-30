@@ -98,7 +98,7 @@
 - **隔离形态**：`docker/run_stack_iso.py` 容器化隔离栈封装，每栈**独立 compose project** + **独立 postgres 数据卷**（docker volume 库隔离） + **独立端口段**（自动探测全空段） + 独立 redis / rustfs / 日志卷；`db_bootstrap` 自举（69 表 + 幂等迁移 + RBAC 种子 + dev 引导用户），base compose 以 `service_completed_successfully` 门控后端启动。
 - **与 parallel_stack.py 的关系**：parallel_stack = 宿主进程 UI 栈（6000 段，SHIFT/隔离库写死，多 run 并发必踩踏），适用于单 run 独占 6000 段的浏览器实测；run_stack_iso = docker 容器化隔离栈，每栈一个独立库实例，适用于 API 级验收/冒烟与并发多栈。浏览器 UI 实测与真机 E2E 段仍走宿主栈（容器形态 device_service 无宿主 USB 栈）。
 - **共享库隔离选择**：docker volume（独立库实例）——每栈 postgres 容器 + 项目级数据卷 = 完整独立库实例，比独立 schema 零侵入（schema 方案需改造全部 SQL/迁移）；`POSTGRES_DB=intelligent_audio_test_test` 覆盖后验收 gate 口径（`/health` database==隔离库名）原样满足，测试代码零改动；卷随 compose project 管理，`down` 保留卷复用、`down -v` 清库。
-- **端口隔离落地**：base compose 全部宿主端口经 `*_PORT` 环境变量参数化（本小节补齐——此前 §5 并存形态的「第二套 compose 栈用 `*_PORT` 覆盖」仅有文档口径、compose 未接线），隔离栈自动探测 2000 起测跳过宿主 6000 段约定段，逐端口探测全空即起、被占即拒（INT-459 纪律：起栈前探测复用、测完必 stop）。
+- **端口隔离落地**：base compose 全部宿主端口经 `*_PORT` 环境变量参数化（本小节补齐——此前 §5 并存形态的「第二套 compose 栈用 `*_PORT` 覆盖」仅有文档口径、compose 未接线），隔离栈自动探测 2000 起测跳过宿主 6000 段约定段，逐端口探测全空即起、被占即拒（INT-459 纪律：起栈前探测复用、测完必 stop）。宿主发布口与容器内口不同的端口也纳入统一偏移与探测：数据面 `AUDIO_SERVICE_PUBLISHED_PORT`（缺省 50054，避免与现役栈冲突）与 dev 叠加层 `EVAL_SERVER_PORT`（缺省 8888）；`--profile container-e2e` 按 Docker Compose v5 规则作为全局选项置于子命令前；`--name` 统一校验 `^[a-z0-9][a-z0-9-]*$`，明确拒绝含下划线项目名并提示改用 `-`。
 - **隔离栈专属增强**（`docker/docker-compose.iso.yml`）：rustfs 固定 `container_name` 跨栈冲突改名；`mock_eval_server_judge`（`docker/Dockerfile.mock_eval`）评估替身——外部算法服务 100.70.20.135:8888 不可达时，维度种子以 `EVAL_SERVER_URL` 指向本栈替身，报告链本栈内闭环。
 - **用法**（仓库根 `Intelligent-Audio-TEST/`）：
   ```

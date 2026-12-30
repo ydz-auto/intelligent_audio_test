@@ -19,7 +19,7 @@
 
 - 本地：`run_stack.py` 已自动使用 `base + dev`；手动命令要带两个 `-f`。
 - 生产：`base + prod`（命令不变）。
-- 隔离栈：`base + dev + iso`（`run_stack_iso.py` 已内置）。
+- 隔离栈：`base + dev + iso`（`run_stack_iso.py` 已内置）。全部宿主发布口按 `--offset` 统一偏移（含 `AUDIO_SERVICE_PUBLISHED_PORT` 缺省 50054、dev 叠加层 `EVAL_SERVER_PORT` 缺省 8888）；`--profile container-e2e` 以全局选项置于 `up` 之前（Docker Compose v5 要求）；`--name` 仅允许 `^[a-z0-9][a-z0-9-]*$`，不接受下划线。
 - 环境变量模板：本地 `docker/.env.dev.example`，生产 `docker/.env.prod.example`。
 - **环境变量优先级（`run_stack.py`）**：进程环境（shell 显式设置 / `stack.py --test-db`
   注入的 `POSTGRES_DB`）> `docker/.env` > 仓库根 `.env`。进程环境最高，文件不会覆盖它；
