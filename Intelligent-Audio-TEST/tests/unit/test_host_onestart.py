@@ -1,15 +1,21 @@
 # -*- coding: utf-8 -*-
-"""host_onestart.py（宿主执行器三件套一键启动）纯逻辑与编排单测。
+"""host_onestart.py（宿主执行器三件套一键启动 + 隧道分组）纯逻辑与编排单测。
 
 覆盖：
 - remote.env / 进程环境解析与方案（alpha/beta）判定；
-- 方案甲/乙隧道脚本解析、端口隔离校验（不混用、不互相占端口）；
-- 直连探测（直连优先：端点构造、可达全通过才算可用、缺主机/非法配置/自环负向）；
-- 回退隧道（直连失败才起本方案隧道，direct 端口 → 127.0.0.1 隧道口换算）；
-- 健康检查输出（宿主三件套 + 数据面端点，PASS/FAIL 与计数）；
-- 启动/重启/停止编排（直连成功不起隧道、隧道失败不拉三件套、停启顺序）；
-- CLI 贯通（--help、plan 子命令）。
+- 方案甲/乙隧道脚本只读解析、反向转发解析、端口隔离校验（不混用、不互相占端口）；
+- 隧道分组：甲 4 组（infra/grpc/media/reverse）、乙 3 组（reverse/eval/download），
+  每组独立 ssh 进程参数/标识/日志/探测判据，方案甲/乙脚本资产不被修改；
+- 直连探测（直连优先：直连全通不起任何隧道分组、缺主机/非法配置/自环负向、
+  --mode direct 不回退）；
+- 回退隧道（直连失败才起分组隧道，direct 端口 → 127.0.0.1 隧道口换算）；
+- 健康检查输出（宿主三件套 + 数据面端点 + 各隧道分组独立判据）；
+- 启动/重启/停止编排（直连成功不起隧道、分组独立失败互不短路、媒体/下载失败不拖累
+  其他组与数据面判定、停启顺序）；
+- 分组进程管理（start 幂等、stop 按标识精确停止、status 独立、watchdog 只探本组端口）；
+- CLI 贯通（--help、plan/tunnel 子命令）。
 """
+import hashlib
 import os
 import subprocess
 import sys
@@ -24,6 +30,13 @@ import host_onestart as h
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
+
+ALPHA_SCRIPT_SHA256 = (
+    '8ecff2b0deab57fc25fdfb922f13b6b55a9e0b3bc734f4645547c39ab973459a')
+BETA_SCRIPT_SHA256 = (
+    'd1e21525b8aa8b0efe9df25dea45d17fe0f1349fd45037012e726a695eb533b3')
+ALPHA_ROLES = h.TUNNEL_GROUP_ROLES['alpha']
+BETA_ROLES = h.TUNNEL_GROUP_ROLES['beta']
 
 
 # ---------------------------------------------------------------- 测试夹具
@@ -49,6 +62,21 @@ def _direct_values(**overrides):
     return values
 
 
+def _beta_tunnel_values(**overrides):
+    values = {
+        'IAT_CONNECT_MODE': 'tunnel',
+        'IAT_DEPLOY_SCHEME': 'beta',
+        'DATABASE_URL': 'postgresql://u:p@127.0.0.1:5433/db',
+        'REDIS_URL': 'redis://127.0.0.1:6379/0',
+        'STORAGE_SERVER_FETCH_URL': 'http://127.0.0.1:5700',
+        'TASK_SERVICE_GRPC_PORT': '53061',
+        'AUDIO_SERVICE_HOST': '127.0.0.1',
+        'AUDIO_SERVICE_GRPC_PORT': '53052',
+    }
+    values.update(overrides)
+    return values
+
+
 def _write_remote_env(path, values):
     lines = ['# test remote.env']
     for key, value in values.items():
@@ -67,6 +95,37 @@ def _all_open(host, port):
 
 def _all_closed(host, port):
     return False
+
+
+def _fake_process_lister(scheme='alpha', roles=None, extra=()):
+    roles = tuple(h.TUNNEL_GROUP_ROLES[scheme] if roles is None else roles)
+    items = [
+        h.TunnelProcess(
+            1000 + index,
+            f'ssh -N -o SendEnv={h.tunnel_marker(scheme, role)} '
+            'ubuntu@106.54.49.79')
+        for index, role in enumerate(roles)
+    ]
+    items.extend(extra)
+    return lambda: list(items)
+
+
+def _cmd_L(cmd):
+    args = list(cmd)
+    specs = []
+    for index, token in enumerate(args):
+        if token == '-L' and index + 1 < len(args):
+            specs.append(args[index + 1])
+    return specs
+
+
+def _cmd_R(cmd):
+    args = list(cmd)
+    specs = []
+    for index, token in enumerate(args):
+        if token == '-R' and index + 1 < len(args):
+            specs.append(args[index + 1])
+    return specs
 
 
 class _FakeControl:
@@ -178,25 +237,44 @@ class TestControlImportGuard:
 
 
 class _WaitReady:
-    def __init__(self, ready=True, missing=None, open_ports=None):
+    def __init__(self, ready=True, missing=None, open_ports=None,
+                 role_ready=None, missing_process=False):
         self.ready = ready
         self.missing = missing or []
         self.open_ports = open_ports or [5433, 6379, 53061, 53052, 53000]
+        self.role_ready = role_ready or {}
+        self.missing_process = missing_process
         self.calls = []
 
-    def __call__(self, profile):
-        self.calls.append(profile)
-        return h.TunnelWaitResult(self.ready, self.open_ports, self.missing)
+    def __call__(self, profile, role='all'):
+        self.calls.append((profile, role))
+        ready = self.role_ready.get(role, self.ready)
+        if ready:
+            ports = list(self.open_ports)
+            if role != 'all' and profile.group_spec(role).probe_ports:
+                ports = list(profile.group_spec(role).probe_ports)
+            return h.TunnelWaitResult(True, ports, [])
+        spec = profile.group_spec(role) if role != 'all' else None
+        if spec is not None and not spec.probe_ports:
+            return h.TunnelWaitResult(False, [], [], missing_process=True)
+        return h.TunnelWaitResult(False, [], self.missing,
+                                  missing_process=self.missing_process)
 
 
 class _TunnelRecorder:
-    def __init__(self, rc_map=None):
+    def __init__(self, rc_map=None, role_rc=None):
         self.calls = []
         self.rc_map = rc_map or {}
+        self.role_rc = role_rc or {}
 
-    def __call__(self, profile, action):
-        self.calls.append((profile.scheme, profile.script.name, action))
-        return self.rc_map.get(action, 0)
+    def __call__(self, profile, action, role='all'):
+        self.calls.append((profile.scheme, profile.script.name, action, role))
+        if role in self.role_rc:
+            value = self.role_rc[role]
+            if isinstance(value, dict):
+                return value.get(action, 0)
+            return value
+        return self.rc_map.get((action, role), self.rc_map.get(action, 0))
 
 
 # ---------------------------------------------------------------- remote.env 解析
@@ -272,10 +350,10 @@ class TestSchemeDetection:
             h.detect_scheme({'IAT_DEPLOY_SCHEME': 'nope'}, docker_available=False)
 
 
-# ---------------------------------------------------------------- 隧道脚本
+# ---------------------------------------------------------------- 隧道脚本与分组
 
 class TestTunnelProfiles:
-    def test_real_alpha_profile_ports(self):
+    def test_real_alpha_profile_ports_and_groups(self):
         profile = h.load_tunnel_profile('alpha')
         assert profile.script.name == 'ssh_tunnels.ps1'
         assert profile.local_ports == h.ALPHA_TUNNEL_LOCAL_PORTS
@@ -283,15 +361,89 @@ class TestTunnelProfiles:
         assert profile.reverse_port_map[5432] == 5433
         assert profile.reverse_port_map[50052] == 53052
         assert profile.reverse_port_map[15000] == 53000
+        assert profile.ssh_user == 'ubuntu'
+        assert profile.ssh_host == '106.54.49.79'
+        assert profile.role_names() == ('infra', 'grpc', 'media', 'reverse')
 
-    def test_real_beta_profile_ports(self):
+        assert profile.local_ports_for_role('infra') == {5433, 6379}
+        assert profile.probe_ports_for_role('infra') == (5433,)
+        infra_targets = {f.local_port: f.target_port
+                         for f in profile.forwards_for_role('infra')}
+        assert infra_targets == {5433: 5432, 6379: 6379}
+
+        assert profile.local_ports_for_role('grpc') == {
+            53061, 53067, 53068, 53069, 53091}
+        assert profile.probe_ports_for_role('grpc') == (53061,)
+
+        assert profile.local_ports_for_role('media') == {53000, 53052}
+        assert profile.probe_ports_for_role('media') == (53000, 53052)
+        media_targets = {f.local_port: f.target_port
+                         for f in profile.forwards_for_role('media')}
+        assert media_targets == {53000: 15000, 53052: 50052}
+
+        assert profile.forwards_for_role('reverse') == ()
+        assert profile.probe_ports_for_role('reverse') == ()
+        reverses = profile.reverses_for_role('reverse')
+        assert [(r.bind_host, r.bind_port, r.target_host, r.target_port)
+                for r in reverses] == [
+            ('10.0.0.9', 50051, '127.0.0.1', 50051),
+            ('10.0.0.9', 50052, '127.0.0.1', 50052),
+            ('10.0.0.9', 50053, '127.0.0.1', 50053),
+            ('10.0.0.9', 51071, '127.0.0.1', 51071),
+        ]
+        assert profile.isolated_ports == {53000, 53052}
+
+    def test_real_beta_profile_ports_and_groups(self):
         profile = h.load_tunnel_profile('beta')
         assert profile.script.name == 'ssh_tunnels_local.ps1'
         assert profile.local_ports == {18888, 18889}
         assert profile.probe_ports == (18888,)
+        assert profile.ssh_user == 'ubuntu'
+        assert profile.ssh_host == '106.54.49.79'
+        assert profile.role_names() == ('reverse', 'eval', 'download')
+
+        assert profile.forwards_for_role('reverse') == ()
+        assert profile.probe_ports_for_role('reverse') == ()
+        reverses = profile.reverses_for_role('reverse')
+        assert [(r.bind_host, r.bind_port, r.target_host, r.target_port)
+                for r in reverses] == [
+            ('172.18.0.1', 5700, '127.0.0.1', 5700),
+            ('172.18.0.1', 6379, '127.0.0.1', 6379),
+            ('127.0.0.1', 15000, '127.0.0.1', 5700),
+        ]
+
+        assert profile.local_ports_for_role('eval') == {18888}
+        assert profile.probe_ports_for_role('eval') == (18888,)
+        eval_forwards = profile.forwards_for_role('eval')
+        assert [(f.local_port, f.target_port) for f in eval_forwards] == [
+            (18888, 8888)]
+
+        assert profile.local_ports_for_role('download') == {18889}
+        assert profile.probe_ports_for_role('download') == (18889,)
+        download_forwards = profile.forwards_for_role('download')
+        assert [(f.local_port, f.target_host, f.target_port)
+                for f in download_forwards] == [
+            (18889, '127.0.0.1', 18889)]
+        assert profile.isolated_ports == {18889}
 
     def test_alpha_beta_local_ports_disjoint(self):
         assert h.ALPHA_TUNNEL_LOCAL_PORTS.isdisjoint(h.BETA_TUNNEL_LOCAL_PORTS)
+
+    def test_groups_partition_scheme_ports_and_download_ports_never_mixed(self):
+        alpha = h.load_tunnel_profile('alpha')
+        beta = h.load_tunnel_profile('beta')
+        alpha_group_ports = set().union(
+            *(spec.local_ports for spec in h.ALPHA_TUNNEL_GROUPS))
+        beta_group_ports = set().union(
+            *(spec.local_ports for spec in h.BETA_TUNNEL_GROUPS))
+        assert alpha_group_ports == set(h.ALPHA_TUNNEL_LOCAL_PORTS)
+        assert beta_group_ports == set(h.BETA_TUNNEL_LOCAL_PORTS)
+        # 甲媒体/下载组（53000/53052）与乙下载组（18889）互不混用
+        assert alpha.local_ports_for_role('media').isdisjoint(
+            beta.local_ports_for_role('download'))
+        assert alpha.local_ports_for_role('media').isdisjoint(
+            beta.local_ports_for_role('eval'))
+        assert beta.local_ports_for_role('download') == {18889}
 
     def test_parse_four_part_forward_bind(self):
         text = "$Forwards = @('-L', '127.0.0.1:18888:127.0.0.1:8888')"
@@ -299,12 +451,34 @@ class TestTunnelProfiles:
         assert forwards == [h.Forward('127.0.0.1', 18888, '127.0.0.1', 8888)]
 
     def test_parse_ignores_commented_forward(self):
-        text = "# '-L', '18888:127.0.0.1:8888'\n$Forwards = @('-L', '18889:127.0.0.1:8889')"
+        text = "# '-L', '18888:127.0.0.1:8888'\n$Forwards = @('-L', '18889:127.0.0.1:18889')"
         assert [f.local_port for f in h.parse_tunnel_forwards(text)] == [18889]
 
     def test_parse_invalid_forward_raises(self):
         with pytest.raises(h.OnestartError):
             h.parse_tunnel_forwards("'-L', 'bad-spec'")
+
+    def test_parse_reverses_expands_script_variables(self):
+        text = (
+            "$SshHost = '106.54.49.79'\n"
+            "$SshUser = 'ubuntu'\n"
+            "$ReverseBind = '172.18.0.1'\n"
+            "$Reverses = @(\n"
+            "  '-R', \"${ReverseBind}:5700:127.0.0.1:5700\",\n"
+            "  '-R', '127.0.0.1:15000:127.0.0.1:5700'\n"
+            ")\n")
+        reverses = h.parse_tunnel_reverses(text)
+        assert [(r.bind_host, r.bind_port, r.target_host, r.target_port)
+                for r in reverses] == [
+            ('172.18.0.1', 5700, '127.0.0.1', 5700),
+            ('127.0.0.1', 15000, '127.0.0.1', 5700),
+        ]
+
+    def test_parse_reverses_undefined_variable_raises(self):
+        text = "$Reverses = @('-R', \"${MissingBind}:5700:127.0.0.1:5700\")"
+        with pytest.raises(h.OnestartError) as exc:
+            h.parse_tunnel_reverses(text)
+        assert 'MissingBind' in str(exc.value)
 
     def test_alpha_profile_rejects_beta_port_mix(self):
         forwards = list(h.load_tunnel_profile('alpha').forwards)
@@ -327,6 +501,13 @@ class TestTunnelProfiles:
             h.validate_tunnel_profile('alpha', forwards)
         assert '53052' in str(exc.value)
 
+    def test_validate_rejects_ungrouped_forward_port(self):
+        forwards = list(h.load_tunnel_profile('alpha').forwards)
+        forwards.append(h.Forward('127.0.0.1', 59999, '127.0.0.1', 59999))
+        with pytest.raises(h.OnestartError) as exc:
+            h.validate_tunnel_profile('alpha', forwards)
+        assert '59999' in str(exc.value)
+
     def test_missing_script_raises(self, tmp_path):
         with pytest.raises(h.OnestartError):
             h.load_tunnel_profile('alpha', repo=tmp_path)
@@ -339,6 +520,123 @@ class TestTunnelProfiles:
         ]
         with pytest.raises(h.OnestartError):
             h.validate_tunnel_profile('beta', forwards)
+
+    def test_tunnel_scripts_retained_unmodified(self):
+        """方案甲/乙隧道脚本仅作解析模板，本轮不修改（甲为红线资产）。"""
+        alpha_text = (h.REPO / 'ssh_tunnels.ps1').read_text(
+            encoding='utf-8').replace('\r\n', '\n')
+        beta_text = (h.REPO / 'ssh_tunnels_local.ps1').read_text(
+            encoding='utf-8').replace('\r\n', '\n')
+        assert hashlib.sha256(alpha_text.encode()).hexdigest() == ALPHA_SCRIPT_SHA256
+        assert hashlib.sha256(beta_text.encode()).hexdigest() == BETA_SCRIPT_SHA256
+
+
+# ---------------------------------------------------------------- 分组 ssh 启动参数
+
+class TestTunnelLaunchSpecs:
+    @pytest.mark.parametrize('scheme,role,expect_ports,expect_reverses', [
+        ('alpha', 'infra', {'5433:127.0.0.1:5432', '6379:127.0.0.1:6379'}, set()),
+        ('alpha', 'grpc', {
+            '53061:127.0.0.1:53061', '53067:127.0.0.1:53067',
+            '53068:127.0.0.1:53068', '53069:127.0.0.1:53069',
+            '53091:127.0.0.1:53091'}, set()),
+        ('alpha', 'media', {
+            '53000:127.0.0.1:15000', '53052:127.0.0.1:50052'}, set()),
+        ('alpha', 'reverse', set(), {
+            '10.0.0.9:50051:127.0.0.1:50051',
+            '10.0.0.9:50052:127.0.0.1:50052',
+            '10.0.0.9:50053:127.0.0.1:50053',
+            '10.0.0.9:51071:127.0.0.1:51071'}),
+        ('beta', 'reverse', set(), {
+            '172.18.0.1:5700:127.0.0.1:5700',
+            '172.18.0.1:6379:127.0.0.1:6379',
+            '127.0.0.1:15000:127.0.0.1:5700'}),
+        ('beta', 'eval', {'18888:127.0.0.1:8888'}, set()),
+        ('beta', 'download', {'18889:127.0.0.1:18889'}, set()),
+    ])
+    def test_group_ssh_command_contains_only_own_forwards(
+            self, scheme, role, expect_ports, expect_reverses):
+        profile = h.load_tunnel_profile(scheme)
+        cmd = h.build_ssh_command(profile, role)
+        assert set(_cmd_L(cmd)) == expect_ports
+        assert set(_cmd_R(cmd)) == expect_reverses
+        assert cmd[0] == 'ssh'
+        assert f'SendEnv={h.tunnel_marker(scheme, role)}' in cmd
+        assert 'ExitOnForwardFailure=yes' in cmd
+        assert 'ubuntu@106.54.49.79' in cmd
+
+    def test_alpha_groups_never_carry_beta_ports(self):
+        profile = h.load_tunnel_profile('alpha')
+        for role in ALPHA_ROLES:
+            cmd = h.build_ssh_command(profile, role)
+            joined = ' '.join(cmd)
+            for forbidden in ('18888', '18889'):
+                assert forbidden not in joined
+        media_cmd = ' '.join(h.build_ssh_command(profile, 'media'))
+        assert '5433' not in media_cmd and '6379' not in media_cmd
+        assert '53061' not in media_cmd
+        reverse_cmd = ' '.join(h.build_ssh_command(profile, 'reverse'))
+        assert '-L' not in reverse_cmd
+        assert '-R' in reverse_cmd
+
+    def test_beta_groups_never_carry_alpha_ports(self):
+        profile = h.load_tunnel_profile('beta')
+        alpha_ports = {str(port) for port in h.ALPHA_TUNNEL_LOCAL_PORTS}
+        for role in BETA_ROLES:
+            cmd = h.build_ssh_command(profile, role)
+            # 只校验本地 -L 转发口不混入方案甲端口（乙反向绑定 172.18.0.1:6379
+            # 是服务器端监听口，按原脚本保留）
+            for port in _cmd_L(cmd):
+                local_port = port.split(':')[0]
+                assert local_port not in alpha_ports
+        download_cmd = ' '.join(h.build_ssh_command(profile, 'download'))
+        assert '18889:127.0.0.1:18889' in download_cmd
+        assert '18888' not in download_cmd
+        assert '-R' not in download_cmd
+        eval_cmd = ' '.join(h.build_ssh_command(profile, 'eval'))
+        assert '18888:127.0.0.1:8888' in eval_cmd
+        assert '18889' not in eval_cmd
+        assert '-R' not in eval_cmd
+
+    def test_markers_and_logs_are_independent_per_group(self):
+        markers = []
+        log_names = []
+        for scheme, roles in (('alpha', ALPHA_ROLES), ('beta', BETA_ROLES)):
+            profile = h.load_tunnel_profile(scheme)
+            for role in roles:
+                launch = h.build_tunnel_launch_spec(profile, role)
+                assert launch.marker == h.tunnel_marker(scheme, role)
+                assert launch.scheme == scheme and launch.role == role
+                assert launch.log_path != launch.err_log_path
+                assert launch.log_path.name.endswith(f'_{role}.log')
+                assert launch.err_log_path.name.endswith(f'_{role}.err.log')
+                markers.append(launch.marker)
+                log_names.append(launch.log_path.name)
+                if scheme == 'alpha':
+                    assert launch.log_path.name.startswith('ssh_tunnels_')
+                else:
+                    assert launch.log_path.name.startswith('ssh_tunnels_local_')
+        assert len(markers) == len(set(markers))
+        assert len(log_names) == len(set(log_names))
+
+    def test_remote_cleanup_script_and_command_cover_only_reverse_binds(self):
+        alpha = h.load_tunnel_profile('alpha')
+        script = h.build_remote_cleanup_script(alpha.reverses)
+        for bind in ('10.0.0.9:50051', '10.0.0.9:50052',
+                     '10.0.0.9:50053', '10.0.0.9:51071'):
+            assert bind in script
+        assert '127.0.0.1:5433' not in script
+        cmd = h.build_remote_cleanup_command(alpha, script)
+        assert cmd[0] == 'ssh' and 'BatchMode=yes' in cmd
+        assert 'ubuntu@106.54.49.79' in cmd
+        assert '-o' in cmd
+
+        beta = h.load_tunnel_profile('beta')
+        beta_script = h.build_remote_cleanup_script(beta.reverses)
+        assert '172.18.0.1:5700' in beta_script
+        assert '172.18.0.1:6379' in beta_script
+        assert '127.0.0.1:15000' in beta_script
+        assert '18889' not in beta_script
 
 
 # ---------------------------------------------------------------- 直连探测
@@ -465,6 +763,7 @@ class TestResolvePlan:
         assert plan.mode == 'tunnel'
         assert plan.tunnel_profile.scheme == 'alpha'
         assert plan.tunnel_profile.script.name == 'ssh_tunnels.ps1'
+        assert plan.tunnel_profile.role_names() == ALPHA_ROLES
         assert plan.runtime_values['IAT_CONNECT_MODE'] == 'tunnel'
         assert plan.server_host == ''
         addresses = {e.address for e in plan.endpoints}
@@ -500,6 +799,7 @@ class TestResolvePlan:
         assert plan.mode == 'tunnel'
         assert plan.tunnel_profile.scheme == 'beta'
         assert plan.tunnel_profile.script.name == 'ssh_tunnels_local.ps1'
+        assert plan.tunnel_profile.role_names() == BETA_ROLES
         assert plan.direct_result is not None
         assert '直连不可达' in plan.direct_result.reason
         addresses = {e.address for e in plan.endpoints}
@@ -684,6 +984,78 @@ class TestHealthOutput:
         assert t_checks[0].group == '数据面（隧道 127.0.0.1）'
         assert t_checks[0].target == '127.0.0.1:5433'
 
+    def test_collect_data_plane_checks_excludes_isolated_media_ports(self):
+        alpha_profile = h.load_tunnel_profile('alpha')
+        alpha_plan = h.ConnectPlan(
+            scheme='alpha', mode='tunnel', reason='x', server_host='',
+            endpoints=[
+                h.Endpoint('postgres', '127.0.0.1', 5433),
+                h.Endpoint('gateway', '127.0.0.1', 53000),
+                h.Endpoint('audio_service(数据面) gRPC', '127.0.0.1', 53052),
+                h.Endpoint('task_service gRPC', '127.0.0.1', 53061),
+            ],
+            runtime_values={}, tunnel_profile=alpha_profile)
+        names = [c.name for c in h.collect_data_plane_checks(alpha_plan, _all_open)]
+        assert names == ['postgres', 'task_service gRPC']
+
+        beta_profile = h.load_tunnel_profile('beta')
+        beta_plan = h.ConnectPlan(
+            scheme='beta', mode='tunnel', reason='x', server_host='',
+            endpoints=[
+                h.Endpoint('postgres', '127.0.0.1', 5433),
+                h.Endpoint('oss-download', '127.0.0.1', 18889),
+            ],
+            runtime_values={}, tunnel_profile=beta_profile)
+        names = [c.name for c in h.collect_data_plane_checks(beta_plan, _all_open)]
+        assert names == ['postgres']
+
+    def test_collect_tunnel_checks_groups_are_independent(self):
+        alpha_profile = h.load_tunnel_profile('alpha')
+        plan = h.ConnectPlan(
+            scheme='alpha', mode='tunnel', reason='x', server_host='',
+            endpoints=[], runtime_values={}, tunnel_profile=alpha_profile)
+        # 只有 media 组 53000 失败：其他组判据仍分别 PASS
+        checks = h.collect_tunnel_checks(
+            plan, lambda host, port: port != 53000, 'all',
+            process_lister=_fake_process_lister('alpha'))
+        by_group = {}
+        for check in checks:
+            by_group.setdefault(check.group, []).append(check)
+        media_group = '媒体/大流量隧道（独立进程）'
+        assert [c.ok for c in by_group[media_group]] == [False, True]
+        assert {c.name for c in by_group[media_group]} == {
+            '本组端口 53000', '本组端口 53052'}
+        for group in ('基础设施隧道（独立进程）', '业务gRPC隧道（独立进程）',
+                      '硬件面反向隧道（独立进程）'):
+            assert by_group[group] and all(c.ok for c in by_group[group])
+
+        # 反向组只看独立进程，不看本机探测端口
+        missing_reverse = h.collect_tunnel_checks(
+            plan, _all_open, 'reverse',
+            process_lister=_fake_process_lister('alpha', roles=('infra',)))
+        assert len(missing_reverse) == 1
+        assert missing_reverse[0].ok is False
+        assert '未发现独立 ssh 进程' in missing_reverse[0].detail
+
+    def test_collect_download_checks_alpha_media_and_beta_download(self):
+        alpha_profile = h.load_tunnel_profile('alpha')
+        alpha_plan = h.ConnectPlan(
+            scheme='alpha', mode='tunnel', reason='x', server_host='',
+            endpoints=[], runtime_values={}, tunnel_profile=alpha_profile)
+        alpha_checks = h.collect_download_tunnel_checks(
+            alpha_plan, lambda host, port: port == 53000)
+        assert [(c.name, c.ok) for c in alpha_checks] == [
+            ('本组端口 53000', True), ('本组端口 53052', False)]
+
+        beta_profile = h.load_tunnel_profile('beta')
+        beta_plan = h.ConnectPlan(
+            scheme='beta', mode='tunnel', reason='x', server_host='',
+            endpoints=[], runtime_values={}, tunnel_profile=beta_profile)
+        beta_checks = h.collect_download_tunnel_checks(
+            beta_plan, lambda host, port: False)
+        assert [(c.group, c.name, c.ok) for c in beta_checks] == [
+            ('音频/COS下载隧道（独立进程）', '本组端口 18889', False)]
+
     def test_probe_endpoints_marks_unreachable(self):
         endpoints = [h.Endpoint('a', '127.0.0.1', 1),
                      h.Endpoint('b', '127.0.0.1', 2)]
@@ -715,6 +1087,24 @@ class TestStartOrchestration:
         assert any('跳过 SSH 隧道' in line for line in output)
         assert any('PASS' in line for line in output)
 
+    def test_start_auto_direct_ok_never_starts_group_processes(self, tmp_path):
+        values = _direct_values()
+        values.pop('IAT_CONNECT_MODE')
+        remote = _write_remote_env(tmp_path / 'remote.env', values)
+        args = _parse('start', '--remote-env', str(remote))
+
+        def process_lister():
+            raise AssertionError('直连可用时不应查询/启动任何隧道分组进程')
+
+        fake = _FakeControl()
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=lambda _m: None, docker_available=False,
+            process_lister=process_lister)
+        assert rc == 0
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+        assert fake.CONNECT_MODE == 'direct'
+
     def test_start_direct_fail_falls_back_to_alpha_tunnel(self, tmp_path):
         remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
         args = _parse('start', '--remote-env', str(remote))
@@ -728,11 +1118,14 @@ class TestStartOrchestration:
         output = []
         rc = h.cmd_start(
             args, probe=probe, tunnel_action=tunnel, wait_ready=wait,
-            control_module=fake, printer=output.append, docker_available=False)
+            control_module=fake, printer=output.append, docker_available=False,
+            process_lister=_fake_process_lister('alpha'))
         assert rc == 0
-        assert tunnel.calls == [('alpha', 'ssh_tunnels.ps1', 'start')]
-        assert len(wait.calls) == 1
-        assert wait.calls[0].scheme == 'alpha'
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', role)
+            for role in ALPHA_ROLES
+        ]
+        assert [role for _profile, role in wait.calls] == list(ALPHA_ROLES)
         assert fake.CONNECT_MODE == 'tunnel'
         assert fake.SERVER_HOST == ''
         assert fake.REMOTE_VALUES['AUDIO_SERVICE_GRPC_PORT'] == '53052'
@@ -756,9 +1149,13 @@ class TestStartOrchestration:
             args, probe=lambda host, port: host == '127.0.0.1',
             tunnel_action=tunnel,
             wait_ready=_WaitReady(ready=True, open_ports=[18888]),
-            control_module=fake, printer=lambda _m: None, docker_available=True)
+            control_module=fake, printer=lambda _m: None, docker_available=True,
+            process_lister=_fake_process_lister('beta'))
         assert rc == 0
-        assert tunnel.calls == [('beta', 'ssh_tunnels_local.ps1', 'start')]
+        assert tunnel.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'start', role)
+            for role in BETA_ROLES
+        ]
         # 方案乙隧道不占用方案甲端口
         assert fake.REMOTE_VALUES['TASK_SERVICE_GRPC_PORT'] == '53061'
 
@@ -777,7 +1174,12 @@ class TestStartOrchestration:
         assert rc == 1
         assert fake.events == []
         assert wait.calls == []
-        assert any('隧道启动失败' in line for line in output)
+        # 每个分组都独立尝试启动，互不短路
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', role)
+            for role in ALPHA_ROLES
+        ]
+        assert any('启动失败' in line for line in output)
 
     def test_start_tunnel_not_ready_aborts_before_host_services(self, tmp_path):
         remote = _write_remote_env(
@@ -793,7 +1195,190 @@ class TestStartOrchestration:
             control_module=fake, printer=output.append, docker_available=False)
         assert rc == 1
         assert fake.events == []
-        assert any('隧道端口未就绪' in line and '5433' in line for line in output)
+        assert any('端口未就绪' in line and '5433' in line for line in output)
+
+    def test_start_alpha_media_failure_does_not_block_other_groups(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('start', '--remote-env', str(remote))
+        tunnel = _TunnelRecorder(role_rc={'media': 1})
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_closed, tunnel_action=tunnel, wait_ready=wait,
+            control_module=fake, printer=output.append, docker_available=False)
+        assert rc == 1
+        # 4 组都尝试启动；其余 3 组仍被等待并报告就绪；宿主三件套因必需组缺失不启动
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', role)
+            for role in ALPHA_ROLES
+        ]
+        assert [role for _profile, role in wait.calls] == [
+            'infra', 'grpc', 'reverse']
+        assert fake.events == []
+        text = '\n'.join(output)
+        assert '媒体/大流量隧道启动失败' in text
+        assert '基础设施隧道 已就绪' in text
+        assert '必需隧道分组未就绪: media' in text
+
+    def test_start_alpha_reverse_failure_does_not_block_host(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('start', '--remote-env', str(remote))
+        tunnel = _TunnelRecorder(role_rc={'reverse': 1})
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, tunnel_action=tunnel, wait_ready=wait,
+            control_module=fake, printer=output.append, docker_available=False,
+            process_lister=_fake_process_lister(
+                'alpha', roles=('infra', 'grpc', 'media')))
+        # 反向组独立失败：其他组已就绪，宿主三件套照常启动；总体 rc 标失败
+        assert rc == 1
+        assert [role for _profile, role in wait.calls] == [
+            'infra', 'grpc', 'media']
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+        text = '\n'.join(output)
+        assert '硬件面反向隧道启动失败' in text
+        assert '硬件面反向隧道（独立进程）' in text
+        assert '[FAIL] 独立 ssh 进程' in text
+        # 数据面与其他分组判定不受反向组失败污染
+        assert '[PASS] 本组端口 5433' in text
+        assert '[PASS] 本组端口 53000' in text
+
+    def test_start_beta_download_failure_does_not_block_host(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env', _beta_tunnel_values())
+        args = _parse('start', '--remote-env', str(remote))
+        tunnel = _TunnelRecorder(role_rc={'download': 1})
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=lambda host, port: port != 18889,
+            tunnel_action=tunnel, wait_ready=wait,
+            control_module=fake, printer=output.append, docker_available=True,
+            process_lister=_fake_process_lister(
+                'beta', roles=('reverse', 'eval')))
+        assert rc == 1
+        assert tunnel.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'start', role)
+            for role in BETA_ROLES
+        ]
+        assert [role for _profile, role in wait.calls] == ['reverse', 'eval']
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+        text = '\n'.join(output)
+        assert '音频/COS下载隧道启动失败' in text
+        assert '音频/COS下载隧道（独立进程）' in text
+        assert '[FAIL] 本组端口 18889' in text
+        # 数据面/其他分组照常通过
+        assert '[PASS] 本组端口 18888' in text
+        assert '[PASS] 独立 ssh 进程' in text
+
+    def test_start_accepts_single_group_role(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'media')
+        tunnel = _TunnelRecorder()
+        wait = _WaitReady()
+        fake = _FakeControl()
+        rc = h.cmd_start(
+            args, probe=_all_open, tunnel_action=tunnel, wait_ready=wait,
+            control_module=fake, printer=lambda _m: None, docker_available=False,
+            process_lister=_fake_process_lister('alpha'))
+        assert rc == 0
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'media')]
+        assert [role for _profile, role in wait.calls] == ['media']
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+
+    def test_start_rejects_role_not_in_scheme(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')
+        output = []
+        fake = _FakeControl()
+        rc = h.cmd_start(
+            args, probe=_all_open, tunnel_action=_TunnelRecorder(),
+            wait_ready=_WaitReady(), control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 1
+        assert fake.events == []
+        assert any('无隧道分组' in line for line in output)
+
+    def test_start_non_required_role_still_requires_all_required_groups(
+            self, tmp_path):
+        """P3：start --tunnel-role 选了非必需子集，也不得在必需组未就绪时起三件套。"""
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'reverse')
+        tunnel = _TunnelRecorder()
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_closed, tunnel_action=tunnel, wait_ready=wait,
+            control_module=fake, printer=output.append, docker_available=False)
+        assert rc == 1
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'reverse')]
+        assert [role for _profile, role in wait.calls] == ['reverse']
+        assert fake.events == []
+        text = '\n'.join(output)
+        assert '必需隧道分组未就绪: infra, grpc, media' in text
+        assert '跳过宿主三件套' in text
+
+    def test_start_non_required_role_proceeds_when_required_groups_ready(
+            self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'reverse')
+        tunnel = _TunnelRecorder()
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        # 必需组探测口（infra 5433 / grpc 53061 / media 53000+53052）与宿主三件套端口可达
+        ready_ports = {5433, 53061, 53000, 53052, 5002, 50051, 50052, 50053}
+        rc = h.cmd_start(
+            args,
+            probe=lambda host, port: port in ready_ports,
+            tunnel_action=tunnel, wait_ready=wait, control_module=fake,
+            printer=output.append, docker_available=False,
+            process_lister=_fake_process_lister('alpha'))
+        assert rc == 0
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'reverse')]
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+
+    def test_start_beta_download_only_still_requires_eval_group(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env', _beta_tunnel_values())
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')
+        tunnel = _TunnelRecorder()
+        wait = _WaitReady()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_closed, tunnel_action=tunnel, wait_ready=wait,
+            control_module=fake, printer=output.append, docker_available=True)
+        assert rc == 1
+        assert tunnel.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'start', 'download')]
+        assert fake.events == []
+        assert '必需隧道分组未就绪: eval' in '\n'.join(output)
 
     def test_start_audio_failure_stops_before_e2e(self, tmp_path):
         remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
@@ -815,7 +1400,6 @@ class TestStartOrchestration:
             # 直连探测全部可达，但健康检查时 device 端口不可达
             return port != 50053
 
-        # 直连探测阶段 device 端口不在数据面端点里；直接让 host 端口失败
         output = []
         rc = h.cmd_start(
             args, probe=probe, tunnel_action=_TunnelRecorder(),
@@ -887,6 +1471,8 @@ class TestStatusHealthStopRestart:
         assert 'scheme=alpha mode=tunnel' in text
         assert 'ssh_tunnels.ps1' in text
         assert '127.0.0.1:5433' in text
+        assert '分组 infra' in text and '分组 media' in text
+        assert '分组 reverse' in text
 
     def test_health_all_pass_and_fail(self, tmp_path):
         remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
@@ -915,6 +1501,63 @@ class TestStatusHealthStopRestart:
         assert '[FAIL]' in text3
         assert 'device_service' in text3
 
+    def test_health_tunnel_groups_report_independently(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('health', '--remote-env', str(remote))
+        output = []
+        # 仅媒体组 53000 失败；数据面（排除 53000/53052）与其他分组仍 PASS
+        rc = h.cmd_health(
+            args, probe=lambda host, port: port != 53000,
+            control_module=_FakeControl(), printer=output.append,
+            docker_available=False,
+            process_lister=_fake_process_lister('alpha'))
+        assert rc == 1
+        text = '\n'.join(output)
+        lines = text.splitlines()
+        # 数据面端点组不再包含 gateway/audio_service（媒体分组独立判据）
+        assert 'gateway' not in text
+        assert 'audio_service(数据面)' not in text
+        media_index = next(i for i, line in enumerate(lines)
+                           if '媒体/大流量隧道（独立进程）' in line)
+        media_log = '\n'.join(lines[media_index:media_index + 4])
+        assert '[FAIL] 本组端口 53000' in media_log
+        assert '[PASS] 本组端口 53052' in media_log
+        infra_index = next(i for i, line in enumerate(lines)
+                           if '基础设施隧道（独立进程）' in line)
+        infra_log = '\n'.join(lines[infra_index:infra_index + 3])
+        assert '[FAIL]' not in infra_log
+        assert '[PASS] 本组端口 5433' in infra_log
+        # 反向组进程存活判据 PASS
+        assert '硬件面反向隧道（独立进程）' in text
+        assert '[PASS] 独立 ssh 进程' in text
+
+    def test_health_reverse_failure_does_not_affect_other_groups(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('health', '--remote-env', str(remote))
+        output = []
+        rc = h.cmd_health(
+            args, probe=_all_open, control_module=_FakeControl(),
+            printer=output.append, docker_available=False,
+            process_lister=_fake_process_lister(
+                'alpha', roles=('infra', 'grpc', 'media')))
+        assert rc == 1
+        text = '\n'.join(output)
+        assert '[FAIL] 独立 ssh 进程' in text
+        lines = text.splitlines()
+        infra_index = next(i for i, line in enumerate(lines)
+                           if '基础设施隧道（独立进程）' in line)
+        assert '[PASS] 本组端口 5433' in '\n'.join(
+            lines[infra_index:infra_index + 3])
+        media_index = next(i for i, line in enumerate(lines)
+                           if '媒体/大流量隧道（独立进程）' in line)
+        media_log = '\n'.join(lines[media_index:media_index + 4])
+        assert '[FAIL]' not in media_log
+        assert '[PASS] 本组端口 53000' in media_log
+
     def test_status_direct_shows_host_and_data_plane(self, tmp_path):
         remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
         args = _parse('status', '--remote-env', str(remote))
@@ -931,6 +1574,80 @@ class TestStatusHealthStopRestart:
         assert 'e2e_test_service' in text and 'UP' in text
         assert '[PASS]' in text
 
+    def test_start_direct_inapplicable_tunnel_role_prints_hint_not_error(
+            self, tmp_path):
+        """P3：direct 模式下传入不适用当前方案的 --tunnel-role 只提示不报错。"""
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('start', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')  # download 属于方案乙
+        tunnel = _TunnelRecorder()
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, tunnel_action=tunnel,
+            wait_ready=_WaitReady(), control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        assert tunnel.calls == []
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+        text = '\n'.join(output)
+        assert '[warn]' in text
+        assert 'download' in text and '不适用于方案 alpha' in text
+        assert '[fail]' not in text
+        assert '直连可用：不启动 SSH 隧道' in text
+
+    def test_direct_valid_role_prints_skip_hint_without_error(self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('health', '--remote-env', str(remote),
+                      '--tunnel-role', 'media')
+        output = []
+        rc = h.cmd_health(
+            args, probe=_all_open, control_module=_FakeControl(),
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        text = '\n'.join(output)
+        assert '无需操作隧道分组 media' in text
+        assert '[fail]' not in text
+
+    def test_health_direct_inapplicable_role_prints_hint(self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('health', '--remote-env', str(remote),
+                      '--tunnel-role', 'eval')  # eval 属于方案乙
+        output = []
+        rc = h.cmd_health(
+            args, probe=_all_open, control_module=_FakeControl(),
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        text = '\n'.join(output)
+        assert '[warn]' in text and '不适用于方案 alpha' in text
+        assert '[fail]' not in text
+
+    def test_status_and_tunnel_direct_inapplicable_role_prints_hint(
+            self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        status_args = _parse('status', '--remote-env', str(remote),
+                             '--tunnel-role', 'reverse')
+        status_output = []
+        rc = h.cmd_status(
+            status_args, probe=_all_open, tunnel_action=_TunnelRecorder(),
+            control_module=_FakeControl(), printer=status_output.append,
+            docker_available=False)
+        assert rc == 0
+        assert '无需操作隧道分组 reverse' in '\n'.join(status_output)
+
+        tunnel_args = _parse('tunnel', 'start', '--remote-env', str(remote),
+                             '--tunnel-role', 'download')
+        tunnel_output = []
+        recorder = _TunnelRecorder()
+        rc2 = h.cmd_tunnel(
+            tunnel_args, probe=_all_open, tunnel_action=recorder,
+            printer=tunnel_output.append, docker_available=False)
+        assert rc2 == 0
+        assert recorder.calls == []
+        text = '\n'.join(tunnel_output)
+        assert '[warn]' in text and '不适用于方案 alpha' in text
+        assert '[fail]' not in text
+
     def test_status_tunnel_runs_tunnel_status(self, tmp_path):
         remote = _write_remote_env(
             tmp_path / 'remote.env',
@@ -943,7 +1660,26 @@ class TestStatusHealthStopRestart:
             control_module=_FakeControl(), printer=output.append,
             docker_available=False)
         assert rc == 0
-        assert tunnel.calls == [('alpha', 'ssh_tunnels.ps1', 'status')]
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'status', role)
+            for role in ALPHA_ROLES
+        ]
+        assert '隧道分组（独立进程）' in '\n'.join(output)
+
+    def test_status_single_role_only_reports_selected_group(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env', _beta_tunnel_values())
+        args = _parse('status', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')
+        tunnel = _TunnelRecorder()
+        output = []
+        rc = h.cmd_status(
+            args, probe=_all_open, tunnel_action=tunnel,
+            control_module=_FakeControl(), printer=output.append,
+            docker_available=True)
+        assert rc == 0
+        assert tunnel.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'status', 'download')]
 
     def test_stop_host_only_by_default(self, tmp_path):
         remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
@@ -956,7 +1692,7 @@ class TestStatusHealthStopRestart:
         assert fake.events == ['stop:e2e', 'stop:audio', 'stop:device']
         assert tunnel.calls == []
 
-    def test_stop_with_tunnel_uses_scheme_script_after_hosts(self, tmp_path):
+    def test_stop_with_tunnel_stops_scheme_groups_after_hosts(self, tmp_path):
         values = _direct_values(IAT_DEPLOY_SCHEME='beta')
         remote = _write_remote_env(tmp_path / 'remote.env', values)
         args = _parse('stop', '--tunnel', '--remote-env', str(remote))
@@ -966,7 +1702,23 @@ class TestStatusHealthStopRestart:
                         printer=lambda _m: None, docker_available=True)
         assert rc == 0
         assert fake.events == ['stop:e2e', 'stop:audio', 'stop:device']
-        assert tunnel.calls == [('beta', 'ssh_tunnels_local.ps1', 'stop')]
+        assert tunnel.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'stop', role)
+            for role in BETA_ROLES
+        ]
+
+    def test_stop_with_tunnel_role_only_stops_that_group(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env', _beta_tunnel_values())
+        args = _parse('stop', '--tunnel', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')
+        fake = _FakeControl()
+        tunnel = _TunnelRecorder()
+        rc = h.cmd_stop(args, tunnel_action=tunnel, control_module=fake,
+                        printer=lambda _m: None, docker_available=True)
+        assert rc == 0
+        assert tunnel.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'stop', 'download')]
 
     def test_restart_host_stops_then_starts_and_health(self, tmp_path):
         remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
@@ -996,7 +1748,7 @@ class TestStatusHealthStopRestart:
         assert tunnel.calls == []
         assert any('无需重启 SSH 隧道' in line for line in output)
 
-    def test_restart_tunnel_in_tunnel_mode_stop_start(self, tmp_path):
+    def test_restart_tunnel_in_tunnel_mode_stop_start_each_group(self, tmp_path):
         remote = _write_remote_env(
             tmp_path / 'remote.env',
             _direct_values(IAT_CONNECT_MODE='tunnel'))
@@ -1008,11 +1760,54 @@ class TestStatusHealthStopRestart:
             control_module=_FakeControl(), printer=lambda _m: None,
             docker_available=False)
         assert rc == 0
+        expected = []
+        for role in ALPHA_ROLES:
+            expected.append(('alpha', 'ssh_tunnels.ps1', 'stop', role))
+            expected.append(('alpha', 'ssh_tunnels.ps1', 'start', role))
+        assert tunnel.calls == expected
+        assert [role for _profile, role in wait.calls] == list(ALPHA_ROLES)
+
+    def test_restart_single_group_failure_does_not_skip_others(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('restart', 'tunnel', '--remote-env', str(remote))
+        tunnel = _TunnelRecorder(role_rc={'media': {'start': 1}})
+        wait = _WaitReady()
+        output = []
+        rc = h.cmd_restart(
+            args, probe=_all_open, tunnel_action=tunnel, wait_ready=wait,
+            control_module=_FakeControl(), printer=output.append,
+            docker_available=False)
+        assert rc == 1
         assert tunnel.calls == [
-            ('alpha', 'ssh_tunnels.ps1', 'stop'),
-            ('alpha', 'ssh_tunnels.ps1', 'start'),
+            (('alpha', 'ssh_tunnels.ps1', 'stop', role)
+             if action == 'stop' else
+             ('alpha', 'ssh_tunnels.ps1', 'start', role))
+            for role in ALPHA_ROLES for action in ('stop', 'start')
         ]
-        assert len(wait.calls) == 1
+        assert [role for _profile, role in wait.calls] == [
+            'infra', 'grpc', 'reverse']
+        assert any('媒体/大流量隧道重启失败' in line for line in output)
+
+    def test_restart_tunnel_single_role(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('restart', 'tunnel', '--remote-env', str(remote),
+                      '--tunnel-role', 'grpc')
+        tunnel = _TunnelRecorder()
+        wait = _WaitReady()
+        rc = h.cmd_restart(
+            args, probe=_all_open, tunnel_action=tunnel, wait_ready=wait,
+            control_module=_FakeControl(), printer=lambda _m: None,
+            docker_available=False)
+        assert rc == 0
+        assert tunnel.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'stop', 'grpc'),
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'grpc'),
+        ]
+        assert [role for _profile, role in wait.calls] == ['grpc']
 
     def test_restart_all_tunnel_restarts_tunnel_first(self, tmp_path):
         remote = _write_remote_env(
@@ -1023,17 +1818,22 @@ class TestStatusHealthStopRestart:
         tunnel = _TunnelRecorder()
         rc = h.cmd_restart(
             args, probe=_all_open, tunnel_action=tunnel, wait_ready=_WaitReady(),
-            control_module=fake, printer=lambda _m: None, docker_available=False)
+            control_module=fake, printer=lambda _m: None, docker_available=False,
+            process_lister=_fake_process_lister('alpha'))
         assert rc == 0
-        assert tunnel.calls == [
-            ('alpha', 'ssh_tunnels.ps1', 'stop'),
-            ('alpha', 'ssh_tunnels.ps1', 'start'),
-        ]
+        expected = []
+        for role in ALPHA_ROLES:
+            expected.append(('alpha', 'ssh_tunnels.ps1', 'stop', role))
+        for role in ALPHA_ROLES:
+            expected.append(('alpha', 'ssh_tunnels.ps1', 'start', role))
+        assert tunnel.calls == expected
         assert fake.events == [
             'stop:e2e', 'stop:audio', 'stop:device',
             'start:device', 'start:audio', 'start:e2e',
         ]
 
+
+# ---------------------------------------------------------------- 等待与独立判据
 
 class TestTunnelWait:
     def test_wait_until_all_ports_open(self):
@@ -1060,6 +1860,469 @@ class TestTunnelWait:
         assert result.ready is False
         assert result.missing_ports == [18888]
 
+    def test_wait_role_only_probes_own_group_ports(self):
+        alpha = h.load_tunnel_profile('alpha')
+        seen = []
+
+        def probe(host, port):
+            seen.append((host, port))
+            return True
+
+        result = h.wait_tunnel_ready(
+            alpha, probe=probe, timeout=5, interval=0, role='infra',
+            clock=lambda: 0, sleep=lambda _s: None)
+        assert result.ready is True
+        assert result.open_ports == [5433]
+        assert seen == [('127.0.0.1', 5433)]  # 不探 6379，也不探其他组端口
+
+        seen.clear()
+        result = h.wait_tunnel_ready(
+            alpha, probe=probe, timeout=5, interval=0, role='media',
+            clock=lambda: 0, sleep=lambda _s: None)
+        assert result.ready is True
+        assert result.open_ports == [53000, 53052]
+        assert [port for _host, port in seen] == [53000, 53052]
+
+    def test_wait_media_ignores_and_is_not_affected_by_other_groups(self):
+        alpha = h.load_tunnel_profile('alpha')
+        result = h.wait_tunnel_ready(
+            alpha, probe=lambda host, port: port in (53000, 53052),
+            timeout=5, interval=0, role='media',
+            clock=lambda: 0, sleep=lambda _s: None)
+        assert result.ready is True
+        # 5433/53061 等端口都关也不影响 media 组判定
+        ticks = iter([0, 1])
+        result2 = h.wait_tunnel_ready(
+            alpha, probe=lambda host, port: port == 53000,
+            timeout=1, interval=0, role='media',
+            clock=lambda: next(ticks), sleep=lambda _s: None)
+        assert result2.ready is False
+        assert result2.missing_ports == [53052]
+
+    def test_wait_beta_download_only_probes_18889(self):
+        beta = h.load_tunnel_profile('beta')
+        seen = []
+
+        def probe(host, port):
+            seen.append(port)
+            return port == 18889
+
+        result = h.wait_tunnel_ready(
+            beta, probe=probe, timeout=5, interval=0, role='download',
+            clock=lambda: 0, sleep=lambda _s: None)
+        assert result.ready is True
+        assert result.open_ports == [18889]
+        assert seen == [18889]
+
+    def test_wait_reverse_uses_process_alive_criterion(self):
+        alpha = h.load_tunnel_profile('alpha')
+
+        def probe(host, port):
+            raise AssertionError('反向组无本机探测端口，不应 TCP 探测')
+
+        lister = _fake_process_lister('alpha', roles=('reverse',))
+        result = h.wait_tunnel_ready(
+            alpha, probe=probe, timeout=5, interval=0, role='reverse',
+            clock=lambda: 0, sleep=lambda _s: None, process_lister=lister)
+        assert result.ready is True
+        assert result.open_ports == []
+        assert result.missing_ports == []
+
+        ticks = iter([0, 0, 10])
+        result2 = h.wait_tunnel_ready(
+            alpha, probe=probe, timeout=5, interval=0, role='reverse',
+            clock=lambda: next(ticks), sleep=lambda _s: None,
+            process_lister=lambda: [])
+        assert result2.ready is False
+        assert result2.missing_process is True
+
+
+# ---------------------------------------------------------------- 分组进程管理
+
+class TestTunnelProcessManagement:
+    def test_start_role_launches_independent_ssh_process(self, tmp_path):
+        profile = h.load_tunnel_profile('alpha')
+        launched = []
+        output = []
+
+        def launcher(command, log_path, err_log_path):
+            launched.append((command, log_path, err_log_path))
+            return 4321
+
+        def cleanup_runner(profile_, script):
+            raise AssertionError('媒体组无反向转发，不应执行服务器清理')
+
+        rc = h.start_tunnel_role(
+            profile, 'media', probe=_all_closed, launcher=launcher,
+            process_lister=lambda: [], cleanup_runner=cleanup_runner,
+            printer=output.append, repo=tmp_path)
+        assert rc == 0
+        assert len(launched) == 1
+        command, log_path, err_log_path = launched[0]
+        assert set(_cmd_L(command)) == {
+            '53000:127.0.0.1:15000', '53052:127.0.0.1:50052'}
+        assert _cmd_R(command) == []
+        assert 'SendEnv=IAT_TUNNEL_ALPHA_MEDIA' in command
+        assert log_path.name == 'ssh_tunnels_media.log'
+        assert err_log_path.name == 'ssh_tunnels_media.err.log'
+        assert any('started pid=4321' in line for line in output)
+
+    def test_start_role_idempotent_when_ports_ready(self):
+        profile = h.load_tunnel_profile('alpha')
+        output = []
+
+        def launcher(*_args):
+            raise AssertionError('端口已就绪不应重复启动 ssh')
+
+        rc = h.start_tunnel_role(
+            profile, 'media', probe=_all_open, launcher=launcher,
+            process_lister=lambda: [], printer=output.append)
+        assert rc == 0
+        assert any('已运行' in line for line in output)
+
+    def test_start_role_idempotent_when_process_alive(self):
+        profile = h.load_tunnel_profile('alpha')
+        output = []
+
+        def launcher(*_args):
+            raise AssertionError('本组独立进程已存在不应重复启动')
+
+        rc = h.start_tunnel_role(
+            profile, 'media', probe=_all_closed,
+            launcher=launcher,
+            process_lister=_fake_process_lister('alpha', roles=('media',)),
+            printer=output.append)
+        assert rc == 0
+        assert any('独立进程已存在' in line for line in output)
+
+    def test_start_reverse_runs_cleanup_and_only_reverse_forwards(self):
+        profile = h.load_tunnel_profile('alpha')
+        cleanup_scripts = []
+        launched = []
+        output = []
+
+        def cleanup_runner(profile_, script):
+            cleanup_scripts.append(script)
+            return 'killed stale pid=99 (10.0.0.9:50051)'
+
+        def launcher(command, log_path, err_log_path):
+            launched.append(command)
+            return 5555
+
+        rc = h.start_tunnel_role(
+            profile, 'reverse', probe=_all_closed, launcher=launcher,
+            process_lister=lambda: [], cleanup_runner=cleanup_runner,
+            printer=output.append)
+        assert rc == 0
+        assert len(cleanup_scripts) == 1
+        assert '10.0.0.9:50051' in cleanup_scripts[0]
+        assert len(launched) == 1
+        assert _cmd_L(launched[0]) == []
+        assert set(_cmd_R(launched[0])) == {
+            '10.0.0.9:50051:127.0.0.1:50051',
+            '10.0.0.9:50052:127.0.0.1:50052',
+            '10.0.0.9:50053:127.0.0.1:50053',
+            '10.0.0.9:51071:127.0.0.1:51071',
+        }
+        text = '\n'.join(output)
+        assert 'killed stale pid=99' in text
+        assert '就绪判据=独立进程存活' in text
+
+    def test_start_role_launch_failure_returns_error(self):
+        profile = h.load_tunnel_profile('beta')
+        output = []
+
+        def launcher(*_args):
+            raise OSError('ssh executable not found')
+
+        rc = h.start_tunnel_role(
+            profile, 'download', probe=_all_closed, launcher=launcher,
+            process_lister=lambda: [], printer=output.append)
+        assert rc == 1
+        assert any('启动失败' in line and 'ssh executable' in line
+                   for line in output)
+
+    def test_stop_role_kills_only_matching_group_marker(self):
+        profile = h.load_tunnel_profile('alpha')
+        extra = [
+            h.TunnelProcess(2001, 'ssh -N -o SendEnv=IAT_TUNNEL_BETA_DOWNLOAD ubuntu@106.54.49.79'),
+            h.TunnelProcess(2002, 'ssh -N -L 18888:127.0.0.1:8888 ubuntu@106.54.49.79'),
+        ]
+        lister = _fake_process_lister('alpha', extra=extra)
+        killed = []
+        output = []
+        rc = h.stop_tunnel_role(
+            profile, 'media', process_lister=lister,
+            killer=killed.append, printer=output.append)
+        assert rc == 0
+        expected_pid = next(
+            item.pid for item in lister()
+            if 'IAT_TUNNEL_ALPHA_MEDIA' in item.command_line)
+        assert killed == [expected_pid]
+        assert any('媒体/大流量隧道 stopped' in line for line in output)
+
+    def test_stop_role_not_running_is_noop(self):
+        profile = h.load_tunnel_profile('beta')
+        output = []
+        rc = h.stop_tunnel_role(
+            profile, 'download', process_lister=lambda: [],
+            killer=lambda _pid: (_ for _ in ()).throw(
+                AssertionError('不应杀进程')),
+            printer=output.append)
+        assert rc == 0
+        assert any('未运行' in line for line in output)
+
+    def test_stop_role_killer_failure_reports_nonzero(self):
+        profile = h.load_tunnel_profile('beta')
+
+        def killer(_pid):
+            raise PermissionError('denied')
+
+        rc = h.stop_tunnel_role(
+            profile, 'download',
+            process_lister=_fake_process_lister('beta', roles=('download',)),
+            killer=killer, printer=lambda _m: None)
+        assert rc == 1
+
+    def test_status_role_independent_probe_and_process(self):
+        profile = h.load_tunnel_profile('alpha')
+        output = []
+        rc = h.status_tunnel_role(
+            profile, 'media', process_lister=_fake_process_lister('alpha'),
+            probe=lambda host, port: port == 53000, printer=output.append)
+        assert rc == 1  # 53052 closed
+        text = '\n'.join(output)
+        assert 'UP' in text and '127.0.0.1:53000 OPEN' in text
+        assert '127.0.0.1:53052 closed' in text
+
+        output2 = []
+        rc2 = h.status_tunnel_role(
+            profile, 'media', process_lister=_fake_process_lister('alpha'),
+            probe=_all_open, printer=output2.append)
+        assert rc2 == 0
+
+        output3 = []
+        rc3 = h.status_tunnel_role(
+            profile, 'reverse',
+            process_lister=_fake_process_lister('alpha', roles=('reverse',)),
+            probe=_all_closed, printer=output3.append)
+        assert rc3 == 0
+        assert '进程存活判据' in '\n'.join(output3)
+
+        output4 = []
+        rc4 = h.status_tunnel_role(
+            profile, 'reverse', process_lister=lambda: [],
+            probe=_all_closed, printer=output4.append)
+        assert rc4 == 1
+        assert 'DOWN' in '\n'.join(output4)
+
+    def test_run_tunnel_action_all_runs_each_group_independently(self):
+        profile = h.load_tunnel_profile('beta')
+        launched = []
+        output = []
+
+        def launcher(command, log_path, err_log_path):
+            launched.append(command)
+            return 700 + len(launched)
+
+        # 三个组都按各自判据启动；reverse 组装载清理
+        rc = h.run_tunnel_action(
+            profile, 'start', 'all', probe=_all_closed,
+            process_lister=lambda: [], launcher=launcher,
+            cleanup_runner=lambda profile_, script: '', printer=output.append)
+        assert rc == 0
+        assert len(launched) == 3
+        markers = [next(t for t in cmd if t.startswith('SendEnv='))
+                   for cmd in launched]
+        assert markers == [
+            'SendEnv=IAT_TUNNEL_BETA_REVERSE',
+            'SendEnv=IAT_TUNNEL_BETA_EVAL',
+            'SendEnv=IAT_TUNNEL_BETA_DOWNLOAD',
+        ]
+
+    def test_watchdog_tick_only_probes_and_restarts_own_group(self):
+        profile = h.load_tunnel_profile('alpha')
+        recorder = _TunnelRecorder()
+        wait = _WaitReady()
+        output = []
+
+        # 5433（infra）与 53000（media）都不可达；watchdog 只应重启 media 且只探 53000/53052
+        rc = h.watchdog_tick(
+            profile, 'media',
+            probe=lambda host, port: port in (5433,),
+            tunnel_action=recorder, wait_ready=wait,
+            process_lister=_fake_process_lister('alpha'),
+            printer=output.append)
+        assert rc == 0
+        assert recorder.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'stop', 'media'),
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'media'),
+        ]
+        assert [role for _profile, role in wait.calls] == ['media']
+        assert any('本组端口 [53000, 53052]' in line for line in output)
+
+    def test_watchdog_tick_reverse_uses_process_alive(self):
+        profile = h.load_tunnel_profile('alpha')
+        recorder = _TunnelRecorder()
+        # 反向进程存活时不做任何重启，即使其他端口全关
+        rc = h.watchdog_tick(
+            profile, 'reverse',
+            probe=lambda host, port: False,
+            tunnel_action=recorder, wait_ready=_WaitReady(),
+            process_lister=_fake_process_lister('alpha', roles=('reverse',)),
+            printer=lambda _m: None)
+        assert rc == 0
+        assert recorder.calls == []
+
+    def test_run_remote_cleanup_routes_runner_output(self):
+        profile = h.load_tunnel_profile('alpha')
+        seen = []
+        output = []
+
+        def runner(profile_, script):
+            seen.append(script)
+            return 'skip pid=1 (has child)\nkilled stale pid=2'
+
+        h.run_remote_cleanup(
+            profile, reverses=profile.reverses, runner=runner,
+            printer=output.append)
+        assert len(seen) == 1
+        assert '10.0.0.9:50051' in seen[0]
+        assert any('[clean] killed stale pid=2' in line for line in output)
+
+
+# ---------------------------------------------------------------- tunnel 子命令
+
+class TestTunnelCommand:
+    def test_tunnel_start_single_role(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('tunnel', 'start', '--remote-env', str(remote),
+                      '--tunnel-role', 'media')
+        recorder = _TunnelRecorder()
+        wait = _WaitReady()
+        output = []
+        rc = h.cmd_tunnel(
+            args, probe=_all_closed, tunnel_action=recorder, wait_ready=wait,
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        assert recorder.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'media')]
+        assert [role for _profile, role in wait.calls] == ['media']
+        assert '媒体/大流量隧道 已就绪' in '\n'.join(output)
+
+    def test_tunnel_stop_single_role(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env', _beta_tunnel_values())
+        args = _parse('tunnel', 'stop', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')
+        recorder = _TunnelRecorder()
+        rc = h.cmd_tunnel(
+            args, probe=_all_closed, tunnel_action=recorder,
+            printer=lambda _m: None, docker_available=True)
+        assert rc == 0
+        assert recorder.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'stop', 'download')]
+
+    def test_tunnel_restart_independent_on_failure(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('tunnel', 'restart', '--remote-env', str(remote),
+                      '--tunnel-role', 'reverse')
+        recorder = _TunnelRecorder()
+        wait = _WaitReady()
+        rc = h.cmd_tunnel(
+            args, probe=_all_closed, tunnel_action=recorder, wait_ready=wait,
+            printer=lambda _m: None, docker_available=False)
+        assert rc == 0
+        assert recorder.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'stop', 'reverse'),
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'reverse'),
+        ]
+        assert [role for _profile, role in wait.calls] == ['reverse']
+
+    def test_tunnel_status_single_role(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env', _beta_tunnel_values())
+        args = _parse('tunnel', 'status', '--remote-env', str(remote),
+                      '--tunnel-role', 'eval')
+        recorder = _TunnelRecorder()
+        output = []
+        rc = h.cmd_tunnel(
+            args, probe=_all_closed, tunnel_action=recorder,
+            printer=output.append, docker_available=True)
+        assert rc == 0
+        assert recorder.calls == [
+            ('beta', 'ssh_tunnels_local.ps1', 'status', 'eval')]
+        assert '隧道分组（独立进程）' in '\n'.join(output)
+
+    def test_tunnel_health_only_reports_selected_group_without_host(self,
+                                                                   tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env', _beta_tunnel_values())
+        args = _parse('tunnel', 'health', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')
+        output = []
+        rc = h.cmd_tunnel(
+            args, probe=lambda host, port: port != 18889,
+            printer=output.append, docker_available=True,
+            process_lister=_fake_process_lister('beta'))
+        assert rc == 1
+        text = '\n'.join(output)
+        assert '宿主三件套' not in text
+        assert '音频/COS下载隧道（独立进程）' in text
+        assert '[FAIL] 本组端口 18889' in text
+        assert '云端评估隧道' not in text
+
+    def test_tunnel_rejects_role_not_in_scheme(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('tunnel', 'start', '--remote-env', str(remote),
+                      '--tunnel-role', 'download')
+        output = []
+        rc = h.cmd_tunnel(
+            args, probe=_all_closed, tunnel_action=_TunnelRecorder(),
+            printer=output.append, docker_available=False)
+        assert rc == 1
+        assert any('无隧道分组' in line for line in output)
+
+    def test_tunnel_direct_mode_skips(self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('tunnel', 'start', '--remote-env', str(remote))
+        recorder = _TunnelRecorder()
+        output = []
+        rc = h.cmd_tunnel(
+            args, probe=_all_open, tunnel_action=recorder,
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        assert recorder.calls == []
+        assert any('直连可用' in line for line in output)
+
+    def test_tunnel_watchdog_once_only_touches_selected_group(self, tmp_path):
+        remote = _write_remote_env(
+            tmp_path / 'remote.env',
+            _direct_values(IAT_CONNECT_MODE='tunnel'))
+        args = _parse('tunnel', 'watchdog', '--once', '--remote-env', str(remote),
+                      '--tunnel-role', 'media')
+        recorder = _TunnelRecorder()
+        wait = _WaitReady()
+        output = []
+        # 只让 media 的 53000 关闭；其他组端口（5433）虽然也关闭，但 watchdog 只盯 media
+        rc = h.cmd_tunnel(
+            args, probe=lambda host, port: port == 53052,
+            tunnel_action=recorder, wait_ready=wait, printer=output.append,
+            docker_available=False,
+            process_lister=_fake_process_lister('alpha'))
+        assert rc == 0
+        assert recorder.calls == [
+            ('alpha', 'ssh_tunnels.ps1', 'stop', 'media'),
+            ('alpha', 'ssh_tunnels.ps1', 'start', 'media'),
+        ]
+        assert [role for _profile, role in wait.calls] == ['media']
+
 
 # ---------------------------------------------------------------- CLI 贯通
 
@@ -1069,7 +2332,8 @@ class TestCliWiring:
             [sys.executable, 'host_onestart.py', '--help'],
             cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, result.stderr
-        for word in ('start', 'stop', 'restart', 'status', 'health', 'plan'):
+        for word in ('start', 'stop', 'restart', 'status', 'health', 'plan',
+                     'tunnel'):
             assert word in result.stdout
 
     def test_plan_cli_runs_without_network(self, tmp_path):
@@ -1083,3 +2347,13 @@ class TestCliWiring:
         assert result.returncode == 0, result.stderr
         assert 'scheme=alpha mode=tunnel' in result.stdout
         assert 'ssh_tunnels.ps1' in result.stdout
+        assert '分组 media' in result.stdout
+
+    def test_tunnel_help_lists_group_actions(self):
+        result = subprocess.run(
+            [sys.executable, 'host_onestart.py', 'tunnel', '--help'],
+            cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, result.stderr
+        for word in ('start', 'stop', 'restart', 'status', 'health',
+                     'watchdog', '--tunnel-role'):
+            assert word in result.stdout
