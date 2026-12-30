@@ -1,22 +1,24 @@
 # -*- coding: utf-8 -*-
-"""运行配置、本地地址守卫与隔离测试库硬门禁。
+"""运行配置、本地地址守卫与隔离测试库硬门禁（复用 tests/security/stack_guard.py 新口径）。
 
-硬门禁（对齐安全/性能套件口径）：
-1. 地址守卫：E2E_BASE_URL / E2E_API_URL 的 host 仅允许
-   localhost / 127.0.0.1 / ::1；
+硬门禁（对齐安全/性能套件统一口径 e11c9c481 / tests/security/stack_guard.py）：
+1. 地址守卫：E2E_BASE_URL / E2E_API_URL 默认仅允许本机回环地址
+   （is_loopback_url：localhost / 127.0.0.0/8 / ::1）；仅显式设置
+   ``SEC_ALLOW_NON_LOCAL_HOST``（1/true/yes/on）可放宽 host 校验。
+   旧 ``SEC_ALLOW_NON_LOOPBACK`` 已失效、旧 ``SEC_ALLOW_SHARED_STACK`` 已废止。
 2. 隔离库门禁：GET /health 的 database 必须等于
-   shared.constants.database.ISOLATED_TEST_DB_NAME（intelligent_audio_test_test）；
-   共享业务库 intelligent_audio_test 禁止执行本套件（含写操作/故障注入）。
-3. 仅显式设置 SEC_ALLOW_SHARED_STACK=1 可绕过以上两项（输出 [WARN][GATE]，
-   风险由操作者承担）。
+   ``shared.constants.database.ISOLATED_TEST_DB_NAME``（intelligent_audio_test_test）；
+   共享业务库 intelligent_audio_test **永不豁免**（即使设置 SEC_ALLOW_SHARED_STACK=1
+   也拒绝并打印已废止告警）。默认 fail-closed。
+3. 环境开关只对 host 放宽生效；数据库隔离校验始终强制。
 
-凭据只从环境变量或仓库既有种子口径读取，任何日志/产物/异常信息都不输出
-明文密码与 Token。
+凭据只从环境变量读取，任何日志/产物/异常信息都不输出明文密码与 Token。
 """
 from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -26,30 +28,65 @@ from urllib.parse import urlparse
 # tests/e2e/playwright/support/config.py -> 项目根 Intelligent-Audio-TEST
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 SUITE_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+# 复用安全套件统一护栏（tests/security/stack_guard.py）：回环判定 / env flag /
+# 隔离库拒绝语义（共享库永不豁免）全部以它为准，避免两套口径漂移。
+from tests.security import stack_guard as _sec_guard  # noqa: E402
 
 # 默认账号名来自 docker/.env DEV_DEFAULT_USERNAME 种子口径；口令不内置明文，必须由环境变量提供
 DEFAULT_USERNAME = 'admin'
 
-ALLOWED_HOSTS = {'localhost', '127.0.0.1', '::1'}
-ALLOW_SHARED_STACK_ENV = 'SEC_ALLOW_SHARED_STACK'
-
-ISOLATED_DB_FALLBACK = 'intelligent_audio_test_test'
+ISOLATED_DB_FALLBACK = _sec_guard.ISOLATED_TEST_DB_NAME
+# 唯一的 host 放宽开关（仅放宽 host；数据库隔离校验仍强制）
+ALLOW_NON_LOCAL_HOST_ENV = _sec_guard.ENV_ALLOW_NON_LOCAL_HOST
+# 已废止变量（仅检测并告警，不再读取放行）
+DEPRECATED_SHARED_STACK_ENV = _sec_guard.ENV_ALLOW_SHARED_STACK
+DEPRECATED_NON_LOOPBACK_ENV = 'SEC_ALLOW_NON_LOOPBACK'
 START_HINT = (
     'python docker/run_stack_iso.py up --name qa-e2e-iso --offset 2600 --auth-mode dev '
     '（或 python stack.py up --test-db）'
 )
+
+_WARNED_ENV: set[str] = set()
 
 
 class GateError(RuntimeError):
     """隔离门禁拒绝执行（携带明确提示）。"""
 
 
-def allow_shared_stack() -> bool:
-    return os.environ.get(ALLOW_SHARED_STACK_ENV) == '1'
+def allow_non_local_host() -> bool:
+    """host 放宽开关（1/true/yes/on，大小写不敏感，fail-closed；复用安全套件 _env_flag）。"""
+    return _sec_guard._env_flag(os.environ, ALLOW_NON_LOCAL_HOST_ENV)
+
+
+def _warn_env_once(key: str, message: str) -> None:
+    if key in _WARNED_ENV:
+        return
+    _WARNED_ENV.add(key)
+    print(message, flush=True)
+
+
+def _warn_deprecated_env() -> None:
+    """对已废止/已失效变量仅输出告警，绝不放行（共享库永不豁免 / 旧 host 开关无效）。"""
+    if _sec_guard._env_flag(os.environ, DEPRECATED_SHARED_STACK_ENV):
+        _warn_env_once(
+            'shared-stack',
+            f'[WARN][GATE] {DEPRECATED_SHARED_STACK_ENV} 已废止：共享业务库永不豁免，'
+            '该变量不会放行共享库（仍将拒绝执行）。',
+        )
+    if _sec_guard._env_flag(os.environ, DEPRECATED_NON_LOOPBACK_ENV):
+        _warn_env_once(
+            'non-loopback',
+            f'[WARN][GATE] {DEPRECATED_NON_LOOPBACK_ENV} 已失效：不再放宽 host 校验；'
+            f'如需访问非本机隔离栈请使用 {ALLOW_NON_LOCAL_HOST_ENV}=1'
+            '（仅放宽 host，共享业务库仍拒绝）。',
+        )
 
 
 def isolated_db_name() -> str:
-    """隔离测试库名：优先 shared.constants.database 常量，兜底同名字面量。"""
+    """隔离测试库名：优先 shared.constants.database 常量，兜底安全套件常量。"""
     try:
         from shared.constants.database import ISOLATED_TEST_DB_NAME
         return ISOLATED_TEST_DB_NAME
@@ -58,22 +95,27 @@ def isolated_db_name() -> str:
 
 
 def _local_only(url: str, name: str) -> str:
+    """地址守卫：默认仅回环；仅 SEC_ALLOW_NON_LOCAL_HOST 可放宽 host（数据库仍强制隔离）。"""
     parsed = urlparse(url)
-    host = (parsed.hostname or '').lower()
     if parsed.scheme not in ('http', 'https'):
         raise GateError(f'[GATE] 拒绝执行：{name} 协议不支持: {url!r}')
-    if host in ALLOWED_HOSTS:
+    if _sec_guard.is_loopback_url(url):
         return url.rstrip('/')
-    if allow_shared_stack():
-        print(f'[WARN][GATE] {name} 目标 {host} 非本机回环地址；已设置 '
-              f'{ALLOW_SHARED_STACK_ENV}=1 强制绕过（高风险，风险由操作者承担）',
-              flush=True)
+    if allow_non_local_host():
+        print(
+            f'[WARN][GATE] {name} 目标 {url} 非本机回环地址；已通过 '
+            f'{ALLOW_NON_LOCAL_HOST_ENV} 仅放宽 host 校验（数据库仍必须为隔离测试库，'
+            '共享业务库永不豁免），风险由操作者承担！',
+            flush=True,
+        )
         return url.rstrip('/')
     raise GateError(
-        f'[GATE] 拒绝执行：{name} 目标地址 {url!r} 非本机回环地址'
-        '（仅允许 localhost / 127.0.0.1 / ::1）。'
-        f'本套件含写操作与故障注入，只允许隔离栈；请改用回环地址的隔离栈，'
-        f'或显式设置 {ALLOW_SHARED_STACK_ENV}=1（高风险）。' + f' 先起隔离栈：{START_HINT}'
+        f'[GATE] 拒绝执行：{name} 目标地址 {url!r} 非本机回环地址（仅允许 '
+        'localhost/127.0.0.1/::1 等回环地址，口径同 tests/security/stack_guard.py）。'
+        f'本套件含写操作与故障注入，请改用回环地址的隔离栈，或显式设置 '
+        f'{ALLOW_NON_LOCAL_HOST_ENV}=1（仅放宽 host，隔离库校验仍生效；'
+        f'{DEPRECATED_SHARED_STACK_ENV} 已废止、{DEPRECATED_NON_LOOPBACK_ENV} 已失效）。'
+        f'先起隔离栈：{START_HINT}'
     )
 
 
@@ -103,16 +145,31 @@ def _fetch_health(url: str, label: str) -> dict:
     return body
 
 
-def assert_isolated_stack(settings: 'Settings') -> dict:
-    """启动前硬门禁：本地地址 + /health.database == 隔离测试库。
+def _validate_health_db(payload: dict, label: str) -> None:
+    """复用安全套件 validate_health_database：共享库永不豁免（任何 env 开关都不放行）。"""
+    try:
+        _sec_guard.validate_health_database(payload if isinstance(payload, dict) else {},
+                                            env=os.environ)
+    except _sec_guard.StackGuardError as exc:
+        raise GateError(
+            f'[GATE] 拒绝执行：{label} /health {exc}；请先起隔离栈并把 E2E_BASE_URL / '
+            f'E2E_API_URL 指向偏移端口：{START_HINT}；共享业务库永不豁免'
+            f'（{DEPRECATED_SHARED_STACK_ENV} 已废止）；非本机目标需显式设置 '
+            f'{ALLOW_NON_LOCAL_HOST_ENV}=1（仅放宽 host）。'
+        ) from exc
 
-    同时校验 API 网关 /health（必达）；若前端 /health 也可达且报告了不同的
-    database（环境变量错配：前端隔离、网关共享等），同样拒绝。
-    仅显式 SEC_ALLOW_SHARED_STACK=1 可绕过（输出 WARN）。
+
+def assert_isolated_stack(settings: 'Settings') -> dict:
+    """启动前硬门禁：回环地址（或显式 non-local host 开关）+ /health.database==隔离库。
+
+    同时校验 API 网关 /health（必达）与前端 /health（若可达）。
+    共享业务库永不豁免；SEC_ALLOW_SHARED_STACK=1 仅告警、仍拒绝。
     """
+    _warn_deprecated_env()
     isolated = isolated_db_name()
     api_health = _fetch_health(settings.api_url + '/health', 'E2E_API_URL')
-    api_db = api_health.get('database')
+    _validate_health_db(api_health, 'E2E_API_URL')
+
     frontend_db = None
     try:
         fe_health = _fetch_health(settings.base_url + '/health', 'E2E_BASE_URL')
@@ -120,31 +177,16 @@ def assert_isolated_stack(settings: 'Settings') -> dict:
     except GateError:
         # 前端 /health 不可达不在此处直接拒绝：后续浏览器用例会明确失败；
         # 仍以 API 网关 /health 为准（某些自定义前端可能未代理 /health）。
-        frontend_db = None
+        fe_health = None
+    if fe_health is not None:
+        _validate_health_db(fe_health, 'E2E_BASE_URL')
 
-    mismatch = (api_db != isolated) or (
-        frontend_db is not None and frontend_db != isolated
-    )
-    if not mismatch:
-        print(f'[GATE] 隔离栈校验通过：database={api_db!r}（{settings.api_url}）', flush=True)
-        return {'api': api_health, 'frontend_database': frontend_db}
-
-    db_desc = f'api={api_db!r}' + (
-        f', frontend={frontend_db!r}' if frontend_db is not None else ''
-    )
-    if allow_shared_stack():
-        print(f'[WARN][GATE] /health database={db_desc}（要求隔离库 {isolated!r}）；'
-              f'已设置 {ALLOW_SHARED_STACK_ENV}=1 强制绕过，共享业务库上的写入/'
-              '故障注入风险由操作者承担！', flush=True)
-        return {'api': api_health, 'frontend_database': frontend_db}
-
-    raise GateError(
-        f'[GATE] 拒绝执行：/health 显示 {db_desc}，要求隔离测试库 {isolated!r}'
-        '（共享业务库 intelligent_audio_test 禁止执行本套件：含 qa_e2e_ 前缀写入、'
-        '任务/分组 CRUD 与 503 故障注入）。'
-        f'请先起隔离栈并把 E2E_BASE_URL / E2E_API_URL 指向偏移端口：{START_HINT}；'
-        f'仅显式设置 {ALLOW_SHARED_STACK_ENV}=1 可绕过（高风险）。'
-    )
+    print(f'[GATE] 隔离栈校验通过：database={isolated!r}（{settings.api_url}）', flush=True)
+    return {
+        'api': api_health,
+        'frontend_database': frontend_db,
+        'bypassed_non_local_host': allow_non_local_host(),
+    }
 
 
 @dataclass
@@ -169,6 +211,7 @@ class Settings:
 
 
 def load_settings() -> Settings:
+    _warn_deprecated_env()
     base_url = _local_only(
         os.environ.get('E2E_BASE_URL', 'http://localhost:15173'), 'E2E_BASE_URL')
     api_url = _local_only(

@@ -4,21 +4,26 @@
 `intelligent_audio_test_test`）的真实浏览器回归套件。pytest 直接运行，基于
 Playwright Chromium 同步 API。
 
-## 硬门禁（仅本地 + 隔离测试库）
+## 硬门禁（回环地址 + 隔离测试库；共享库永不豁免）
 
-与安全/性能套件同一口径，在**会话启动、任何浏览器/API/写操作之前**执行
-（实现：`support/config.py` 的 `_local_only` / `assert_isolated_stack`，
-`conftest.py` 的 `pytest_sessionstart`）：
+复用安全套件统一护栏 `tests/security/stack_guard.py`（新口径 e11c9c481）：
+`support/config.py` 直接 import 其 `is_loopback_url` / `_env_flag` /
+`validate_health_database` / `ENV_ALLOW_NON_LOCAL_HOST` / `ENV_ALLOW_SHARED_STACK`；
+在**会话启动、任何浏览器/API/写操作之前**执行
+（`support/config.py` 的 `_local_only` / `assert_isolated_stack`，
+`conftest.py` 的 `pytest_sessionstart`）。默认 fail-closed：
 
-1. **地址守卫**：`E2E_BASE_URL` / `E2E_API_URL` 的 host 仅允许
-   `localhost` / `127.0.0.1` / `::1`；非回环地址直接拒绝。
-2. **隔离测试库门禁**：请求 API 网关 `GET /health`（并尽力校验前端 `/health`），
+1. **地址守卫**：`E2E_BASE_URL` / `E2E_API_URL` 的 host 默认仅允许本机回环地址
+   （`is_loopback_url`：`localhost` / `127.0.0.0/8` / `::1`）。仅显式设置
+   `SEC_ALLOW_NON_LOCAL_HOST`（取 `1`/`true`/`yes`/`on`，其它值视为未设置）
+   可**仅放宽 host 校验**，输出 `[WARN][GATE]`；数据库隔离校验仍强制。
+   旧 `SEC_ALLOW_NON_LOOPBACK` 已失效（仅告警、不放宽）。
+2. **隔离测试库门禁**：请求 API 网关 `GET /health`（并校验前端 `/health`，若可达），
    `database` 必须等于 `shared.constants.database.ISOLATED_TEST_DB_NAME`
-   （`intelligent_audio_test_test`）。共享业务库 `intelligent_audio_test`
-   一律拒绝执行，并输出先起隔离栈的完整命令。
-3. **绕过开关**：仅显式设置 `SEC_ALLOW_SHARED_STACK=1` 可绕过上述两项
-   （输出 `[WARN][GATE]` 风险告警，风险由操作者承担）。默认关闭。
-4. 不满足时 pytest 以 **exit code 2** 退出，不跑任何用例、不产生任何写入。
+   （`intelligent_audio_test_test`）；校验委托 `validate_health_database`。
+   **共享业务库 `intelligent_audio_test` 永不豁免**：即使设置
+   `SEC_ALLOW_SHARED_STACK=1` 也拒绝执行，并打印「已废止」`[WARN][GATE]` 告警。
+3. 不满足时 pytest 以 **exit code 2** 退出，不跑任何用例、不产生任何写入。
 
 ### 为什么不能在共享业务库上跑
 
@@ -59,39 +64,43 @@ python docker/run_stack_iso.py down --name qa-e2e-iso -v --yes
 ### 门禁自检（应被拒绝）
 
 ```bash
-# 指向共享现役栈（database=intelligent_audio_test）→ exit 2 + 明确提示
+# 1) 指向共享现役栈（database=intelligent_audio_test）→ exit 2 + 明确提示
 E2E_BASE_URL=http://localhost:15173 E2E_API_URL=http://localhost:15000 \
   python -m pytest tests/e2e/playwright -q
+
+# 2) 共享栈 + 已废止 SEC_ALLOW_SHARED_STACK=1 → 打印「已废止」告警，仍 exit 2 拒绝
+E2E_BASE_URL=http://localhost:15173 E2E_API_URL=http://localhost:15000 \
+  SEC_ALLOW_SHARED_STACK=1 python -m pytest tests/e2e/playwright -q
+
+# 3) 非回环 host 默认拒绝（旧 SEC_ALLOW_NON_LOOPBACK=1 已失效，仍拒绝）
+E2E_BASE_URL=http://<non-local-host>:15173 E2E_API_URL=http://<non-local-host>:15000 \
+  SEC_ALLOW_NON_LOOPBACK=1 python -m pytest tests/e2e/playwright -q
+
+# 4) SEC_ALLOW_NON_LOCAL_HOST=1 仅放宽 host：若目标仍是共享库，数据库门禁仍 exit 2
+E2E_BASE_URL=http://<non-local-host>:15173 E2E_API_URL=http://<non-local-host>:15000 \
+  SEC_ALLOW_NON_LOCAL_HOST=1 python -m pytest tests/e2e/playwright -q
 ```
 
-### 本机隔离栈排障记录（2026-12-30 实测，非套件代码）
+### 隔离栈启动提示
 
-按当前 HEAD `ad7d0aaec` 在 Docker Compose v5.6.0 上起 `run_stack_iso.py` 时
-遇到三个环境侧阻碍（已在本地用 `logs/iso_stacks/` 下的临时 compose 覆盖/环境
-变量绕过，未改仓库生产代码）：
-
-1. `run_stack_iso.py` 把 `--profile container-e2e` 放在 `up` 之后，v5.6.0 报
-   `unknown flag: --profile`（需挪到 `up` 子命令之前）；
-2. `eval_server` 在 `docker-compose.dev.yml` 固定映射宿主 `8888`，与现役栈冲突
-   （临时覆盖为 `EVAL_SERVER_PORT=8888+offset=11488`）；
-3. 工作树缺 `docker/.env`，需显式提供 `STORAGE_LOCAL_HOST_DIR`（本机
-   `F:/00_static/static`）；且全新库 `scripts/seed.py` 对 `system_options.value`
-   (JSON 列) 写入布尔值触发 DatatypeMismatch（临时挂载 json 列适配后的
-   `seed_fixed.py` 完成引导）。
-   任何修复版本合入后可直接用上面的标准命令。
+`run_stack_iso.py` 的 compose project 名只允许 `[a-z0-9-]`（不能含下划线），
+本套件文档统一使用 `qa-e2e-iso` + `--offset 2600`（网关 7600 / 前端 10680）；
+全新库 `db_bootstrap` 只种配置类数据，业务行由用例自建（见下节）。
 
 ### 凭据与环境变量
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `E2E_BASE_URL` | `http://localhost:15173` | React 前端（回环地址；非回环需 `SEC_ALLOW_SHARED_STACK=1`） |
+| `E2E_BASE_URL` | `http://localhost:15173` | React 前端（默认仅回环；非回环需 `SEC_ALLOW_NON_LOCAL_HOST=1`，仍强制隔离库） |
 | `E2E_API_URL` | `http://localhost:15000` | API 网关（回环地址；门禁校验其 `/health.database`） |
 | `E2E_USERNAME` | `admin` | 隔离栈 dev 种子账号（docker/.env `DEV_DEFAULT_USERNAME`） |
 | `E2E_PASSWORD` | **无默认，必须设置** | 隔离栈 dev 种子口令；兼容 `UI_TEST_PASSWORD`；套件不内置明文口令（未设置时门禁拒绝） |
 | `E2E_HEADED` | 空（headless） | `1` 打开有头浏览器调试 |
 | `E2E_ARTIFACT_DIR` | `tests/e2e/playwright/artifacts/run_<时间戳>-<pid>` | 产物目录 |
 | `E2E_RUN_ID` | 时间戳 + pid | 测试数据前缀 `qa_e2e_<run_id>_` |
-| `SEC_ALLOW_SHARED_STACK` | 空 | `1` 显式绕过地址/隔离库硬门禁并输出 `[WARN][GATE]`（高风险） |
+| `SEC_ALLOW_NON_LOCAL_HOST` | 空 | 唯一的 host 放宽开关（`1`/`true`/`yes`/`on`）：仅放宽非本机 host，共享库仍拒绝并输出 `[WARN][GATE]` |
+| `SEC_ALLOW_SHARED_STACK` | 空 | **已废止**：不再读取放行，共享业务库永不豁免；设置时仅打印 `[WARN][GATE]` 并仍拒绝 |
+| `SEC_ALLOW_NON_LOOPBACK` | 空 | **已失效**：不放宽 host；请改用 `SEC_ALLOW_NON_LOCAL_HOST` |
 
 安全约束：
 - 密码只从环境变量读取，不内置明文、不写进日志、截图、findings、报告；
@@ -140,20 +149,25 @@ tests/e2e/playwright/
 - 用例/分组/标签：`case_factory` 建分组 + 标签 + 用例；分组/标签筛选、编辑抽屉、
   分组 CRUD 均对自建数据断言；全新库无音源时「预览音频」校验禁用态。
 - 报告中心/展示页：0 报告时校验空态、计数与筛选骨架；存在报告时（例如
-  `SEC_ALLOW_SHARED_STACK=1` 或预置数据）自动走详情/导出/分享弹窗完整链路。
+  隔离库预置数据）自动走详情/导出/分享弹窗完整链路。
 - 登录/导航/算法/站点设置/故障注入不依赖业务数据，直接在隔离库执行。
 
 ## 验证记录（2026-12-30）
 
-- 验证基线：本地 HEAD `b344a7a7c`（含 `ydz-auto/fix-e2e-p2-frontend@b65bc6dee`）、
+- 全量运行基线：`b344a7a7c`（含 `ydz-auto/fix-e2e-p2-frontend@b65bc6dee`）、
   隔离栈 `qa-e2e-iso`（offset 2600，库 `intelligent_audio_test_test`，前端用该
-  HEAD 重新构建的 dist）。
-- 全量：`pytest tests/e2e/playwright -q` → **28 passed / 0 failed / 0 skipped**，
-  耗时约 188.6s；原 7 项 P2 基线命中 0（已移除基线并转正向断言，
-  `test_p2_fixes_regression.py` 4 条通过），仅保留未修复的 `E2E-KNOWN-008`
-  （Sonner toast 关闭按钮 aria-label 仍为 `Close toast`）。
-- 共享栈门禁：指向 `localhost:15000`（`database=intelligent_audio_test`）时
-  pytest exit code 2 并打印拒绝原因，未执行任何用例/写入。
+  HEAD 重新构建的 dist）：`pytest tests/e2e/playwright -q` → **28 passed /
+  0 failed / 0 skipped**，耗时约 188.6s；原 7 项 P2 基线命中 0（已移除基线并转
+  正向断言，`test_p2_fixes_regression.py` 4 条通过），仅保留未修复的
+  `E2E-KNOWN-008`（Sonner toast 关闭按钮 aria-label 仍为 `Close toast`）。
+- 护栏语义对齐（已 rebase 到 `28d6295c5`，直接复用 `tests/security/stack_guard.py`）：
+  门禁矩阵实测（共享现役栈 `localhost:15000` / 非回环 `198.18.0.1:15000`）：
+  - 共享栈默认：**exit 2**（`共享业务库永不豁免`，未执行用例/写入）；
+  - 共享栈 + `SEC_ALLOW_SHARED_STACK=1`：打印「已废止」`[WARN][GATE]`，仍 **exit 2**；
+  - 非回环 host 默认 / 仅 `SEC_ALLOW_NON_LOOPBACK=1`：**exit 2**（旧开关失效并告警）；
+  - 非回环 host + `SEC_ALLOW_NON_LOCAL_HOST=1`：打印 host 放宽 `[WARN][GATE]` 后，
+    因目标仍为共享库继续 **exit 2**（仅放宽 host，数据库隔离校验仍强制）；
+  - `pytest --collect-only` 正常收集 28 条。隔离栈复跑为可选，本次未再起栈。
 - 已知环境噪声：本机 Docker Desktop 端口转发偶发对 `/static/` 静态 chunk 或
   `/api/v1/home/site` 返回 `ERR_CONNECTION_RESET`/`ERR_NO_BUFFER_SPACE`。
   套件对整页导航做重试；这类传输层 reset 与 `ChunkLoadError` 记为 **P3**
