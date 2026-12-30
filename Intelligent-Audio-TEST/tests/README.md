@@ -145,18 +145,21 @@ worker 各自重跑 module fixture（全新种子库），凡测试间存在序�
 ## 用例维护 / 7 天隔离制 / 防腐红线
 
 - 清单与规则见 [quarantine.md](quarantine.md)（`@pytest.mark.quarantine` 标记，
-  CI 用 `-m "not quarantine"` 排除；登记后 7 天内必须修复或删除，**守卫会检查过期**）。
+  CI 门禁用 `-m "not quarantine"` 排除；nightly 另有独立非阻断步骤跑 `-m "quarantine"`
+  暴露真实状态；登记后 7 天内必须修复，确认为生产缺陷则转缺陷卡并保留隔离，**守卫会检查过期**）。
 - **禁止项（守卫静态扫描）**：
   - 无理由的永久 `@pytest.mark.skip` / 无 `reason` 的 `skipif`/`xfail`、无消息的 `pytest.skip`；
-  - `time.sleep` 盲等（只等明确 UI/网络/事件信号；现有 sleep 属基线存量，新增需说明）；
   - 在断言里硬编码注册表计数（如 `len(mcp_registry.TOOLS) == 208`）：统一从
     `tests/support/agent_tool_counts.py` 常量或运行时注册表推导；
+  - 参数化 `ids` 依赖时间戳/随机值/内存地址/对象字节（如 xlsx 二进制）：必须给稳定 `ids`；
+  - 引用已删除/改名的模块或仓库路径（守卫扫描 import 与路径字面量，合成路径走白名单）；
+  - quarantine 登记/标记一致性与 7 天过期、README 模块目录完整性。
+- **评审约定（人工复核，守卫暂未自动扫描）**：
+  - `time.sleep` 盲等（只等明确 UI/网络/事件信号；现有 sleep 属基线存量，新增需说明）；
   - 测试写仓库根目录（产物/导出目录必须落 `tmp_path`，如 `REPORT_STUDIO_EXPORT_DIR`）；
   - 依赖共享 sqlite 执行顺序/全局状态：需要独立 DB 的用例用 `isolated_sqlite_db` 夹具
-    （`tests/unit/conftest.py`，`tmp_path` 文件库 + 完整恢复全局 engine/SessionFactory）；
-  - 参数化 `ids` 依赖时间戳/随机值/内存地址/对象字节（如 xlsx 二进制）：必须给稳定 `ids`；
-  - 引用已删除/改名的模块或仓库路径（守卫扫描 import 与路径字面量，合成路径走白名单）。
+    （`tests/unit/conftest.py`，`tmp_path` 文件库 + 完整恢复全局 engine/SessionFactory）。
 - 新增/重命名/删除生产模块、注册表、表结构或文档时：**同 PR** 同步更新/迁移对应测试与
   `tests/README.md` / `tests/quarantine.md`；CI 门禁口径见 `.github/workflows/{ci,nightly}.yml`
   （PR 跑核心子集+守卫+收集一致性；nightly 跑 `tests/unit -n 8 --dist loadgroup -m "not quarantine"
-  --strict-markers` 全量）。
+  --strict-markers` 全量，并另设非阻断步骤跑 `-m "quarantine"` 暴露隔离用例真实状态）。

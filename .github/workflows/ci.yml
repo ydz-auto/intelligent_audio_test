@@ -78,8 +78,12 @@ jobs:
           PYTHONUTF8: '1'
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider | sort > /tmp/collect_a.txt
-          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider | sort > /tmp/collect_b.txt
+          # 只比较 nodeid 行：末行「N tests collected in X.XXs」含耗时，不能参与比较
+          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider 2>/dev/null \
+            | grep -F '::' | LC_ALL=C sort > /tmp/collect_a.txt
+          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider 2>/dev/null \
+            | grep -F '::' | LC_ALL=C sort > /tmp/collect_b.txt
+          test -s /tmp/collect_a.txt
           diff -u /tmp/collect_a.txt /tmp/collect_b.txt
 
   frontend:

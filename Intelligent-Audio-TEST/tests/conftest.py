@@ -20,8 +20,9 @@ def pytest_configure(config):
     """注册自定义标记（支持门禁口径 --strict-markers）。
 
     - quarantine：7 天隔离制（清单与根因见 tests/quarantine.md）。隔离用例保留
-      失败、不永久 skip：CI 用 ``-m "not quarantine"`` 从门禁排除，夜间全量继续跑；
-      登记后 7 天内必须修复（或证明生产代码有缺陷并转缺陷卡）或删除。
+      失败、不永久 skip：CI 门禁用 ``-m "not quarantine"`` 排除，nightly 另设独立
+      非阻断步骤跑 ``-m "quarantine"`` 暴露真实状态；登记后 7 天内必须修复
+      （生产代码缺陷则转缺陷卡并保留隔离，不得续期或仅删用例）。
     - docker_required / t2_required：沙箱门禁用例的运行前提标记。
     - timeout / xdist_group：既有插件与并行分组标记的显式声明。
     """

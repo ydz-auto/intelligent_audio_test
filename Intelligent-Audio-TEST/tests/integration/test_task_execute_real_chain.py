@@ -495,18 +495,55 @@ def _int38_call_site_passes_case_reference_params():
     import api_test_service.core.api_executor as _api_exec
     tree = ast.parse(inspect.getsource(_api_exec))
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == '_run_single_api':
-            has_eval_call = any(
-                isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
-                and sub.func.attr == '_evaluate_result'
-                for sub in ast.walk(node))
-            # 调用点经 dict(...) 组装 _eval_kwargs 后 ** 展开（026868d36 重构后形态）：
-            # 只要 _run_single_api 内以关键字形式提供 case_reference_params 且存在
-            # _evaluate_result 调用，即视为该参数显式传入。
-            has_ref_param = any(
-                isinstance(sub, ast.keyword) and sub.arg == 'case_reference_params'
-                for sub in ast.walk(node))
-            return has_eval_call and has_ref_param
+        if not (isinstance(node, ast.FunctionDef) and node.name == '_run_single_api'):
+            continue
+
+        def _non_none(value_node):
+            return not (isinstance(value_node, ast.Constant)
+                        and value_node.value is None)
+
+        # 函数内以 dict(...) / {...} 构造、显式带非 None case_reference_params 的
+        # kwargs 局部变量（当前形态：_eval_kwargs = dict(...,
+        # case_reference_params=_case_cfg.get('reference_params', {}), ...)）。
+        kwarg_vars = set()
+        for sub in ast.walk(node):
+            if not (isinstance(sub, ast.Assign) and len(sub.targets) == 1
+                    and isinstance(sub.targets[0], ast.Name)):
+                continue
+            value = sub.value
+            has_ref = False
+            if (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+                    and value.func.id == 'dict'):
+                has_ref = any(
+                    kw.arg == 'case_reference_params' and _non_none(kw.value)
+                    for kw in value.keywords)
+            elif isinstance(value, ast.Dict):
+                has_ref = any(
+                    isinstance(k, ast.Constant) and k.value == 'case_reference_params'
+                    and _non_none(v)
+                    for k, v in zip(value.keys, value.values))
+            if has_ref:
+                kwarg_vars.add(sub.targets[0].id)
+
+        # 调用点必须把该参数送达 _evaluate_result：直接关键字，或 ** 展开显式含该键
+        # 的非 None kwargs（变量或内联 dict）。仅有无关 keyword 不算通过。
+        for sub in ast.walk(node):
+            if not (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr == '_evaluate_result'):
+                continue
+            for kw in sub.keywords:
+                if kw.arg == 'case_reference_params' and _non_none(kw.value):
+                    return True
+                if kw.arg is None:
+                    if isinstance(kw.value, ast.Name) and kw.value.id in kwarg_vars:
+                        return True
+                    if isinstance(kw.value, ast.Dict) and any(
+                            isinstance(k, ast.Constant)
+                            and k.value == 'case_reference_params'
+                            and _non_none(v)
+                            for k, v in zip(kw.value.keys, kw.value.values)):
+                        return True
+        return False
     return False
 
 

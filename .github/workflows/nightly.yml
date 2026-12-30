@@ -41,7 +41,8 @@ jobs:
           pip install -r requirements.txt
           pip install pytest-cov
 
-      # 门禁口径：quarantine 隔离用例排除；真实失败不再 continue-on-error 掩盖。
+      # 门禁口径：quarantine 隔离用例在门禁步骤排除，由下方独立非阻断步骤跑 -m quarantine 暴露真实状态；
+      # 其它真实失败不再 continue-on-error 掩盖。
       - name: Coverage matrix drift check
         run: python -m shared.agent_tools.coverage --check
 
@@ -50,8 +51,12 @@ jobs:
           PYTHONUTF8: '1'
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider | sort > /tmp/collect_a.txt
-          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider | sort > /tmp/collect_b.txt
+          # 只比较 nodeid 行：末行「N tests collected in X.XXs」含耗时，不能参与比较
+          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider 2>/dev/null \
+            | grep -F '::' | LC_ALL=C sort > /tmp/collect_a.txt
+          python -m pytest tests/unit --collect-only -q --strict-markers -p no:cacheprovider 2>/dev/null \
+            | grep -F '::' | LC_ALL=C sort > /tmp/collect_b.txt
+          test -s /tmp/collect_a.txt
           diff -u /tmp/collect_a.txt /tmp/collect_b.txt
 
       - name: Run full backend unit tests with coverage
@@ -62,6 +67,16 @@ jobs:
           python -m pytest tests/unit -q --tb=short \
             -n 8 --dist loadgroup --strict-markers -m "not quarantine" \
             --cov --cov-report=term --cov-report=xml:coverage.xml
+
+      # 隔离用例不进门禁但要在夜间暴露真实状态：独立非阻断步骤（失败不阻断 job）。
+      - name: Run quarantined tests (non-blocking, expose real status)
+        continue-on-error: true
+        env:
+          PYTHONUTF8: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          python -m pytest tests/unit tests/agent_eval -q --tb=short \
+            -n 8 --dist loadgroup --strict-markers -m "quarantine"
 
       - name: Upload backend coverage
         if: always()
