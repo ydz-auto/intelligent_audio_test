@@ -21,6 +21,16 @@
 - 生产：`base + prod`（命令不变）。
 - 隔离栈：`base + dev + iso`（`run_stack_iso.py` 已内置）。
 - 环境变量模板：本地 `docker/.env.dev.example`，生产 `docker/.env.prod.example`。
+- **环境变量优先级（`run_stack.py`）**：进程环境（shell 显式设置 / `stack.py --test-db`
+  注入的 `POSTGRES_DB`）> `docker/.env` > 仓库根 `.env`。进程环境最高，文件不会覆盖它；
+  `--test-db` 据此才能可靠切到隔离测试库。
+- **INT-453 启动守卫**：`python docker/run_stack.py up` 启动前校验 compose 目标库
+  （`POSTGRES_DB`）；指向共享业务库 `intelligent_audio_test` 且未显式 `--test-db`
+  （隔离测试库 `intelligent_audio_test_test`）或 `--allow-shared-db`（真实库栈/走查例外；
+  等价环境变量 `IAT_TEST_DB=1` / `IAT_ALLOW_SHARED_DB=1`；宿主/执行机链另可读
+  `logs/host_services/remote.env` 的 `IAT_ALLOW_SHARED_DB=1`，进程环境优先）时打印
+  `[abort] INT-453 启动守卫…` 并返回 1（零进程零写入）。`down/health/ps/logs/wait`
+  不受影响。
 
 ## 1. 为什么有这份文档
 
@@ -307,7 +317,8 @@ docker inspect -f '{{.State.ExitCode}}' intelligent-audio-test-db_bootstrap-1
 - 构建本身**不打断现役栈**：只构建镜像，不 `up`、不重启容器。但**故障 B 一旦发生是全栈影响**
   （全部容器 Exited 255，真实栈 :15000 / :15173 / :16173 一起不可用），所以重构建安排在低峰期。
 - 一次发版只做一次部署（环境铁律）。本脚本只负责构建；部署仍走
-  `python docker/run_stack.py up`。
+  `python docker/run_stack.py up --allow-shared-db`（连现役共享库；隔离验证改用
+  `--test-db`，未显式放行会被 INT-453 守卫拒绝）。
 - 不要在构建期间并发跑宿主机重活（批量测试 / 前端打包 / 全量迁移）。
 - 不改业务代码：本卡只动 `docker/` 下的构建链路与脚本。
 

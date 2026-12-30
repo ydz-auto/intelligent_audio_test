@@ -6,6 +6,8 @@
 run_stack.py + 三个 audio 启动 .cmd），端口/库地址多处手抄导致漂移（宿主
 audio_service 曾连到测试库）。本入口统一为一条命令：
 
+    python stack.py up --test-db          # 整栈切隔离测试库（实机回归/验收；INT-246）
+    python stack.py up --allow-shared-db  # 显式放行连共享业务库（真实库栈/走查；默认拒绝）
     python stack.py up                    # compose 起栈 + 宿主 e2e/device/audio_agent
     python stack.py up --audio-mode shim  # Windows 音频栈楔死时用影子 pyaudio
     python stack.py up --no-docker --tunnel   # 日常形态：隧道 + 宿主三件套（数据面在服务器）
@@ -20,10 +22,15 @@ audio_service 曾连到测试库）。本入口统一为一条命令：
 
 端口口径不在本文件硬编码：compose 发布端口由 docker compose config 解析，
 宿主服务环境见 scripts/host_services/control.py。
+
+INT-453 启动守卫：up / restart 启动服务前校验目标库，未显式 --test-db /
+--allow-shared-db 时拒绝连共享业务库 intelligent_audio_test（零进程零写入，
+返回非 0）；详见 README.md「INT-453 启动守卫」。
 """
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import socket
 import subprocess
@@ -41,7 +48,10 @@ except ValueError as exc:
     # control 导入期校验 IAT_EXECUTOR_MODE 等配置，非法值给一行友好提示而非 traceback
     print(f'[fail] 宿主服务配置错误: {exc}', file=sys.stderr)
     raise SystemExit(2)
-from shared.constants.database import ISOLATED_TEST_DB_NAME  # noqa: E402
+from shared.constants.database import (  # noqa: E402
+    ISOLATED_TEST_DB_NAME, SHARED_BUSINESS_DB_NAME,
+)
+from shared.utils import db_guard  # noqa: E402
 
 RUN_STACK = REPO / 'docker' / 'run_stack.py'
 BUILD_STACK = REPO / 'docker' / 'build_stack.py'
@@ -70,6 +80,94 @@ def _docker(args: list[str]) -> int:
 
 def _print(msg: str) -> None:
     print(msg, flush=True)
+
+
+# ---------------------------------------------------------------- INT-453 启动守卫
+
+# 守卫核心实现已抽到共享模块 shared/utils/db_guard.py（stack.py / docker/run_stack.py /
+# host_onestart.py 共用同一语义）；这里保留 stack.py 侧的上下文注入与兼容包装。
+TEST_DB_ENV = db_guard.TEST_DB_ENV
+ALLOW_SHARED_DB_ENV = db_guard.ALLOW_SHARED_DB_ENV
+_env_flag = db_guard.env_flag
+_read_dotenv_values = db_guard.read_dotenv_values
+
+
+def _test_db_requested(cli_value: bool) -> bool:
+    return db_guard.test_db_requested(cli_value)
+
+
+def _remote_values() -> dict[str, str]:
+    """remote.env 键值（由 control.py 启动时读取；宿主/执行机链的显式配置来源）。"""
+    return dict(getattr(control, 'REMOTE_VALUES', {}) or {})
+
+
+def _allow_shared_requested(cli_value: bool) -> bool:
+    # CLI / 进程环境 / logs/host_services/remote.env 的 IAT_ALLOW_SHARED_DB 均可放行
+    # （方案甲 autostart.ps1 红线资产保持原样，执行机经 remote.env 放行）。
+    return db_guard.allow_shared_requested(
+        cli_value, remote_values=_remote_values())
+
+
+def _resolve_startup_db_names(*, test_db: bool = False, compose: bool = True,
+                              host: bool = True, environ=None, root_env=None,
+                              docker_env=None, remote_values=None) -> list[str]:
+    """解析本次启动实际会连接的库名（stack.py 上下文：.env / docker/.env / remote.env）。"""
+    root = control._dotenv() if root_env is None else root_env
+    if docker_env is None:
+        docker_env = _read_dotenv_values(REPO / 'docker' / '.env')
+    if remote_values is None:
+        remote_values = _remote_values()
+    default_db = getattr(control, 'DEFAULT_DB_NAME', SHARED_BUSINESS_DB_NAME) \
+        or SHARED_BUSINESS_DB_NAME
+    return db_guard.resolve_startup_db_names(
+        test_db=test_db, compose=compose, host=host, environ=environ,
+        root_env=root, docker_env=docker_env, remote_values=remote_values,
+        default_db=default_db, env_database_url=True)
+
+
+def _assert_not_shared_db(database_names=None, allow_shared_db: bool = False) -> None:
+    """INT-453：拒绝无 --test-db / --allow-shared-db 直连共享业务库（兼容入口）。"""
+    if database_names is None:
+        database_names = _resolve_startup_db_names()
+    db_guard.assert_not_shared_db(
+        database_names, allow_shared_db=allow_shared_db, printer=_print,
+        remote_values=_remote_values())
+
+
+def _guard_startup_db(*, test_db: bool, allow_shared_db: bool,
+                      compose: bool, host: bool) -> int | None:
+    """启动前守卫；命中共享库时打印一行友好拒绝并返回非 0 退出码。"""
+    try:
+        _assert_not_shared_db(
+            _resolve_startup_db_names(
+                test_db=test_db, compose=compose, host=host),
+            allow_shared_db=allow_shared_db)
+    except RuntimeError as exc:
+        _print(f'[abort] {exc}')
+        return 1
+    return None
+
+
+def _apply_test_db_env() -> None:
+    """--test-db / IAT_TEST_DB：整栈切隔离测试库（compose 与宿主服务共用 POSTGRES_DB）。"""
+    os.environ['POSTGRES_DB'] = ISOLATED_TEST_DB_NAME
+    _print(f'[stack] 整栈数据源 = {ISOLATED_TEST_DB_NAME}（隔离测试库）')
+
+
+def _sync_postgres_db_from_env() -> None:
+    """进程环境显式 DATABASE_URL（Postgres）且未设 POSTGRES_DB 时，把库名同步给
+    POSTGRES_DB，保证守卫判定的目标库与实际 compose/宿主服务连的库一致。
+
+    仅取 DATABASE_URL 中的库名（不搬运主机/端口/凭据/query）：主机与端口仍由
+    compose 内置服务名或 control.host_env 按发布口口径决定，避免仓库根 .env 里
+    给测试用的 localhost:5432 等宿主口径泄漏进 compose 容器。
+    """
+    if str(os.environ.get('POSTGRES_DB') or '').strip():
+        return
+    url = str(os.environ.get('DATABASE_URL') or '').strip()
+    name = db_guard.database_name_of(url) if url else None
+    if name:
+        os.environ['POSTGRES_DB'] = name
 
 
 # ---------------------------------------------------------------- SSH 隧道
@@ -104,7 +202,28 @@ def cmd_tunnel(args) -> int:
 # ---------------------------------------------------------------- up / down
 
 def cmd_up(args) -> int:
-    if args.tunnel:
+    test_db = _test_db_requested(getattr(args, 'test_db', False))
+    allow_shared_db = _allow_shared_requested(getattr(args, 'allow_shared_db', False))
+    compose_enabled = (not getattr(args, 'no_docker', False)
+                       and bool(getattr(control, 'HAS_DOCKER', False)))
+    host_enabled = not getattr(args, 'no_host', False)
+    if not compose_enabled and not host_enabled:
+        # 两个“不启动”开关同时给时仍按默认双链口径守卫：up 是启动入口，
+        # 不让空转命令静默放过共享库配置（也便于脚本无副作用自检）。
+        compose_enabled = host_enabled = True
+    # INT-453：守卫先于隧道/compose/宿主服务任何进程启动（零进程零写入）
+    guard_rc = _guard_startup_db(
+        test_db=test_db, allow_shared_db=allow_shared_db,
+        compose=compose_enabled, host=host_enabled)
+    if guard_rc is not None:
+        return guard_rc
+    if test_db:
+        # 整栈切隔离测试库（实机链路回归/验收口径）：compose 用它拼各服务 DATABASE_URL，
+        # 宿主服务 host_env 也读同一 POSTGRES_DB；数据库名以常量单源为准。
+        _apply_test_db_env()
+    else:
+        _sync_postgres_db_from_env()
+    if getattr(args, 'tunnel', False):
         # 数据面在服务器：先通隧道，宿主三件套起来才能连上 PG/Redis/gRPC
         if control.CONNECT_MODE == 'direct':
             _print('[skip] 直连形态：数据面直连服务器，无需 SSH 隧道')
@@ -112,11 +231,7 @@ def cmd_up(args) -> int:
             rc = _tunnel('start')
             if rc != 0:
                 return rc
-    if args.test_db:
-        # 整栈切隔离测试库（pytest 实机链路/验收口径）：compose 用它拼各服务 DATABASE_URL
-        os.environ['POSTGRES_DB'] = ISOLATED_TEST_DB_NAME
-        _print(f'[stack] 整栈数据源 = {ISOLATED_TEST_DB_NAME}（隔离测试库）')
-    if not args.no_docker:
+    if not getattr(args, 'no_docker', False):
         if not control.HAS_DOCKER:
             _print('[skip] 执行机形态（数据面在服务器），跳过 compose，仅起宿主服务')
         else:
@@ -177,6 +292,21 @@ def cmd_restart(args) -> int:
     target = args.target
     if target == 'tunnel':
         return cmd_tunnel(argparse.Namespace(action='restart'))
+    test_db = _test_db_requested(getattr(args, 'test_db', False))
+    allow_shared_db = _allow_shared_requested(getattr(args, 'allow_shared_db', False))
+    # INT-453：先守卫再停/起（拒绝时零进程零写入）；target=all 同时覆盖 compose 与宿主链
+    guard_rc = _guard_startup_db(
+        test_db=test_db, allow_shared_db=allow_shared_db,
+        compose=(target == 'all' and bool(getattr(control, 'HAS_DOCKER', False))),
+        host=target in ('host', 'all', 'e2e', 'audio', 'device'))
+    if guard_rc is not None:
+        return guard_rc
+    if test_db and not (target == 'all' and bool(getattr(control, 'HAS_DOCKER', False))):
+        # --test-db 对 host/e2e/audio/device 重启同样生效（此前仅 target=all 透传）；
+        # target=all 由下方委托的 cmd_up 统一打印/施加，避免重复提示。
+        _apply_test_db_env()
+    elif not test_db:
+        _sync_postgres_db_from_env()
     if target in ('host', 'all', 'e2e'):
         ok, msg = control.stop_e2e()
         _print(msg)
@@ -200,7 +330,8 @@ def cmd_restart(args) -> int:
             if rc != 0:
                 return rc
             return cmd_up(argparse.Namespace(
-                no_docker=False, no_host=False, build=False, test_db=args.test_db,
+                no_docker=False, no_host=False, build=False, test_db=test_db,
+                allow_shared_db=allow_shared_db,
                 audio_mode=args.audio_mode, check_timeout=args.check_timeout,
                 tunnel=False))
     if target in ('host', 'all', 'device'):
@@ -393,7 +524,11 @@ def main(argv=None) -> int:
     p_up.add_argument('--audio-mode', choices=('real', 'shim'), default='real',
                       help='real=真实声卡；shim=Windows 音频栈异常时的影子模块')
     p_up.add_argument('--test-db', action='store_true',
-                      help='整栈切隔离测试库 intelligent_audio_test_test（pytest/验收）')
+                      help='整栈切隔离测试库 intelligent_audio_test_test（实机回归/验收；'
+                           '不带时若目标为共享业务库会被 INT-453 守卫拒绝）')
+    p_up.add_argument('--allow-shared-db', action='store_true',
+                      help='显式放行直连共享业务库 intelligent_audio_test（INT-1190 '
+                           '真实库栈专用，默认拒绝；等价环境变量 IAT_ALLOW_SHARED_DB=1）')
     p_up.add_argument('--tunnel', action='store_true',
                       help='先起 SSH 隧道（三件套连服务器数据面；与本地 Docker 同用会撞 5433）')
     p_up.add_argument('--check-timeout', type=float, default=60.0,
@@ -411,7 +546,10 @@ def main(argv=None) -> int:
     p_restart = sub.add_parser('restart', help='重启宿主服务、全栈或 SSH 隧道')
     p_restart.add_argument('target', choices=('e2e', 'audio', 'device', 'host', 'all', 'tunnel'))
     p_restart.add_argument('--audio-mode', choices=('real', 'shim'), default='real')
-    p_restart.add_argument('--test-db', action='store_true')
+    p_restart.add_argument('--test-db', action='store_true',
+                           help='重启的宿主服务切隔离测试库 intelligent_audio_test_test')
+    p_restart.add_argument('--allow-shared-db', action='store_true',
+                           help='显式放行直连共享业务库（INT-1190 真实库栈专用，默认拒绝）')
     p_restart.add_argument('--check-timeout', type=float, default=60.0)
     p_restart.set_defaults(func=cmd_restart)
 

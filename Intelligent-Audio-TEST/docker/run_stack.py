@@ -9,6 +9,8 @@ agent 运行时只做 `docker compose up/down` 与健康探测；禁止宿主机
 禁止启动期整树清场（遇宿主端口被占用，compose 报错退出，交执行者处置）。
 
 用法（仓库根目录）：
+    python docker/run_stack.py up --test-db  # 整栈切隔离测试库（默认共享库被 INT-453 守卫拒绝）
+    python docker/run_stack.py up --allow-shared-db  # 显式放行连共享业务库（真实库栈/走查专用）
     python docker/run_stack.py up        # 拉起全栈（infra + 引导 + 后端 + 前端；e2e/audio_agent 由宿主进程提供）
     python docker/run_stack.py down      # 停止全栈（保留数据卷）
     python docker/run_stack.py down -v   # 停止全栈并删除数据卷（危险：清库）
@@ -20,6 +22,7 @@ agent 运行时只做 `docker compose up/down` 与健康探测；禁止宿主机
     AUTH_MODE  必填（off|dev|prod），前后端同源；前端运行时经 GET /auth/mode 读取
     OSS_ACCESS_KEY / OSS_SECRET_KEY / JWT_SECRET / DEV_DEFAULT_*  可选
     POSTGRES_PORT / REDIS_PORT / RUSTFS_PORT / *_HTTP_PORT / *_GRPC_PORT  可选端口覆盖
+    优先级：进程环境（shell / stack.py --test-db 注入）> docker/.env > 仓库根 .env
 
 安全边界：
     - 本脚本不 kill 任何进程、不清理任何端口；端口冲突由 compose 自行报错。
@@ -33,6 +36,11 @@ import sys
 import time
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+from shared.constants.database import ISOLATED_TEST_DB_NAME  # noqa: E402
+from shared.utils import db_guard  # noqa: E402
+
 # base 只放环境无关编排；本地端口/宿主地址/本地 eval_server 在 dev 叠加层
 COMPOSE_FILES = [
     os.path.join(BASE_DIR, 'docker', 'docker-compose.yml'),
@@ -131,9 +139,13 @@ def _load_env_file():
     for key in _HOST_SCOPE_ONLY_KEYS:
         root_values.pop(key, None)
     compose_values = _read_env_file(os.path.join(BASE_DIR, 'docker', '.env'))
-    merged = {k: v for k, v in root_values.items() if k not in os.environ}
+    # 文件间优先级 docker/.env > 仓库根 .env；但进程环境（shell / stack.py --test-db
+    # 注入的 POSTGRES_DB 等）最高，绝不被文件覆盖——否则 --test-db 会被 docker/.env
+    # 的 POSTGRES_DB 静默改回共享业务库（INT-453 守卫的前提）。
+    merged = dict(root_values)
     merged.update(compose_values)
-    os.environ.update(merged)
+    for key, value in merged.items():
+        os.environ.setdefault(key, value)
 
 
 def _compose(*args):
@@ -158,8 +170,36 @@ def _require_auth_mode():
         sys.exit(2)
 
 
+def _guard_shared_db(args) -> int | None:
+    """INT-453：run_stack.py up 前校验 compose 目标库（共享业务库默认拒绝）。"""
+    test_db = db_guard.test_db_requested(getattr(args, 'test_db', False))
+    allow_shared = db_guard.allow_shared_requested(
+        getattr(args, 'allow_shared_db', False))
+    if test_db:
+        # 与 stack.py --test-db 同口径：整栈 POSTGRES_DB 切隔离测试库（compose 据此拼 URL）
+        os.environ['POSTGRES_DB'] = ISOLATED_TEST_DB_NAME
+        print(f'[STACK] 整栈数据源 = {ISOLATED_TEST_DB_NAME}（隔离测试库）', flush=True)
+    names = db_guard.resolve_startup_db_names(
+        test_db=test_db, compose=True, host=False, environ=os.environ,
+        root_env=_read_env_file(os.path.join(BASE_DIR, '.env')),
+        docker_env=_read_env_file(os.path.join(BASE_DIR, 'docker', '.env')),
+        default_db=db_guard.SHARED_BUSINESS_DB_NAME,
+        env_database_url=False)
+    try:
+        db_guard.assert_not_shared_db(
+            names, allow_shared_db=allow_shared,
+            printer=lambda msg: print(msg, flush=True))
+    except RuntimeError as exc:
+        print(f'[abort] {exc}', flush=True)
+        return 1
+    return None
+
+
 def cmd_up(args):
     """拉起全栈（分离模式）：容器生命周期归 Docker daemon。"""
+    guard_rc = _guard_shared_db(args)
+    if guard_rc is not None:
+        return guard_rc
     _require_auth_mode()
     rc = _compose('up', '-d', '--build') if args.build else _compose('up', '-d')
     if rc != 0:
@@ -335,6 +375,12 @@ def main():
 
     p_up = sub.add_parser('up', help='拉起全栈（分离模式，容器归 daemon 托管）')
     p_up.add_argument('--build', action='store_true', help='up 前重新构建镜像')
+    p_up.add_argument('--test-db', action='store_true',
+                      help='整栈切隔离测试库 intelligent_audio_test_test（实机回归/验收；'
+                           '等价环境变量 IAT_TEST_DB=1）')
+    p_up.add_argument('--allow-shared-db', action='store_true',
+                      help='显式放行直连共享业务库 intelligent_audio_test（INT-1190 '
+                           '真实库栈专用，默认拒绝；等价环境变量 IAT_ALLOW_SHARED_DB=1）')
     p_up.set_defaults(func=cmd_up)
 
     p_down = sub.add_parser('down', help='停止全栈（保留数据卷）')

@@ -76,6 +76,6 @@ if (-not $python) {
 }
 Write-Log "python: $python"
 Set-Location $Repo
-& $python (Join-Path $Repo 'stack.py') up --no-docker --audio-mode real 2>&1 |
+& $python (Join-Path $Repo 'stack.py') up --no-docker --audio-mode real --allow-shared-db 2>&1 |
   Out-File -Append -Encoding utf8 $Log
 Write-Log "=== logon autostart (local) done rc=$LASTEXITCODE ==="
