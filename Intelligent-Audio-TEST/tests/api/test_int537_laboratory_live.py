@@ -86,12 +86,25 @@ def test_laboratory_crud_full_flow(api):
         assert resp.json()['data']['name'].endswith('改名')
         assert resp.json()['data']['status'] == 'inactive'
 
-        # 子资源端点：注册在册可访问（路由骨架；lab_id 过滤随②③ RPC 就绪联动）
-        for sub in ('devices', 'playback_devices', 'test_cases'):
-            resp = api.get(f'/laboratories/{lab_id}/{sub}',
-                           params={'page': 1, 'per_page': 10},
+        # 资源查询：INT-655 现行口径经各资源列表的 lab_id 查询参数过滤
+        # （INT-537 旧 /laboratories/{id}/devices 等子资源端点已由 device_service
+        # gRPC 路由取代，不再注册）
+        for path in ('/test-devices', '/playback-devices', '/testcases'):
+            resp = api.get(path,
+                           params={'lab_id': lab_id, 'page': 1, 'per_page': 10},
                            headers=_base_headers())
-            assert resp.status_code == 200, f'{sub} → {resp.status_code}: {resp.text[:200]}'
+            assert resp.status_code == 200, \
+                f'{path}?lab_id → {resp.status_code}: {resp.text[:200]}'
+            data = resp.json()['data']
+            assert isinstance(data.get('items'), list), \
+                f'{path} 分页结构异常: {data}'
+            if path == '/testcases':
+                # INT-539：用例按 lab_id 过滤含通用用例（lab_id=null）
+                assert all(it.get('lab_id') in (None, lab_id)
+                           for it in data['items']), f'{path} 过滤越界: {data["items"]}'
+            else:
+                assert all(it.get('lab_id') == lab_id
+                           for it in data['items']), f'{path} 过滤越界: {data["items"]}'
     finally:
         # DELETE 软删 + 列表不可见
         resp = api.delete(f'/laboratories/{lab_id}', headers=_base_headers())

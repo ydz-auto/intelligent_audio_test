@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
 """API 接口测试 fixtures: httpx 客户端、样例音频文件、统一标注 rounds 配置。
 
-样例文件来源: doc/voice_llm/样例/ (3 个 WAV + 样例.json 统一标注)。
-后端未运行时自动 skip 全部 API 测试。
+样例音频：优先使用 doc/voice_llm/样例/ 下已有的 3 个 WAV；缺失时在会话级
+tmp 目录用代码生成合法 WAV（不依赖未入库素材），统一标注仍读仓库内已跟踪的
+样例.json。后端未运行时自动 skip 全部 API 测试。
 """
-import os
-import json
+import array
 import hashlib
+import json
+import math
+import os
+import wave
+
 import httpx
 import pytest
 
@@ -253,11 +258,39 @@ def api_client(require_backend):
 
 
 # ── 样例音频 fixtures ─────────────────────────────────────
+_SAMPLE_WAV_SPECS = {
+    # 文件名 → (正弦频率 Hz, 时长秒)；24kHz/mono/s16 合法 PCM WAV
+    '2026144010.wav': (440.0, 1.0),
+    '2026144019.wav': (660.0, 1.1),
+    '2026144026.wav': (880.0, 1.2),
+}
+
+
+def _write_sine_wav(path, freq_hz, seconds=1.0, sample_rate=24000):
+    """生成确定性合法单声道 s16 WAV（测试专用，不落仓库目录）。"""
+    frames = max(1, int(sample_rate * seconds))
+    samples = array.array('h', (
+        int(12000 * math.sin(2.0 * math.pi * freq_hz * i / sample_rate))
+        for i in range(frames)))
+    with wave.open(path, 'wb') as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(samples.tobytes())
+
+
 @pytest.fixture(scope='session')
-def sample_dir():
-    if not os.path.isdir(SAMPLE_DIR):
-        pytest.skip(f'样例音频目录缺失（未入库外部素材）: {SAMPLE_DIR}')
-    return SAMPLE_DIR
+def sample_dir(tmp_path_factory):
+    """返回含 3 个样例 WAV 的目录：仓库已跟踪素材齐全则复用，否则会话 tmp 生成。"""
+    if all(os.path.isfile(os.path.join(SAMPLE_DIR, n))
+           for n in SAMPLE_AUDIO_FILES):
+        return SAMPLE_DIR
+    directory = str(tmp_path_factory.mktemp('api_sample_audio'))
+    for name in SAMPLE_AUDIO_FILES:
+        if not os.path.isfile(os.path.join(directory, name)):
+            freq, seconds = _SAMPLE_WAV_SPECS.get(name, (440.0, 1.0))
+            _write_sine_wav(os.path.join(directory, name), freq, seconds)
+    return directory
 
 
 @pytest.fixture(scope='session')
@@ -267,7 +300,7 @@ def sample_audio_files(sample_dir):
     for name in SAMPLE_AUDIO_FILES:
         path = os.path.join(sample_dir, name)
         if not os.path.isfile(path):
-            pytest.skip(f'样例音频缺失（未入库外部素材）: {path}')
+            pytest.skip(f'样例音频生成失败（目录不可写？）: {path}')
         with open(path, 'rb') as f:
             md5 = hashlib.md5(f.read()).hexdigest()
         files.append({

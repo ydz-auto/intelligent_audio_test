@@ -52,6 +52,7 @@ def _make_case(api, case_id, lab_id=None):
         'name': f'INT-540 用例 {case_id}',
         'config': config,
         'group': 'INT-540 冒烟分组',
+        'algorithm_type': 'voice_llm',
     }, headers=_base_headers())
     assert resp.status_code == 201, f'建用例失败: {resp.text[:300]}'
     # 返回 API 实际生成的用例 ID（UUID），不是入参 name 片段

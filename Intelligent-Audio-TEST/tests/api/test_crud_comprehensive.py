@@ -432,6 +432,7 @@ class TestDeviceCRUD:
             'systemVersion': '14.0',
             'appName': 'TestApp',
             'appVersion': '1.0.0',
+            'supportedAlgorithms': ['voice_llm'],
         })
         data = _unwrap(resp)
         device_id = data.get('id')
@@ -466,6 +467,7 @@ class TestDeviceCRUD:
             'system_version': '14.0',
             'app_name': 'TestApp',
             'app_version': '1.0.0',
+            'supported_algorithms': ['voice_llm'],
         })
         data = _unwrap(resp)
         device_id = data.get('id')
@@ -692,6 +694,9 @@ class TestEvaluationDimensionCRUD:
             'code': dim_code,
             'description': 'test dimension',
             'fieldType': 'number',
+            'associatedAlgorithms': [
+                {'algorithmType': 'voice_llm', 'isDefault': True},
+            ],
         })
         data = _unwrap(resp)
         dim_id = data.get('id')
