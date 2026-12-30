@@ -12,7 +12,9 @@
  *   DELETE /tasks/{task_id}/cases/{case_id}       （task:execute；INT-305 移除用例）
  *   PUT    /tasks/{task_id}                       （task:update；更新任务名称/描述，INT-1277 挑选合并重命名）
  * 请求一律经 infrastructure/api/client.ts；snake_case 只在 infrastructure 层出现，
- * 页面层只见 camelCase；动作端点响应 data 本层不消费，成功即返回。
+ * 页面层只见 camelCase。批量变更有实际变更计数的端点（标签 add_tags/remove_tags 回
+ * data.updated_count、恢复回 data.restored_count、彻底删除回 data.purged_count）由本层
+ * 解包为 camelCase 计数；计数缺失/非非负整数时归一为 null（调用方可回退所选数量，不以 0 冒充）。
  */
 import type { TargetMode } from '@/domain/models/testExecution'
 import { apiClient } from '@/infrastructure/api/client'
@@ -48,17 +50,29 @@ export async function updateTask(
   })
 }
 
-/** 批量标签操作（添加/移除）：POST /tasks/batch-action {action, task_ids, tags} */
+/** 后端计数归一：仅接受非负整数，缺省/非法/负值一律 null（0 是有效值，不可按假值回落） */
+function parseCount(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return null
+  return value
+}
+
+/** 批量标签操作结果：updatedCount 为实际新增/移除的任务-标签关联条数 */
+export interface BatchTagTasksResult {
+  updatedCount: number | null
+}
+
+/** 批量标签操作（添加/移除）：POST /tasks/batch-action {action, task_ids, tags}；data.updated_count */
 export async function batchTagTasks(
   action: 'add_tags' | 'remove_tags',
   taskIds: number[],
   tags: string[]
-): Promise<void> {
-  await apiClient.post<unknown>('/tasks/batch-action', {
+): Promise<BatchTagTasksResult> {
+  const dto = await apiClient.post<{ updated_count?: unknown } | null>('/tasks/batch-action', {
     action,
     task_ids: taskIds,
     tags,
   })
+  return { updatedCount: parseCount(dto?.updated_count) }
 }
 
 /** 批量删除（回收站）：POST /tasks/batch-action {action: 'delete', task_ids} */
@@ -84,9 +98,17 @@ export async function restoreTask(taskId: number): Promise<void> {
   await apiClient.post<unknown>(`/tasks/${taskId}/restore`)
 }
 
-/** 批量恢复：POST /tasks/restore {ids} */
-export async function batchRestoreTasks(taskIds: number[]): Promise<void> {
-  await apiClient.post<unknown>('/tasks/restore', { ids: taskIds })
+/** 批量恢复结果：restoredCount 为实际恢复的任务数（无权/已恢复的行会被跳过） */
+export interface BatchRestoreTasksResult {
+  restoredCount: number | null
+}
+
+/** 批量恢复：POST /tasks/restore {ids}；data.restored_count */
+export async function batchRestoreTasks(taskIds: number[]): Promise<BatchRestoreTasksResult> {
+  const dto = await apiClient.post<{ restored_count?: unknown } | null>('/tasks/restore', {
+    ids: taskIds,
+  })
+  return { restoredCount: parseCount(dto?.restored_count) }
 }
 
 /** 单条彻底删除：DELETE /tasks/{id}/purge（admin/owner 服务端校验） */
@@ -94,9 +116,17 @@ export async function purgeTask(taskId: number): Promise<void> {
   await apiClient.delete<unknown>(`/tasks/${taskId}/purge`)
 }
 
-/** 批量彻底删除：POST /tasks/purge {ids} */
-export async function batchPurgeTasks(taskIds: number[]): Promise<void> {
-  await apiClient.post<unknown>('/tasks/purge', { ids: taskIds })
+/** 批量彻底删除结果：purgedCount 为实际彻底删除的任务数（无权限行会被跳过） */
+export interface BatchPurgeTasksResult {
+  purgedCount: number | null
+}
+
+/** 批量彻底删除：POST /tasks/purge {ids}；data.purged_count */
+export async function batchPurgeTasks(taskIds: number[]): Promise<BatchPurgeTasksResult> {
+  const dto = await apiClient.post<{ purged_count?: unknown } | null>('/tasks/purge', {
+    ids: taskIds,
+  })
+  return { purgedCount: parseCount(dto?.purged_count) }
 }
 
 /** 移除用例（INT-305；待执行/执行中/已完成/评估完成四阶段全允许）：DELETE /tasks/{id}/cases/{caseId} */

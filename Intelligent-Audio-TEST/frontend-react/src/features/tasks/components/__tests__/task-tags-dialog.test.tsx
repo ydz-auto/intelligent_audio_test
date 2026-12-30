@@ -81,7 +81,7 @@ describe('TaskTagsDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(updateTask).mockResolvedValue(undefined)
-    vi.mocked(batchTagTasks).mockResolvedValue(undefined)
+    vi.mocked(batchTagTasks).mockResolvedValue({ updatedCount: 2 })
   })
 
   it('单任务保留原标签并追加新标签后覆盖保存', async () => {

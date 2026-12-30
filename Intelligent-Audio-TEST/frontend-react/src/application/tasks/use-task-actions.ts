@@ -32,6 +32,57 @@ function toErrorMessage(error: unknown, fallback: string): string {
   return fallback
 }
 
+/**
+ * 批量操作计数提示（评审 P3）：按后端实际变更数而非所选数展示。
+ * - 计数为 null（响应缺省/非法）→ 回退所选数，保持旧文案；
+ * - 计数为 0 → 无实际变更，用 info 明示原因，不报成功也不说「0 个」；
+ * - 计数 > 0 → 成功并展示实际变更数。
+ */
+function notifyBatchResult(
+  result:
+    | { kind: 'tag'; action: 'add_tags' | 'remove_tags'; updatedCount: number | null }
+    | { kind: 'restore'; restoredCount: number | null }
+    | { kind: 'purge'; purgedCount: number | null },
+  selectedCount: number
+): void {
+  if (result.kind === 'tag') {
+    const isAdd = result.action === 'add_tags'
+    const label = isAdd ? '添加' : '移除'
+    if (result.updatedCount === null) {
+      toast.success(`已为 ${selectedCount} 个任务${label}标签`)
+    } else if (result.updatedCount === 0) {
+      toast.info(
+        isAdd
+          ? '所选任务已全部包含所选标签，未发生变更'
+          : '所选任务均不含所选标签，未发生变更'
+      )
+    } else {
+      // updated_count 是任务-标签关联条数（多标签 × 多任务），不能写成「N 个任务」
+      toast.success(`已${label} ${result.updatedCount} 条任务标签关联`)
+    }
+    return
+  }
+  if (result.kind === 'restore') {
+    const count = result.restoredCount
+    if (count === null) {
+      toast.success(`已批量恢复 ${selectedCount} 个`)
+    } else if (count === 0) {
+      toast.info('未恢复任何任务：所选任务可能已恢复或无权限')
+    } else {
+      toast.success(`已批量恢复 ${count} 个`)
+    }
+    return
+  }
+  const count = result.purgedCount
+  if (count === null) {
+    toast.success(`已批量彻底删除 ${selectedCount} 个`)
+  } else if (count === 0) {
+    toast.info('未彻底删除任何任务：所选任务可能已删除或无权限')
+  } else {
+    toast.success(`已批量彻底删除 ${count} 个`)
+  }
+}
+
 export function useTaskActions() {
   const queryClient = useQueryClient()
 
@@ -87,8 +138,8 @@ export function useTaskActions() {
 
   const batchRestore = useMutation({
     mutationFn: (taskIds: number[]) => batchRestoreTasks(taskIds),
-    onSuccess: (_data, taskIds) => {
-      toast.success(`已批量恢复 ${taskIds.length} 个`)
+    onSuccess: (data, taskIds) => {
+      notifyBatchResult({ kind: 'restore', restoredCount: data.restoredCount }, taskIds.length)
       invalidateTasks()
     },
     onError: (error) => toast.error(toErrorMessage(error, '批量恢复失败')),
@@ -105,8 +156,8 @@ export function useTaskActions() {
 
   const batchPurge = useMutation({
     mutationFn: (taskIds: number[]) => batchPurgeTasks(taskIds),
-    onSuccess: (_data, taskIds) => {
-      toast.success(`已批量彻底删除 ${taskIds.length} 个`)
+    onSuccess: (data, taskIds) => {
+      notifyBatchResult({ kind: 'purge', purgedCount: data.purgedCount }, taskIds.length)
       invalidateTasks()
     },
     onError: (error) => toast.error(toErrorMessage(error, '批量彻底删除失败')),
@@ -190,11 +241,10 @@ export function useTaskActions() {
       taskIds: number[]
       tags: string[]
     }) => batchTagTasks(action, taskIds, tags),
-    onSuccess: (_data, vars) => {
-      toast.success(
-        vars.action === 'add_tags'
-          ? `已为 ${vars.taskIds.length} 个任务添加标签`
-          : `已为 ${vars.taskIds.length} 个任务移除标签`
+    onSuccess: (data, vars) => {
+      notifyBatchResult(
+        { kind: 'tag', action: vars.action, updatedCount: data.updatedCount },
+        vars.taskIds.length
       )
       invalidateTasks()
     },
