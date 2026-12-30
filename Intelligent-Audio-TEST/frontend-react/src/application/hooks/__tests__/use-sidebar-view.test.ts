@@ -24,12 +24,17 @@ vi.mock('@tanstack/react-router', () => ({
       : { pathname: pathnameMock.value },
 }))
 
-function makeUser(username: string, permissions: string[]): AuthUser {
+function makeUser(
+  username: string,
+  permissions: string[],
+  roleCode: string = username
+): AuthUser {
   return {
     id: '1',
     username,
     displayName: username,
     roleName: username,
+    roleCode,
     permissions,
   }
 }
@@ -77,7 +82,7 @@ describe('useSidebarView 根导航 RBAC 过滤', () => {
         'tag:read',
         'log:read',
         'log:manage',
-      ]),
+      ], 'tester'),
     })
     const items = visibleNav()
     expect(items).toHaveLength(13)
@@ -92,13 +97,15 @@ describe('useSidebarView 根导航 RBAC 过滤', () => {
         'home:read',
         'report:read',
         'task:read',
+        'task:execute',
+        'task:read_execute_view',
         'algorithm:read',
         'evaluation:read',
         'tag:read',
         'log:read',
         'testcase:read',
         'audio:read',
-      ]),
+      ], 'algo_engineer'),
     })
     const items = visibleNav()
     expect(items).toHaveLength(11)
@@ -115,21 +122,70 @@ describe('useSidebarView 根导航 RBAC 过滤', () => {
         'device:read',
         'spl:read',
         'digital_spl:read',
-      ]),
+      ], 'device_admin'),
     })
     expect(visibleNav()).toEqual(['概览', '设备管理', 'SPL 映射'])
   })
 
+  it('device_admin 持 algorithm:read（新种子）仍不显示「开始测试/算法配置」等 algo_engineer 入口', () => {
+    useAuthStore.setState({
+      user: makeUser('device_admin', [
+        'home:read',
+        'device:read',
+        'device:create',
+        'spl:read',
+        'digital_spl:read',
+        'algorithm:read',
+      ], 'device_admin'),
+    })
+    const items = visibleNav()
+    expect(items).toEqual(['概览', '设备管理', 'SPL 映射'])
+    expect(items).not.toContain('开始测试')
+    expect(items).not.toContain('算法配置')
+  })
+
+  it('持 task:execute 即显示「开始测试」（按实际权限，不按角色/algorithm:read 推导）', () => {
+    useAuthStore.setState({
+      user: makeUser('tester', ['home:read', 'task:execute'], 'tester'),
+    })
+    expect(visibleNav()).toContain('开始测试')
+  })
+
+  it('持 task:read_execute_view 但无 task:execute → 仍显示「开始测试」（只读观察入口）', () => {
+    useAuthStore.setState({
+      user: makeUser('observer', ['home:read', 'task:read_execute_view'], 'custom_role'),
+    })
+    expect(visibleNav()).toContain('开始测试')
+  })
+
+  it('仅持 algorithm:read 的自定义角色 → 显示「算法配置」但不显示「开始测试」（P3 不误拒自定义角色）', () => {
+    useAuthStore.setState({
+      user: makeUser('auditor', ['home:read', 'algorithm:read'], 'custom_role'),
+    })
+    const items = visibleNav()
+    expect(items).not.toContain('开始测试')
+    expect(items).toContain('算法配置')
+  })
+
+  it('algo_engineer 角色缺 algorithm:read → 「开始测试」按 task 权限可见、「算法配置」隐藏', () => {
+    useAuthStore.setState({
+      user: makeUser('algo', ['home:read', 'task:execute'], 'algo_engineer'),
+    })
+    const items = visibleNav()
+    expect(items).toContain('开始测试')
+    expect(items).not.toContain('算法配置')
+  })
+
   it('guest → 3 项：概览/灵犀Agent/报告中心（管理/测试配置/测试执行组整组隐藏）', () => {
     useAuthStore.setState({
-      user: makeUser('guest', ['home:read', 'report:read']),
+      user: makeUser('guest', ['home:read', 'report:read'], 'guest'),
     })
     expect(visibleNav()).toEqual(['概览', '灵犀Agent', '报告中心'])
   })
 
   it('登录态变化即时收敛（tester → 登出后导航整树空，重新登录恢复）', () => {
     useAuthStore.setState({
-      user: makeUser('guest', ['home:read', 'report:read']),
+      user: makeUser('guest', ['home:read', 'report:read'], 'guest'),
     })
     expect(visibleNav()).toHaveLength(3)
 

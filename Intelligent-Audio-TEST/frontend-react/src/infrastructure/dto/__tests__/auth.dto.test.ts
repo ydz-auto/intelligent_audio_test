@@ -23,6 +23,7 @@ describe('auth.dto 角色名映射（INT-1226）', () => {
         permissions: ['*'],
       })
       expect(user.roleName).toBe('超级管理员')
+      expect(user.roleCode).toBe('admin')
     })
 
     it('tester → 测试工程师', () => {
@@ -34,6 +35,19 @@ describe('auth.dto 角色名映射（INT-1226）', () => {
         permissions: ['task:read'],
       })
       expect(user.roleName).toBe('测试工程师')
+      expect(user.roleCode).toBe('tester')
+    })
+
+    it('device_admin 角色码原样保留（新种子获授 algorithm:read）', () => {
+      const user = toAuthUser({
+        id: 7,
+        username: 'device_admin',
+        role_id: 4,
+        role_name: 'device_admin',
+        permissions: ['algorithm:read', 'device:read'],
+      })
+      expect(user.roleName).toBe('设备管理员')
+      expect(user.roleCode).toBe('device_admin')
     })
 
     it('未知角色码沿用原码', () => {
@@ -45,6 +59,7 @@ describe('auth.dto 角色名映射（INT-1226）', () => {
         permissions: [],
       })
       expect(user.roleName).toBe('自定义角色')
+      expect(user.roleCode).toBe('自定义角色')
     })
 
     it('role_name 空串 → 空串', () => {
@@ -90,6 +105,7 @@ describe('auth.dto 角色名映射（INT-1226）', () => {
       )
       expect(user.username).toBe('接线测试_admin')
       expect(user.roleName).toBe('超级管理员')
+      expect(user.roleCode).toBe('admin')
     })
 
     it('fallback 已是中文名 → 原样保留', () => {
@@ -98,9 +114,10 @@ describe('auth.dto 角色名映射（INT-1226）', () => {
         '测试工程师'
       )
       expect(user.roleName).toBe('测试工程师')
+      expect(user.roleCode).toBe('tester')
     })
 
-    it('无 fallback → 空串（不显示错角色，个人中心取不到显示「—」）', () => {
+    it('无 fallback → roleName 空串（不显示错角色）；roleCode 按 role_id 兜底系统角色', () => {
       const user = toAuthUserFromMe({
         user_id: 373,
         username: '接线测试_guest',
@@ -108,6 +125,26 @@ describe('auth.dto 角色名映射（INT-1226）', () => {
         permissions: ['home:read'],
       })
       expect(user.roleName).toBe('')
+      expect(user.roleCode).toBe('guest')
+    })
+
+    it('缓存角色名与 /auth/me role_id 冲突时以会话缓存为准（OAuth/刷新不丢角色）', () => {
+      const user = toAuthUserFromMe(
+        { user_id: 375, username: 'algo', role_id: 3, permissions: ['algorithm:read'] },
+        '测试工程师'
+      )
+      expect(user.roleCode).toBe('tester')
+      expect(user.roleName).toBe('测试工程师')
+    })
+
+    it('/auth/me 未知 role_id（自定义角色且无 fallback）→ roleCode 空串，不猜测', () => {
+      const user = toAuthUserFromMe({
+        user_id: 376,
+        username: 'custom',
+        role_id: 99,
+        permissions: [],
+      })
+      expect(user.roleCode).toBe('')
     })
 
     it('/auth/me 返回 display_name 时优先映射为 displayName', () => {

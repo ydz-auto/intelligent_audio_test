@@ -2,7 +2,7 @@
  * 排行页「页内算法」数据 hook（application 层，INT-442 口径修正后契约：
  * 算法卡片网格 = 每算法一张大卡，数据源 GET /algorithm/definitions 全量）。
  * 订阅页内 store（useRankingAlgorithmStore，localStorage iatp:rankings:v1:algorithm），
- * **不写回全局算法 store**；无 algorithm:read（device_admin/guest/未登录）只读降级条。
+ * **不写回全局算法 store**；无 algorithm:read（guest/未登录）只读降级条。
  * 榜单按算法过滤待后端立项（ReadModel 暂无算法维度），就绪前榜单全量展示。
  * INT-730 接线：definitions 经 algorithm-config-api.fetchAlgorithmDefinitions 真实端点
  * （client.ts，AlgorithmDefinition 全量 camelCase 形态，含 deviceParams/caseParams
@@ -21,7 +21,7 @@ export interface RankingAlgorithmState {
   definitions: AlgorithmDefinition[]
   selected: AlgorithmDefinition | undefined
   isLoading: boolean
-  /** 无 algorithm:read（device_admin/guest/未登录）——只读降级条 */
+  /** 无 algorithm:read（guest/未登录）——只读降级条 */
   isReadonly: boolean
   /** definitions 拉取失败——整卡值区「--」+「算法详情暂不可用」 */
   isFailed: boolean

@@ -311,7 +311,7 @@ export function DeviceMutateDrawer(props: DeviceMutateDrawerProps) {
   const driverKeywords = driverKeywordsQuery.data ?? []
   // 算法类型选项（INT-1213：真实 GET /algorithm/options，显示中文名；V9.7.10 algorithmSelect 口径）
   // INT-1239：改壳层门控版（['shell','algorithm','options']，enabled: algorithm:read）——device_admin
-  // 无 algorithm:read 不下发请求（后端 RBAC 403）；选项为 {value,name}，抽屉统一映射 {value,label}。
+  // 获授 algorithm:read 后可读选项（设备新增/更新必须关联算法）；选项为 {value,name}，抽屉统一映射 {value,label}。
   const { options: algorithmRawOptions, canRead: canReadAlgorithm } = useAlgorithmOptions()
   const { algorithmId: globalAlgorithmId } = useAlgorithmGuard()
   const algorithmOptions = useMemo(

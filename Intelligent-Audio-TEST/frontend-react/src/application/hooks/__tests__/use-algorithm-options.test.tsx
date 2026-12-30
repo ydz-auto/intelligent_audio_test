@@ -3,7 +3,7 @@
  * queryKey 用独立前缀 ['shell','algorithm','options']，与评估域「关联算法」
  * facet 的 ['algorithm','options']（evaluation-api mock → {value,label}）隔离——
  * 同 key 共享缓存会让先填充的一方决定 data 形态、另一方字段读空白。
- * 无 algorithm:read（device_admin/guest）不发请求（enabled: canRead）。
+ * 无 algorithm:read（guest 等）不发请求（enabled: canRead）；device_admin 获授后按权限码拉取。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -96,9 +96,9 @@ describe('useAlgorithmOptions queryKey 隔离（代码审计 P2 回归）', () =
     expect(result.current.options[0]).not.toHaveProperty('label')
   })
 
-  it('无 algorithm:read（device_admin/guest）→ 不发请求、返回空列表', async () => {
+  it('无 algorithm:read（guest 等）→ 不发请求、返回空列表', async () => {
     useAuthStore.setState({
-      user: makeUser('device_admin', ['device:read']),
+      user: makeUser('guest', ['report:read']),
     })
     const { wrapper } = renderWithClient()
 
@@ -107,6 +107,18 @@ describe('useAlgorithmOptions queryKey 隔离（代码审计 P2 回归）', () =
     expect(result.current.canRead).toBe(false)
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('device_admin 新获 algorithm:read → 选项拉取按权限码放行（设备表单算法关联数据源）', async () => {
+    useAuthStore.setState({
+      user: makeUser('device_admin', ['device:read', 'algorithm:read']),
+    })
+    const { wrapper } = renderWithClient()
+
+    const { result } = renderHook(() => useAlgorithmOptions(), { wrapper })
+    await waitFor(() => expect(result.current.options).toEqual(REAL_OPTIONS))
+    expect(result.current.canRead).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('与评估域「关联算法」hook 同挂载不串数据：各持各契约（壳 {value,name} / 评估 {value,label}）', async () => {

@@ -1,13 +1,14 @@
 /**
  * 「当前算法」大卡数据 hook（application 层，INT-436/INT-442 复用契约）。
  * 当前算法详情：全局 store（localStorage iatp:algorithm:v1）× GET /algorithm/definitions
- * （algorithm:read，AlgorithmDetailResponse）按 type 解析；无权限（device_admin/guest）只读降级
- * ——仅显示存储原值（type 码或「全部算法」），不杜撰中文名。
+ * （algorithm:read，AlgorithmDetailResponse）按 type 解析；无权限（guest/未登录）或
+ * 禁用角色（device_admin 仅设备关联只读）只读降级——仅显示存储原值（type 码或
+ * 「全部算法」），不可切换、不杜撰中文名。
  * 接线卡 INT-643：definitions 经 reports-api.fetchAlgorithmDefinitions 真实端点（client.ts）。
  */
 import { useQuery } from '@tanstack/react-query'
 
-import { hasPermission } from '@/domain/models/user'
+import { canAccessAlgorithmFeatures } from '@/domain/models/user'
 import type { ReportAlgorithmDefinition } from '@/domain/models/report'
 import { fetchAlgorithmDefinitions } from '@/infrastructure/api/reports-api'
 import { useAlgorithmStore } from '@/infrastructure/stores/algorithm-store'
@@ -30,7 +31,7 @@ export function useCurrentAlgorithm(): CurrentAlgorithmState {
   const user = useAuthStore((s) => s.user)
   const algorithmType = useAlgorithmStore((s) => s.algorithmId)
 
-  const canRead = hasPermission(user, 'algorithm:read')
+  const canRead = canAccessAlgorithmFeatures(user)
   const defsQuery = useQuery({
     queryKey: ['algorithm', 'definitions'],
     queryFn: fetchAlgorithmDefinitions,
