@@ -55,6 +55,9 @@ def client(monkeypatch):
     # 真实 AuthMiddleware 走 prod 模式（合法取值 off|dev|prod；JWT 校验 →
     # request.state.permissions），dev/off 模式会注入通配 * 全部放行
     monkeypatch.setattr(Config, 'AUTH_MODE', 'prod')
+    # SEC-12：prod 启动校验要求显式强 JWT_SECRET（本用例只验权限中间件）
+    monkeypatch.setattr(Config, 'JWT_SECRET',
+                        'int537-contract-test-strong-secret-0123456789')
 
     import api_gateway.application.services.device.laboratory_query_service as qmod
     import api_gateway.application.services.device.laboratory_command_service as cmod

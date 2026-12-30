@@ -91,6 +91,27 @@ class Config(BaseConfig):
     JWT_SECRET = os.environ.get('JWT_SECRET', 'dev-secret-change-in-production')
     JWT_EXPIRE_HOURS = int(os.environ.get('JWT_EXPIRE_HOURS', '24'))
     JWT_ALGORITHM = os.environ.get('JWT_ALGORITHM', 'HS256')
+    # 会话最长有效期（小时）：/auth/refresh 可续期但不超过自首次登录起的该上限，
+    # 防止 refresh 无限续期（SEC-02）。
+    JWT_REFRESH_MAX_HOURS = int(os.environ.get('JWT_REFRESH_MAX_HOURS', '168'))
+
+    # CORS 来源白名单（SEC-09）：逗号分隔，显式配置；默认空 = 不下发跨域头
+    # （前端经 nginx / dev server 同源代理访问网关，无需跨域；禁止 * + credentials）。
+    CORS_ALLOW_ORIGINS = tuple(
+        origin.strip()
+        for origin in os.environ.get('CORS_ALLOW_ORIGINS', '').split(',')
+        if origin.strip()
+    )
+
+    # OAuth Discovery 外呼安全（SEC-04）：默认拒绝内网/回环/保留地址；
+    # 仅测试/受控内部 IdP 可显式置 true（或使用 OAUTH_DISCOVERY_ALLOWED_HOSTS）。
+    OAUTH_DISCOVERY_ALLOW_PRIVATE = os.environ.get(
+        'OAUTH_DISCOVERY_ALLOW_PRIVATE', 'false').strip().lower() in (
+        '1', 'true', 'yes', 'on')
+    OAUTH_DISCOVERY_ALLOWED_HOSTS = tuple(
+        h.strip() for h in os.environ.get(
+            'OAUTH_DISCOVERY_ALLOWED_HOSTS', '').split(',') if h.strip()
+    )
 
     # 权限实时化（JWT 请求 → auth_service 当前权限）：
     # 缓存秒数（0=关闭实时化，回退 JWT 快照，供回滚）；RPC 超时秒数。
@@ -204,9 +225,23 @@ class Config(BaseConfig):
         from shared.constants.auth_mode import normalize_auth_mode
         from shared.infrastructure.config import ConfigValidationError
         try:
-            normalize_auth_mode(cls.AUTH_MODE)
+            mode = normalize_auth_mode(cls.AUTH_MODE)
         except ValueError as exc:
             raise ConfigValidationError(str(exc)) from exc
+        # SEC-12：生产模式禁止公开缺省/占位 JWT_SECRET，缺失或过弱启动即失败
+        if mode == 'prod':
+            secret = (cls.JWT_SECRET or '').strip()
+            weak_secrets = {
+                'dev-secret-change-in-production',
+                'change-me-to-a-random-secret',
+                'change-me',
+                'secret',
+            }
+            if (not secret or secret in weak_secrets or len(secret) < 32
+                    or secret.lower() in {s.lower() for s in weak_secrets}):
+                raise ConfigValidationError(
+                    'AUTH_MODE=prod 时 JWT_SECRET 必须显式配置为长度不少于 '
+                    '32 的随机强密钥（禁止使用公开缺省值）')
 
 
 # 兼容旧代码中的 GatewayConfig 引用

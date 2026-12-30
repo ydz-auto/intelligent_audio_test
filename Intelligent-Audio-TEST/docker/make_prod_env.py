@@ -10,6 +10,7 @@ STORAGE_BACKEND 决定存储段（默认 cos，保持既有部署行为）：
 import hashlib
 import os
 import pathlib
+import secrets
 
 BACKEND = (os.environ.get('STORAGE_BACKEND') or 'cos').strip().lower()
 
@@ -88,6 +89,14 @@ MEDIA_TOKEN_SECRET={media_secret}
 jwt_secret = os.environ.get('IAT_JWT_SECRET', '')
 if not jwt_secret:
     raise SystemExit('IAT_JWT_SECRET is required')
+if len(jwt_secret) < 32 or jwt_secret in (
+        'dev-secret-change-in-production', 'change-me-to-a-random-secret'):
+    raise SystemExit('IAT_JWT_SECRET must be a random secret of >= 32 chars')
+
+# SEC-12：DEV_DEFAULT_PASSWORD 不再写死弱口令；未显式提供时生成随机值
+# （生产 AUTH_MODE=prod 且 db_bootstrap 停用时不种子 dev 默认管理员）。
+dev_default_password = (os.environ.get('IAT_DEV_DEFAULT_PASSWORD')
+                        or secrets.token_urlsafe(24))
 
 storage_block = _storage_block(jwt_secret)
 
@@ -117,12 +126,12 @@ E2E_TEST_GRPC_PORT=53051
 API_TEST_REPLICAS=2
 SVC_MEM_LIMIT=192m
 SVC_CPU_LIMIT=0.25
-AUTH_MODE=dev
+AUTH_MODE=prod
 JWT_SECRET={jwt_secret}
 JWT_EXPIRE_HOURS=24
 JWT_ALGORITHM=HS256
 DEV_DEFAULT_USERNAME=admin
-DEV_DEFAULT_PASSWORD=admin123
+DEV_DEFAULT_PASSWORD={dev_default_password}
 DEV_DEFAULT_ROLE=admin
 LOG_ARCHIVE_THRESHOLD=0
 # 执行机（e2e / audio / device 常驻所在机）；换执行机只改这一项

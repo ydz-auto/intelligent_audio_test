@@ -90,19 +90,33 @@ async def lifespan(app: FastAPI):
             logger.warning("用例导出作业收尾失败", exc_info=True)
 
 
+def _configure_cors(app: FastAPI) -> None:
+    """SEC-09：CORS 仅按显式白名单放行；默认关闭（前端同源代理），
+    禁止 allow_origins=["*"] + allow_credentials=True 反射任意 Origin。"""
+    cors_origins = list(getattr(Config, 'CORS_ALLOW_ORIGINS', ()) or ())
+    if not cors_origins:
+        return
+    wildcard = '*' in cors_origins
+    if wildcard:
+        logger.warning(
+            'CORS_ALLOW_ORIGINS 含 *：已禁用 allow_credentials（不安全组合）')
+        cors_origins = ['*']
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=not wildcard,
+        allow_methods=['*'],
+        allow_headers=['*'],
+    )
+
+
 def create_app(config_name='default') -> FastAPI:
     app = FastAPI(
         title="Intelligent Audio Test - API Gateway (DDD)",
         lifespan=lifespan,
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    _configure_cors(app)
 
     # INT-233：统一异常处理器——service 层 model_validate（查询参数/请求体）
     # 抛出的 ValidationError 统一转 422 结构化错误，不再以 500 裸错误漏出
@@ -114,6 +128,7 @@ def create_app(config_name='default') -> FastAPI:
         RequestAdapterMiddleware,
         AuthMiddleware,
         AuthModeHeaderMiddleware,
+        SecurityHeadersMiddleware,
     )
     from shared.utils.naming_middleware import NamingAliasMiddleware
     app.add_middleware(RequestAdapterMiddleware)
@@ -133,6 +148,8 @@ def create_app(config_name='default') -> FastAPI:
     # 放在最后添加 = 包在最外层，401 短接与异常响应也能带上 Content-Encoding。
     from fastapi.middleware.gzip import GZipMiddleware
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
+    # SEC-10：安全响应头包在最外层，401 短接/异常/流式响应也能带上
+    app.add_middleware(SecurityHeadersMiddleware)
 
     # 注册 API 路由
     from api_gateway.routes.auth_bp import router as auth_router

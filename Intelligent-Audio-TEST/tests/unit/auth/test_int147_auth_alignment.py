@@ -634,7 +634,10 @@ class _MockDiscoveryHandler(BaseHTTPRequestHandler):
 
 
 @pytest.fixture()
-def mock_discovery():
+def mock_discovery(monkeypatch):
+    # SEC-04：生产默认拒绝内网/回环 discovery 地址；本地桩用例显式放行
+    from api_gateway.config.config import Config as _GwConfig
+    monkeypatch.setattr(_GwConfig, 'OAUTH_DISCOVERY_ALLOW_PRIVATE', True)
     server = ThreadingHTTPServer(('127.0.0.1', 0), _MockDiscoveryHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

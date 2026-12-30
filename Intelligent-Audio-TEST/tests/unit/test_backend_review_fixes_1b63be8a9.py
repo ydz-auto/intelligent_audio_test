@@ -1086,9 +1086,9 @@ class TestAudioUrlImportAlgorithmGuard:
         from pydantic import ValidationError
         from api_gateway.schemas.audio import URLImportRequest
         with pytest.raises(ValidationError, match='algorithm_type'):
-            URLImportRequest.model_validate({'url': 'http://x/a.wav'})
+            URLImportRequest.model_validate({'url': 'https://example.com/a.wav'})
         req = URLImportRequest.model_validate(
-            {'url': 'http://x/a.wav', 'algorithm_type': ' asr '})
+            {'url': 'https://example.com/a.wav', 'algorithm_type': ' asr '})
         assert req.algorithm_type == 'asr'
 
     def test_mixin_missing_algorithm_type_400_without_network(self, monkeypatch):
@@ -1101,7 +1101,7 @@ class TestAudioUrlImportAlgorithmGuard:
         svc.repo = repo
         called = []
         monkeypatch.setattr(requests, 'get', lambda *a, **k: called.append(1))
-        resp = svc.url_import({'url': 'http://x/a.wav'})
+        resp = svc.url_import({'url': 'https://example.com/a.wav'})
         assert resp['success'] is False and resp['code'] == 400, resp
         assert 'algorithm_type' in resp['message']
         assert called == [] and repo.relations == []
@@ -1116,7 +1116,7 @@ class TestAudioUrlImportAlgorithmGuard:
         svc.repo = repo
         called = []
         monkeypatch.setattr(requests, 'get', lambda *a, **k: called.append(1))
-        resp = svc.url_import({'url': 'http://x/a.wav', 'algorithm_type': 'bogus'})
+        resp = svc.url_import({'url': 'https://example.com/a.wav', 'algorithm_type': 'bogus'})
         assert resp['success'] is False and resp['code'] == 400, resp
         assert '不存在' in resp['message']
         assert called == []
@@ -1132,7 +1132,7 @@ class TestAudioUrlImportAlgorithmGuard:
         svc._save_audio = lambda file, *a, **k: {'name': 'url_audio', 'file_path': 'x'}
         response = SimpleNamespace(status_code=200, content=b'RIFF-fake')
         monkeypatch.setattr(requests, 'get', lambda *a, **k: response)
-        resp = svc.url_import({'url': 'http://x/a.wav', 'algorithm_type': 'asr'})
+        resp = svc.url_import({'url': 'https://example.com/a.wav', 'algorithm_type': 'asr'})
         assert resp['success'] is True, resp
         assert len(repo.relations) == 1
         audio_id, rel = repo.relations[0]
@@ -1653,13 +1653,13 @@ class TestAlgorithmExistenceFailClosed:
         repo = _AudioRepoStub()
         svc = AudioUploadService.__new__(AudioUploadService)
         svc.repo = repo
-        resp = svc.url_import({'url': 'http://x/a.wav', 'algorithm_type': 'asr'})
+        resp = svc.url_import({'url': 'https://example.com/a.wav', 'algorithm_type': 'asr'})
         assert resp['success'] is False and resp['code'] == 503, resp
         assert '算法存在性校验暂不可用' in resp['message']
         assert called == [] and repo.relations == []
 
         set_current_request(_fake_request(json_body={
-            'url': 'http://x/a.wav', 'algorithm_type': 'asr'}))
+            'url': 'https://example.com/a.wav', 'algorithm_type': 'asr'}))
         try:
             payload, http_code = gw_mod.AudioUploadService.url_import()
         finally:

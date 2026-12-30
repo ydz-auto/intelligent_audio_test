@@ -129,7 +129,13 @@ class AudioUploadTaskMixin:
         file_name = file_info.get('name', '')
         file_size = file_info.get('size', 0)
         md5 = file_info.get('md5', '')
-        relative_path = file_info.get('relative_path', file_info.get('relativePath', ''))
+        relative_raw = file_info.get('relative_path', file_info.get('relativePath', ''))
+        # SEC-08：register 入口即拒绝绝对路径/盘符/UNC/`..` 穿越
+        from shared.utils.path_guard import UnsafePathError, validate_relative_path
+        try:
+            relative_path = validate_relative_path(relative_raw)
+        except UnsafePathError as e:
+            raise ValueError(f'relative_path 不合法: {e}') from e
 
         if not file_name:
             return None

@@ -60,11 +60,30 @@ class AudioUrlImportMixin:
         if not url:
             return {'success': False, 'message': '缺少 url 参数', 'data': None, 'code': 400}
 
+        # SEC-08：relative_path 不允许绝对路径/穿越等
+        from shared.utils.path_guard import UnsafePathError, validate_relative_path
         try:
-            response = requests.get(url, stream=True)
+            relative_path = validate_relative_path(relative_path)
+        except UnsafePathError as e:
+            return {'success': False, 'message': f'relative_path 不合法: {e}',
+                    'data': None, 'code': 400}
+
+        # SEC-07：外呼 URL SSRF 防护（协议/内网/回环/元数据/重定向逐跳校验）
+        from shared.utils.ssrf_guard import UnsafeURLError, safe_requests_get
+        try:
+            response = safe_requests_get(
+                url, max_redirects=3, timeout=15, stream=True)
             if response.status_code != 200:
                 return {'success': False, 'message': f'下载失败，状态码: {response.status_code}', 'data': None, 'code': 400}
+        except UnsafeURLError as e:
+            return {'success': False, 'message': f'URL 不合法或指向内网/保留地址: {e}',
+                    'data': None, 'code': 400}
+        except Exception:
+            # 不回显底层异常/URL，避免泄漏内网主机名或连接细节
+            return {'success': False, 'message': '下载失败，无法访问该 URL',
+                    'data': None, 'code': 400}
 
+        try:
             original_filename = url.split('/')[-1] or "downloaded_audio"
             file_content = BytesIO(response.content)
             file_content.filename = original_filename

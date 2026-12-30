@@ -51,6 +51,12 @@ def db():
     import audio_service.infrastructure.persistence.models  # noqa: F401
     import task_service.infrastructure.persistence.models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    # SEC-11：建用例要求 group_id 指向真实分组（原 grp-test 悬空用例在新校验下 400）
+    from task_service.infrastructure.persistence.testcase_repository import (
+        testcase_repository,
+    )
+    if testcase_repository.get_group_by_id('grp-test') is None:
+        testcase_repository.create_group_and_commit('grp-test', 'grp-test')
     yield
     remove_db_session()
 

@@ -36,11 +36,10 @@ def permission_change_notice() -> str:
         return PERMISSION_CHANGE_NOTICE
     return f'权限变更已保存，已登录用户最迟 {ttl} 秒内自动生效，无需重新登录'
 
-# 自助改密成功提示（INT-794）：JWT 无状态无黑名单，旧令牌最长 24h 仍有效，
-# 引导前端清 token 重新登录（方案 A 契约「成功返回统一信封提示重新登录」）。
+# 自助改密成功提示（INT-794 + SEC-02）：改密成功后服务端立即吊销该用户
+# 所有旧令牌（access/refresh 均失效），引导前端清 token 重新登录。
 PASSWORD_CHANGE_NOTICE = (
-    '密码已修改；旧令牌最长 24h 内仍有效（JWT 无黑名单），'
-    '请清除本地登录状态后重新登录'
+    '密码已修改；所有旧登录令牌已立即失效，请清除本地登录状态后重新登录'
 )
 
 # AuthErrorCode → HTTP 状态码（spec §五.6：400/403/404/409，未知 → 400）

@@ -248,6 +248,15 @@ class TestCaseCrudService:
                 except PermissionError as e:
                     return {'success': False, 'message': str(e), 'data': None, 'code': 403}
 
+            # SEC-11：显式传入 group_id 但分组不存在/已删除 → 400，
+            # 不再创建无合法分组的悬空用例（测试替身 repo 无查询方法时跳过）。
+            if group_id is not None and group_to_check is None:
+                get_group_by_id = getattr(self.repo, 'get_group_by_id', None)
+                if get_group_by_id is not None:
+                    return {'success': False,
+                            'message': f'分组不存在或已删除: {group_id}',
+                            'data': None, 'code': 400}
+
             if group_id is None:
                 return {'success': False, 'message': '缺少必要字段: group_id 或 group', 'data': None, 'code': 400}
 

@@ -71,6 +71,34 @@ REGISTER_ERR_INVITE_CODE_NOT_CONFIGURED = (
 ADMIN_PASSWORD_ERR_OUT_OF_RANGE = '密码长度需为 {min_len}–{max_len} 位'
 
 
+def _bad_str_type(field: str) -> Tuple[Dict, int]:
+    """SEC-06：字段类型混淆统一 400，不得因 .strip()/len() 触发 500。"""
+    return error_response(
+        f'{field} 必须为字符串', code=ErrorCode.INVALID_PARAMS, http_code=400)
+
+
+def _get_str(body: Dict, field: str, default: str = ''):
+    """取字符串字段：缺省/None 回落 default，非字符串抛 ValueError。"""
+    value = body.get(field)
+    if value is None:
+        return default
+    if not isinstance(value, str):
+        raise ValueError(field)
+    return value
+
+
+def _parse_int_or_zero(value):
+    """解析整型字段：空/None → 0；非整数/布尔抛 ValueError。"""
+    if value is None or value == '':
+        return 0
+    if isinstance(value, bool):
+        raise ValueError('int')
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('int') from exc
+
+
 def _admin_password_bounds() -> Tuple[int, int]:
     """用户管理入口密码长度边界（Config 读取，便于 .env 配置与单测覆盖）。"""
     from api_gateway.config.config import Config
@@ -115,7 +143,10 @@ def _check_invite_code(body: Dict) -> Optional[Tuple[Dict, int]]:
     if not configured:
         return error_response(REGISTER_ERR_INVITE_CODE_NOT_CONFIGURED,
                               code=ErrorCode.OPERATION_FAILED, http_code=400)
-    submitted = (body.get('invite_code') or '').strip()
+    submitted_raw = body.get('invite_code')
+    if submitted_raw is not None and not isinstance(submitted_raw, str):
+        raise ValueError('invite_code')
+    submitted = (submitted_raw or '').strip()
     if not submitted:
         return error_response(REGISTER_ERR_INVITE_CODE_REQUIRED,
                               code=ErrorCode.INVALID_PARAMS, http_code=400)
@@ -150,14 +181,20 @@ class UserManagementService:
             return error_response('注册未开放',
                                   code=ErrorCode.OPERATION_FAILED, http_code=403)
         body = _json_body()
-        username = (body.get('username') or '').strip()
-        password = body.get('password') or ''
+        try:
+            username = _get_str(body, 'username').strip()
+            password = _get_str(body, 'password')
+        except ValueError as exc:
+            return _bad_str_type(str(exc))
         if Config.AUTH_PASSWORD_ENCRYPTION_ENABLED:
             from api_gateway.application.services.auth.password_encryption import (
                 PasswordEncryptionError, PasswordEncryptionService,
             )
-            password_encrypted = body.get('password_encrypted') or ''
-            encryption_key_id = body.get('encryption_key_id') or ''
+            try:
+                password_encrypted = _get_str(body, 'password_encrypted')
+                encryption_key_id = _get_str(body, 'encryption_key_id')
+            except ValueError as exc:
+                return _bad_str_type(str(exc))
             missing_cipher = [name for name, value in (
                 ('password_encrypted', password_encrypted),
                 ('encryption_key_id', encryption_key_id),
@@ -179,7 +216,12 @@ class UserManagementService:
         if not username or not password:
             return error_response(REGISTER_ERR_MISSING_BASIC_FIELDS,
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)
-        email = (body.get('email') or '').strip()
+        try:
+            email = _get_str(body, 'email').strip()
+            role_name_raw = _get_str(body, 'role_name')
+            display_name = _get_str(body, 'display_name').strip()
+        except ValueError as exc:
+            return _bad_str_type(str(exc))
         if not email:
             # INT-285 口径②：邮箱必填（对齐基线注册接口要求）
             return error_response(REGISTER_ERR_MISSING_EMAIL,
@@ -189,18 +231,21 @@ class UserManagementService:
             return error_response(REGISTER_ERR_PASSWORD_TOO_SHORT,
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)
         # 注册角色选择（可选）：仅允许 tester / algo_engineer，未选默认游客
-        role_name = (body.get('role_name') or '').strip() or _REGISTER_DEFAULT_ROLE
+        role_name = role_name_raw.strip() or _REGISTER_DEFAULT_ROLE
         if role_name not in _REGISTER_ALLOWED_ROLES:
             return error_response(REGISTER_ERR_INVALID_ROLE,
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)
-        invite_fail = _check_invite_code(body)
+        try:
+            invite_fail = _check_invite_code(body)
+        except ValueError as exc:
+            return _bad_str_type(str(exc))
         if invite_fail:
             return invite_fail
         data, fail = call_auth_rpc('CreateUser', auth_pb.CreateUserRequest(
             username=username,
             email=email,
             password=password,
-            display_name=(body.get('display_name') or '').strip(),
+            display_name=display_name,
             role_name=role_name,
             registered=True,
         ), default_error='注册失败')
@@ -264,20 +309,31 @@ class UserManagementService:
         为空保持现状（OAuth 用户可不带密码）。
         """
         body = _json_body()
-        username = (body.get('username') or '').strip()
+        try:
+            username = _get_str(body, 'username').strip()
+            password = _get_str(body, 'password')
+            email = _get_str(body, 'email').strip()
+            display_name = _get_str(body, 'display_name').strip() or None
+            role_id = _parse_int_or_zero(body.get('role_id'))
+        except ValueError as exc:
+            field = str(exc)
+            if field == 'int':
+                return error_response(
+                    'role_id 必须为整数', code=ErrorCode.INVALID_PARAMS,
+                    http_code=400)
+            return _bad_str_type(field)
         if not username:
             return error_response('username 为必填项',
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)
-        password = body.get('password') or ''
         invalid = _reject_invalid_admin_password(password)
         if invalid:
             return invalid
         data, fail = call_auth_rpc('CreateUser', auth_pb.CreateUserRequest(
             username=username,
-            email=(body.get('email') or '').strip(),
+            email=email,
             password=password,
-            role_id=int(body.get('role_id') or 0),
-            display_name=(body.get('display_name') or '').strip() or None,
+            role_id=role_id,
+            display_name=display_name,
             operator_id=current_operator_id(),
         ), default_error='创建用户失败')
         if fail:
@@ -297,25 +353,40 @@ class UserManagementService:
         仍是「不修改」（语义不变）。
         """
         body = _json_body()
-        password = body.get('password') or ''
+        try:
+            password = _get_str(body, 'password')
+            username = _get_str(body, 'username')
+            email = _get_str(body, 'email')
+            status = _get_str(body, 'status')
+        except ValueError as exc:
+            return _bad_str_type(str(exc))
         invalid = _reject_invalid_admin_password(password)
         if invalid:
             return invalid
         request_kwargs = dict(
             user_id=user_id,
-            username=body.get('username') or '',
-            email=body.get('email') or '',
-            status=body.get('status') or '',
+            username=username,
+            email=email,
+            status=status,
             password=password,
             operator_id=current_operator_id(),
         )
         if 'display_name' in body:
-            request_kwargs['display_name'] = body['display_name']
+            display_name = body['display_name']
+            if display_name is not None and not isinstance(display_name, str):
+                return _bad_str_type('display_name')
+            request_kwargs['display_name'] = display_name
         data, fail = call_auth_rpc(
             'UpdateUser', auth_pb.UpdateUserRequest(**request_kwargs),
             default_error='更新用户失败')
         if fail:
             return fail
+        if password:
+            # SEC-02：管理员重置密码同样失效该用户既有令牌
+            from api_gateway.application.services.auth.token_service import (
+                TokenService,
+            )
+            TokenService.revoke_user_tokens(user_id)
         return with_notice(success_response(None, '更新成功'))
 
     @staticmethod
@@ -342,9 +413,17 @@ class UserManagementService:
         if not user_id:
             return error_response('未登录或令牌已过期',
                                   code=ErrorCode.UNAUTHORIZED, http_code=401)
-        current_password_encrypted = body.get('current_password_encrypted') or ''
-        new_password_encrypted = body.get('new_password_encrypted') or ''
-        encryption_key_id = body.get('encryption_key_id') or ''
+        current_password_encrypted = ''
+        new_password_encrypted = ''
+        encryption_key_id = ''
+        try:
+            current_password_encrypted = _get_str(
+                body, 'current_password_encrypted')
+            new_password_encrypted = _get_str(
+                body, 'new_password_encrypted')
+            encryption_key_id = _get_str(body, 'encryption_key_id')
+        except ValueError as exc:
+            return _bad_str_type(str(exc))
         if Config.AUTH_PASSWORD_ENCRYPTION_ENABLED:
             from api_gateway.application.services.auth.password_encryption import (
                 PasswordEncryptionError, PasswordEncryptionService,
@@ -373,8 +452,11 @@ class UserManagementService:
                                       code=ErrorCode.INVALID_PARAMS,
                                       http_code=400)
         else:
-            current_password = body.get('current_password') or ''
-            new_password = body.get('new_password') or ''
+            try:
+                current_password = _get_str(body, 'current_password')
+                new_password = _get_str(body, 'new_password')
+            except ValueError as exc:
+                return _bad_str_type(str(exc))
         if not current_password or not new_password:
             return error_response(CHANGE_PASSWORD_ERR_MISSING_FIELDS,
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)
@@ -394,6 +476,11 @@ class UserManagementService:
             })
         if fail:
             return fail
+        # SEC-02：改密成功立即吊销该用户所有旧会话（access/refresh 均失效）
+        from api_gateway.application.services.auth.token_service import (
+            TokenService,
+        )
+        TokenService.revoke_user_tokens(user_id)
         return with_notice(
             success_response(None, '密码修改成功，请重新登录'),
             notice=PASSWORD_CHANGE_NOTICE,
@@ -417,7 +504,11 @@ class UserManagementService:
     def set_user_role(user_id: int) -> Tuple[Dict, int]:
         """分配用户角色（不可改自己角色）。"""
         body = _json_body()
-        role_id = int(body.get('role_id') or 0)
+        try:
+            role_id = _parse_int_or_zero(body.get('role_id'))
+        except (TypeError, ValueError):
+            return error_response('role_id 必须为整数',
+                                  code=ErrorCode.INVALID_PARAMS, http_code=400)
         if not role_id:
             return error_response('role_id 为必填项',
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)
@@ -435,7 +526,10 @@ class UserManagementService:
     def grant_permission(user_id: int) -> Tuple[Dict, int]:
         """授予用户附加权限码（'*' 拒绝）。"""
         body = _json_body()
-        permission = (body.get('permission') or '').strip()
+        try:
+            permission = _get_str(body, 'permission').strip()
+        except ValueError as exc:
+            return _bad_str_type(str(exc))
         if not permission:
             return error_response('permission 为必填项',
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)

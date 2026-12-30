@@ -55,9 +55,10 @@ x-backend-env: &backend-env
   BASE_PATH: ${BASE_PATH:-}
   OAUTH_REDIRECT_BASE: ${OAUTH_REDIRECT_BASE:-}
   PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
-  # 认证与运行档位（生产 .env 必须显式设置；缺省保持现网 dev 以零行为变化）
-  AUTH_MODE: ${AUTH_MODE:-dev}
-  JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+  # 认证与运行档位（SEC-12：生产必须显式配置，缺失即 compose 解析失败，
+  # 禁止回落到 dev 模式或已公开的缺省 JWT 密钥）
+  AUTH_MODE: ${AUTH_MODE:?AUTH_MODE must be explicitly set (e.g. prod)}
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be explicitly set (random >=32 chars)}
   JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-24}
   JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
   LOG_ENVIRONMENT: ${LOG_ENVIRONMENT:-prod}
@@ -103,6 +104,11 @@ services:
       <<: *backend-env
 
   postgres:
+    environment:
+      # SEC-12：生产库口令必须显式配置，缺失即拒绝启动（不再回落公开默认口令）
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be explicitly set}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be explicitly set}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be explicitly set}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
 

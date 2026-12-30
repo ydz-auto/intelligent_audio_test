@@ -75,7 +75,9 @@ def _generate_audio_storage_path(filename, dirs, filename_prefix="", relative_pa
     base_upload_dir = dirs if isinstance(dirs, str) else dirs.get('base')
 
     if relative_path:
-        temp_file_path = os.path.join(base_upload_dir, relative_path)
+        # SEC-08：强制解析到存储根目录内（拒绝绝对路径/.. 穿越/符号链接逃逸）
+        from shared.utils.path_guard import resolve_path_within
+        temp_file_path = resolve_path_within(base_upload_dir, relative_path)
         os.makedirs(os.path.dirname(temp_file_path), exist_ok=True)
         if os.path.exists(temp_file_path):
             base_name, ext = os.path.splitext(temp_file_path)
@@ -177,8 +179,8 @@ class AudioTranscodingService:
     def _build_oss_key(self, upload_file):
         """根据 relative_path/filename 构建 OSS key"""
         if upload_file.relative_path:
-            safe_path = upload_file.relative_path.replace('\\', '/').lstrip('/')
-            safe_path = '/'.join(p for p in safe_path.split('/') if p and p != '..')
+            from shared.utils.path_guard import validate_relative_path
+            safe_path = validate_relative_path(upload_file.relative_path)
             stem = os.path.splitext(safe_path)[0]
         else:
             stem = os.path.splitext(upload_file.filename)[0]
@@ -262,8 +264,8 @@ class AudioTranscodingService:
     def _build_record_oss_key(self, relative_path, wav_filename):
         """构建 url_import 路径的 OSS key"""
         if relative_path:
-            safe_path = relative_path.replace('\\', '/').lstrip('/')
-            safe_path = '/'.join(p for p in safe_path.split('/') if p and p != '..')
+            from shared.utils.path_guard import validate_relative_path
+            safe_path = validate_relative_path(relative_path)
             return f"direct/{safe_path}"
         return f"direct/{wav_filename}"
 
@@ -316,7 +318,10 @@ class AudioTranscodingService:
         file_id = upload_file.id
         chunk_dir = os.path.join(chunk_base, file_id)
         if upload_file.relative_path:
-            final_path = os.path.join(base_upload_dir, upload_file.relative_path)
+            # SEC-08：合并落盘路径必须严格位于音频存储根目录内
+            from shared.utils.path_guard import resolve_path_within
+            final_path = resolve_path_within(
+                base_upload_dir, upload_file.relative_path)
             os.makedirs(os.path.dirname(final_path), exist_ok=True)
         else:
             safe_filename = _get_unique_filename(base_upload_dir, upload_file.filename)

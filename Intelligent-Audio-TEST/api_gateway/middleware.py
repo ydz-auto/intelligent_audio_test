@@ -138,6 +138,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         '/socket.io',
     )
 
+    # 生产模式下需鉴权的文档/Schema 路径（观察项：避免匿名暴露全部接口 schema）
+    DOCS_PATHS = ('/docs', '/redoc', '/openapi.json')
+
     def __init__(self, app, auth_mode: str = 'off'):
         super().__init__(app)
         self.auth_mode = auth_mode
@@ -147,6 +150,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return any(
             path == p or path.startswith(p.rstrip('/') + '/')
             for p in cls.PUBLIC_PATHS
+        )
+
+    @classmethod
+    def _is_docs_path(cls, path: str) -> bool:
+        return any(
+            path == p or path.startswith(p + '/')
+            for p in cls.DOCS_PATHS
         )
 
     async def dispatch(self, request, call_next):
@@ -223,8 +233,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 set_current_user_is_admin(False)
                 set_current_user_permissions(None)
 
-        # 白名单路由：跳过认证
-        if self._is_public_path(request.url.path):
+        # 白名单路由：跳过认证（生产模式 docs/openapi 需鉴权）
+        if self._is_public_path(request.url.path) and not (
+                self.auth_mode == 'prod'
+                and self._is_docs_path(request.url.path)):
             return await call_next(request)
 
         # 从 Authorization 头提取 Bearer token
@@ -304,6 +316,29 @@ class AuthMiddleware(BaseHTTPMiddleware):
             status_code=401,
             content={'detail': detail},
         )
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """SEC-10：统一安全响应头（nosniff / 防点击劫持 / Referrer-Policy / CSP）。"""
+
+    _CSP = (
+        "default-src 'self'; "
+        "frame-ancestors 'self'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    )
+
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+        response.headers.setdefault(
+            'Referrer-Policy', 'strict-origin-when-cross-origin')
+        path = request.url.path or ''
+        # Swagger/ReDoc 页面依赖 CDN 脚本，不附加严格 CSP，避免文档页白屏
+        if not path.startswith(('/docs', '/redoc', '/openapi.json')):
+            response.headers.setdefault('Content-Security-Policy', self._CSP)
+        return response
 
 
 # INT-406：认证模式提示头中间件（共享组件，见 shared/utils/auth_mode_middleware.py）。

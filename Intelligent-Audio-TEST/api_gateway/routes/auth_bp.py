@@ -201,6 +201,17 @@ def logout(request: Request):
     """
     from api_gateway.application.services.auth.auth_audit import write_auth_audit
     from shared.models.common_enums import AuditEvent
+    # SEC-01：登出吊销当前 Bearer JWT（加入黑名单直至自然过期），
+    # 旧 access/refresh token 均立即失效。失败不阻断审计与登出响应。
+    auth_header = request.headers.get('Authorization', '')
+    if auth_header.startswith('Bearer '):
+        try:
+            from api_gateway.application.services.auth.token_service import (
+                TokenService,
+            )
+            TokenService.revoke(auth_header[7:])
+        except Exception:  # noqa: BLE001
+            logger.warning('登出吊销令牌失败', exc_info=True)
     write_auth_audit(AuditEvent.AUTH_LOGOUT, 'auth_logout', {
         'operator_id': getattr(request.state, 'user_id', None),
         'operator': getattr(request.state, 'username', '') or '',
