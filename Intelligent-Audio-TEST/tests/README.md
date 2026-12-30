@@ -17,9 +17,11 @@ python -m pytest tests -q -n 8 --dist loadgroup
 - **测试进程默认 gRPC 端口**：`tests/conftest.py` 顶层在 `shared.infrastructure.config`
   首次导入前注入缺省 `AUDIO_SERVICE_GRPC_PORT=50054` / `TASK_SERVICE_GRPC_PORT=53061`
   （优先级：shell 显式 env > `logs/host_services/remote.env` 显式值 > compose 发布口
-  探测 > 常量兜底；数据面 audio 默认口绝不写回宿主 audio_agent 的 50052），覆盖
-  pytest 主进程与 xdist worker，避免全量回归把 ListAudios / StreamAudioByPath 打到
-  宿主 audio_agent 报 Method not implemented。
+  探测 > 常量兜底；数据面 audio 默认口绝不写回宿主 audio_agent 的 50052，task 探测值
+  仍为容器内口 51061/51xxx 段时回落 53061），覆盖 pytest 主进程与 xdist worker，避免
+  全量回归把 ListAudios / StreamAudioByPath 打到宿主 audio_agent 报 Method not implemented。
+  注意：**执行机隧道口不在 `remote.env` 显式给出时会落到本机 dev 常量 50054/53061**，
+  执行机需在 `logs/host_services/remote.env` 显式给出这两个端口（或进程环境显式注入）。
 - 已知非隔离红例不在本规范收敛范围：tests/integration/test_task_execute_
   real_chain.py（int118，回归指引已登记的实机链用例）。
 

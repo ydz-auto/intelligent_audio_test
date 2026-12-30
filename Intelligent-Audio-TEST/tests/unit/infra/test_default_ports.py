@@ -83,6 +83,18 @@ class TestResolveDefaults:
         assert resolved[AUDIO_SERVICE_GRPC_PORT] != '50052'
         assert resolved[TASK_SERVICE_GRPC_PORT] == '53061'
 
+    def test_task_probe_container_port_51061_falls_back_to_53061(self):
+        """compose 把 task 发布口解析成容器内口 51061（或 51xxx 段）时回落 53061。"""
+        for container_port in (51061, 51001, 51101):
+            resolved = resolve_test_default_ports(
+                environ={},
+                remote_values={},
+                published_ports={50052: 50054, 51061: container_port},
+            )
+            assert resolved[TASK_SERVICE_GRPC_PORT] == '53061'
+            assert resolved[TASK_SERVICE_GRPC_PORT] != str(container_port)
+            assert resolved[AUDIO_SERVICE_GRPC_PORT] == '50054'
+
     def test_probe_takes_priority_over_constants_but_not_remote_env(self):
         resolved = resolve_test_default_ports(
             environ={},

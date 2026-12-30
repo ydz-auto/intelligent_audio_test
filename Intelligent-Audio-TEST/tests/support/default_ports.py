@@ -16,7 +16,12 @@ audio_agent 硬件面，数据面 RPC 会报 Method not implemented）、
    宿主发布口（开发栈口径）；探测失败（无 docker / 无 docker/.env）不阻断；
 4. 常量兜底：audio 数据面 50054、task 53061。
 
-audio 默认值绝不写回 50052（宿主 audio_agent 硬件面端口）。
+探测值守卫：audio 探测口绝不写回 50052（宿主 audio_agent 硬件面端口），task 探测口
+若仍是容器内口 51061（或 51xxx 段）同样丢弃并回落 53061。
+
+执行机口径：远程/隧道的 gRPC 端口必须通过进程环境或 ``logs/host_services/remote.env``
+显式给出；若 ``remote.env`` 未显式给出这两个端口且探测不到本机 compose 发布口，会落到
+本机开发栈常量 50054/53061（不是执行机隧道口），执行机需在 ``remote.env`` 显式给这两口。
 """
 from __future__ import annotations
 
@@ -30,6 +35,9 @@ AUDIO_SERVICE_CONTAINER_PORT = 50052
 TASK_SERVICE_CONTAINER_PORT = 51061
 # 宿主 audio_agent 硬件面端口：数据面默认值不得落到该口
 AUDIO_AGENT_PORT = 50052
+# 容器内 gRPC 端口段（51000-51999）：task 探测值落在此段说明未映射到宿主发布口
+CONTAINER_GRPC_PORT_MIN = 51000
+CONTAINER_GRPC_PORT_MAX = 51999
 
 DEFAULT_TEST_AUDIO_GRPC_PORT = '50054'
 DEFAULT_TEST_TASK_GRPC_PORT = '53061'
@@ -111,9 +119,15 @@ def resolve_test_default_ports(*, environ=None, remote_values=None,
                 except ValueError:
                     probed = ''
                 else:
-                    # 数据面默认口绝不落到宿主 audio_agent 的 50052
+                    # 数据面默认口绝不落到宿主 audio_agent 的 50052；
+                    # task 探测值仍为容器内口 51061 / 51xxx 段时视为未发布，回落 53061
                     if (key == AUDIO_SERVICE_GRPC_PORT
                             and probed_port == AUDIO_AGENT_PORT):
+                        probed = ''
+                    elif (key == TASK_SERVICE_GRPC_PORT
+                          and (probed_port == TASK_SERVICE_CONTAINER_PORT
+                               or CONTAINER_GRPC_PORT_MIN <= probed_port
+                               <= CONTAINER_GRPC_PORT_MAX)):
                         probed = ''
                     else:
                         probed = str(probed_port)
