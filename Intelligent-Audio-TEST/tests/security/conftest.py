@@ -6,13 +6,15 @@ import time
 import pytest
 
 from tests.security import sec_helpers as H
+from tests.security import stack_guard as G
 
 
 @pytest.fixture(scope='session')
 def stack():
-    if not H.stack_ready():
-        pytest.skip('本地测试栈 http://localhost:15000 不可用')
-    return H
+    # 护栏：只允许回环地址上的隔离测试库栈（intelligent_audio_test_test）；
+    # 共享业务库/非回环目标需显式 SEC_ALLOW_SHARED_STACK=1 /
+    # SEC_ALLOW_NON_LOOPBACK=1。
+    return G.guarded_stack(H)
 
 
 @pytest.fixture(scope='session')

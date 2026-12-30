@@ -66,11 +66,9 @@ class TokenService:
         payload = jwt.decode(token, TokenService.SECRET,
                              algorithms=[TokenService.ALGORITHM])
         from api_gateway.infrastructure import token_revocation_store as store
-        if store.is_token_blacklisted(token):
-            raise TokenRevokedError('令牌已登出失效')
-        if store.is_user_token_revoked(
-                payload.get('user_id'), payload.get('issued_ns')):
-            raise TokenRevokedError('令牌已因密码变更失效')
+        if store.is_token_revoked(
+                token, payload.get('user_id'), payload.get('issued_ns')):
+            raise TokenRevokedError('令牌已失效')
         return payload
 
     @staticmethod

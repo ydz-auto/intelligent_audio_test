@@ -6,22 +6,44 @@
 ## 运行
 
 ```bash
-# 黑盒安全回归（约 15s；栈不可用或未设置凭据时自动 skip）
+# 1) 先起指向隔离测试库 intelligent_audio_test_test 的栈（必须；不要对默认共享业务库主栈运行）
+#    --no-host 只起 Docker 栈即可跑安全黑盒（不启宿主 e2e/audio/device）
+python stack.py up --test-db --no-host
+# 确认 /health 返回 "database": "intelligent_audio_test_test"（stack fixture 会强校验，不满足直接 fail）
+curl -s http://localhost:15000/health
+
+# 2) 黑盒安全回归（约 15s；栈不可用或未设置凭据时自动 skip）
 # 凭据只走环境变量，仓库不落明文口令：
 #   SEC_ADMIN_USER      默认 admin（本地 dev 栈引导账号，见 docker/.env 的 DEV_DEFAULT_USERNAME）
 #   SEC_ADMIN_PASSWORD  必填（本地 dev 栈引导口令，见 docker/.env 的 DEV_DEFAULT_PASSWORD）
-export SEC_ADMIN_PASSWORD=...   # 本地 dev 栈默认引导口令，仅限本地隔离栈
+export SEC_ADMIN_PASSWORD=...   # 本地隔离栈默认引导口令
 D:/00_env/conda_envs/intelligent_audio_test/python.exe -m pytest tests/security -q --timeout=120
 
 # 替代静态扫描（仓库未安装 ruff/bandit/mypy 时）
 D:/00_env/conda_envs/intelligent_audio_test/python.exe tests/security/static_scan.py
 ```
 
-环境变量：`SEC_GATEWAY`（默认 http://localhost:15000）、`SEC_FRONTEND`（15173）。
+环境变量：`SEC_GATEWAY`（默认 http://localhost:15000）、`SEC_FRONTEND`（15173）、
+`SEC_AUTH_DIRECT`（15009）。
 管理员凭据仅从 `SEC_ADMIN_USER`（默认 admin）/ `SEC_ADMIN_PASSWORD` 读取；本地 dev 栈
 的默认引导账号与口令定义在 `docker/.env`（`DEV_DEFAULT_USERNAME` / `DEV_DEFAULT_PASSWORD`），
 运行者按本地环境 export 即可，仓库与测试文件不保存任何明文口令/Token/Cookie。
 测试临时用户的口令由 `secrets.token_urlsafe` 运行时生成，测试结束即软删账号。
+
+### 目标栈安全护栏（stack fixture）
+
+套件会创建/软删 `qa_sec_` 账号、分组、用例，SEC-08 还会驱动 audio_service 在容器
+`/tmp` 写文件，因此 `stack` fixture 强制：
+
+1. `/health` 返回的 `database` 必须是 `intelligent_audio_test_test`（`--test-db`
+   隔离栈）。默认 `localhost:15000` 若仍是方案乙共享业务库主栈（`intelligent_audio_test`），
+   直接 `pytest.fail` 并提示先起 `--test-db` 隔离栈；
+2. `SEC_GATEWAY` / `SEC_FRONTEND` / `SEC_AUTH_DIRECT` 必须是回环地址
+   （localhost / 127.0.0.0/8 / ::1）；
+3. 以下风险开关仅用于明确知情场景，正常回归不要设置：
+   - `SEC_ALLOW_SHARED_STACK=1`：放行非隔离库；**会写入/软删共享业务库的 qa_sec 账号、
+     分组和用例，并向目标 audio_service 容器写文件**，勿对生产/共享业务栈使用；
+   - `SEC_ALLOW_NON_LOOPBACK=1`：放行非回环目标（例如远端隔离栈），数据库隔离校验仍生效。
 
 ## 结果口径
 

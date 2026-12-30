@@ -106,3 +106,15 @@ def stack_ready() -> bool:
         return r.status_code == 200
     except Exception:  # noqa: BLE001
         return False
+
+
+def health_doc() -> dict:
+    """GET /health 返回 JSON（不可用/非 JSON 返回空 dict，供隔离库护栏校验）。"""
+    try:
+        r = S.get(f'{GATEWAY}/health', timeout=max(_DEFAULT_TIMEOUT, 5))
+        if r.status_code != 200:
+            return {}
+        payload = r.json()
+        return payload if isinstance(payload, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}

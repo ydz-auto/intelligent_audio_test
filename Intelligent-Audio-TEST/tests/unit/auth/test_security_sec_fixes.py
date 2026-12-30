@@ -562,3 +562,229 @@ class TestCorsHeadersAndProdConfig:
         text = Path('docker/make_prod_env.py').read_text(encoding='utf-8')
         assert 'AUTH_MODE=dev' not in text
         assert 'DEV_DEFAULT_PASSWORD=admin123' not in text
+
+
+# ------------------------------------------------------------------ 安全套件栈护栏 / P3 加固
+
+class TestSecurityStackGuard:
+    """tests/security stack fixture 护栏：仅允许回环地址 + 隔离测试库。"""
+
+    def test_loopback_url_detection(self):
+        from tests.security import stack_guard as G
+        for url in ('http://localhost:15000', 'http://127.0.0.1:15173',
+                    'http://127.0.0.2:15009', 'http://[::1]:15000',
+                    'https://localhost:8443'):
+            assert G.is_loopback_url(url) is True, url
+        for url in ('http://192.168.1.20:15000', 'https://evil.example',
+                    'http://example.localhost', 'http://0.0.0.0:15000',
+                    'localhost:15000', '', None):
+            assert G.is_loopback_url(url) is False, url
+
+    def test_target_urls_reject_non_loopback(self):
+        from tests.security import stack_guard as G
+        with pytest.raises(G.StackGuardError, match='回环'):
+            G.validate_target_urls('http://192.168.1.20:15000',
+                                   'http://localhost:15173',
+                                   'http://localhost:15009', env={})
+        with pytest.raises(G.StackGuardError, match='SEC_FRONTEND'):
+            G.validate_target_urls('http://localhost:15000',
+                                   'https://demo.example',
+                                   'http://localhost:15009', env={})
+        # 显式允许后才放行非回环
+        G.validate_target_urls('http://192.168.1.20:15000',
+                               'http://localhost:15173',
+                               'http://localhost:15009',
+                               env={'SEC_ALLOW_NON_LOOPBACK': '1'})
+
+    def test_health_database_requires_isolated_test_db(self):
+        from tests.security import stack_guard as G
+        G.validate_health_database(
+            {'status': 'ok', 'database': 'intelligent_audio_test_test'},
+            env={})
+        for bad in ({'status': 'ok', 'database': 'intelligent_audio_test'},
+                    {'status': 'ok'}, {}, None):
+            with pytest.raises(G.StackGuardError,
+                               match='intelligent_audio_test_test'):
+                G.validate_health_database(bad, env={})
+        # 显式风险开关才放行共享库
+        G.validate_health_database(
+            {'database': 'intelligent_audio_test'},
+            env={'SEC_ALLOW_SHARED_STACK': '1'})
+
+    def test_validate_stack_health_checks_url_before_network(self):
+        from tests.security import stack_guard as G
+
+        class _FakeHelpers:
+            GATEWAY = 'http://10.1.2.3:15000'
+            FRONTEND = 'http://localhost:15173'
+            AUTH_DIRECT = 'http://localhost:15009'
+            health_calls = 0
+
+            @classmethod
+            def health_doc(cls):
+                cls.health_calls += 1
+                return {'database': 'intelligent_audio_test_test'}
+
+        with pytest.raises(G.StackGuardError):
+            G.validate_stack_health(_FakeHelpers, env={})
+        assert _FakeHelpers.health_calls == 0
+
+    def test_guarded_stack_fails_on_shared_db(self):
+        from _pytest.outcomes import Failed, Skipped
+        from tests.security import stack_guard as G
+
+        class _FakeHelpers:
+            GATEWAY = 'http://localhost:15000'
+            FRONTEND = 'http://localhost:15173'
+            AUTH_DIRECT = 'http://localhost:15009'
+
+            def __init__(self, health):
+                self._health = health
+
+            def health_doc(self):
+                return self._health
+
+        shared = _FakeHelpers({'status': 'ok',
+                               'database': 'intelligent_audio_test'})
+        with pytest.raises(Failed, match='intelligent_audio_test_test'):
+            G.guarded_stack(shared, env={})
+        # 隔离库通过
+        isolated = _FakeHelpers({'status': 'ok',
+                                 'database': 'intelligent_audio_test_test'})
+        assert G.guarded_stack(isolated, env={}) is isolated
+        # 栈不可用 skip
+        with pytest.raises(Skipped):
+            G.guarded_stack(_FakeHelpers({}), env={})
+        # 非回环需显式 SEC_ALLOW_NON_LOOPBACK，只开共享库风险开关仍被拦
+        non_loopback = _FakeHelpers(
+            {'database': 'intelligent_audio_test_test'})
+        non_loopback.GATEWAY = 'http://192.168.1.30:15000'
+        with pytest.raises(Failed, match='回环'):
+            G.guarded_stack(non_loopback, env={'SEC_ALLOW_SHARED_STACK': '1'})
+        assert G.guarded_stack(
+            non_loopback, env={'SEC_ALLOW_NON_LOOPBACK': '1'}) is non_loopback
+        # 两个风险开关同时显式开启才允许非回环共享库
+        only_shared = _FakeHelpers({'database': 'intelligent_audio_test'})
+        assert G.guarded_stack(
+            only_shared, env={'SEC_ALLOW_SHARED_STACK': '1'}) is only_shared
+        assert G.guarded_stack(
+            only_shared, env={'SEC_ALLOW_SHARED_STACK': '1',
+                              'SEC_ALLOW_NON_LOOPBACK': '1'}) is only_shared
+
+
+class TestTokenStoreRedisHardening:
+    """P3：Redis 超时短熔断 + 黑名单/用户吊销合并查询。"""
+
+    def test_breaker_skips_redis_after_timeout(self, monkeypatch):
+        import time
+        from api_gateway.infrastructure import token_revocation_store as store
+
+        class _BrokenRedis:
+            def __init__(self):
+                self.calls = 0
+
+            def pipeline(self, *args, **kwargs):
+                self.calls += 1
+                raise TimeoutError('redis timeout')
+
+            def get(self, *args, **kwargs):
+                self.calls += 1
+                raise TimeoutError('redis timeout')
+
+        broken = _BrokenRedis()
+        monkeypatch.setenv('REDIS_URL', 'redis://127.0.0.1:6399/0')
+        monkeypatch.setattr(store, '_redis_client', broken)
+        monkeypatch.setattr(store, '_redis_fail_until', 0.0)
+        uid = 950000 + uuid.uuid4().int % 10000
+        token = 'breaker-token-' + uuid.uuid4().hex
+
+        assert store.is_token_revoked(token, uid, None) is False
+        assert broken.calls == 1
+        assert store._redis_fail_until > time.monotonic()
+        # 熔断窗口内第二次校验不应再触达 Redis（不再串行等超时）
+        assert store.is_token_revoked(token + '2', uid, None) is False
+        assert broken.calls == 1
+
+    def test_merged_query_uses_single_pipeline(self, monkeypatch):
+        from api_gateway.infrastructure import token_revocation_store as store
+
+        class _PipelineRedis:
+            def __init__(self, values):
+                self.values = values
+                self.pipeline_calls = 0
+                self.keys = []
+
+            def pipeline(self, *args, **kwargs):
+                self.pipeline_calls += 1
+                pipe = self
+
+                class _P:
+                    def get(self, key):
+                        pipe.keys.append(key)
+                        return self
+
+                    def execute(self):
+                        return [pipe.values.get(k) for k in pipe.keys]
+
+                return _P()
+
+        uid = 960000 + uuid.uuid4().int % 10000
+        token = 'merged-token-' + uuid.uuid4().hex
+        token_hash = store._sha256(token)
+        fake = _PipelineRedis({
+            store._USER_REVOKED_PREFIX + str(uid): str(time.time_ns()),
+        })
+        monkeypatch.setenv('REDIS_URL', 'redis://127.0.0.1:6399/0')
+        monkeypatch.setattr(store, '_redis_client', fake)
+        monkeypatch.setattr(store, '_redis_fail_until', 0.0)
+        # 旧 issued_ns 命中用户级吊销；一次 pipeline 同时取两键
+        assert store.is_token_revoked(token, uid, 1) is True
+        assert fake.pipeline_calls == 1
+        assert set(fake.keys) == {
+            store._BLACKLIST_PREFIX + token_hash,
+            store._USER_REVOKED_PREFIX + str(uid),
+        }
+        # 新 issued_ns 未命中；黑名单命中仍返回 True
+        fake.keys.clear()
+        assert store.is_token_revoked(token, uid, time.time_ns()) is False
+        fake2 = _PipelineRedis({
+            store._BLACKLIST_PREFIX + token_hash: '1',
+        })
+        monkeypatch.setattr(store, '_redis_client', fake2)
+        assert store.is_token_revoked(token, 0, None) is True
+
+
+class TestStorageNotFoundTightening:
+    """P3：对象不存在判定收紧到错误码/类型，不认消息里的裸 404。"""
+
+    def test_matches_structured_not_found(self):
+        from api_gateway.application.services.audio.audio_query_service import (
+            _is_storage_not_found_error as is_missing,
+        )
+        assert is_missing(FileNotFoundError('x')) is True
+
+        class _S3ClientError(Exception):
+            response = {'Error': {'Code': 'NoSuchKey'}}
+
+        class _StatusError(Exception):
+            response = {'ResponseMetadata': {'HTTPStatusCode': 404}}
+
+        class _CodedError(Exception):
+            code = 'NoSuchKey'
+
+        class NoSuchKey(Exception):
+            pass
+
+        assert is_missing(_S3ClientError()) is True
+        assert is_missing(_StatusError()) is True
+        assert is_missing(_CodedError()) is True
+        assert is_missing(NoSuchKey()) is True
+
+    def test_does_not_match_generic_404_text(self):
+        from api_gateway.application.services.audio.audio_query_service import (
+            _is_storage_not_found_error as is_missing,
+        )
+        for exc in (RuntimeError('upstream returned HTTP 404'),
+                    RuntimeError('request failed: 404'),
+                    RuntimeError('connection reset')):
+            assert is_missing(exc) is False, str(exc)
