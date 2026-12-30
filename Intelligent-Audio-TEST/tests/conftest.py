@@ -15,6 +15,15 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+# ── 测试进程默认 gRPC 端口注入（先于 shared.infrastructure.config 首次导入）──
+# BaseConfig 的端口类属性首次导入即冻结，默认取 service_ports 的容器口径
+# 50052/51061；宿主机 pytest（含 xdist worker）默认会把音频数据面 ListAudios /
+# StreamAudioByPath 打到宿主 audio_agent(50052) 报 Method not implemented。
+# 此处按「进程环境显式值 > remote.env > compose 发布口探测 > 常量 50054/53061」
+# 补缺省位；conftest 顶层在控制器与每个 worker 各自执行，覆盖整条进程树。
+from tests.support.default_ports import apply_test_default_ports  # noqa: E402
+apply_test_default_ports()
+
 
 def pytest_configure(config):
     """注册自定义标记（支持门禁口径 --strict-markers）。
@@ -83,6 +92,7 @@ _INT342_ENV_KEYS = (
     'THIRD_PARTY_EVAL_RELAY_TRIGGER_ENABLED',
     'E2E_TEST_SERVICE_HOST', 'E2E_TEST_SERVICE_GRPC_PORT',
     'TASK_SERVICE_HOST', 'TASK_SERVICE_GRPC_PORT',
+    'AUDIO_SERVICE_GRPC_PORT',
     'API_TEST_SERVICE_HOST', 'API_TEST_SERVICE_PORT',
     'OSS_ENDPOINT', 'OSS_REGION', 'OSS_BUCKET_NAME', 'OSS_KEY_PREFIX',
     'OSS_BUCKET_AUDIOS', 'OSS_BUCKET_CASE_RESULT', 'OSS_BUCKET_REF_PARAMS',
