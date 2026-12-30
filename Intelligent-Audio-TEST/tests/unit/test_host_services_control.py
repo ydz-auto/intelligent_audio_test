@@ -2,12 +2,14 @@
 """宿主服务控制脚本 control.py 的形态判定与端口回退回归。
 
 锁定本次缺陷（宿主数据面 audio_service 地址被解析到本机 audio_agent 50052）：
-- remote.env 存在但本机有 Docker 时不再误判为执行机形态（仍解析 compose 发布口）；
-- 无 Docker 的真执行机保持原行为，兼容既有 remote.env 的 tunnel / direct 两种形态；
-- 显式开关 IAT_EXECUTOR_MODE（进程环境或 remote.env 内）优先；
+- 执行机形态判定：显式 IAT_EXECUTOR_MODE 最高优先；未设置时 remote.env 存在 → 执行机
+  （兼容方案甲含 Docker Desktop 的真执行机）；无 remote.env → 开发站；
+  方案乙本机 remote.env 显式 IAT_EXECUTOR_MODE=false 才走开发站 compose 解析；
+- 进程环境显式 gRPC 端口优先于硬编码 fallback；仓库 .env 容器内口 51xxx 被丢弃；
 - AUDIO_SERVICE_GRPC_PORT 回退到数据面默认口 50054，绝不回落到 agent 50052；
-- 同函数内 TASK_SERVICE_GRPC_PORT 等不再泄漏仓库 .env 的容器内口 51061；
-- 数据面端点自环到本机 agent 时明确报错。
+- 数据面端点自环到本机 agent 时明确报错，且控制/agent 两处口径统一（含 127/8、
+  ::ffff:127.0.0.1）；
+- stack.py 入口与 cmd_health 对非法开关 / 自环异常给一行友好提示而非 traceback。
 """
 import os
 
@@ -47,59 +49,50 @@ def isolated_host_env(monkeypatch):
 
 # ------------------------------------------------------------ 执行机形态判定
 
-def test_executor_mode_false_when_stale_remote_env_but_docker_available():
-    """缺陷场景：方案乙本机 Docker 主栈残留 remote.env → 不应判执行机。"""
+def test_executor_mode_remote_env_without_switch_is_executor_even_with_docker():
+    """有 Docker Desktop 的真执行机：存在 remote.env 且未显式开关 → 保持旧执行机行为。"""
     assert control.resolve_executor_mode(
-        environ={}, remote_values={}, remote_env_exists=True,
-        docker_available=True) is False
+        environ={}, remote_values={}, remote_env_exists=True) is True
 
 
-def test_executor_mode_true_on_real_executor_without_docker():
-    """兼容既有真执行机：无 Docker + 存在 remote.env，无需新增标记。"""
+def test_executor_mode_remote_env_explicit_false_uses_dev_compose():
+    """方案乙本机 remote.env 显式 IAT_EXECUTOR_MODE=false → 开发站解析 compose。"""
     assert control.resolve_executor_mode(
-        environ={}, remote_values={}, remote_env_exists=True,
-        docker_available=False) is True
-
-
-def test_executor_mode_false_without_remote_env_or_docker():
-    assert control.resolve_executor_mode(
-        environ={}, remote_values={}, remote_env_exists=False,
-        docker_available=False) is False
-    assert control.resolve_executor_mode(
-        environ={}, remote_values={}, remote_env_exists=False,
-        docker_available=True) is False
+        environ={}, remote_values={'IAT_EXECUTOR_MODE': 'false'},
+        remote_env_exists=True) is False
 
 
 def test_executor_mode_process_env_switch_takes_precedence():
     assert control.resolve_executor_mode(
         environ={'IAT_EXECUTOR_MODE': 'true'}, remote_values={},
-        remote_env_exists=False, docker_available=True) is True
+        remote_env_exists=False) is True
     assert control.resolve_executor_mode(
-        environ={'IAT_EXECUTOR_MODE': '0'}, remote_values={},
-        remote_env_exists=True, docker_available=False) is False
+        environ={'IAT_EXECUTOR_MODE': '0'},
+        remote_values={'IAT_EXECUTOR_MODE': 'true'}, remote_env_exists=True) is False
 
 
-def test_executor_mode_remote_env_marker_overrides_docker_presence():
+def test_executor_mode_true_without_remote_env():
+    assert control.resolve_executor_mode(
+        environ={'IAT_EXECUTOR_MODE': 'true'}, remote_values={},
+        remote_env_exists=False) is True
+
+
+def test_executor_mode_without_remote_env_or_switch_is_dev():
+    assert control.resolve_executor_mode(
+        environ={}, remote_values={}, remote_env_exists=False) is False
+
+
+def test_executor_mode_remote_env_marker_true():
     assert control.resolve_executor_mode(
         environ={}, remote_values={'IAT_EXECUTOR_MODE': '1'},
-        remote_env_exists=True, docker_available=True) is True
-    assert control.resolve_executor_mode(
-        environ={}, remote_values={'IAT_EXECUTOR_MODE': 'off'},
-        remote_env_exists=True, docker_available=False) is False
+        remote_env_exists=False) is True
 
 
-def test_executor_mode_process_env_precedes_remote_env_marker():
-    assert control.resolve_executor_mode(
-        environ={'IAT_EXECUTOR_MODE': 'false'},
-        remote_values={'IAT_EXECUTOR_MODE': 'true'},
-        remote_env_exists=True, docker_available=True) is False
-
-
-def test_executor_mode_invalid_switch_raises():
-    with pytest.raises(ValueError):
+def test_executor_mode_invalid_switch_gives_friendly_error():
+    with pytest.raises(ValueError, match='IAT_EXECUTOR_MODE.*取值非法.*仅支持'):
         control.resolve_executor_mode(
             environ={'IAT_EXECUTOR_MODE': 'maybe'},
-            remote_values={}, remote_env_exists=False, docker_available=True)
+            remote_values={}, remote_env_exists=False)
 
 
 # ------------------------------------------------------------ gRPC 端口解析
@@ -117,6 +110,22 @@ def test_resolve_grpc_env_ports_fallback_uses_host_ports_not_container_ports():
     assert resolved['ALGORITHM_SERVICE_GRPC_PORT'] == '53067'
 
 
+def test_resolve_grpc_env_ports_process_env_wins_over_fallback():
+    resolved = control.resolve_grpc_env_ports(
+        {}, explicit={'TASK_SERVICE_GRPC_PORT': '16061'},
+        current={'TASK_SERVICE_GRPC_PORT': '51061'})
+    assert resolved['TASK_SERVICE_GRPC_PORT'] == '16061'
+    assert resolved['ALGORITHM_SERVICE_GRPC_PORT'] == '53067'
+
+
+def test_resolve_grpc_env_ports_keeps_non_container_current_value():
+    resolved = control.resolve_grpc_env_ports(
+        {}, current={'TASK_SERVICE_GRPC_PORT': '17061'})
+    assert resolved['TASK_SERVICE_GRPC_PORT'] == '17061'
+    # 容器内口仍回退宿主默认口
+    assert resolved['ALGORITHM_SERVICE_GRPC_PORT'] == '53067'
+
+
 def test_resolve_audio_service_port_prefers_compose_and_falls_back():
     assert control.resolve_audio_service_port({50052: 50054}) == 50054
     assert control.resolve_audio_service_port({50052: 53052}) == 53052
@@ -124,6 +133,12 @@ def test_resolve_audio_service_port_prefers_compose_and_falls_back():
     assert control.resolve_audio_service_port({}) == control.AUDIO_DATA_PLANE_PORT
     assert control.resolve_audio_service_port({}) == 50054
     assert control.resolve_audio_service_port({}) != control.AUDIO_PORT
+    # 进程环境显式端口优先
+    assert control.resolve_audio_service_port(
+        {}, explicit={'AUDIO_SERVICE_GRPC_PORT': '15054'}) == 15054
+    # .env 容器内口 50052 仍被替换为 50054
+    assert control.resolve_audio_service_port(
+        {}, current={'AUDIO_SERVICE_GRPC_PORT': '50052'}) == 50054
 
 
 # ------------------------------------------------------------ host_env 集成
@@ -162,6 +177,30 @@ def test_host_env_fallback_ignores_dotenv_container_ports(isolated_host_env):
                 and env['AUDIO_SERVICE_GRPC_PORT'] == '50052')
     assert env['TASK_SERVICE_GRPC_PORT'] == '53061'
     assert env['ALGORITHM_SERVICE_GRPC_PORT'] == '53067'
+
+
+def test_host_env_process_env_ports_win_over_fallback(isolated_host_env):
+    """进程环境显式 gRPC 端口优先于硬编码 fallback 与仓库 .env 容器内口。"""
+    isolated_host_env.setattr(control, 'published_ports', lambda: {})
+    isolated_host_env.setattr(control, '_dotenv', lambda: {
+        'AUDIO_SERVICE_GRPC_PORT': '50052',
+        'TASK_SERVICE_GRPC_PORT': '51061',
+    })
+    isolated_host_env.setenv('AUDIO_SERVICE_GRPC_PORT', '15054')
+    isolated_host_env.setenv('TASK_SERVICE_GRPC_PORT', '16061')
+    env = control.host_env()
+    assert env['AUDIO_SERVICE_GRPC_PORT'] == '15054'
+    assert env['TASK_SERVICE_GRPC_PORT'] == '16061'
+
+
+def test_host_points_to_local_agent_unified_matrix():
+    check = control.host_points_to_local_agent
+    for host in ('127.0.0.1', '127.0.0.2', '127.255.255.254', 'localhost',
+                 '0.0.0.0', '::1', '::', '::ffff:127.0.0.1',
+                 'host.docker.internal', ''):
+        assert check(host, 50052, 50052) is True, host
+    assert check('127.0.0.1', 50054, 50052) is False
+    assert check('10.0.0.9', 50052, 50052) is False
 
 
 def test_host_env_rejects_self_loop_when_compose_maps_audio_to_agent_port(
@@ -243,3 +282,39 @@ def test_executor_direct_rejects_loopback_audio_agent_self_loop(isolated_host_en
     })
     with pytest.raises(RuntimeError, match='自环'):
         control.host_env()
+
+
+# ------------------------------------------------------------ stack.py 入口/健康
+
+def test_cmd_health_reports_host_env_error_without_traceback(monkeypatch):
+    import stack
+
+    monkeypatch.setattr(stack.control, 'published_ports', lambda: {})
+
+    def _boom():
+        raise RuntimeError('audio_service 数据面端点自环')
+
+    monkeypatch.setattr(stack.control, 'host_env', _boom)
+    lines: list[str] = []
+    monkeypatch.setattr(stack, '_print', lambda msg: lines.append(str(msg)))
+
+    assert stack.cmd_health(None) == 1
+    assert any('[fail]' in line and '自环' in line for line in lines)
+
+
+def test_stack_entry_friendly_error_for_invalid_executor_mode():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parents[2]
+    env = {**os.environ, 'IAT_EXECUTOR_MODE': 'maybe', 'PYTHONUTF8': '1'}
+    result = subprocess.run(
+        [sys.executable, str(project_root / 'stack.py'), 'status'],
+        cwd=str(project_root), env=env, capture_output=True, text=True,
+        encoding='utf-8', errors='replace', timeout=30)
+    output = (result.stdout or '') + (result.stderr or '')
+    assert result.returncode == 2
+    assert '[fail]' in output and 'IAT_EXECUTOR_MODE' in output
+    assert '取值非法' in output
+    assert 'Traceback' not in output

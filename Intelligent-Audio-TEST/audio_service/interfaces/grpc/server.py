@@ -12,7 +12,6 @@
 端口：50052
 """
 
-import ipaddress
 import os
 import logging
 from concurrent import futures
@@ -21,6 +20,7 @@ from typing import Optional
 import grpc
 
 from shared.proto import audio_service_pb2_grpc as audio_grpc
+from shared.utils.host_addr import is_local_host
 from shared.infrastructure.config import BaseConfig
 from shared.infrastructure.grpc_interceptors import (
     server_log_interceptor, server_db_scope_interceptor, server_user_context_interceptor,
@@ -175,26 +175,17 @@ def start_grpc_server(port=AUDIO_SERVICE_GRPC_PORT):
     return server
 
 
-_SELF_LOOP_HOSTNAMES = {'', 'localhost', 'host.docker.internal'}
-
-
 def _points_to_local_agent(host: str | None, data_port: int, agent_port: int) -> bool:
     """AUDIO_SERVICE_HOST:AUDIO_SERVICE_GRPC_PORT 是否指向本进程监听的 agent 端口。
 
     agent 监听 ``[::]:agent_port``（全部网卡）：数据面端口与自身端口相同且
-    host 为回环/未指定地址（或 host.docker.internal）时即构成自环。
+    host 为回环/未指定地址（或 host.docker.internal）时即构成自环；口径与
+    control.host_points_to_local_agent 共用 shared.utils.host_addr.is_local_host。
     远端主机同名端口是合法配置（如服务器 audio_service 发布在远端 :50052）。
     """
     if data_port != agent_port:
         return False
-    raw = (host or '').strip().lower()
-    if raw in _SELF_LOOP_HOSTNAMES:
-        return True
-    try:
-        ip = ipaddress.ip_address(raw.strip('[]'))
-    except ValueError:
-        return False
-    return ip.is_loopback or ip.is_unspecified
+    return is_local_host(host)
 
 
 def _warn_if_data_plane_self_loop(agent_port: int) -> None:

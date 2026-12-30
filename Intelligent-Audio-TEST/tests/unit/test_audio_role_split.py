@@ -588,6 +588,8 @@ def test_audio_self_loop_detection_matrix():
     from audio_service.interfaces.grpc.server import _points_to_local_agent
 
     assert _points_to_local_agent('127.0.0.1', 50052, 50052) is True
+    assert _points_to_local_agent('127.0.0.2', 50052, 50052) is True
+    assert _points_to_local_agent('::ffff:127.0.0.1', 50052, 50052) is True
     assert _points_to_local_agent('localhost', 50052, 50052) is True
     assert _points_to_local_agent('0.0.0.0', 50052, 50052) is True
     assert _points_to_local_agent('::1', 50052, 50052) is True
