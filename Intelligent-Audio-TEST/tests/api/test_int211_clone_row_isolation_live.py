@@ -258,16 +258,33 @@ def test_clone_payload_creates_own_rows_and_preserves_values(api_client, auth_he
                                         headers=auth_headers))
     assert clone_detail['type'] == _TYPE_CLONE
 
-    # 副本行全部是新 id（与源行 id 无交集），且字段值逐项保留
-    src_ids = {rid for rid, *_ in source_snapshot['device_params']}
-    src_ids |= {rid for rid, *_ in source_snapshot['api_params']}
-    src_ids |= {rid for rid, *_ in source_snapshot['case_params']}
+    # 副本行全部是各自表内的新 id（同表与源行无交集），归属副本算法，字段值逐项保留。
+    # 注意：algorithm_device_params / algorithm_api_params / case_algorithm_params
+    # 三张表各自独立自增序列，不同表之间 id 数值天然可能相同（隔离库 seed 后
+    # device 源行 id=13/14，api 源行 id=26，case 源行 id=13；副本 case 行 id=14
+    # 与源 device 行 id=14 数值相同但分属两张表、不是同一行），必须按表比较，
+    # 不能把三表 id 合并后求交集（跨表数值相等 ≠ 复用源算法行）。
+    src_rows_by_table = {
+        'device_params': source_snapshot['device_params'],
+        'api_params': source_snapshot['api_params'],
+        'case_params': source_snapshot['case_params'],
+    }
     clone_rows = (clone_detail.get('device_params') or []) + \
                  (clone_detail.get('api_params') or []) + \
                  (clone_detail.get('case_params') or [])
     assert clone_rows, '副本未产生自己的参数行（缺陷表征）'
-    assert all(row.get('id') not in src_ids for row in clone_rows), \
-        '副本参数行复用了源算法行 id（缺陷表征）'
+    for table, src_rows in src_rows_by_table.items():
+        src_ids = {rid for rid, *_ in src_rows}
+        clone_table_rows = clone_detail.get(table) or []
+        assert len(clone_table_rows) == len(src_rows), \
+            f'副本 {table} 行数与源不一致: {len(clone_table_rows)} != {len(src_rows)}'
+        clone_ids = {row.get('id') for row in clone_table_rows}
+        assert clone_ids and None not in clone_ids, f'副本 {table} 行缺少 id'
+        assert clone_ids.isdisjoint(src_ids), \
+            f'副本 {table} 参数行复用了同表源算法行 id（缺陷表征）: {clone_ids & src_ids}'
+        assert all(row.get('algorithm_type') == _TYPE_CLONE
+                   for row in clone_table_rows), \
+            f'副本 {table} 参数行未归属副本算法'
 
     by_code = {r['param_code']: r for r in clone_rows}
     assert by_code['audio_channel']['param_name'] == '声道'
