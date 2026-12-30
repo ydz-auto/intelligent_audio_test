@@ -1,6 +1,6 @@
 # V10.11.2 安全攻防测试 + 静态/依赖检查报告
 
-- 分支：`ydz-auto/qa-security-suite`，已变基到最新本地 HEAD `94f45aa49`（含 SEC-01~12 后端修复与隔离栈工具修复）。
+- 分支：`ydz-auto/qa-security-p3-polish`，基于 `94f45aa49`，与 `46d3f8cef` 无冲突（含 SEC-01~12 后端修复与隔离栈工具修复；安全套件 `e11c9c481` 已合入 `76497de2d`）。
 - 仅操作本机**隔离** Docker 测试栈（`qa-sec-iso`，offset 2400，库 `intelligent_audio_test_test`，端口 7400/10480/7401/7404/7406/7407/7409）；套件硬拒绝共享业务库 `intelligent_audio_test`（INT-246，永不豁免）。
 - 未改业务生产代码、未推送；未访问非本机；未做 DoS/压测。
 - 自建资源统一 `qa_sec_` 前缀；账号经管理员接口软删，SEC-08 音频/上传行与 `/tmp` 目标自动清理，隔离栈测完已 `down -v`（容器/卷/网络为 0）。
@@ -23,12 +23,12 @@
 - 无 eslint / oxlint 配置与依赖，未运行。
 - `pnpm typecheck`：首次因缺 `routeTree.gen.ts` 报 70 条级联错误；先 `pnpm build` 生成后 `tsc -b` **0 error**。
 - `pnpm build`：成功；`dist` 8.7 MB，总产物 **8535.6 kB / 2734.6 kB（gzip）**，最大单块 `async/2.*.js` **2074.2 kB**；**无 `.map`/sourceMappingURL**；产物内未检出默认密钥/口令。
-- `pnpm audit`：npmmirror 无 audit 端点；改用 npmjs 成功：**49 advisories / 3 critical + 12 high + 24 moderate + 10 low**（728 依赖）。直接生产相关：`dompurify@3.4.13`（HIGH/LOW，修复 ≥3.5.0 / 3.4.16+）、`katex@0.17.0`（LOW，修复 ≥0.18.2）、`ws`（经 socket.io-client，HIGH，修复 ≥8.23.0）；构建/CLI 传递链另含 `minimist`/`cross-spawn`/`vite` 等（见 SEC-13）。
+- `pnpm audit`（**修复前审计快照**；当前 `package.json` 已升级 `dompurify@3.5.2` / `katex@0.19.5`）：npmmirror 无 audit 端点；改用 npmjs 成功：**49 advisories / 3 critical + 12 high + 24 moderate + 10 low**（728 依赖）。快照中直接生产相关：`dompurify@3.4.13`（HIGH/LOW，修复 ≥3.5.0 / 3.4.16+）、`katex@0.17.0`（LOW，修复 ≥0.18.2）、`ws`（经 socket.io-client，HIGH，修复 ≥8.23.0）；构建/CLI 传递链另含 `minimist`/`cross-spawn`/`vite` 等（见 SEC-13）。
 - i18n：`frontend-react/AGENTS.md:26,86` 明确全中文硬编码、无 i18n 框架/键/翻译文件；i18n 键值对齐检查 N/A（既定契约）。
 
 ### 3. 仓库卫生
 - 未提交真实 `.env`/私钥/云凭据；`.env.example`、`docker/.env*.example` 含开发缺省凭据与占位密钥（仅示例）。
-- 前端 nginx 安全响应头、生产 compose fail-open 默认、CORS、登出/改密吊销、SSRF、路径穿越、类型校验等 SEC-01~12 问题已由 HEAD `94f45aa49` 修复并由回归用例覆盖。
+- 前端 nginx 安全响应头、生产 compose fail-open 默认、CORS、登出/改密吊销、SSRF、路径穿越、类型校验等 SEC-01~12 问题已由 HEAD `94f45aa49` 修复并由回归用例覆盖；SEC-13 依赖升级已由 `f99c00c36` 合入。
 
 ---
 

@@ -15,7 +15,8 @@ python stack.py up --test-db --no-host
 #      （offset=2400 时宿主端口：网关 7400 / 前端 10480 / auth 7409 / task 7401 ...）
 #    可选：若希望 Agent 与内部 eval-config 的细粒度断言完整生效，起栈前导出
 #      AGENT_ENABLED=true 与 local 随机 INTERNAL_EVAL_CONFIG_TOKEN；
-#      未启用时对应断言按 503(AGENT_DISABLED)/503(fail-closed) 显式 skip/判定。
+#      未启用时：AGENT_DISABLED 触发 RBAC 用例显式判定通过（不 skip，也不视为放行）；
+#      未配置 token 时仅 /api/internal/eval-config 用例因 503 fail-closed 显式 skip。
 #    确认 /health 返回 "database": "intelligent_audio_test_test"：
 curl -s http://localhost:15000/health
 
@@ -67,8 +68,9 @@ D:/00_env/conda_envs/intelligent_audio_test/python.exe tests/security/static_sca
   安全套件适配（SEC-08 在 `upload/register` 入口拒绝绝对路径）以及 SEC-13 前端依赖升级
   （`f99c00c36`：`dompurify@3.5.2` / `katex@0.19.5`）。本分支已移除
   全部 xfail 并转为普通通过断言；当前预期：**42 passed, 0 xfailed**。若隔离栈未开
-  `AGENT_ENABLED=true` 或未配置 `INTERNAL_EVAL_CONFIG_TOKEN`，对应 1~2 条断言会显式 skip
-  （不会把 503 当作放行）。
+  `AGENT_ENABLED=true`，RBAC 用例对 `503 AGENT_DISABLED` 做显式判定通过（不 skip，
+  也不视为放行）；仅当未配置 `INTERNAL_EVAL_CONFIG_TOKEN` 时，`/api/internal/eval-config`
+  用例因 503 fail-closed 无从校验 401/403 而显式 skip。
 
 ### 残留已知问题
 

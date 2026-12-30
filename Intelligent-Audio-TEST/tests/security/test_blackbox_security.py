@@ -5,7 +5,7 @@
 stack fixture 硬门禁 /health.database == intelligent_audio_test_test（INT-246，
 共享库永不豁免）；非本机目标需显式 SEC_ALLOW_NON_LOCAL_HOST=1。
 只使用 qa_sec_ 前缀自建账号/资源并在 teardown 清理；不打印任何凭据/令牌。
-SEC-01~12 的修复回归已转为普通断言，仅 SEC-13 仍以 xfail(strict=True) 锁定。
+SEC-01~13 均已修复并转为普通回归断言。
 """
 import base64
 import io
@@ -683,11 +683,6 @@ def _isolated_compose_project():
 
 def _hard_delete_isolated_rows(project, audio_id, file_id, task_id) -> bool:
     """在隔离栈 postgres 容器内硬删本用例产生的音频/上传行（无公有 purge API）。"""
-    if not project:
-        warnings.warn(
-            '[SEC-08] 未定位隔离栈 compose project，无法硬删音频/上传行；'
-            '请设 SEC_ISO_PROJECT 或按 tests/security/README.md 手动清理')
-        return False
     stmts = []
     if file_id and isinstance(file_id, str) and _UUID_RE.match(file_id):
         stmts += [
@@ -712,6 +707,11 @@ def _hard_delete_isolated_rows(project, audio_id, file_id, task_id) -> bool:
             stmts.append(f'DELETE FROM audios WHERE id = {aid};')
     if not stmts:
         return True
+    if not project:
+        warnings.warn(
+            '[SEC-08] 未定位隔离栈 compose project，无法硬删音频/上传行；'
+            '请设 SEC_ISO_PROJECT 或按 tests/security/README.md 手动清理')
+        return False
     cmd = ['docker', 'exec', '-i', f'{project}-postgres-1', 'sh', '-c',
            'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
            '-v ON_ERROR_STOP=1 -At']
