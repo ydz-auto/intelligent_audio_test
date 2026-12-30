@@ -1,19 +1,23 @@
 # -*- coding: utf-8 -*-
 """V10.11.2 本地 Docker 测试栈黑盒安全回归（OWASP ASVS 攻击面抽样）。
 
-仅访问 localhost：API 网关 15000、React 前端 15173、各服务直连端口。
+仅访问本机隔离测试栈（默认示例：网关 15000、前端 15173；隔离栈按 offset 偏移）。
+stack fixture 硬门禁 /health.database == intelligent_audio_test_test（INT-246，
+共享库永不豁免）；非本机目标需显式 SEC_ALLOW_NON_LOCAL_HOST=1。
 只使用 qa_sec_ 前缀自建账号/资源并在 teardown 清理；不打印任何凭据/令牌。
-已知缺陷用 xfail(strict=True) 锁定：修复后 XPASS 会迫使同步更新用例。
+SEC-01~12 的修复回归已转为普通断言，仅 SEC-13 仍以 xfail(strict=True) 锁定。
 """
 import base64
 import io
 import json
 import os
+import re
 import secrets
-import socket
+import subprocess
 import threading
 import time
 import uuid
+import warnings
 import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -113,6 +117,17 @@ def test_login_error_is_generic_no_enumeration(stack, accounts):
 
 # ------------------------------------------------------------------ RBAC 纵向越权
 
+def _is_agent_disabled(status, response) -> bool:
+    """AGENT_ENABLED=false 时 Agent 路由返回 503 AGENT_DISABLED（总闸关闭，非权限放行）。"""
+    if status != 503:
+        return False
+    try:
+        detail = (response.json() or {}).get('detail')
+        return isinstance(detail, dict) and detail.get('code') == 'AGENT_DISABLED'
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def test_rbac_vertical_matrix(stack, accounts):
     admin_only = [
         ('GET', '/api/v1/auth/users', None),
@@ -134,7 +149,11 @@ def test_rbac_vertical_matrix(stack, accounts):
                  '/api/v1/test-devices', '/api/v1/algorithm/definitions',
                  '/api/v1/agent/skills', '/api/v1/spl',
                  '/api/v1/benchmarks/ranking'):
-        st, _ = H.call('GET', path, guest)
+        st, r = H.call('GET', path, guest)
+        # AGENT_ENABLED=false（部分隔离栈默认）时总闸 503 AGENT_DISABLED，不是放行；
+        # 启用 Agent 时仍严格要求 RBAC 403。
+        if path == '/api/v1/agent/skills' and _is_agent_disabled(st, r):
+            continue
         assert st == 403, f'guest GET {path} -> {st}'
 
     device = accounts['token']('device')
@@ -147,7 +166,8 @@ def test_rbac_vertical_matrix(stack, accounts):
     tester = accounts['token']('tester_a')
     assert H.call('GET', '/api/v1/tasks', tester)[0] == 200
     assert H.call('GET', '/api/v1/logs', tester)[0] == 200
-    assert H.call('GET', '/api/v1/agent/skills', tester)[0] == 200
+    st, r = H.call('GET', '/api/v1/agent/skills', tester)
+    assert st == 200 or _is_agent_disabled(st, r), f'tester skills -> {st}'
 
 
 # ------------------------------------------------------------------ 横向 IDOR
@@ -222,6 +242,42 @@ def test_idor_access_token(stack, accounts):
             H.call('DELETE', f'/api/v1/auth/access-tokens/{token_id}', owner)
 
 
+def _create_temp_user(accounts, suffix: str, role_name: str = 'tester'):
+    """创建一次性 qa_sec_ 前缀账号（供会改密/建数据的用例隔离）。"""
+    username = f"{accounts['prefix']}_{suffix}_{uuid.uuid4().hex[:6]}"
+    pw = secrets.token_urlsafe(16)
+    st, r = H.call('POST', '/api/v1/auth/users', accounts['admin_token'], json={
+        'username': username, 'email': f'{username}@qa.local',
+        'password': pw, 'role_id': accounts['role_ids'].get(role_name, 0),
+    })
+    assert st == 201, r.text[:120]
+    return {'username': username, 'password': pw,
+            'user_id': r.json()['data']['user_id']}
+
+
+def _delete_user(admin_token: str, user_id: int) -> None:
+    try:
+        H.call('DELETE', f'/api/v1/auth/users/{user_id}', admin_token)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _delete_users_matching(admin_token: str, keyword: str) -> None:
+    """按用户名关键字清理本轮自建用户（如 OAuth 桩自动创建的账号）。"""
+    try:
+        st, r = H.call(
+            'GET', f'/api/v1/auth/users?keyword={keyword}&page_size=100',
+            admin_token)
+        if st != 200:
+            return
+        for item in (r.json().get('data') or {}).get('items', []):
+            if keyword in (item.get('username') or ''):
+                H.call('DELETE', f"/api/v1/auth/users/{item['id']}",
+                       admin_token)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def test_logout_revokes_existing_token(stack, accounts):
     acc = accounts['accounts']['tester_a']
     tok = H.login(acc['username'], acc['password'])
@@ -231,16 +287,20 @@ def test_logout_revokes_existing_token(stack, accounts):
 
 
 def test_change_password_revokes_existing_token(stack, accounts):
-    acc = accounts['accounts']['tester_b']
-    tok = H.login(acc['username'], acc['password'])
-    cur, new = H.enc(acc['password']), H.enc(acc['password'] + '_new1')
-    st, r = H.call('POST', '/api/v1/auth/change-password', tok, json={
-        'current_password_encrypted': cur['password_encrypted'],
-        'new_password_encrypted': new['password_encrypted'],
-        'encryption_key_id': cur['encryption_key_id'],
-    })
-    assert st == 200, r.text[:120]
-    assert H.call('GET', '/api/v1/auth/me', tok)[0] == 401
+    # 一次性账号：改密后无需回滚原账号口令，teardown 删除该账号
+    acc = _create_temp_user(accounts, 'pwd')
+    try:
+        tok = H.login(acc['username'], acc['password'])
+        cur, new = H.enc(acc['password']), H.enc(acc['password'] + '_new1')
+        st, r = H.call('POST', '/api/v1/auth/change-password', tok, json={
+            'current_password_encrypted': cur['password_encrypted'],
+            'new_password_encrypted': new['password_encrypted'],
+            'encryption_key_id': cur['encryption_key_id'],
+        })
+        assert st == 200, r.text[:120]
+        assert H.call('GET', '/api/v1/auth/me', tok)[0] == 401
+    finally:
+        _delete_user(accounts['admin_token'], acc['user_id'])
 
 
 # ------------------------------------------------------------------ OAuth / OIDC
@@ -311,6 +371,8 @@ def test_oauth_state_tampered_and_alg_none_rejected(stack):
 
 class _StubIdP(BaseHTTPRequestHandler):
     hits = {'token': 0, 'userinfo': 0}
+    sub = 'qa_sec_stub_sub'
+    username = 'qa_sec_stub_u'
 
     def log_message(self, *args):  # noqa: D401
         return
@@ -332,13 +394,22 @@ class _StubIdP(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'application/json')
         self.end_headers()
         self.wfile.write(json.dumps({
-            'sub': 'qa_sec_stub_sub', 'preferred_username': 'qa_sec_stub_u',
+            'sub': type(self).sub, 'preferred_username': type(self).username,
             'name': 'QA Stub'}).encode())
 
 
 def test_oauth_callback_state_single_use(stack, accounts):
     admin = accounts['admin_token']
-    srv = HTTPServer(('0.0.0.0', 0), _StubIdP)
+    prefix = accounts['prefix']
+    # 每次用例重置计数并使用本轮唯一桩身份（teardown 删除可能被自动创建的用户）
+    _StubIdP.hits = {'token': 0, 'userinfo': 0}
+    _StubIdP.sub = f'{prefix}_stub_sub'
+    _StubIdP.username = f'{prefix}_stub_u'
+    # 默认绑 127.0.0.1：Docker Desktop（Windows/macOS）的 host.docker.internal
+    # 可回流到宿主回环；Linux Docker 的 host-gateway 是网桥 IP、连不到 127.0.0.1，
+    # 此时需设置 SEC_STUB_BIND_HOST（host-gateway 地址或 0.0.0.0）；连不通会 skip。
+    stub_bind_host = os.environ.get('SEC_STUB_BIND_HOST', '127.0.0.1')
+    srv = HTTPServer((stub_bind_host, 0), _StubIdP)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     slug = f'qa-sec-replay-{int(time.time())}'
@@ -358,11 +429,13 @@ def test_oauth_callback_state_single_use(stack, accounts):
                    None, allow_redirects=False)
         hits = _StubIdP.hits['token']
         if hits == 0:
-            pytest.skip('容器未连通本机桩（host.docker.internal）')
+            pytest.skip('容器未连通本机桩（host.docker.internal；'
+                        'Linux Docker 需设置 SEC_STUB_BIND_HOST 为 host-gateway 地址）')
         assert hits <= 1
     finally:
         srv.shutdown()
         H.call('DELETE', f'/api/v1/auth/oauth-providers/{pid}', admin)
+        _delete_users_matching(admin, f'{prefix}_stub')
 
 
 def test_oauth_discovery_blocks_internal_target(stack, accounts):
@@ -375,8 +448,16 @@ def test_oauth_discovery_blocks_internal_target(stack, accounts):
 # ------------------------------------------------------------------ 内部桥接 / HMAC
 
 def test_internal_eval_config_fail_closed(stack):
+    results = []
     for headers in ({}, {'X-Internal-Token': 'wrong'}, {'X-Internal-Token': ''}):
-        st, _ = H.call('GET', '/api/internal/eval-config', headers=headers)
+        st, r = H.call('GET', '/api/internal/eval-config', headers=headers)
+        results.append((st, headers, r))
+    if all(st == 503 for st, _, _ in results):
+        # 隔离栈未配置 INTERNAL_EVAL_CONFIG_TOKEN：端点按约定 503 fail-closed，
+        # 此时 401/403 的 token 细粒度负向校验无从区分，显式 skip（配置 token 后运行）。
+        pytest.skip('未配置 INTERNAL_EVAL_CONFIG_TOKEN，/api/internal/eval-config '
+                    '按 fail-closed 返回 503；跳过 401/403 细粒度断言')
+    for st, headers, _ in results:
         assert st in (401, 403), f'{list(headers.values())} -> {st}'
 
 
@@ -471,7 +552,7 @@ def test_xss_payload_stored_as_json_media_type(stack, accounts):
 
 
 @pytest.mark.parametrize('method,path,token_key,body,allowed', [
-    ('GET', '/api/v1/testcases/not-a-uuid', 'tester_a', None, (400, 404)),
+    ('GET', '/api/v1/testcases/not-a-valid-id', 'tester_a', None, (400, 404)),
     ('GET', '/api/v1/testcases/-1', 'tester_a', None, (400, 404)),
     ('GET', '/api/v1/tasks/999999999999999999999999', 'tester_a', None, (400, 404, 422)),
     ('POST', '/api/v1/testcases', 'tester_a', None, (400, 422)),
@@ -557,6 +638,126 @@ def test_url_import_blocks_internal_target(stack, accounts):
         assert marker not in text, f'内网目标被访问: {text[:160]}'
 
 
+_UUID_RE = re.compile(r'^[0-9a-fA-F-]{36}$')
+_TMP_TARGET_RE = re.compile(r'^/tmp/qa_sec_pytest_[0-9a-f]{8}\.wav$')
+
+
+def _docker_ps_rows():
+    try:
+        out = subprocess.run(
+            ['docker', 'ps', '--format', '{{.Names}}\t{{.Ports}}'],
+            capture_output=True, text=True, timeout=10)
+    except Exception:  # noqa: BLE001
+        return []
+    if out.returncode != 0:
+        return []
+    rows = []
+    for line in out.stdout.splitlines():
+        if '\t' in line:
+            name, ports = line.split('\t', 1)
+            rows.append((name, ports))
+    return rows
+
+
+def _isolated_compose_project():
+    """按 api_gateway 宿主端口映射 ``:{port}->5000`` 反查 compose project。
+
+    兼容两种入口：stack.py --test-db（网关 15000 / postgres 5432）与
+    run_stack_iso.py（网关 5000+offset / postgres 5432+offset）。可用
+    SEC_ISO_PROJECT 显式覆盖。
+    """
+    override = (os.environ.get('SEC_ISO_PROJECT') or '').strip()
+    if override:
+        return override
+    try:
+        gw_port = urlparse(H.GATEWAY).port
+    except ValueError:
+        gw_port = None
+    if gw_port is not None:
+        suffix = '-api_gateway-1'
+        for name, ports in _docker_ps_rows():
+            if name.endswith(suffix) and f':{gw_port}->5000' in ports:
+                return name[:-len(suffix)]
+    return None
+
+
+def _hard_delete_isolated_rows(project, audio_id, file_id, task_id) -> bool:
+    """在隔离栈 postgres 容器内硬删本用例产生的音频/上传行（无公有 purge API）。"""
+    if not project:
+        warnings.warn(
+            '[SEC-08] 未定位隔离栈 compose project，无法硬删音频/上传行；'
+            '请设 SEC_ISO_PROJECT 或按 tests/security/README.md 手动清理')
+        return False
+    stmts = []
+    if file_id and isinstance(file_id, str) and _UUID_RE.match(file_id):
+        stmts += [
+            f"DELETE FROM upload_chunks WHERE file_id = '{file_id}';",
+            f"DELETE FROM upload_files WHERE id = '{file_id}';",
+        ]
+    if task_id and isinstance(task_id, str) and _UUID_RE.match(task_id):
+        stmts += [
+            f"DELETE FROM upload_files WHERE task_id = '{task_id}';",
+            f"DELETE FROM upload_tasks WHERE id = '{task_id}';",
+        ]
+    if audio_id is not None:
+        try:
+            aid = int(audio_id)
+        except (TypeError, ValueError):
+            warnings.warn(f'[SEC-08] audio_id={audio_id!r} 非整数，跳过音频行硬删')
+            aid = None
+        if aid is not None:
+            for table in ('audio_annotations', 'audio_tags',
+                          'audio_playback_history', 'audio_algorithm_relations'):
+                stmts.append(f'DELETE FROM {table} WHERE audio_id = {aid};')
+            stmts.append(f'DELETE FROM audios WHERE id = {aid};')
+    if not stmts:
+        return True
+    cmd = ['docker', 'exec', '-i', f'{project}-postgres-1', 'sh', '-c',
+           'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
+           '-v ON_ERROR_STOP=1 -At']
+    try:
+        res = subprocess.run(cmd, input='\n'.join(stmts) + '\n',
+                             capture_output=True, text=True, timeout=25)
+    except Exception as exc:  # noqa: BLE001
+        warnings.warn(f'[SEC-08] 隔离库硬删执行异常: {exc}')
+        return False
+    if res.returncode != 0:
+        warnings.warn(
+            f'[SEC-08] 隔离库硬删失败（rc={res.returncode}）: '
+            f'{(res.stderr or "")[:200]}；请按 README 手动清理')
+        return False
+    return True
+
+
+def _remove_temp_target(project, target: str) -> None:
+    """删除 audio_service 容器内 /tmp 目标文件 + 宿主同名文件（若存在）。"""
+    if not _TMP_TARGET_RE.match(target):
+        warnings.warn(f'[SEC-08] 目标路径不符合预期模式，跳过删除: {target!r}')
+        return
+    if project:
+        try:
+            subprocess.run(
+                ['docker', 'exec', f'{project}-audio_service-1',
+                 'rm', '-f', '--', target],
+                capture_output=True, text=True, timeout=15)
+        except Exception as exc:  # noqa: BLE001
+            warnings.warn(f'[SEC-08] 容器内临时文件删除异常: {exc}')
+    # Windows 原生运行 audio_service 时 "/tmp/..." 会落到当前盘符根（如 C:\tmp），
+    # 与 Linux 容器内 /tmp 不是同一位置；此处对宿主存在的同名文件做兜底删除。
+    try:
+        if os.path.isfile(target):
+            os.remove(target)
+    except OSError as exc:
+        warnings.warn(f'[SEC-08] 宿主临时文件删除失败: {exc}')
+
+
+def _cleanup_sec08_artifacts(task_id, file_id, audio_id, target: str) -> None:
+    """SEC-08 teardown：硬删隔离库音频/上传行并删除 /tmp 目标文件。"""
+    project = _isolated_compose_project()
+    _hard_delete_isolated_rows(project, audio_id, file_id, task_id)
+    _remove_temp_target(project, target)
+
+
 def _tiny_wav_bytes() -> bytes:
     buf = io.BytesIO()
     with wave.open(buf, 'wb') as w:
@@ -569,8 +770,11 @@ def _tiny_wav_bytes() -> bytes:
 
 def test_upload_relative_path_is_not_absolute(stack, accounts):
     tok = accounts['token']('tester_a')
+    # 目标是 Linux audio_service 容器内绝对路径 /tmp/qa_sec_pytest_<8hex>.wav；
+    # Windows 原生运行 audio_service 时 "/tmp/..." 语义落到当前盘符根目录，见
+    # _remove_temp_target 注释。register 修复后应在此入口直接 400/422 拒绝。
     target = f'/tmp/qa_sec_pytest_{uuid.uuid4().hex[:8]}.wav'
-    audio_id = None
+    task_id = file_id = audio_id = None
     try:
         st, r = H.call('POST', '/api/v1/audios/upload/init', tok, json={})
         assert st == 200
@@ -585,22 +789,24 @@ def test_upload_relative_path_is_not_absolute(stack, accounts):
             assert st in (400, 422), f'register 非预期状态: {st} {r.text[:140]}'
             return
         f = r.json()['data']['files'][0]
-        fid = f['file_id']
+        file_id = f['file_id']
         st, _ = H.call('POST', '/api/v1/audios/upload/chunk', tok,
-                       data={'file_id': fid, 'chunk_index': '0',
+                       data={'file_id': file_id, 'chunk_index': '0',
                              'total_chunks': str(f['total_chunks']),
                              'task_id': task_id},
                        files={'chunk': ('chunk_0', wav,
                                         'application/octet-stream')})
         assert st == 200
         st, r = H.call('POST', '/api/v1/audios/upload/merge', tok, json={
-            'file_id': fid, 'task_id': task_id,
+            'file_id': file_id, 'task_id': task_id,
             'algorithm_type': 'voice_llm'})
         audio_id = (r.json().get('data') or {}).get('audio_id') if st == 200 else None
         assert st != 200, f'absolute relative_path 被接受: {r.text[:140]}'
     finally:
-        if audio_id:
+        # 1) API 软删（顺带清理存储对象）2) 硬删音频/上传行 3) 删除 /tmp 目标文件
+        if audio_id is not None:
             H.call('DELETE', f'/api/v1/audios/{audio_id}', tok)
+        _cleanup_sec08_artifacts(task_id, file_id, audio_id, target)
 
 
 def test_cors_does_not_reflect_arbitrary_origin(stack, accounts):
@@ -620,7 +826,13 @@ def test_frontend_security_headers(stack):
 
 
 def test_direct_service_ports_expose_no_business_api(stack):
-    for port in (15009, 15001, 15006, 15007, 15004):
+    ports = H.direct_service_ports()
+    if not ports:
+        pytest.skip('无法从 SEC_GATEWAY 端口推导隔离栈直连端口偏移')
+    auth_port = urlparse(H.AUTH_DIRECT).port
+    if auth_port:
+        ports = [auth_port if p == ports[0] else p for p in ports]
+    for port in ports:
         for path in ('/api/v1/tasks', '/api/v1/auth/users', '/api/v1/reports'):
             r = requests.get(f'http://localhost:{port}{path}', timeout=3)
             assert r.status_code == 404, f':{port}{path} -> {r.status_code}'

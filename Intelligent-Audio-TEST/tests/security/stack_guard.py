@@ -3,11 +3,12 @@
 
 安全套件会创建/软删 qa_sec_ 账号、分组、用例，SEC-08 还会驱动 audio_service
 在容器临时目录写文件；因此默认只允许对「隔离测试库栈」且在回环地址上运行：
-1. SEC_GATEWAY / SEC_FRONTEND / SEC_AUTH_DIRECT 必须是回环地址
-   （localhost / 127.0.0.0/8 / ::1），否则需显式设置 SEC_ALLOW_NON_LOOPBACK=1；
+1. SEC_GATEWAY / SEC_FRONTEND / SEC_AUTH_DIRECT 必须是本机回环地址
+   （localhost / 127.0.0.0/8 / ::1），否则需显式设置 SEC_ALLOW_NON_LOCAL_HOST=1；
 2. /health 返回的 database 必须是 intelligent_audio_test_test（即
-   ``python stack.py up --test-db`` 起的隔离栈），否则 fail；除非显式设置
-   SEC_ALLOW_SHARED_STACK=1（危险：会写入共享业务库）。
+   ``python stack.py up --test-db`` 或 run_stack_iso 起的隔离栈），否则 fail。
+   共享业务库（intelligent_audio_test）**永不豁免**（INT-246 红线）；
+   SEC_ALLOW_SHARED_STACK 已废止，即使设置也不再放行共享库。
 """
 from __future__ import annotations
 
@@ -17,8 +18,10 @@ from urllib.parse import urlsplit
 
 ISOLATED_TEST_DB_NAME = 'intelligent_audio_test_test'
 
+# 仅用于提示的已废止变量名（不再读取，共享库永不豁免）
 ENV_ALLOW_SHARED_STACK = 'SEC_ALLOW_SHARED_STACK'
-ENV_ALLOW_NON_LOOPBACK = 'SEC_ALLOW_NON_LOOPBACK'
+# 唯一的 host 放宽开关（远端*隔离*栈场景）：数据库隔离校验仍强制生效
+ENV_ALLOW_NON_LOCAL_HOST = 'SEC_ALLOW_NON_LOCAL_HOST'
 
 _TRUE_VALUES = ('1', 'true', 'yes', 'on')
 _LOOPBACK_HOSTNAMES = frozenset({
@@ -61,9 +64,9 @@ def is_loopback_url(url: str) -> bool:
 
 def validate_target_urls(gateway_url, frontend_url, auth_direct_url=None,
                          *, env=None) -> None:
-    """校验三个目标地址均为回环（或显式 SEC_ALLOW_NON_LOOPBACK=1）。"""
+    """校验三个目标地址均为回环（或显式 SEC_ALLOW_NON_LOCAL_HOST=1）。"""
     env = os.environ if env is None else env
-    if _env_flag(env, ENV_ALLOW_NON_LOOPBACK):
+    if _env_flag(env, ENV_ALLOW_NON_LOCAL_HOST):
         return
     targets = [
         ('SEC_GATEWAY', gateway_url),
@@ -74,27 +77,26 @@ def validate_target_urls(gateway_url, frontend_url, auth_direct_url=None,
     for name, url in targets:
         if not is_loopback_url(url):
             raise StackGuardError(
-                f'{name} 必须指向回环地址（当前 {url!r}），拒绝向非回环目标'
-                f'发起写入型安全测试；如确需对非回环隔离栈运行，请显式设置 '
-                f'{ENV_ALLOW_NON_LOOPBACK}=1')
+                f'{name} 必须指向回环地址（当前 {url!r}，仅允许 http/https），'
+                f'拒绝向非本机目标发起写入型安全测试；如确需对非本机隔离栈运行，'
+                f'请显式设置 {ENV_ALLOW_NON_LOCAL_HOST}=1（隔离库校验仍生效）')
 
 
 def validate_health_database(health_payload, *, env=None) -> None:
-    """校验 /health.database 为隔离测试库；否则 fail（可显式豁免）。"""
-    env = os.environ if env is None else env
-    if _env_flag(env, ENV_ALLOW_SHARED_STACK):
-        return
+    """校验 /health.database 为隔离测试库；否则 fail（共享库永不豁免）。"""
+    # env 参数仅为调用方/单测兼容保留；任何开关都不能放行共享业务库（INT-246）。
     database = None
     if isinstance(health_payload, dict):
         database = health_payload.get('database')
     if database != ISOLATED_TEST_DB_NAME:
         raise StackGuardError(
             f'目标栈 /health database={database!r}，不是隔离测试库 '
-            f'{ISOLATED_TEST_DB_NAME!r}；请先执行 '
-            f'python stack.py up --test-db --no-host 启动隔离栈。默认业务库'
-            f'主栈会写入并软删 qa_sec_ 账号/分组/用例，SEC-08 还会在 '
-            f'audio_service 容器 /tmp 写文件；如确需对共享栈运行，必须显式设置 '
-            f'{ENV_ALLOW_SHARED_STACK}=1')
+            f'{ISOLATED_TEST_DB_NAME!r}；共享业务库永不豁免（INT-246 红线，'
+            f'{ENV_ALLOW_SHARED_STACK} 已废止、不再放行共享库）。请先启动隔离栈：'
+            f'python stack.py up --test-db --no-host 或 '
+            f'python docker/run_stack_iso.py up --name qa-sec-iso --offset 2400 '
+            f'--auth-mode dev；默认业务库主栈会写入/软删 qa_sec_ 账号/分组/用例，'
+            f'SEC-08 还会在 audio_service 容器 /tmp 写文件')
 
 
 def validate_stack_health(stack_helpers, *, env=None) -> None:
@@ -120,7 +122,7 @@ def guarded_stack(stack_helpers, *, env=None):
     try:
         validate_stack_health(stack_helpers, env=env)
     except StackUnavailableError as exc:
-        pytest.skip(str(exc))
+        pytest.skip(f'本地/目标安全测试栈不可用：{exc}')
     except StackGuardError as exc:
         pytest.fail(str(exc))
     return stack_helpers

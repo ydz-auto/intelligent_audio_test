@@ -5,8 +5,6 @@ import os
 import re
 import subprocess
 
-import pytest
-
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 
@@ -37,12 +35,14 @@ def test_prod_compose_has_no_fail_open_auth_defaults():
     assert not re.search(r'AUTH_MODE:\s*\$\{AUTH_MODE:-dev\}', text)
 
 
-@pytest.mark.xfail(reason='SEC-13: 前端生产依赖 DOMPurify 3.4.13 / KaTeX 0.17 存在'
-                          '已知 XSS 相关公告（pnpm audit）', strict=True)
 def test_frontend_sanitizer_dependencies_patched():
+    """SEC-13 回归：前端净化/公式渲染依赖需 >= 安全修复版本。"""
     path = os.path.join(PROJECT_ROOT, 'frontend-react', 'package.json')
     pkg = json.load(open(path, encoding='utf-8'))
     deps = {**pkg.get('dependencies', {}), **pkg.get('devDependencies', {})}
     dompurify = deps.get('dompurify', '')
     nums = [int(x) for x in re.findall(r'\d+', dompurify)[:3]] or [0, 0, 0]
     assert tuple(nums) >= (3, 5, 0), f'dompurify={dompurify}'
+    katex = deps.get('katex', '')
+    knums = [int(x) for x in re.findall(r'\d+', katex)[:3]] or [0, 0, 0]
+    assert tuple(knums) >= (0, 18, 2), f'katex={katex}'
