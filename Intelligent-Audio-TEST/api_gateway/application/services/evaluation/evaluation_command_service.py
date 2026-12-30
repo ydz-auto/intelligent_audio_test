@@ -40,6 +40,69 @@ def _parse_query_params(model_cls):
     return model_cls.model_validate(params)
 
 
+# 评估维度导入：算法关联关系的默认权重。
+# 口径说明：文件「权重」列是**维度自身权重**（Dimension.weight，参与评分汇总），
+# 与算法-维度关联关系权重（AlgorithmDimensionRelation.weight）不是同一概念；
+# 导入时「权重」写入维度自身字段，关联关系权重统一取默认 1.0（1b63be8a9 评审 P3）。
+_IMPORT_ASSOCIATION_DEFAULT_WEIGHT = 1.0
+
+
+def _parse_import_dimension_weight(row):
+    """读取导入行「权重」列 → 维度自身权重（int）；缺失/非法返回 None（不覆盖现值）。"""
+    if '权重' in row:
+        raw = row.get('权重')
+    elif 'weight' in row:
+        raw = row.get('weight')
+    else:
+        return None
+    if raw is None:
+        return None
+    try:
+        if pd.isna(raw):
+            return None
+    except (TypeError, ValueError):
+        pass
+    try:
+        return int(float(raw))
+    except (TypeError, ValueError):
+        return None
+
+
+def _build_import_algorithm_association(algorithm_type, *, is_default=True):
+    """构造算法关联关系项（关系权重固定默认 1.0，与维度权重解耦）。"""
+    return {
+        'algorithm_type': algorithm_type,
+        'is_default': is_default,
+        'weight': _IMPORT_ASSOCIATION_DEFAULT_WEIGHT,
+    }
+
+
+def _merge_import_associations(existing_relations, default_algorithm_type):
+    """更新既有主维度时补齐关联算法：保留现有关系，仅在缺省算法缺失时追加。"""
+    merged = []
+    seen = set()
+    has_default = False
+    for rel in existing_relations or []:
+        if not isinstance(rel, dict):
+            continue
+        algo_type = (rel.get('algorithm_type') or rel.get('algorithmType') or '')
+        algo_type = algo_type.strip() if isinstance(algo_type, str) else ''
+        if not algo_type or algo_type in seen:
+            continue
+        seen.add(algo_type)
+        is_default = rel.get('is_default', rel.get('isDefault', False))
+        has_default = has_default or bool(is_default)
+        merged.append({
+            'algorithm_type': algo_type,
+            'is_default': bool(is_default),
+            'weight': rel.get('weight', _IMPORT_ASSOCIATION_DEFAULT_WEIGHT),
+        })
+    if default_algorithm_type and default_algorithm_type not in seen:
+        merged.append(_build_import_algorithm_association(
+            default_algorithm_type, is_default=not has_default))
+    return merged
+
+
 def _row_str(row, keys, default=''):
     """安全读取 pandas 行中的字符串列：兼容中英文列名，None/NaN 视为缺失。"""
     for key in keys:
@@ -453,7 +516,22 @@ class EvaluationCommandService:
             return error_response(f"数据验证失败: {str(e)}")
 
         update_existing = req.update_existing
-        default_algorithm_type = (req.default_algorithm_type or '').strip() or None
+        # 导入缺省策略（1b63be8a9 评审 P1）：评估维度导出文件不含关联算法列，
+        # 请求级 default_algorithm_type 为主维度的唯一缺省算法来源；缺失 → 400，
+        # 不存在 → 400。行级 algorithm_type（若文件手工携带）优先。
+        from shared.utils.algorithm_association import (
+            normalize_algorithm_type,
+            required_algorithm_error,
+            validate_algorithm_type_exists,
+        )
+        default_algorithm_type = normalize_algorithm_type(req.default_algorithm_type)
+        if not default_algorithm_type:
+            return error_response(
+                required_algorithm_error('default_algorithm_type', '导入评估维度'), 400)
+        algo_err = validate_algorithm_type_exists(
+            default_algorithm_type, 'default_algorithm_type', '导入评估维度')
+        if algo_err:
+            return error_response(algo_err, 400)
 
         try:
             if file.filename.endswith('.xlsx') or file.filename.endswith('.xls'):
@@ -467,10 +545,21 @@ class EvaluationCommandService:
             import_count = 0
             update_count = 0
 
-            for _, row in df.iterrows():
+            for row_idx, (_, row) in enumerate(df.iterrows(), start=1):
                 name = row.get('名称') or row.get('name')
                 if not name:
                     continue
+
+                # 行级算法优先，缺省回落默认算法；显式行值也要校验存在性
+                row_algorithm_type = normalize_algorithm_type(
+                    _row_str(row, ['algorithm_type', 'algorithmType', '算法类型']))
+                resolved_algorithm_type = row_algorithm_type or default_algorithm_type
+                if row_algorithm_type:
+                    row_algo_err = validate_algorithm_type_exists(
+                        row_algorithm_type, 'algorithm_type', '导入评估维度')
+                    if row_algo_err:
+                        return error_response(f'第{row_idx}行: {row_algo_err}', 400)
+                dimension_weight = _parse_import_dimension_weight(row)
 
                 # 主/子层级信息（导出的 Excel/JSON 文件均带这两列；旧文件无此列时按主维度处理）
                 dim_type_raw = _row_str(row, ['维度类型', 'dimension_type', 'dimensionType']).lower()
@@ -507,11 +596,31 @@ class EvaluationCommandService:
                         "rule": rule,
                         "api_settings": api_settings,
                     }
+                    # 维度自身权重（与算法关联关系权重解耦）
+                    if dimension_weight is not None:
+                        data["weight"] = dimension_weight
                     # 层级联动：文件带层级列时同步更新维度类型与父维度
                     if dim_type_raw:
                         data["dimension_type"] = 'sub' if is_sub_type else 'main'
                     if parent is not None:
                         data["parent_dimension_id"] = parent.get('id')
+                    # 更新既有主维度时补齐关联算法（保留既有关系，缺省算法缺失则追加）
+                    existing_dim_type = (
+                        (existing or {}).get('dimension_type')
+                        or ('sub' if (existing or {}).get('parent_dimension_id') else 'main'))
+                    target_dim_type = data.get('dimension_type') or existing_dim_type
+                    if target_dim_type == 'main':
+                        existing_relations = (existing or {}).get('associated_algorithms')
+                        if not existing_relations:
+                            try:
+                                detail = _evaluation_acl.get_dimension(existing_dim_id)
+                                if detail.get('success'):
+                                    existing_relations = (
+                                        detail.get('data') or {}).get('associated_algorithms')
+                            except Exception:
+                                existing_relations = None
+                        data["associated_algorithms"] = _merge_import_associations(
+                            existing_relations, resolved_algorithm_type)
                     data = {k: v for k, v in data.items() if v is not None}
                     update_result = _evaluation_acl.update_dimension(existing_dim_id, data)
                     if update_result.get('success'):
@@ -531,6 +640,9 @@ class EvaluationCommandService:
                         "api_settings": {} if parent is not None else api_settings,
                         "status": True
                     }
+                    # 维度自身权重（文件「权重」列，不再误当作算法关联权重）
+                    if dimension_weight is not None:
+                        data["weight"] = dimension_weight
                     if parent is not None:
                         # 子维度：挂到父维度（继承任务关键字），排序由服务端按父段编码
                         data["dimension_type"] = 'sub'
@@ -542,21 +654,12 @@ class EvaluationCommandService:
                         # 显式「主」行 / 子标记但解析不到父维度的兜底：均按主维度落库
                         # （对齐旧库语义与 update 路径的层级同步）
                         data["dimension_type"] = 'main'
-                    # 新建主维度缺省关联全局算法（文件不含关联算法列时兜底）
-                    if data.get('dimension_type') == 'main' and default_algorithm_type:
-                        raw_weight = row.get('权重', row.get('weight'))
-                        try:
-                            algo_weight = (
-                                1.0 if raw_weight is None or pd.isna(raw_weight)
-                                else float(raw_weight)
-                            )
-                        except (TypeError, ValueError):
-                            algo_weight = 1.0
-                        data["associated_algorithms"] = [{
-                            'algorithm_type': default_algorithm_type,
-                            'is_default': True,
-                            'weight': algo_weight,
-                        }]
+                    # 新建主维度关联算法：关系权重固定默认 1.0（不是维度权重）
+                    if data.get('dimension_type') == 'main':
+                        data["associated_algorithms"] = [
+                            _build_import_algorithm_association(
+                                resolved_algorithm_type, is_default=True)
+                        ]
                     data = {k: v for k, v in data.items() if v is not None}
                     create_result = _evaluation_acl.create_dimension(data)
                     if create_result.get('success'):

@@ -250,8 +250,10 @@ class ClientUserContextInterceptor(grpc.UnaryUnaryClientInterceptor):
     """
 
     def intercept_unary_unary(self, continuation, client_call_details, request):
-        from shared.infrastructure.user_context import user_id_metadata, user_admin_metadata
-        extra = user_id_metadata() + user_admin_metadata()
+        from shared.infrastructure.user_context import (
+            user_id_metadata, user_admin_metadata, permissions_metadata,
+        )
+        extra = user_id_metadata() + user_admin_metadata() + permissions_metadata()
         if not extra:
             return continuation(client_call_details, request)
         existing = client_call_details.metadata or ()
@@ -272,16 +274,20 @@ class ServerUserContextInterceptor(grpc.ServerInterceptor):
             from shared.infrastructure.user_context import (
                 set_current_user_id, user_id_from_context,
                 set_current_user_is_admin, user_is_admin_from_context,
+                set_current_user_permissions, user_permissions_from_context,
             )
             set_current_user_id(user_id_from_context(context))
             set_current_user_is_admin(user_is_admin_from_context(context))
+            set_current_user_permissions(user_permissions_from_context(context))
 
         def _cleanup():
             from shared.infrastructure.user_context import (
                 set_current_user_id, set_current_user_is_admin,
+                set_current_user_permissions,
             )
             set_current_user_id(None)
             set_current_user_is_admin(False)
+            set_current_user_permissions(None)
 
         def _wrap_unary(behavior):
             @functools.wraps(behavior)

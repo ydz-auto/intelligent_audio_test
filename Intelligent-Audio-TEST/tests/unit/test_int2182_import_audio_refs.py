@@ -148,7 +148,8 @@ def test_import_missing_audio_row_not_persisted(monkeypatch):
         TestCaseImportService, '_restore_reference_params',
         staticmethod(lambda case_id, case_data, errors, idx: None))
 
-    imported, _, _, _, errors = TestCaseImportService._create_cases_from_rows(rows)
+    imported, _, _, _, errors = TestCaseImportService._create_cases_from_rows(
+        rows, default_algorithm_type='asr')
     assert errors == ['第1行: 音频 999999 不存在']
     assert imported == 1
     assert [p['name'] for p in persisted] == ['接线测试_INT2182_合法']

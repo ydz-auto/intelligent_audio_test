@@ -116,7 +116,8 @@ def _import_errors(filename, data, monkeypatch):
     monkeypatch.setattr(TestCaseImportService, '_restore_reference_params',
                         staticmethod(lambda case_id, case_data, errors, idx: None))
     _stub_audio_acl(monkeypatch)
-    _, _, _, _, errors = TestCaseImportService._create_cases_from_rows(rows)
+    _, _, _, _, errors = TestCaseImportService._create_cases_from_rows(
+        rows, default_algorithm_type='asr')
     return errors
 
 

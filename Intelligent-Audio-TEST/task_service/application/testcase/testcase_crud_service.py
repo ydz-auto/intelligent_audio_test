@@ -193,6 +193,24 @@ class TestCaseCrudService:
             if not name:
                 return {'success': False, 'message': '缺少必要字段: name', 'data': None, 'code': 400}
 
+            # 算法关联守卫（1b63be8a9 评审 P1）：新增用例必须关联有效算法
+            from shared.utils.algorithm_association import (
+                normalize_algorithm_type,
+                required_algorithm_error,
+                validate_algorithm_type_exists,
+            )
+            algo_type = normalize_algorithm_type(data.get('algorithm_type'))
+            if not algo_type:
+                return {
+                    'success': False,
+                    'message': required_algorithm_error('algorithm_type', '新增用例'),
+                    'data': None, 'code': 400,
+                }
+            algo_err = validate_algorithm_type_exists(
+                algo_type, 'algorithm_type', '新增用例')
+            if algo_err:
+                return {'success': False, 'message': algo_err, 'data': None, 'code': 400}
+
             group_id = data.get('group_id')
             resolved_group = None
             if group_id is None and data.get('group'):
@@ -298,7 +316,7 @@ class TestCaseCrudService:
                     'group_id': group_id,
                     'config': merged_config,
                     'algorithm_params': algo_params_col,
-                    'algorithm_type': data.get('algorithm_type'),
+                    'algorithm_type': algo_type,
                     'strategy_id': strategy_id_val,
                     'strategy_overrides': strategy_overrides_val,
                     # INT-566：新建用例透传请求可见性落库（仓储侧默认 shared）
@@ -394,6 +412,29 @@ class TestCaseCrudService:
             tc = self.repo.get_testcase(tc_id)
             if not tc:
                 return {'success': False, 'message': '未找到测试用例', 'data': None, 'code': 404}
+
+            # 更新显式携带 algorithm_type 时校验非空与存在性（未携带=不改，兼容存量）
+            if 'algorithm_type' in data and data.get('algorithm_type') is not None:
+                from shared.utils.algorithm_association import (
+                    normalize_algorithm_type,
+                    required_algorithm_error,
+                    validate_algorithm_type_exists,
+                )
+                normalized_algo = normalize_algorithm_type(data.get('algorithm_type'))
+                if not normalized_algo:
+                    return {
+                        'success': False,
+                        'message': required_algorithm_error(
+                            'algorithm_type', '更新用例', empty=True),
+                        'data': None, 'code': 400,
+                    }
+                algo_err = validate_algorithm_type_exists(
+                    normalized_algo, 'algorithm_type', '更新用例')
+                if algo_err:
+                    return {'success': False, 'message': algo_err,
+                            'data': None, 'code': 400}
+                data = dict(data)
+                data['algorithm_type'] = normalized_algo
 
             # INT-423：私有用例非 owner 更新返回 403
             from task_service.infrastructure.visibility_context import (

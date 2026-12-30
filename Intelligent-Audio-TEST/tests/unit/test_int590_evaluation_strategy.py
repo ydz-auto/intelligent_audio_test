@@ -214,6 +214,7 @@ class TestTestCaseStrategyReference:
 
         r = testcase_crud_service.create({
             'name': '策略用例2', 'group_id': gid, 'strategy_id': sid,
+            'algorithm_type': 'asr',
             'strategy_overrides': {'dimensions': [{'id': 2, 'threshold': 88}]},
         })
         assert r['success'] is True, r
@@ -247,6 +248,7 @@ class TestTestCaseStrategyReference:
         gid = self._create_group()
         r = testcase_crud_service.create({
             'name': '引用不存在策略', 'group_id': gid, 'strategy_id': 'no_such_strategy',
+            'algorithm_type': 'asr',
         })
         assert r['success'] is False and r['code'] == 400, r
         assert '不存在或已删除' in r['message']
@@ -259,6 +261,7 @@ class TestTestCaseStrategyReference:
         gid = self._create_group()
         r = testcase_crud_service.create({
             'name': '坏覆盖', 'group_id': gid, 'strategy_id': sid,
+            'algorithm_type': 'asr',
             'strategy_overrides': {'dimensions': [{'weight': 5}]},  # 缺 id
         })
         assert r['success'] is False and r['code'] == 400, r
@@ -290,6 +293,7 @@ class TestStrategyDeleteProtectionAndCount:
         testcase_repository.create_group(gid, f'{name}组')
         r = testcase_crud_service.create({
             'name': name, 'group_id': gid, 'strategy_id': strategy_id,
+            'algorithm_type': 'asr',
         })
         assert r['success'] is True, r
         return r['data']['id']

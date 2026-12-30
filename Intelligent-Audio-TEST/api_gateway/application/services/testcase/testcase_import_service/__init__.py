@@ -40,6 +40,12 @@ from shared.constants.testcase_transfer import (
     TestCaseDuplicateStrategy,
 )
 from shared.utils import testcase_helpers as common
+from shared.utils.algorithm_association import (
+    algorithm_definition_exists,
+    normalize_algorithm_type,
+    required_algorithm_error,
+    validate_algorithm_type_exists,
+)
 
 logger = logging.getLogger(__name__)
 from . import helpers as testcase_import_helpers
@@ -515,6 +521,9 @@ class TestCaseImportService:
         之前改写**——重写前的源 id 在目标库多半不存在，顺序反了会把整包误判成
         「音频 X 不存在」。`audio_receipt`（可选 dict）回填回执的音频汇总。
 
+        算法缺省策略（1b63be8a9 评审 P1）：行级 algorithm_type 优先，其次请求级
+        default_algorithm_type；仍缺失/算法不存在 → 行级错误并跳过该行。
+
         Returns: (imported, updated, skipped, copied, errors)
         """
         imported_count = 0
@@ -533,6 +542,23 @@ class TestCaseImportService:
                     errors.append(f"第{idx + 1}行: {err}")
                     continue
 
+                # 算法关联解析与校验（行级 > 请求 default；缺失/不存在 → 行级错误）
+                row_algorithm_type = normalize_algorithm_type(
+                    case_data.get('algorithm_type'))
+                resolved_algorithm_type = (
+                    row_algorithm_type or normalize_algorithm_type(default_algorithm_type))
+                if not resolved_algorithm_type:
+                    errors.append(
+                        f"第{idx + 1}行: "
+                        + required_algorithm_error('algorithm_type', '导入用例')
+                        + '（请传 default_algorithm_type 或在行内指定 algorithm_type）')
+                    continue
+                if algorithm_definition_exists(resolved_algorithm_type) is False:
+                    errors.append(
+                        f"第{idx + 1}行: algorithm_type「{resolved_algorithm_type}」"
+                        '不存在：请选择有效算法后重试')
+                    continue
+
                 group = TestCaseImportService._resolve_or_create_group(case_data)
                 existing_tc, _ = TestCaseImportService._find_existing_case(case_data, group)
 
@@ -540,11 +566,13 @@ class TestCaseImportService:
                     skipped_count += 1
                     continue
 
-                if default_algorithm_type:
-                    tc_payload = TestCaseImportService._build_case_payload(
-                        case_data, group, default_algorithm_type=default_algorithm_type)
-                else:
-                    tc_payload = TestCaseImportService._build_case_payload(case_data, group)
+                # 缺省算法注入到行副本，保持 _build_case_payload 双参调用兼容
+                effective_case_data = case_data
+                if not row_algorithm_type and default_algorithm_type:
+                    effective_case_data = dict(case_data)
+                    effective_case_data['algorithm_type'] = default_algorithm_type
+                tc_payload = TestCaseImportService._build_case_payload(
+                    effective_case_data, group)
                 case_id = TestCaseImportService._persist_case(
                     tc_payload, existing_tc, on_duplicate, group)
 
@@ -749,7 +777,12 @@ class TestCaseImportService:
 
     @staticmethod
     def _build_case_payload(case_data, group, default_algorithm_type=None):
-        """构建用例创建/更新的 payload"""
+        """构建用例创建/更新的 payload
+
+        算法缺省策略（1b63be8a9 评审 P1）：行级 algorithm_type 优先，行内缺失时
+        取请求级 default_algorithm_type（由 import_cases / _create_cases_from_rows
+        统一解析并做必选与存在性校验）。
+        """
         config = case_data.get('config') or {}
         merged_config = config.copy() if isinstance(config, dict) else {}
 
@@ -889,9 +922,34 @@ class TestCaseImportService:
                 audio_receipt = {}
 
             on_duplicate = TestCaseImportService._read_duplicate_strategy()
-            default_algorithm_type = (
-                (request.form.get('default_algorithm_type') or '').strip() or None
-            )
+            default_algorithm_type = normalize_algorithm_type(
+                request.form.get('default_algorithm_type'))
+            # 请求级缺省算法若携带必须存在；缺失则要求每行自带 algorithm_type
+            if default_algorithm_type:
+                default_algo_err = validate_algorithm_type_exists(
+                    default_algorithm_type, 'default_algorithm_type', '导入用例')
+                if default_algo_err:
+                    return error_response(default_algo_err, 400)
+            # 整包预校验（写库前）：解析每行算法类型，缺失/不存在整包 400
+            for row_idx, case_data in enumerate(test_cases_data):
+                if not isinstance(case_data, dict):
+                    continue
+                row_name = case_data.get('name')
+                if not row_name or not isinstance(row_name, str):
+                    continue  # 名称非法由行级校验报错，不抢占算法错误
+                row_algorithm_type = normalize_algorithm_type(
+                    case_data.get('algorithm_type'))
+                if row_algorithm_type:
+                    row_algo_err = validate_algorithm_type_exists(
+                        row_algorithm_type, 'algorithm_type', '导入用例')
+                    if row_algo_err:
+                        return error_response(f'第{row_idx + 1}行: {row_algo_err}', 400)
+                elif not default_algorithm_type:
+                    return error_response(
+                        f'第{row_idx + 1}行: '
+                        + required_algorithm_error('algorithm_type', '导入用例')
+                        + '（请在请求表单传 default_algorithm_type，'
+                        '或在导入文件行内指定 algorithm_type）', 400)
             imported_count, updated_count, skipped_count, copied_count, errors = \
                 TestCaseImportService._create_cases_from_rows(
                     test_cases_data, on_duplicate, audio_remap, audio_receipt,

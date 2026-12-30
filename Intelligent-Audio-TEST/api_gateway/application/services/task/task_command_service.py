@@ -224,6 +224,8 @@ class TaskCommandService:
             code = result.get('code', 400)
             if code == 404:
                 return error_response(result.get('message', '没有可导出的数据'), code=ErrorCode.NOT_FOUND, http_code=404)
+            if code == 403:
+                return error_response(result.get('message', '无权操作'), code=403, http_code=403)
             return error_response(result.get('message', '操作失败'), code=code)
 
         data = result.get('data')
@@ -359,6 +361,8 @@ class TaskCommandService:
             code = result.get('code', 400)
             if code == 404:
                 return error_response("未找到任务", 404)
+            if code == 403:
+                return error_response(result.get('message', '无权操作'), code=403, http_code=403)
             return error_response(result.get('message', '更新失败'), code=code)
 
         maybe_audit_private_write('task', task_id, 'update', pre_data)

@@ -15,7 +15,9 @@ import pytest
 from shared.models.database import (
     Base, init_db, get_engine, get_db_session, remove_db_session,
 )
-from shared.infrastructure.user_context import set_current_user_id
+from shared.infrastructure.user_context import (
+    set_current_user_id, set_current_user_permissions,
+)
 
 
 _TABLES = None
@@ -174,6 +176,7 @@ def test_task_tags_set_and_batch_actions(db):
         remove_db_session()
 
     set_current_user_id(101)
+    set_current_user_permissions(['tag:create'])
     try:
         assert task_repository.set_task_tags(tid1, [' 远场 ', '车载', '远场', '']) is True
         assert task_repository.set_task_tags(tid2, ['车载']) is True
@@ -194,6 +197,7 @@ def test_task_tags_set_and_batch_actions(db):
         assert row['tags'] == ['远场']
     finally:
         set_current_user_id(None)
+        set_current_user_permissions(None)
 
 
 def test_gateway_list_tasks_parses_multi_value_filters(monkeypatch):

@@ -121,9 +121,16 @@ class TestCaseCommandService:
         try:
             data = TestCaseCreateSchema.model_validate(request.get_json())
         except Exception as e:
-            return error_response(f"请求数据验证失败: {str(e)}")
+            return error_response(f"请求数据验证失败: {str(e)}", 400)
 
         data_dict = data.model_dump(by_alias=False, exclude_none=True)
+
+        # 算法关联守卫（1b63be8a9 评审 P1）：新增用例必须关联有效算法
+        from shared.utils.algorithm_association import validate_algorithm_type_exists
+        algo_err = validate_algorithm_type_exists(
+            data_dict.get('algorithm_type'), 'algorithm_type', '新增用例')
+        if algo_err:
+            return error_response(algo_err, 400)
 
         result = _testcase_acl.create(data_dict)
 
@@ -140,12 +147,20 @@ class TestCaseCommandService:
         try:
             data = TestCaseUpdateSchema.model_validate(request.get_json())
         except Exception as e:
-            return error_response(f"请求数据验证失败: {str(e)}")
+            return error_response(f"请求数据验证失败: {str(e)}", 400)
 
         if data.id and data.id != tc_id:
             return error_response("请求URL中的id与请求体中的id不一致")
 
         data_dict = data.model_dump(by_alias=False, exclude_none=True)
+
+        # 显式携带 algorithm_type 时校验存在性（未携带=不改，兼容存量用例）
+        if data_dict.get('algorithm_type'):
+            from shared.utils.algorithm_association import validate_algorithm_type_exists
+            algo_err = validate_algorithm_type_exists(
+                data_dict.get('algorithm_type'), 'algorithm_type', '更新用例')
+            if algo_err:
+                return error_response(algo_err, 400)
 
         # INT-466：admin 修改私有用例落 PRIVATE_RESOURCE_ACCESS 审计（旁路预取，仅 admin 取数）
         from api_gateway.application.services.visibility.visibility_audit import (

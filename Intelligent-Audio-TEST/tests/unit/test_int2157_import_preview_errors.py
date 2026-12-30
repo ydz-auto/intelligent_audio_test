@@ -200,7 +200,8 @@ def test_a7_preview_matches_import_receipt(monkeypatch):
                         staticmethod(lambda payload, existing, strategy, group: 1))
     monkeypatch.setattr(TestCaseImportService, '_restore_reference_params',
                         staticmethod(lambda case_id, case_data, errors, idx: None))
-    _, _, _, _, import_errors = TestCaseImportService._create_cases_from_rows(rows)
+    _, _, _, _, import_errors = TestCaseImportService._create_cases_from_rows(
+        rows, default_algorithm_type='asr')
 
     assert preview['errors'] == import_errors
     # 表头不计行号，第 1 条数据行即「第1行」起

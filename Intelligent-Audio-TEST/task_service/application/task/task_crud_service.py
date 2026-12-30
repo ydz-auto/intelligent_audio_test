@@ -152,19 +152,32 @@ class TaskCrudService:
                 'description': data.get('description'),
                 'visibility': data.get('visibility'),
             }
-            if 'tags' in data and data.get('tags') is not None:
-                if not isinstance(data.get('tags'), list):
+            tags_provided = 'tags' in data and data.get('tags') is not None
+            if tags_provided:
+                tags = data.get('tags')
+                if (not isinstance(tags, list)
+                        or any(not isinstance(item, str) for item in tags)):
                     return {'success': False, 'message': 'tags 必须为字符串数组', 'data': None, 'code': 400}
             if 'target_modes' in data:
                 error = self._apply_target_modes_update(task, data.get('target_modes'), update_kwargs)
                 if error is not None:
                     return error
 
+            # 先写标签：新建/恢复标签需 tag:create，无权限 403 且不产生任何更新
+            if tags_provided:
+                from task_service.infrastructure.persistence._task_crud_mixin import (
+                    TagCreatePermissionDenied,
+                )
+                try:
+                    tags_ok = task_repository.set_task_tags(task_id, data.get('tags'))
+                except TagCreatePermissionDenied as e:
+                    return {'success': False, 'message': str(e), 'data': None, 'code': 403}
+                if not tags_ok:
+                    return {'success': False, 'message': '未找到任务', 'data': None, 'code': 404}
+
             updated = task_repository.update_task(task_id, **update_kwargs)
             if not updated:
                 return {'success': False, 'message': '未找到任务', 'data': None, 'code': 404}
-            if 'tags' in data and data.get('tags') is not None:
-                task_repository.set_task_tags(task_id, data.get('tags'))
             return {
                 'success': True,
                 'message': '任务已更新',
@@ -316,26 +329,44 @@ class TaskCrudService:
             task_ids = data.get('task_ids', [])
 
             from shared.infrastructure.user_context import get_current_user_id, get_current_user_is_admin
+            raw_task_ids = list(task_ids or [])
             if action in ('delete', 'export', 'add_tags', 'remove_tags'):
                 task_ids = task_repository.filter_visible_task_ids(
                     task_ids, user_id=get_current_user_id(),
                     is_admin=get_current_user_is_admin())
 
             if action in ('add_tags', 'remove_tags'):
-                tags = data.get('tags') or []
-                if not task_ids:
+                tags = data.get('tags')
+                if tags is None:
+                    tags = []
+                if (not isinstance(tags, list)
+                        or any(not isinstance(item, str) for item in tags)):
+                    return {'success': False, 'message': 'tags 必须为字符串数组', 'data': None, 'code': 400}
+                if not raw_task_ids:
                     return {'success': False, 'message': '缺少 task_ids', 'data': None, 'code': 400}
+                if not task_ids:
+                    return {
+                        'success': False,
+                        'message': '没有可操作的任务：所选任务不存在或无权访问（不可见）',
+                        'data': None, 'code': 400,
+                    }
                 if not tags:
                     return {'success': False, 'message': '请至少选择一个标签', 'data': None, 'code': 400}
-                if action == 'add_tags':
-                    count = task_repository.add_tags_to_tasks(task_ids, tags)
-                    label = '添加标签'
-                else:
-                    count = task_repository.remove_tags_from_tasks(task_ids, tags)
-                    label = '移除标签'
+                from task_service.infrastructure.persistence._task_crud_mixin import (
+                    TagCreatePermissionDenied,
+                )
+                try:
+                    if action == 'add_tags':
+                        count = task_repository.add_tags_to_tasks(task_ids, tags)
+                        label = '添加标签'
+                    else:
+                        count = task_repository.remove_tags_from_tasks(task_ids, tags)
+                        label = '移除标签'
+                except TagCreatePermissionDenied as e:
+                    return {'success': False, 'message': str(e), 'data': None, 'code': 403}
                 return {
                     'success': True,
-                    'message': f'已为 {count} 个任务{label}',
+                    'message': f'已{label} {count} 条任务标签关联',
                     'data': {'updated_count': count},
                 }
 

@@ -188,6 +188,7 @@ class TestOverallAudioDimensionAccepted:
         res = make_svc(repo).create({
             'name': 'INT-173 整体评估音频维度',
             'group_id': 'g1',
+            'algorithm_type': 'asr',
             'config': two_round_config(audio_overall_dims()),
         })
 
@@ -226,6 +227,7 @@ class TestOverallAudioDimensionAccepted:
         res = make_svc(repo).create({
             'name': 'INT-173 逐轮音频维度',
             'group_id': 'g1',
+            'algorithm_type': 'asr',
             'config': cfg,
         })
 
@@ -285,6 +287,7 @@ class TestRealDbPersistence:
         res = svc.create({
             'name': _INT173_CASE_NAME,
             'group_id': 'g1',
+            'algorithm_type': 'asr',
             'config': two_round_config(audio_overall_dims()),
         })
 

@@ -163,7 +163,8 @@ class TestCreateOnlineCheck:
         with patch(FACTORY_TARGET, factory), \
              patch('device_service.application.commands.device_command_service.refresh_stats_cache'):
             result = svc.create({'name': 'D', 'system': 'HarmonyOS',
-                                 'serial_number': 'mock-harmony-1'})
+                                 'serial_number': 'mock-harmony-1',
+                                 'supported_algorithms': ['asr']})
         assert result['success'] is True
         assert result['data'] == {'id': 11}
         factory.get_driver_by_system.assert_called_once_with('HarmonyOS')

@@ -20,11 +20,17 @@ import contextvars
 USER_ID_METADATA_KEY = 'x-user-id'
 # 网关计算的 RBAC 管理员标志（'*' 通配权限），purge 等权限收敛操作用
 USER_IS_ADMIN_METADATA_KEY = 'x-user-is-admin'
+# 网关注入的 RBAC 权限码列表（JSON 数组），服务端按权限码做细粒度写入守卫
+# （如自由输入标签新建/恢复需 tag:create，1b63be8a9 评审 P2）
+USER_PERMISSIONS_METADATA_KEY = 'x-user-permissions'
 
 _current_user_id: contextvars.ContextVar = contextvars.ContextVar(
     'current_user_id', default=None)
 _current_user_is_admin: contextvars.ContextVar = contextvars.ContextVar(
     'current_user_is_admin', default=False)
+# None = 当前上下文未提供权限列表（非 admin 场景默认无权限，见 has_current_user_permission）
+_current_user_permissions: contextvars.ContextVar = contextvars.ContextVar(
+    'current_user_permissions', default=None)
 
 
 def normalize_user_id(value):
@@ -88,6 +94,36 @@ def get_current_user_is_admin() -> bool:
     return bool(_current_user_is_admin.get())
 
 
+def set_current_user_permissions(permissions=None) -> None:
+    """设置当前上下文的 RBAC 权限码集合（None 表示未提供）。"""
+    if permissions is None:
+        _current_user_permissions.set(None)
+        return
+    _current_user_permissions.set(frozenset(
+        str(code) for code in permissions if code))
+
+
+def get_current_user_permissions():
+    """读取当前上下文权限码集合；未提供返回 None。"""
+    return _current_user_permissions.get()
+
+
+def has_current_user_permission(permission: str) -> bool:
+    """当前操作人是否持有指定 RBAC 权限码（admin / '*' 通配放行）。
+
+    权限上下文未提供（非网关内部调用/单测未设置）时按无权限处理，除非
+    is_admin=True；避免内部绕过网关时细粒度权限静默放行。
+    """
+    if not permission:
+        return True
+    if get_current_user_is_admin():
+        return True
+    perms = _current_user_permissions.get()
+    if perms is None:
+        return False
+    return '*' in perms or permission in perms
+
+
 def user_id_metadata():
     """构造出站 gRPC metadata 列表片段（未设置时返回空列表）"""
     value = _current_user_id.get()
@@ -101,6 +137,32 @@ def user_admin_metadata():
     if _current_user_is_admin.get():
         return [(USER_IS_ADMIN_METADATA_KEY, 'true')]
     return []
+
+
+def permissions_metadata():
+    """构造出站 gRPC 权限码 metadata（未设置时返回空列表）。"""
+    perms = _current_user_permissions.get()
+    if perms is None:
+        return []
+    import json
+    return [(USER_PERMISSIONS_METADATA_KEY, json.dumps(sorted(perms)))]
+
+
+def user_permissions_from_context(context):
+    """服务端从 grpc ServicerContext 读取入站权限码列表；缺失/非法返回 None。"""
+    if context is None:
+        return None
+    try:
+        for key, value in (context.invocation_metadata() or ()):
+            if key == USER_PERMISSIONS_METADATA_KEY:
+                import json
+                parsed = json.loads(value)
+                if isinstance(parsed, list):
+                    return [str(p) for p in parsed if p]
+                return []
+    except Exception:
+        pass
+    return None
 
 
 def user_id_from_context(context):
