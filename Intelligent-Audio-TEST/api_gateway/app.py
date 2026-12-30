@@ -134,6 +134,11 @@ def create_app(config_name='default') -> FastAPI:
     from fastapi.middleware.gzip import GZipMiddleware
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
+    # 通用接口限流（令牌桶）：挂最外层，超限请求在鉴权/DB/压缩前直接 429 +
+    # Retry-After；阈值与豁免路径见 api_gateway/config/config.py 的 RATE_LIMIT_*。
+    from api_gateway.rate_limit import RateLimitMiddleware
+    app.add_middleware(RateLimitMiddleware)
+
     # 注册 API 路由
     from api_gateway.routes.auth_bp import router as auth_router
     from api_gateway.routes.testcase_bp import router as testcase_router

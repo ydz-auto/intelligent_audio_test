@@ -262,6 +262,15 @@ services:
       - MEDIA_TOKEN_SECRET=${MEDIA_TOKEN_SECRET:-}
       - SERVICE_HOST=api_gateway
       - SERVICE_NAME=api_gateway
+      # 通用接口限流（api_gateway/rate_limit.py；压测/测试环境可置 false 或调高阈值）
+      - RATE_LIMIT_ENABLED=${RATE_LIMIT_ENABLED:-true}
+      - RATE_LIMIT_DEFAULT_RATE=${RATE_LIMIT_DEFAULT_RATE:-50}
+      - RATE_LIMIT_DEFAULT_BURST=${RATE_LIMIT_DEFAULT_BURST:-100}
+      - RATE_LIMIT_IP_RATE=${RATE_LIMIT_IP_RATE:-150}
+      - RATE_LIMIT_IP_BURST=${RATE_LIMIT_IP_BURST:-300}
+      - RATE_LIMIT_EXEMPT_PREFIXES=${RATE_LIMIT_EXEMPT_PREFIXES:-}
+      - RATE_LIMIT_RULES=${RATE_LIMIT_RULES:-}
+      - RATE_LIMIT_TRUST_FORWARDED_FOR=${RATE_LIMIT_TRUST_FORWARDED_FOR:-false}
       # INT-1962：日志归档阈值（logs 表行数超过它才触发 OSS 归档巡检）。
       # 缺省 300000，与改造前写死的常量一致；置 0 = 禁用归档（巡检直接返回：
       # 不查计数、不上传、不删行）。发版应急开关——姊妹修复（归档先删后传）

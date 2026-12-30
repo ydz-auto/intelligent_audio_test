@@ -492,6 +492,15 @@ BOOTSTRAP_STEPS = [
     #     默认 dry-run，引导链必须带 --apply。须排在 seed 与 ㊽ ANALYZE 之前。
     ('python', 'scripts/migrations/202612/add_enterprise_uuid_login_accounts.py',
      '--apply'),
+    # ㊾-19 Perf P3 列表查询/模糊检索性能索引（2026-12-30 性能韧性基线）：
+    #     test_tasks / test_cases / test_reports 补 (deleted, created_at DESC, id)
+    #     排序复合索引、favorites(entity_type, entity_id)、以及 pg_trgm GIN 模糊
+    #     检索索引（tasks/test_cases/audios 名称与描述，局部 WHERE deleted=false）。
+    #     全部 CREATE INDEX CONCURRENTLY（autocommit，不阻塞写），已存在即 SKIP，
+    #     invalid 索引检出后非零退出；pg_trgm 需超级用户时创建失败只 WARN 并跳过
+    #     trgm 索引（排序/收藏索引照常建），不阻断引导链；默认 dry-run，引导链
+    #     必须带 --apply。须排在 ㊽ ANALYZE 之前（索引新建后由末步补统计）。
+    ('python', 'scripts/migrations/202612/add_perf_resilience_indexes.py', '--apply'),
     # 统一配置种子（scripts/seed.py + scripts/seed_data.json）：RBAC / 用户 / 算法
     #     定义与参数 / 评估维度与参数 / 参数映射 / 参数策略与绑定 / 系统选项 /
     #     实验室与设备（含逻辑音箱组）——按自然键幂等 upsert，从不 DELETE。
@@ -611,6 +620,8 @@ PROD_DDL_SCRIPTS = frozenset({
     'scripts/migrations/202612/convert_test_result_excluded_boolean.py',
     # 企业统一认证 UUID + 多工号登录账号表（纯 DDL + 幂等回填，结构口径）
     'scripts/migrations/202612/add_enterprise_uuid_login_accounts.py',
+    # Perf P3 列表/模糊检索索引（纯 DDL、幂等；pg_trgm 无权限时脚本内 WARN 跳过）
+    'scripts/migrations/202612/add_perf_resilience_indexes.py',
     'scripts/migrations/202610/analyze_stale_statistics_int1741.py',
 })
 

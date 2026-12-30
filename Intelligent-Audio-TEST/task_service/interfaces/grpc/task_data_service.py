@@ -98,6 +98,16 @@ class TaskDataServiceServicer(task_grpc.TaskDataServiceServicer):
             logger.exception('GetTaskById failed')
             return self._resp(False, str(e))
 
+    def GetTasksByIds(self, request, context=None):
+        """按 task_id 列表批量读取 Task 详情（Perf：报告列表整页补名等批量取数）。"""
+        try:
+            items = task_repository.get_task_dicts_by_ids(
+                list(getattr(request, 'task_ids', []) or []))
+            return self._resp(True, 'ok', items)
+        except Exception as e:
+            logger.exception('GetTasksByIds failed')
+            return self._resp(False, str(e))
+
     def GetTaskDevices(self, request, context=None):
         """按 task_id 读取关联设备"""
         try:

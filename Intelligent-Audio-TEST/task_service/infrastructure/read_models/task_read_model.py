@@ -16,13 +16,13 @@ import json
 import logging
 from typing import Any, Dict, List, Optional  # noqa: F401
 
-from shared.models.database import get_db_session
+from shared.models.database import build_pagination, get_db_session
 from task_service.infrastructure.persistence.models import Task, TaskCase
 from shared.utils.query_utils import now_cst
 from shared.utils.status_constants import (
     TaskStatus, ExecutionStatus, EvaluationStatus, TaskCaseStatus, ACTIVE_EXECUTION_STATUSES,
 )
-from shared.utils.status_utils import task_case_not_removed
+from shared.utils.status_utils import derive_task_dual_status, task_case_not_removed
 from sqlalchemy import and_, or_, String, func  # String: search_tasks 中 Task.id.cast(String) 需要
 from sqlalchemy.orm import selectinload
 from shared.infrastructure.visibility_filter import VisibilityDenied, check_visible, visible_condition
@@ -34,6 +34,12 @@ from task_service.infrastructure.read_models.task_read_model_case_results import
 from task_service.infrastructure.read_models.task_device_type_derivation import fetch_task_device_types
 
 logger = logging.getLogger(__name__)
+
+# 与 task_dual_status_expr 同口径的聚合常量（search_tasks 在 Python 侧
+# 复用 derive_task_dual_status 派生双状态，避免列表主查询在 SELECT 列里
+# 携带十余个 EXISTS 子查询反复扫描 task_case_relations）。
+_EXEC_TERMINAL_VALUES = ('completed', 'failed', 'stopped')
+_EVAL_IN_PROGRESS_VALUES = ('queued', 'running', 'calculating')
 
 
 def _id_key(value: Any) -> str:
@@ -274,7 +280,11 @@ class TaskReadModel(
             elif merge_type == 'picked':
                 merged, cherry_pick = False, True
             # INT-141：回收站模式查软删除项，正常模式查活跃项（互斥）
-            query = session.query(Task, EXECUTION_STATUS_EXPR, EVALUATION_STATUS_EXPR).filter(
+            # 双状态不在主查询 SELECT 列里用 CASE/EXISTS 派生（12+ 个 hashed
+            # subplan 每次请求全表重扫 task_case_relations，实测单次 100ms+），
+            # 改为取到本页任务后按 task_id 聚合一次、Python 侧复用
+            # derive_task_dual_status 派生（与 SQL 表达式由单测互锁）。
+            query = session.query(Task).filter(
                 Task.deleted == (True if deleted else False))  # noqa: E712
             # INT-423：行级可见性过滤（共享 + 自己创建的私有行；admin 全量）。
             # user_id 显式传参（收藏/回收站入口）优先，否则取用户上下文。
@@ -416,18 +426,112 @@ class TaskReadModel(
                 # == 筛选值；与原始 status 过滤并存）
                 query = query.filter(execution_filter_condition(execution_status))
 
-            query = query.order_by(Task.created_at.desc())
+            page = page or 1
+            per_page = per_page or 20
+            # count 单独走窄计数（不物化实体全部列，也不在子查询里重算双状态）
+            total = (query.order_by(None)
+                     .with_entities(func.count(Task.id)).scalar() or 0)
             # INT-1462：tags 一次 selectin 批量取回，消除列表逐任务懒加载 N+1
-            query = query.options(selectinload(Task.tags))
-            pagination = query.paginate(page=page, per_page=per_page, error_out=False)
-            tasks = [row[0] for row in pagination.items]
-            dual_status_map = {row[0].id: (row[1], row[2]) for row in pagination.items}
+            tasks = (query.options(selectinload(Task.tags))
+                     .order_by(Task.created_at.desc())
+                     .offset((page - 1) * per_page)
+                     .limit(per_page)
+                     .all())
+            pagination = build_pagination(query, page, per_page, total, tasks)
 
             items = []
             from task_service.infrastructure.persistence.models import TaskDevice, TaskAPI, TaskMergeRelation
             # 批量获取合并任务来源（按 TaskMergeRelation 存在性判定合并容器，
             # task.type 已废弃），避免 N+1
             page_task_ids = [task.id for task in tasks]
+            # 本页任务的双状态 + 用例级计数一次聚合（替代主查询内 12+ 个
+            # EXISTS 与原先独立的 _fail_rows 分组查询）。
+            dual_status_map = {}
+            exec_failed_map = {}
+            eval_failed_map = {}
+            running_map = {}
+            evaluating_map = {}
+            queued_map = {}
+            if page_task_ids:
+                _case_rows = (
+                    session.query(
+                        TaskCase.task_id,
+                        TaskCase.execution_status,
+                        TaskCase.evaluation_status,
+                        func.count(TaskCase.id),
+                    )
+                    .filter(TaskCase.task_id.in_(page_task_ids),
+                            task_case_not_removed(TaskCase))
+                    .group_by(TaskCase.task_id,
+                              TaskCase.execution_status,
+                              TaskCase.evaluation_status)
+                    .all()
+                )
+                _agg_flags = {}
+                for _tid, _exec_st, _eval_st, _cnt in _case_rows:
+                    _flags = _agg_flags.setdefault(_tid, {
+                        'has_cases': False,
+                        'has_exec_active': False,
+                        'has_exec_failed': False,
+                        'has_exec_stopped': False,
+                        'exec_all_terminal': True,
+                        'has_eval_in_progress': False,
+                        'has_eval_failed': False,
+                        'has_eval_completed': False,
+                    })
+                    _flags['has_cases'] = True
+                    if _exec_st in ACTIVE_EXECUTION_STATUSES:
+                        _flags['has_exec_active'] = True
+                    if _exec_st == ExecutionStatus.FAILED:
+                        _flags['has_exec_failed'] = True
+                    if _exec_st == ExecutionStatus.STOPPED:
+                        _flags['has_exec_stopped'] = True
+                    if _exec_st not in _EXEC_TERMINAL_VALUES:
+                        _flags['exec_all_terminal'] = False
+                    if _eval_st in _EVAL_IN_PROGRESS_VALUES:
+                        _flags['has_eval_in_progress'] = True
+                    if (_eval_st == EvaluationStatus.FAILED
+                            and _exec_st not in (ExecutionStatus.FAILED,
+                                                 ExecutionStatus.STOPPED)):
+                        _flags['has_eval_failed'] = True
+                    if _eval_st == EvaluationStatus.COMPLETED:
+                        _flags['has_eval_completed'] = True
+                    if not deleted:
+                        # 进度分段口径与历史分组循环保持逐分支一致
+                        if _exec_st == 'failed':
+                            exec_failed_map[_tid] = exec_failed_map.get(_tid, 0) + _cnt
+                            continue
+                        if _eval_st == 'failed':
+                            eval_failed_map[_tid] = eval_failed_map.get(_tid, 0) + _cnt
+                            continue
+                        if _exec_st == 'running':
+                            running_map[_tid] = running_map.get(_tid, 0) + _cnt
+                        elif _exec_st in ('pending', 'queued'):
+                            queued_map[_tid] = queued_map.get(_tid, 0) + _cnt
+                        elif (_exec_st == 'completed'
+                              and _eval_st in ('pending', 'queued', 'running', 'calculating')):
+                            evaluating_map[_tid] = evaluating_map.get(_tid, 0) + _cnt
+                for _task in tasks:
+                    _flags = _agg_flags.get(_task.id)
+                    if _flags is None:
+                        dual_status_map[_task.id] = derive_task_dual_status(
+                            _task.status,
+                            has_exec_active=False, has_exec_failed=False,
+                            has_exec_stopped=False, exec_all_terminal=False,
+                            has_eval_in_progress=False, has_eval_failed=False,
+                            has_eval_completed=False, has_cases=False)
+                    else:
+                        dual_status_map[_task.id] = derive_task_dual_status(
+                            _task.status,
+                            has_exec_active=_flags['has_exec_active'],
+                            has_exec_failed=_flags['has_exec_failed'],
+                            has_exec_stopped=_flags['has_exec_stopped'],
+                            exec_all_terminal=(_flags['has_cases']
+                                               and _flags['exec_all_terminal']),
+                            has_eval_in_progress=_flags['has_eval_in_progress'],
+                            has_eval_failed=_flags['has_eval_failed'],
+                            has_eval_completed=_flags['has_eval_completed'],
+                            has_cases=_flags['has_cases'])
             # 实验室扩展（INT-540）：批量获取本页任务关联实验室（N:M，含已软删过滤）
             labs_map = self._fetch_labs_map(session, page_task_ids)
             source_tasks_map = {}
@@ -512,44 +616,6 @@ class TaskReadModel(
             # INT-1233：无用例级 device_type 行（含无 task_case_relations 的历史任务）
             # 按任务级设备/API 关系回退派生（与 read model device_types 输出同口径）。
             device_types_map = fetch_task_device_types(session, page_task_ids) if page_task_ids else {}
-            # 列表进度：执行失败 / 评估失败按用例口径拆分（与用例列表筛选一致）——
-            # 执行失败=execution_status='failed'；评估失败=执行未失败但 evaluation_status='failed'，
-            # 两类互斥，避免同一批用例被重复计数（合并口径 failed_cases 仍作为失败总量）。
-            # 同时派生执行中 / 评估中 / 排队中用例数（列表 hover 全量口径 + 四段进度条）。
-            exec_failed_map: Dict[int, int] = {}
-            eval_failed_map: Dict[int, int] = {}
-            running_map: Dict[int, int] = {}
-            evaluating_map: Dict[int, int] = {}
-            queued_map: Dict[int, int] = {}
-            if page_task_ids and not deleted:
-                _fail_rows = (
-                    session.query(
-                        TaskCase.task_id,
-                        TaskCase.execution_status,
-                        TaskCase.evaluation_status,
-                        func.count(TaskCase.id),
-                    )
-                    .filter(TaskCase.task_id.in_(page_task_ids),
-                            task_case_not_removed(TaskCase))
-                    .group_by(TaskCase.task_id,
-                              TaskCase.execution_status,
-                              TaskCase.evaluation_status)
-                    .all()
-                )
-                for _tid, _exec_st, _eval_st, _cnt in _fail_rows:
-                    if _exec_st == 'failed':
-                        exec_failed_map[_tid] = exec_failed_map.get(_tid, 0) + _cnt
-                        continue
-                    if _eval_st == 'failed':
-                        eval_failed_map[_tid] = eval_failed_map.get(_tid, 0) + _cnt
-                        continue
-                    if _exec_st == 'running':
-                        running_map[_tid] = running_map.get(_tid, 0) + _cnt
-                    elif _exec_st in ('pending', 'queued'):
-                        queued_map[_tid] = queued_map.get(_tid, 0) + _cnt
-                    elif (_exec_st == 'completed'
-                          and _eval_st in ('pending', 'queued', 'running', 'calculating')):
-                        evaluating_map[_tid] = evaluating_map.get(_tid, 0) + _cnt
             # 收藏全局可见：所有用户对本页任务的收藏记录（is_favorite + 收藏人列表）
             favorite_users_map: Dict[int, List[int]] = {}
             if page_task_ids:

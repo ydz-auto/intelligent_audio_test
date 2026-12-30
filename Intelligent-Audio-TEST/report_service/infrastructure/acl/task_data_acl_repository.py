@@ -66,29 +66,67 @@ class TaskDataAclRepositoryImpl(TaskDataAclRepository):
             return []
 
     def get_tasks_by_ids(self, task_ids) -> List[TaskDTO]:
+        """按 ID 列表批量取 Task（Perf：单次 GetTasksByIds RPC 取代逐条 N+1）。
+
+        滚动升级兼容：旧版 task_service 尚无 GetTasksByIds（UNIMPLEMENTED）
+        时回落逐条 GetTaskById；其余批量失败与旧实现一致按空结果降级。
+        """
         if not task_ids:
+            return []
+        ids = []
+        seen = set()
+        for raw in task_ids:
+            try:
+                tid = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if tid not in seen:
+                seen.add(tid)
+                ids.append(tid)
+        if not ids:
             return []
         from shared.clients.grpc_clients import get_task_data_service_stub
         from shared.proto import task_service_pb2 as task_pb
         from shared.utils.grpc_json import loads as _loads
         try:
             stub = get_task_data_service_stub()
-            results: List[TaskDTO] = []
-            for tid in task_ids:
-                try:
-                    resp = stub.GetTaskById(task_pb.GetTaskByIdRequest(task_id=tid))
-                    if not resp.success:
-                        continue
-                    t = _loads(resp.data, {})
-                    if t:
-                        results.append(_attach(dict_to_dto(t, TaskDTO), t))
-                except Exception as e:
-                    logger.warning("get_tasks_by_ids item failed: %s", e)
-                    continue
-            return results
         except Exception as e:
             logger.warning("get_tasks_by_ids gRPC failed: %s", e)
             return []
+        try:
+            resp = stub.GetTasksByIds(task_pb.GetTasksByIdsRequest(task_ids=ids))
+            if resp.success:
+                items = _loads(resp.data, []) or []
+                return [_attach(dict_to_dto(t, TaskDTO), t)
+                        for t in items if isinstance(t, dict)]
+            logger.warning("get_tasks_by_ids batch failed: %s", resp.message)
+            return []
+        except Exception as batch_err:
+            code = getattr(batch_err, 'code', None)
+            try:
+                code_name = str(code() if callable(code) else code)
+            except Exception:
+                code_name = str(batch_err)
+            legacy_missing = (
+                'UNIMPLEMENTED' in code_name
+                or isinstance(batch_err, (AttributeError, TypeError)))
+            if not legacy_missing:
+                logger.warning("get_tasks_by_ids batch gRPC failed: %s", batch_err)
+                return []
+        # 旧版 task_service 回退逐条查询（行为与改造前一致）
+        results: List[TaskDTO] = []
+        for tid in ids:
+            try:
+                resp = stub.GetTaskById(task_pb.GetTaskByIdRequest(task_id=tid))
+                if not resp.success:
+                    continue
+                t = _loads(resp.data, {})
+                if t:
+                    results.append(_attach(dict_to_dto(t, TaskDTO), t))
+            except Exception as e:
+                logger.warning("get_tasks_by_ids item failed: %s", e)
+                continue
+        return results
 
     def get_test_results_by_task_ids(self, task_ids) -> List[TestResultDTO]:
         if not task_ids:

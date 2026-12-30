@@ -80,7 +80,7 @@ class ConfigManager:
                 "grpc": {
                     "report_service_workers": 10,
                     "algorithm_service_workers": 10,
-                    "task_service_workers": 10,
+                    "task_service_workers": 32,
                     "auth_service_workers": 10,
                     "evaluation_service_workers": 10,
                     "device_service_workers": 10,
@@ -137,7 +137,7 @@ class ConfigManager:
                 "grpc": {
                     "report_service_workers": 10,
                     "algorithm_service_workers": 10,
-                    "task_service_workers": 10,
+                    "task_service_workers": 32,
                     "auth_service_workers": 10,
                     "evaluation_service_workers": 10,
                     "device_service_workers": 10,

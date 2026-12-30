@@ -48,8 +48,12 @@ async def lifespan(app: FastAPI):
     global _grpc_server
 
     Config.validate()
-    init_db(pool_size=20)
-    logger.info("数据库连接池已初始化 (pool_size=20)")
+    try:
+        _pool_size = max(1, int(os.environ.get('TASK_SERVICE_DB_POOL_SIZE', '20') or 20))
+    except (TypeError, ValueError):
+        _pool_size = 20
+    init_db(pool_size=_pool_size)
+    logger.info("数据库连接池已初始化 (pool_size=%s)", _pool_size)
 
     # 服务注册（提前）：生成本实例标识 instance_id，后续启动恢复 / 调度器
     # 按实例归属过滤（多实例下实例 B 重启不误杀实例 A 正在运行的任务）

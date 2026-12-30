@@ -6773,6 +6773,11 @@ class TaskDataServiceStub:
                 request_serializer=task__service__pb2.GetTaskByIdRequest.SerializeToString,
                 response_deserializer=task__service__pb2.TaskDataResponse.FromString,
                 _registered_method=True)
+        self.GetTasksByIds = channel.unary_unary(
+                '/task_service.TaskDataService/GetTasksByIds',
+                request_serializer=task__service__pb2.GetTasksByIdsRequest.SerializeToString,
+                response_deserializer=task__service__pb2.TaskDataResponse.FromString,
+                _registered_method=True)
         self.GetTaskDevices = channel.unary_unary(
                 '/task_service.TaskDataService/GetTaskDevices',
                 request_serializer=task__service__pb2.GetTaskDevicesRequest.SerializeToString,
@@ -6967,6 +6972,14 @@ class TaskDataServiceServicer:
 
     def GetTaskById(self, request, context):
         """按 task_id 读取 Task 详情
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetTasksByIds(self, request, context):
+        """按 task_id 列表批量读取 Task 详情（Perf：报告列表补 task_name 等整页批量
+        取数，替代逐条 GetTaskById 的 N+1；缺失 id 跳过不报错）
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -7231,6 +7244,11 @@ def add_TaskDataServiceServicer_to_server(servicer, server):
                     request_deserializer=task__service__pb2.GetTaskByIdRequest.FromString,
                     response_serializer=task__service__pb2.TaskDataResponse.SerializeToString,
             ),
+            'GetTasksByIds': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetTasksByIds,
+                    request_deserializer=task__service__pb2.GetTasksByIdsRequest.FromString,
+                    response_serializer=task__service__pb2.TaskDataResponse.SerializeToString,
+            ),
             'GetTaskDevices': grpc.unary_unary_rpc_method_handler(
                     servicer.GetTaskDevices,
                     request_deserializer=task__service__pb2.GetTaskDevicesRequest.FromString,
@@ -7485,6 +7503,33 @@ class TaskDataService:
             target,
             '/task_service.TaskDataService/GetTaskById',
             task__service__pb2.GetTaskByIdRequest.SerializeToString,
+            task__service__pb2.TaskDataResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetTasksByIds(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/task_service.TaskDataService/GetTasksByIds',
+            task__service__pb2.GetTasksByIdsRequest.SerializeToString,
             task__service__pb2.TaskDataResponse.FromString,
             options,
             channel_credentials,

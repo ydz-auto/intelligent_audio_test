@@ -29,6 +29,11 @@ logger = logging.getLogger(__name__)
 # user_id → (过期 monotonic 时间, 权限码列表)
 _cache: Dict[int, Tuple[float, List[str]]] = {}
 _lock = threading.Lock()
+# 单用户并发未命中收敛（single-flight）：同一 user_id 的并发请求只发起一次
+# GetUserPermissions RPC，其余等待后命中缓存。否则 20 并发请求在 TTL（10s）
+# 到期瞬间同时未命中 → 20 个 RPC 打向 auth_service（实测单次被拖到 1~2s，
+# 全站只读接口一起抬尾延迟）。
+_user_locks: Dict[int, threading.Lock] = {}
 
 
 def _ttl_seconds() -> float:
@@ -80,14 +85,24 @@ def resolve_permissions(user_id: int, fallback: List[str]) -> List[str]:
         cached = _cache.get(user_id)
         if cached and cached[0] > now:
             return list(cached[1])
+        user_lock = _user_locks.get(user_id)
+        if user_lock is None:
+            user_lock = threading.Lock()
+            _user_locks[user_id] = user_lock
 
-    permissions = _fetch_permissions(user_id)
-    if permissions is None:
-        return list(fallback or [])
-
-    with _lock:
-        _cache[user_id] = (now + ttl, permissions)
-    return list(permissions)
+    # 串行化同一用户的刷新：拿锁后二次检查缓存（可能上一持有者刚写入）
+    with user_lock:
+        now = time.monotonic()
+        with _lock:
+            cached = _cache.get(user_id)
+            if cached and cached[0] > now:
+                return list(cached[1])
+        permissions = _fetch_permissions(user_id)
+        if permissions is None:
+            return list(fallback or [])
+        with _lock:
+            _cache[user_id] = (now + ttl, permissions)
+        return list(permissions)
 
 
 def invalidate_permissions(user_id: Optional[int] = None) -> None:
