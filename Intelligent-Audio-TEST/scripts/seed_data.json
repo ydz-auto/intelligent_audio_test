@@ -674,7 +674,8 @@
    {"id": 663, "role_id": 8, "permission_id": 26},
    {"id": 664, "role_id": 8, "permission_id": 21},
    {"id": 665, "role_id": 8, "permission_id": 28},
-   {"id": 666, "role_id": 8, "permission_id": 23}
+   {"id": 666, "role_id": 8, "permission_id": 23},
+   {"id": 667, "role_id": 4, "permission_id": 86}
   ],
   "users": [
    {"id": 2, "username": "user01", "password_hash": null, "email": null, "status": "active", "role_id": 1, "oauth_provider": null, "oauth_id": null, "oauth_unionid": null, "oauth_nickname": null, "oauth_avatar_url": null, "display_name": null},
