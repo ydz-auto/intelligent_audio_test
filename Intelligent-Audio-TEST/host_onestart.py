@@ -45,7 +45,19 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO))
 
-from scripts.host_services import control  # noqa: E402
+
+def _import_control():
+    """导入 control.py；其 import 期配置校验（如非法 IAT_EXECUTOR_MODE）失败时
+    与 stack.py/CLI 风格一致打印一行 [fail] 并退出非 0，不直接抛 traceback。"""
+    try:
+        from scripts.host_services import control as module
+    except ValueError as exc:
+        print(f'[fail] 加载 control.py 失败: {exc}', flush=True)
+        raise SystemExit(1)
+    return module
+
+
+control = _import_control()
 
 REMOTE_ENV = REPO / 'logs' / 'host_services' / 'remote.env'
 TUNNEL_SCRIPTS = {
@@ -405,6 +417,14 @@ def probe_direct(values: dict[str, str], probe=None, timeout: float = 1.0) -> Pr
         return ProbeResult(False, '', reason='IAT_CONNECT_MODE=direct 缺少 IAT_SERVER_HOST')
     audio_host = (values.get('AUDIO_SERVICE_HOST') or '').strip()
     audio_port = (values.get('AUDIO_SERVICE_GRPC_PORT') or '').strip()
+    if not audio_host or not audio_port:
+        missing = [name for name, value in (
+            ('AUDIO_SERVICE_HOST', audio_host),
+            ('AUDIO_SERVICE_GRPC_PORT', audio_port)) if not value]
+        return ProbeResult(
+            False, host,
+            reason='直连缺少 AUDIO_SERVICE_* 配置（' + ', '.join(missing) +
+                   '）：需成对提供数据面主机与端口')
     if is_loopback_host(audio_host) and audio_port == '50052':
         return ProbeResult(
             False, host,
@@ -718,26 +738,37 @@ def format_plan(plan: ConnectPlan) -> str:
 
 def start_host_services(plan: ConnectPlan, args, control_module, printer) -> int:
     apply_plan_to_control(control_module, plan)
-    ok, msg = control_module.start_device()
-    printer(msg)
-    if not ok:
-        return 1
-    ok, msg = control_module.start_audio(
-        mode=args.audio_mode, check_timeout=args.check_timeout)
-    printer(msg)
-    if not ok:
-        return 1
-    ok, msg = control_module.start_e2e()
-    printer(msg)
-    return 0 if ok else 1
+    steps = (
+        ('device_service', lambda: control_module.start_device()),
+        ('audio_agent', lambda: control_module.start_audio(
+            mode=args.audio_mode, check_timeout=args.check_timeout)),
+        ('e2e_test_service', lambda: control_module.start_e2e()),
+    )
+    for name, start in steps:
+        try:
+            ok, msg = start()
+        except RuntimeError as exc:
+            # control.host_env() 的自环/端点校验等运行期错误：打一行 [fail] 返回非 0
+            printer(f'[fail] {name} 启动失败: {exc}')
+            return 1
+        printer(msg)
+        if not ok:
+            return 1
+    return 0
 
 
 def stop_host_services(control_module, printer) -> int:
     """先停 e2e（经 gRPC 调 device/audio），再停 audio/device（与 stack.py 一致）。"""
     rc = 0
-    for stop in (control_module.stop_e2e, control_module.stop_audio,
-                 control_module.stop_device):
-        ok, msg = stop()
+    for name, stop in (('e2e_test_service', control_module.stop_e2e),
+                       ('audio_agent', control_module.stop_audio),
+                       ('device_service', control_module.stop_device)):
+        try:
+            ok, msg = stop()
+        except RuntimeError as exc:
+            printer(f'[fail] {name} 停止失败: {exc}')
+            rc |= 1
+            continue
         printer(msg)
         rc |= 0 if ok else 1
     return rc

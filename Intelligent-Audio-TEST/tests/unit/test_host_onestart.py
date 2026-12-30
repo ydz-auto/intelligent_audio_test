@@ -126,6 +126,57 @@ class _FakeControl:
         ]
 
 
+class _RaisingControl(_FakeControl):
+    """模拟新版 control.host_env() 校验失败（自环等）抛 RuntimeError。"""
+
+    def __init__(self, raise_on='device', message='audio_service 数据面端点自环'):
+        super().__init__()
+        self.raise_on = raise_on
+        self.message = message
+
+    def _maybe_raise(self, name):
+        if name == self.raise_on:
+            raise RuntimeError(self.message)
+
+    def start_device(self):
+        self.calls.append('device')
+        self.events.append('start:device')
+        self._maybe_raise('device')
+        return True, '[ok] device'
+
+    def start_audio(self, mode='real', check_timeout=60.0):
+        self.calls.append(('audio', mode))
+        self.events.append('start:audio')
+        self._maybe_raise('audio')
+        return True, '[ok] audio'
+
+    def start_e2e(self):
+        self.calls.append('e2e')
+        self.events.append('start:e2e')
+        self._maybe_raise('e2e')
+        return True, '[ok] e2e'
+
+
+class TestControlImportGuard:
+    def test_control_import_valueerror_prints_fail_and_exits(self, monkeypatch,
+                                                             capsys):
+        import builtins
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == 'scripts.host_services':
+                raise ValueError('IAT_EXECUTOR_MODE 取值非法')
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, '__import__', fake_import)
+        with pytest.raises(SystemExit) as exc:
+            h._import_control()
+        assert exc.value.code == 1
+        out = capsys.readouterr().out
+        assert '[fail]' in out
+        assert 'IAT_EXECUTOR_MODE' in out
+
+
 class _WaitReady:
     def __init__(self, ready=True, missing=None, open_ports=None):
         self.ready = ready
@@ -357,11 +408,29 @@ class TestDirectProbe:
         assert result.available is False
         assert any('TASK_SERVICE_GRPC_PORT' in item for item in result.invalid)
 
-    def test_probe_direct_no_endpoints_unavailable(self):
-        values = {'IAT_CONNECT_MODE': 'direct', 'IAT_SERVER_HOST': '10.0.0.9'}
-        result = h.probe_direct(values, probe=_all_open)
+    @pytest.mark.parametrize('overrides,missing_name', [
+        ({'AUDIO_SERVICE_HOST': '', 'AUDIO_SERVICE_GRPC_PORT': ''},
+         'AUDIO_SERVICE_HOST'),
+        ({'AUDIO_SERVICE_HOST': ''}, 'AUDIO_SERVICE_HOST'),
+        ({'AUDIO_SERVICE_GRPC_PORT': ''}, 'AUDIO_SERVICE_GRPC_PORT'),
+        ({'AUDIO_SERVICE_HOST': '127.0.0.1',
+          'AUDIO_SERVICE_GRPC_PORT': ''}, 'AUDIO_SERVICE_GRPC_PORT'),
+    ])
+    def test_probe_direct_requires_audio_service_pair(self, overrides,
+                                                      missing_name):
+        """direct 模式缺 AUDIO_SERVICE_HOST/PORT 任一项都不算直连可用（不得静默跳过）。"""
+        values = _direct_values(**overrides)
+        calls = []
+
+        def probe(host, port):
+            calls.append((host, port))
+            return True
+
+        result = h.probe_direct(values, probe=probe)
         assert result.available is False
-        assert '未配置' in result.reason
+        assert '直连缺少 AUDIO_SERVICE_* 配置' in result.reason
+        assert missing_name in result.reason
+        assert calls == []
 
     def test_probe_direct_audio_self_loop_50052_unavailable(self):
         values = _direct_values(AUDIO_SERVICE_HOST='127.0.0.1',
@@ -405,6 +474,17 @@ class TestResolvePlan:
         assert 'fallback' not in plan.reason  # 中文原因
         assert '回退隧道' in plan.reason
 
+    def test_direct_missing_audio_config_falls_back_to_tunnel(self):
+        values = _direct_values()
+        values.pop('AUDIO_SERVICE_HOST')
+        values.pop('AUDIO_SERVICE_GRPC_PORT')
+        # 其余端点全部可达也不能忽略缺失的音频数据面配置
+        plan = h.resolve_plan(values, probe=_all_open, docker_available=False)
+        assert plan.mode == 'tunnel'
+        assert plan.direct_result is not None
+        assert '直连缺少 AUDIO_SERVICE_* 配置' in plan.direct_result.reason
+        assert '回退隧道' in plan.reason
+
     def test_direct_fail_falls_back_beta_tunnel(self):
         values = {
             'IAT_CONNECT_MODE': 'direct',
@@ -413,11 +493,15 @@ class TestResolvePlan:
             'DATABASE_URL': 'postgresql://u:p@127.0.0.1:5433/db',
             'REDIS_URL': 'redis://127.0.0.1:6379/0',
             'TASK_SERVICE_GRPC_PORT': '53061',
+            'AUDIO_SERVICE_HOST': '10.0.0.9',
+            'AUDIO_SERVICE_GRPC_PORT': '53052',
         }
         plan = h.resolve_plan(values, probe=_all_closed, docker_available=True)
         assert plan.mode == 'tunnel'
         assert plan.tunnel_profile.scheme == 'beta'
         assert plan.tunnel_profile.script.name == 'ssh_tunnels_local.ps1'
+        assert plan.direct_result is not None
+        assert '直连不可达' in plan.direct_result.reason
         addresses = {e.address for e in plan.endpoints}
         assert '127.0.0.1:5433' in addresses
         assert '127.0.0.1:53061' in addresses
@@ -750,6 +834,43 @@ class TestStartOrchestration:
             printer=output.append, docker_available=False)
         assert rc == 1
         assert any('[fail]' in line and '不回退隧道' in line for line in output)
+
+
+class TestControlRuntimeErrors:
+    def test_start_catches_control_runtime_error(self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('start', '--remote-env', str(remote))
+        fake = _RaisingControl('audio', 'audio_service 数据面端点 127.0.0.1:50052 自环')
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, tunnel_action=_TunnelRecorder(),
+            wait_ready=_WaitReady(), control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 1
+        text = '\n'.join(output)
+        assert '[fail]' in text
+        assert 'audio_agent 启动失败' in text
+        assert '自环' in text
+        assert 'Traceback' not in text
+        assert fake.events == ['start:device', 'start:audio']
+
+    def test_restart_host_catches_control_runtime_error(self, tmp_path):
+        remote = _write_remote_env(tmp_path / 'remote.env', _direct_values())
+        args = _parse('restart', 'host', '--remote-env', str(remote))
+        fake = _RaisingControl('device', 'audio_service 数据面端点自环')
+        output = []
+        rc = h.cmd_restart(
+            args, probe=_all_open, tunnel_action=_TunnelRecorder(),
+            wait_ready=_WaitReady(), control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 1
+        text = '\n'.join(output)
+        assert '[fail]' in text
+        assert 'device_service 启动失败' in text
+        assert 'Traceback' not in text
+        assert fake.events == [
+            'stop:e2e', 'stop:audio', 'stop:device', 'start:device',
+        ]
 
 
 class TestStatusHealthStopRestart:
