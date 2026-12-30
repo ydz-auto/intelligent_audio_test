@@ -30,6 +30,11 @@ import { Toaster as Sonner, type ToasterProps } from 'sonner'
 
 import { useTheme } from '@/context/theme-provider'
 
+// sonner 2.x 默认无障碍文案为英文（关闭按钮「Close toast」、容器「Notifications」），
+// 全中文界面下统一改为中文（E2E-KNOWN-008）。
+const TOAST_OPTIONS = { closeButtonAriaLabel: '关闭提示' }
+const CONTAINER_ARIA_LABEL = '通知'
+
 const Toaster = (props: ToasterProps) => {
   const { resolvedTheme } = useTheme()
 
@@ -38,6 +43,8 @@ const Toaster = (props: ToasterProps) => {
       theme={resolvedTheme}
       className='toaster group'
       closeButton
+      toastOptions={TOAST_OPTIONS}
+      containerAriaLabel={CONTAINER_ARIA_LABEL}
       icons={{
         success: (
           <HugeiconsIcon
