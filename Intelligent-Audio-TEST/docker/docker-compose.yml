@@ -404,6 +404,11 @@ services:
       # INT-1962：日志归档阈值（0 = 禁用归档巡检），口径见 api_gateway 注释
       - LOG_ARCHIVE_THRESHOLD=${LOG_ARCHIVE_THRESHOLD:-300000}
       - GRPC_PORT=51061
+      # Perf：gRPC 工作线程与 DB 连接池联动（缺省 workers=32；DB 池 pool_size=20
+      # + max_overflow=5）。提高并发时同步调整 TASK_SERVICE_DB_POOL_SIZE 并评估
+      # PostgreSQL max_connections 预算（详见 task_service/interfaces/grpc/server.py）。
+      - TASK_SERVICE_GRPC_WORKERS=${TASK_SERVICE_GRPC_WORKERS:-32}
+      - TASK_SERVICE_DB_POOL_SIZE=${TASK_SERVICE_DB_POOL_SIZE:-20}
       - E2E_TEST_SERVICE_HOST=${E2E_TEST_SERVICE_HOST:-host.docker.internal}
       - E2E_TEST_SERVICE_GRPC_PORT=${E2E_TEST_SERVICE_GRPC_PORT:-50051}
       # E2E 同步等待 / 同 SN 物理锁等待：执行机侧 E2E 慢任务时按需在 .env 调大

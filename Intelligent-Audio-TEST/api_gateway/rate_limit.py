@@ -6,15 +6,18 @@
     超时兜底；慢请求会占满网关线程池与下游 gRPC 工作线程，缺少显式背压。
 
 策略：
-    - 网关进程内令牌桶（单网关实例部署；多副本时每副本独立计数，后续可替换
-      为 Redis 后端而不改调用方）；
+    - 网关进程内令牌桶（纯内存，多进程/多副本部署时**每个进程/副本独立计数**，
+      不是全局共享额度；如需全局限流需换 Redis 等共享存储后端，当前未实现）；
     - 双层桶：身份桶（Bearer token 哈希；匿名/无 token 回退客户端 IP）+ 客户端
       IP 桶（防同一来源用多个 token 绕过）；
     - 按接口分组可配置规则（方法 + 路径前缀 → rate/burst），默认统一阈值；
     - 超限返回 JSON 429 + ``Retry-After``（秒）+ ``X-RateLimit-*`` 头；
     - 配置全部走环境变量（见 api_gateway/config/config.py 的 RATE_LIMIT_*）：
       ``RATE_LIMIT_ENABLED=false`` 可整开关关闭（压测/排障），
-      ``RATE_LIMIT_EXEMPT_PREFIXES`` 豁免路径（健康检查/公开登录入口等）；
+      ``RATE_LIMIT_EXEMPT_PREFIXES`` 豁免路径（健康检查/公开登录入口等）。
+      **注意：自定义 RATE_LIMIT_EXEMPT_PREFIXES（逗号分隔）会整体替换默认豁免
+      集而非追加**；若只想新增一条豁免，请把完整列表一并写上（默认集合见
+      ``DEFAULT_EXEMPT_PREFIXES`` / Config.RATE_LIMIT_EXEMPT_PREFIXES）；
     - 尊重系统选项 ``security.rate_limit``（缺省 True，库内显式关闭即整体
       放行；短 TTL 缓存避免每请求查库）；
     - 与登录失败限流的分工：本中间件默认豁免 ``/api/v1/auth/login`` 等认证

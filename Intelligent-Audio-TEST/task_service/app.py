@@ -48,6 +48,10 @@ async def lifespan(app: FastAPI):
     global _grpc_server
 
     Config.validate()
+    # DB 连接池：TASK_SERVICE_DB_POOL_SIZE 可调（缺省 20，QueuePool 另含
+    # max_overflow=5，上限 25）。与 gRPC workers（TASK_SERVICE_GRPC_WORKERS，
+    # 缺省 32）联动：提高 workers 时请同步评估连接池与 PostgreSQL
+    # max_connections 预算，避免线程大量排队等连接。
     try:
         _pool_size = max(1, int(os.environ.get('TASK_SERVICE_DB_POOL_SIZE', '20') or 20))
     except (TypeError, ValueError):

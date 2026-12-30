@@ -39,6 +39,15 @@
 - ``--rollback --apply`` 只删本脚本创建的索引（不删扩展）。
 - 说明：深分页仍为 OFFSET 分页（接口响应含 total/pages，改 keyset 会破坏
   页码语义与 API 兼容，本次不改；复合索引已让常规页走有序索引扫描）。
+- 执行安全（必读）：
+  * ``SET lock_timeout`` 默认 5s（环境变量 ``DB_MIGRATION_LOCK_TIMEOUT_MS``
+    可覆盖）；业务繁忙库若 5s 内拿不到索引锁会按 lock_timeout 失败退出，
+    建议低峰执行或先把该值调大（如 30000~60000）再重跑；本脚本每条 DDL 独立
+    提交，已建成的索引不会回滚，失败后重跑幂等跳过。
+  * 未设置 ``DATABASE_URL`` / ``DATABASE_URI`` 时脚本会**回落默认共享库连接串**
+    （postgresql://...@localhost:5432/intelligent_audio_test）并打印 WARN；
+    执行 ``--apply`` 前**必须显式指定目标库**（如 ``DATABASE_URL=postgresql://
+    user:pass@host:5432/target_db python ... --apply``），避免误改共享/生产库。
 
 用法：
     python scripts/migrations/202612/add_perf_resilience_indexes.py            # 预览
@@ -58,11 +67,18 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+_URL_ENV_EXPLICIT = bool(
+    (os.environ.get('DATABASE_URL') or '').strip()
+    or (os.environ.get('DATABASE_URI') or '').strip())
 if not os.environ.get('DATABASE_URL'):
     os.environ['DATABASE_URL'] = os.environ.get(
         'DATABASE_URI',
         'postgresql://intelligent_audio_test:intelligent_audio_test666'
         '@localhost:5432/intelligent_audio_test')
+_FALLBACK_DEFAULT_DB = (
+    not _URL_ENV_EXPLICIT
+    and 'intelligent_audio_test@localhost:5432/intelligent_audio_test'
+    in os.environ.get('DATABASE_URL', ''))
 
 EXTENSION = 'pg_trgm'
 
@@ -295,6 +311,11 @@ def main():
     ap.add_argument('--rollback', action='store_true',
                     help='删除本脚本创建的索引（默认 dry-run，配 --apply 执行）')
     args = ap.parse_args()
+
+    if _FALLBACK_DEFAULT_DB:
+        print('[WARN] 未设置 DATABASE_URL / DATABASE_URI，回落默认共享库连接串 '
+              'postgresql://***@localhost:5432/intelligent_audio_test；'
+              '--apply 前请显式指定目标库！', flush=True)
 
     conn = _connect()
     try:

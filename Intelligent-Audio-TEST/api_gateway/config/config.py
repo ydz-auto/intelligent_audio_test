@@ -115,7 +115,9 @@ class Config(BaseConfig):
         'RATE_LIMIT_IP_RATE', '150'))
     RATE_LIMIT_IP_BURST = int(os.environ.get(
         'RATE_LIMIT_IP_BURST', '300'))
-    # 豁免路径（逗号分隔；空 = 使用代码内默认集合：health/docs/认证入口等）
+    # 豁免路径（逗号分隔；空 = 使用代码内默认集合：health/docs/认证入口等）。
+    # 注意：非空自定义值会整体替换默认豁免集（不是追加），需要保留默认项时请
+    # 把完整列表一并写入。
     RATE_LIMIT_EXEMPT_PREFIXES = tuple(
         p.strip() for p in os.environ.get(
             'RATE_LIMIT_EXEMPT_PREFIXES', '').split(',') if p.strip()

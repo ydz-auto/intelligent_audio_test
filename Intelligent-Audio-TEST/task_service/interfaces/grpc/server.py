@@ -56,8 +56,12 @@ def start_grpc_server(port=TASK_SERVICE_GRPC_PORT):
     # gRPC 线程池大小配置化：环境变量 TASK_SERVICE_GRPC_WORKERS 优先，
     # 其次 concurrency_config.json 的 grpc.task_service_workers（缺省 32）。
     # 10 并发线程在列表/详情链路同时混跑时队列化严重（20 并发 /tasks 雪崩），
-    # 16~32 个阻塞式工作线程配合单请求耗时收敛可维持吞吐；DB 连接池仍为
-    # 20+5（见 task_service/app.py），真正的并发上限由 DB 池兜底。
+    # 16~32 个阻塞式工作线程配合单请求耗时收敛可维持吞吐。
+    # 与 DB 连接池联动：池缺省 pool_size=20 + max_overflow=5（上限 25 条，
+    # 见 task_service/app.py 与 shared/models/database.py），workers(32) 略高于
+    # DB 池上限时短暂 DB 等待由池排队兜底；如需显著提高并发，请同时调大
+    # TASK_SERVICE_DB_POOL_SIZE（以及 PostgreSQL max_connections 预算），避免
+    # workers 远大于 DB 池导致线程空等。
     _env_workers = (os.environ.get('TASK_SERVICE_GRPC_WORKERS') or '').strip()
     try:
         _max_workers = int(_env_workers) if _env_workers else int(

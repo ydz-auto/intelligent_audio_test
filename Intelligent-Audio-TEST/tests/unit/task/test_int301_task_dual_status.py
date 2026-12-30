@@ -117,6 +117,32 @@ def test_paused_task_execution_side():
     assert (exec_s, eval_s) == ('paused', 'pending')
 
 
+def test_paused_with_exec_failed_case_eval_skipped():
+    """paused + 存在执行失败用例：评估侧 skipped（与 SQL HAS_EXEC_FAILED 同口径）。
+
+    回归：此前评估侧用 execution == FAILED 判断，paused 时执行侧派生为 paused，
+    导致评估侧误落 completed/pending，与列表筛选/详情口径分叉。
+    """
+    exec_s, eval_s = derive_task_dual_status('paused',
+        has_exec_active=False, has_exec_failed=True, has_exec_stopped=False,
+        exec_all_terminal=False, has_eval_in_progress=False, has_eval_failed=False,
+        has_eval_completed=True)
+    assert (exec_s, eval_s) == ('paused', 'skipped')
+
+
+def test_active_with_exec_failed_case_eval_skipped():
+    """执行侧有活跃用例 + 执行失败用例：执行侧 running、评估侧 skipped。
+
+    执行侧 HAS_EXEC_ACTIVE 优先于 HAS_EXEC_FAILED 派生 running；评估侧仍须按
+    has_exec_failed 判 skipped（失败路径补写的 completed 只作收敛占位）。
+    """
+    exec_s, eval_s = derive_task_dual_status('running',
+        has_exec_active=True, has_exec_failed=True, has_exec_stopped=False,
+        exec_all_terminal=False, has_eval_in_progress=False, has_eval_failed=False,
+        has_eval_completed=True)
+    assert (exec_s, eval_s) == ('running', 'skipped')
+
+
 # ---------------- 2) SQL 派生表达式 + 列表过滤（真实 SQLite） ----------------
 
 _TASK_TABLES = None
@@ -218,6 +244,14 @@ def test_sql_expr_matches_python_deriver(db):
         # H: 未启动
         (Task(name='int301-h', status='pending', total_cases=1),
          [('pending', 'pending')]),
+        # I: paused + 执行失败用例（评估完成只是收敛占位）
+        #    SQL: paused + HAS_EXEC_FAILED -> (paused, skipped)
+        (Task(name='int301-i', status='paused', total_cases=1),
+         [('failed', 'completed')]),
+        # J: 活跃用例（running）+ 执行失败用例
+        #    SQL: running(HAS_EXEC_ACTIVE 优先) + HAS_EXEC_FAILED -> (running, skipped)
+        (Task(name='int301-j', status='running', total_cases=2),
+         [('running', 'pending'), ('failed', 'completed')]),
     ])
 
     expected = {
@@ -229,6 +263,8 @@ def test_sql_expr_matches_python_deriver(db):
         'int301-f': ('completed', 'failed'),
         'int301-g': ('stopped', 'skipped'),
         'int301-h': ('pending', 'pending'),
+        'int301-i': ('paused', 'skipped'),
+        'int301-j': ('running', 'skipped'),
     }
 
     from task_service.infrastructure.persistence.models import Task as T, TaskCase as TC
@@ -324,6 +360,69 @@ def test_search_tasks_evaluation_filter(db):
     evaluating = task_read_model.search_tasks(page=1, per_page=50,
                                               evaluation_status='evaluating')['items']
     assert {i['name'] for i in evaluating} == {'INT301筛选-评估中'}
+
+
+def test_search_tasks_dual_status_consistency_paused_or_active_failed(db):
+    """列表 Python 派生展示与 SQL 筛选/详情口径一致（P1 回归锁定）。
+
+    构造 paused+failed、running+active+failed 两组易分叉场景：
+    - 列表返回的 execution_status/evaluation_status 必须等于 SQL CASE 派生值
+      （与 evaluation_status/execution_status 筛选命中结果一致）；
+    - 详情读模型（SQL EXPR）与列表展示同值；
+    - 逐一核对评估/执行筛选命中集合 == 全量列表按展示值过滤集合。
+    """
+    from task_service.infrastructure.persistence.models import Task
+    from task_service.infrastructure.read_models.task_read_model import task_read_model
+
+    ids = _seed([
+        (Task(name='INT301分叉-paused失败', status='paused', total_cases=1),
+         [('failed', 'completed')]),
+        (Task(name='INT301分叉-活跃失败', status='running', total_cases=2),
+         [('running', 'pending'), ('failed', 'completed')]),
+        (Task(name='INT301分叉-正常完成', status='completed', total_cases=1),
+         [('completed', 'completed')]),
+        (Task(name='INT301分叉-评估失败', status='completed', total_cases=1),
+         [('completed', 'failed')]),
+    ])
+
+    all_rows = task_read_model.search_tasks(page=1, per_page=50)['items']
+    by_name = {i['name']: i for i in all_rows}
+
+    paused_item = by_name['INT301分叉-paused失败']
+    assert (paused_item['execution_status'], paused_item['evaluation_status']) == (
+        'paused', 'skipped')
+    active_item = by_name['INT301分叉-活跃失败']
+    assert (active_item['execution_status'], active_item['evaluation_status']) == (
+        'running', 'skipped')
+
+    # 详情读模型（SQL 表达式）与列表展示一致
+    for tid, name in zip(ids, ['INT301分叉-paused失败', 'INT301分叉-活跃失败']):
+        detail = task_read_model.find_by_id_with_relations(tid)
+        assert detail is not None
+        assert (detail['execution_status'], detail['evaluation_status']) == (
+            by_name[name]['execution_status'], by_name[name]['evaluation_status'])
+
+    # 评估筛选命中集合 == 列表展示为同值的集合（含 skipped 两组）
+    for value in ('pending', 'evaluating', 'completed', 'failed', 'skipped'):
+        filtered = task_read_model.search_tasks(
+            page=1, per_page=50, evaluation_status=value)['items']
+        assert {i['name'] for i in filtered} == {
+            i['name'] for i in all_rows if i['evaluation_status'] == value
+        }, f'evaluation_status={value} 筛选与列表展示分叉'
+
+    skipped_names = {
+        i['name'] for i in task_read_model.search_tasks(
+            page=1, per_page=50, evaluation_status='skipped')['items']
+    }
+    assert skipped_names == {'INT301分叉-paused失败', 'INT301分叉-活跃失败'}
+
+    # 执行筛选同样与展示一致（paused / running 两侧均命中）
+    for value in ('pending', 'queued', 'running', 'completed', 'failed', 'stopped', 'paused'):
+        filtered = task_read_model.search_tasks(
+            page=1, per_page=50, execution_status=value)['items']
+        assert {i['name'] for i in filtered} == {
+            i['name'] for i in all_rows if i['execution_status'] == value
+        }, f'execution_status={value} 筛选与列表展示分叉'
 
 
 def test_search_tasks_status_filter_still_works(db):

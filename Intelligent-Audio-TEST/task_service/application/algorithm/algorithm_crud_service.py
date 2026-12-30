@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 # 算法选项（下拉框）短 TTL 进程内缓存：选项数据量小且变更极少，每次请求
 # 经 gRPC 打 algorithm_service 会占用 task_service 工作线程并放大并发尾延迟。
 # TTL 由 ALGORITHM_OPTIONS_CACHE_TTL_SECONDS 控制（默认 30s，0=关闭）。
+# 注意：算法定义/选项的增删改由 algorithm_service 写入，本进程缓存**无主动
+# 失效/订阅通知**，因此变更最长约一个 TTL（默认 30s）后才在 /algorithm/options
+# 可见；需要立即生效可设 ALGORITHM_OPTIONS_CACHE_TTL_SECONDS=0 或重启 task_service。
 _OPTIONS_CACHE_LOCK = threading.Lock()
 _OPTIONS_CACHE = {'expires_at': 0.0, 'data': None, 'refreshing': False}
 
@@ -560,7 +563,8 @@ class AlgorithmCrudService(AlgorithmGroupCrudService, AlgorithmParamCrudService)
     def get_algorithm_options(self) -> Dict[str, Any]:
         """获取算法选项（下拉框用）。
 
-        短 TTL 进程内缓存（默认 30s）：
+        短 TTL 进程内缓存（默认 30s；上游 algorithm_service 的增删改无主动
+        失效，最长约 30s 后生效）：
         - 命中：直接返回拷贝，零跨服务调用；
         - 已过期但有旧快照：立即返回旧快照，同时至多一个后台线程回源
           （stale-while-revalidate；上游慢/抖动不阻塞请求线程）；
