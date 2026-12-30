@@ -48,8 +48,16 @@ async def lifespan(app: FastAPI):
     global _grpc_server
 
     Config.validate()
-    init_db(pool_size=20)
-    logger.info("数据库连接池已初始化 (pool_size=20)")
+    # DB 连接池：TASK_SERVICE_DB_POOL_SIZE 可调（缺省 20，QueuePool 另含
+    # max_overflow=5，上限 25）。与 gRPC workers（TASK_SERVICE_GRPC_WORKERS，
+    # 缺省 32）联动：提高 workers 时请同步评估连接池与 PostgreSQL
+    # max_connections 预算，避免线程大量排队等连接。
+    try:
+        _pool_size = max(1, int(os.environ.get('TASK_SERVICE_DB_POOL_SIZE', '20') or 20))
+    except (TypeError, ValueError):
+        _pool_size = 20
+    init_db(pool_size=_pool_size)
+    logger.info("数据库连接池已初始化 (pool_size=%s)", _pool_size)
 
     # 服务注册（提前）：生成本实例标识 instance_id，后续启动恢复 / 调度器
     # 按实例归属过滤（多实例下实例 B 重启不误杀实例 A 正在运行的任务）

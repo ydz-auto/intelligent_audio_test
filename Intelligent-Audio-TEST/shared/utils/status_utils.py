@@ -112,8 +112,11 @@ def derive_task_dual_status(task_status: str, *,
     elif task_status == TaskStatus.STOPPED:
         # 停止中断评估（即使部分评估已完成，整体评估被截断）
         evaluation = EvaluationStatus.SKIPPED
-    elif execution == ExecutionStatus.FAILED:
-        # 执行失败：评估不会提交，失败路径补写的 completed 仅为收敛占位
+    elif has_exec_failed:
+        # 执行失败：评估不会提交，失败路径补写的 completed 仅为收敛占位。
+        # 必须用 has_exec_failed（与 SQL 的 HAS_EXEC_FAILED 及本函数 docstring
+        # 同口径）；不能用 execution == FAILED——paused 或存在活跃用例时执行侧
+        # 优先派生为 paused/running，但执行失败用例仍使评估侧判定为 skipped。
         evaluation = EvaluationStatus.SKIPPED
     elif has_eval_completed:
         evaluation = EvaluationStatus.COMPLETED

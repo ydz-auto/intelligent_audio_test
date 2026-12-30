@@ -52,6 +52,11 @@ _SCAN_CACHE: dict = {}
 _SCAN_CACHE_LOCK = threading.Lock()
 # 不同过滤组合的缓存条目数上限（溢出先清过期、再逐出最旧）
 _SCAN_CACHE_MAX = 4
+# 扫描串行化锁（single-flight）：缓存过期/冷启动瞬间 20 并发同时未命中会
+# 重复扫描同一批审计文件并争抢 GIL（/logs 突发 P95 抬高）；拿锁后二次检查缓存，
+# 仅一个请求实际扫描，其余等待后直接命中。不同过滤键的扫描也因此串行，但
+# 单次扫描为毫秒~数十毫秒级、不同键并发场景罕见。
+_SCAN_COMPUTE_LOCK = threading.Lock()
 # 全部缓存条目合计的条目数预算（与 LOG_AUDIT_MAX_SCAN_ENTRIES 同量级）：
 # 审计窗口语料 3.6 万~7.5 万行、触顶 10 万行，都在预算内；超出按最旧先出
 # 逐出，防止多组过滤参数把读取侧内存拖垮
@@ -457,35 +462,40 @@ class AuditLogReader:
         if cached is not None:
             items, truncated = cached
         else:
-            start_dt = _parse_dt(filters.get('start_time'))
-            end_dt = _parse_dt(filters.get('end_time'))
-            match_filters = {
-                'levels': levels,
-                'category': filters.get('category'),
-                'module': filters.get('module'),
-                'keyword': filters.get('keyword'),
-                'content_include': filters.get('content_include'),
-                'content_exclude': filters.get('content_exclude'),
-                'algorithm_type': filters.get('algorithm_type'),
-                'test_case_id': filters.get('test_case_id'),
-                'thread_id': filters.get('thread_id'),
-                'device_id': filters.get('device_id'),
-                'api_id': filters.get('api_id'),
-                'task_id': filters.get('task_id'),
-                'user_id': filters.get('user_id'),
-                'mark': filters.get('mark'),
-                'start_dt': start_dt,
-                'end_dt': end_dt,
-            }
-            items, truncated = self._scan(
-                date_segs=self.list_date_segs(
-                    start_time=filters.get('start_time'),
-                    end_time=filters.get('end_time')),
-                filters=match_filters,
-                cap=self._cap(),
-                newest_first=True,
-            )
-            self._scan_cache_put(cache_key, items, truncated)
+            with _SCAN_COMPUTE_LOCK:
+                cached = self._scan_cache_get(cache_key)
+                if cached is not None:
+                    items, truncated = cached
+                else:
+                    start_dt = _parse_dt(filters.get('start_time'))
+                    end_dt = _parse_dt(filters.get('end_time'))
+                    match_filters = {
+                        'levels': levels,
+                        'category': filters.get('category'),
+                        'module': filters.get('module'),
+                        'keyword': filters.get('keyword'),
+                        'content_include': filters.get('content_include'),
+                        'content_exclude': filters.get('content_exclude'),
+                        'algorithm_type': filters.get('algorithm_type'),
+                        'test_case_id': filters.get('test_case_id'),
+                        'thread_id': filters.get('thread_id'),
+                        'device_id': filters.get('device_id'),
+                        'api_id': filters.get('api_id'),
+                        'task_id': filters.get('task_id'),
+                        'user_id': filters.get('user_id'),
+                        'mark': filters.get('mark'),
+                        'start_dt': start_dt,
+                        'end_dt': end_dt,
+                    }
+                    items, truncated = self._scan(
+                        date_segs=self.list_date_segs(
+                            start_time=filters.get('start_time'),
+                            end_time=filters.get('end_time')),
+                        filters=match_filters,
+                        cap=self._cap(),
+                        newest_first=True,
+                    )
+                    self._scan_cache_put(cache_key, items, truncated)
         total = len(items)
         page = max(1, int(page or 1))
         per_page = max(0, int(per_page or 0))

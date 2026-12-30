@@ -55,28 +55,42 @@ class DeviceQueryService:
         query_params_dict = {k: v[0] if isinstance(v, list) else v for k, v in request.args.to_dict().items()}
         query_params = DeviceListQuery.model_validate(query_params_dict)
 
-        result = _device_acl.get_all(
-            page=query_params.page,
-            per_page=query_params.per_page,
-            keyword=query_params.keyword,
-            status=query_params.status,
-            device_type=query_params.device_type,
-            algorithm_type=query_params.algorithm_type,
-            lab_id=query_params.lab_id,
-        )
+        # Perf：设备列表 RPC 与占用态 RPC 无数据依赖（占用态可按全量活跃行取、
+        # 再按本页设备 id 回填），并发发起，串行两次跨服务往返收敛为一次。
+        from concurrent.futures import ThreadPoolExecutor
+        import contextvars
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='device-list-occ')
+        try:
+            ctx = contextvars.copy_context()
+            occ_future = executor.submit(
+                ctx.run, DeviceQueryService._fetch_occupancy, None)
+            result = _device_acl.get_all(
+                page=query_params.page,
+                per_page=query_params.per_page,
+                keyword=query_params.keyword,
+                status=query_params.status,
+                device_type=query_params.device_type,
+                algorithm_type=query_params.algorithm_type,
+                lab_id=query_params.lab_id,
+            )
 
-        if not result.get('success'):
-            return wrap_grpc_response(result, default_error_msg='查询失败')
+            if not result.get('success'):
+                return wrap_grpc_response(result, default_error_msg='查询失败')
 
-        data = result.get('data') or {}
-        if isinstance(data, dict):
-            items = data.get('items') or []
-            DeviceQueryService._inject_occupancy(items)
-            # INT-655：lab_name 由网关装饰（device_service 只返回 lab_id）
-            from api_gateway.application.services.device.lab_name_decorator import _decorate_lab_names
-            data['items'] = _decorate_lab_names(items)
-        return success_response(data)
-        return success_response(data)
+            data = result.get('data') or {}
+            if isinstance(data, dict):
+                items = data.get('items') or []
+                try:
+                    occupancy = occ_future.result()
+                except Exception:
+                    occupancy = {}
+                DeviceQueryService._apply_occupancy(items, occupancy)
+                # INT-655：lab_name 由网关装饰（device_service 只返回 lab_id）
+                from api_gateway.application.services.device.lab_name_decorator import _decorate_lab_names
+                data['items'] = _decorate_lab_names(items)
+            return success_response(data)
+        finally:
+            executor.shutdown(wait=False)
 
     # 批量获取设备状态 (用于 HTTP 轮询降级)
     @staticmethod
@@ -196,8 +210,12 @@ class DeviceQueryService:
 
     @staticmethod
     def _fetch_occupancy(device_ids):
-        """拉取设备占用态映射 {device_id(str): {occupied_status, task_id}}（可能为空）。"""
-        if not device_ids:
+        """拉取设备占用态映射 {device_id(str): {occupied_status, task_id}}（可能为空）。
+
+        device_ids=None 表示不按设备过滤（取全部活跃占用行，供列表页并行预取
+        后按本页 id 回填）；空列表仍短路返回空映射。
+        """
+        if device_ids is not None and not device_ids:
             return {}
         from api_gateway.infrastructure.grpc_proxies.task_data_proxies import task_data_service
         return task_data_service.get_device_occupancy(device_ids=device_ids) or {}

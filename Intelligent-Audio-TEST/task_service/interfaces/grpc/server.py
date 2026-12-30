@@ -15,6 +15,7 @@ task_service gRPC server 启动模块。
 """
 
 import logging
+import os
 from concurrent import futures
 
 import grpc
@@ -52,8 +53,22 @@ def start_grpc_server(port=TASK_SERVICE_GRPC_PORT):
     Returns:
         grpc.Server: 已启动的 server 实例，调用方持有引用以防被 GC 回收
     """
-    # gRPC 线程池大小配置化：优先读取 concurrency_config.json 中的 grpc.task_service_workers
-    _max_workers = config_manager.get_value('grpc', 'task_service_workers', 10)
+    # gRPC 线程池大小配置化：环境变量 TASK_SERVICE_GRPC_WORKERS 优先，
+    # 其次 concurrency_config.json 的 grpc.task_service_workers（缺省 32）。
+    # 10 并发线程在列表/详情链路同时混跑时队列化严重（20 并发 /tasks 雪崩），
+    # 16~32 个阻塞式工作线程配合单请求耗时收敛可维持吞吐。
+    # 与 DB 连接池联动：池缺省 pool_size=20 + max_overflow=5（上限 25 条，
+    # 见 task_service/app.py 与 shared/models/database.py），workers(32) 略高于
+    # DB 池上限时短暂 DB 等待由池排队兜底；如需显著提高并发，请同时调大
+    # TASK_SERVICE_DB_POOL_SIZE（以及 PostgreSQL max_connections 预算），避免
+    # workers 远大于 DB 池导致线程空等。
+    _env_workers = (os.environ.get('TASK_SERVICE_GRPC_WORKERS') or '').strip()
+    try:
+        _max_workers = int(_env_workers) if _env_workers else int(
+            config_manager.get_value('grpc', 'task_service_workers', 32) or 32)
+    except (TypeError, ValueError):
+        _max_workers = 32
+    _max_workers = max(1, _max_workers)
     # grpcio 默认收发上限 4MiB，恰为聚合查询响应上限（INT-1224：用例标签视图
     # view=tag perPage=50 真实库实测 4.07MiB → RESOURCE_EXHAUSTED），显式放大；
     # 客户端 channel 侧需同步设置（shared/clients/_grpc_channels.py）。
@@ -80,7 +95,7 @@ def start_grpc_server(port=TASK_SERVICE_GRPC_PORT):
     task_grpc.add_EvaluationStrategyServiceServicer_to_server(EvaluationStrategyServiceServicer(), server)
     server.add_insecure_port(f'[::]:{port}')
     server.start()
-    logger.info("task_service gRPC server started on port %s", port)
+    logger.info("task_service gRPC server started on port %s (workers=%s)", port, _max_workers)
     return server
 
 

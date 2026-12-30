@@ -151,6 +151,11 @@ def create_app(config_name='default') -> FastAPI:
     # SEC-10：安全响应头包在最外层，401 短接/异常/流式响应也能带上
     app.add_middleware(SecurityHeadersMiddleware)
 
+    # 通用接口限流（令牌桶）：挂最外层，超限请求在鉴权/DB/压缩前直接 429 +
+    # Retry-After；阈值与豁免路径见 api_gateway/config/config.py 的 RATE_LIMIT_*。
+    from api_gateway.rate_limit import RateLimitMiddleware
+    app.add_middleware(RateLimitMiddleware)
+
     # 注册 API 路由
     from api_gateway.routes.auth_bp import router as auth_router
     from api_gateway.routes.testcase_bp import router as testcase_router

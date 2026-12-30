@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -94,6 +95,9 @@ def _audio_to_dict(audio, tags=None, annotations=None) -> dict:
 # 见 AudioQueryHandler._cached_audio_stats，避免列表请求高频全表聚合。
 _STATS_CACHE_TTL_S = 30
 _stats_cache: Dict[tuple, tuple] = {}
+# 同一用户 key 的并发未命中收敛（single-flight）：TTL 到期瞬间 20 并发
+# 同时未命中会打 20 次全表聚合，串行化后仅一次回源、其余复用结果。
+_stats_cache_lock = threading.Lock()
 
 
 class AudioQueryHandler:
@@ -130,9 +134,14 @@ class AudioQueryHandler:
         hit = _stats_cache.get(key)
         if hit is not None and now - hit[0] < _STATS_CACHE_TTL_S:
             return hit[1]
-        stats = self.repo.get_audio_stats()
-        _stats_cache[key] = (now, stats)
-        return stats
+        with _stats_cache_lock:
+            now = time.time()
+            hit = _stats_cache.get(key)
+            if hit is not None and now - hit[0] < _STATS_CACHE_TTL_S:
+                return hit[1]
+            stats = self.repo.get_audio_stats()
+            _stats_cache[key] = (now, stats)
+            return stats
 
     def handle_get_all_tags(self, query: GetAllAudioTagsQuery) -> Dict[str, Any]:
         tag_names = self.repo.get_all_tag_names()

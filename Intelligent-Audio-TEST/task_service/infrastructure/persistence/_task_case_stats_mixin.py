@@ -25,6 +25,29 @@ class TaskCaseStatsMixin:
 
     # ========== TaskDataService servicer 用 — dict 序列化方法 ==========
 
+    @staticmethod
+    def _task_po_to_dict(task: Task) -> dict:
+        """Task PO → gRPC 详情 dict（GetTaskById / GetTasksByIds 同构）。"""
+        return {
+            'id': task.id,
+            'name': task.name,
+            'description': task.description,
+            'status': task.status,
+            'config': task.config,
+            'algorithm_type': task.algorithm_type,
+            'algorithm_params': task.algorithm_params,
+            'total_cases': task.total_cases,
+            'completed_cases': task.completed_cases,
+            'failed_cases': task.failed_cases,
+            'created_by_user_id': task.created_by_user_id,
+            'created_at': task.created_at.isoformat() if task.created_at else None,
+            'updated_at': task.updated_at.isoformat() if task.updated_at else None,
+            'started_at': task.started_at.isoformat() if task.started_at else None,
+            'completed_at': task.completed_at.isoformat() if task.completed_at else None,
+            'estimated_time': task.estimated_time,
+            'actual_duration': task.actual_duration,
+        }
+
     def get_task_dict_by_id(self, task_id: int) -> Optional[dict]:
         """按 ID 读取 Task 详情（返回 dict 序列化格式，供 gRPC servicer 用）。"""
         session = get_db_session()
@@ -32,25 +55,30 @@ class TaskCaseStatsMixin:
             task = session.get(Task, task_id)
             if task is None:
                 return None
-            return {
-                'id': task.id,
-                'name': task.name,
-                'description': task.description,
-                'status': task.status,
-                'config': task.config,
-                'algorithm_type': task.algorithm_type,
-                'algorithm_params': task.algorithm_params,
-                'total_cases': task.total_cases,
-                'completed_cases': task.completed_cases,
-                'failed_cases': task.failed_cases,
-                'created_by_user_id': task.created_by_user_id,
-                'created_at': task.created_at.isoformat() if task.created_at else None,
-                'updated_at': task.updated_at.isoformat() if task.updated_at else None,
-                'started_at': task.started_at.isoformat() if task.started_at else None,
-                'completed_at': task.completed_at.isoformat() if task.completed_at else None,
-                'estimated_time': task.estimated_time,
-                'actual_duration': task.actual_duration,
-            }
+            return self._task_po_to_dict(task)
+        finally:
+            session.close()
+
+    def get_task_dicts_by_ids(self, task_ids: List[int]) -> List[dict]:
+        """按 ID 列表批量读取 Task 详情（Perf：消除跨服务 N+1 逐条 RPC）。
+
+        单次 IN 查询；按入参顺序返回，缺失 id 跳过（与逐条 GetTaskById 时
+        单条 not found 跳过同口径）。空入参不发查询。
+        """
+        ids = []
+        for raw in task_ids or []:
+            try:
+                ids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        if not ids:
+            return []
+        session = get_db_session()
+        try:
+            rows = session.query(Task).filter(Task.id.in_(ids)).all()
+            by_id = {task.id: task for task in rows}
+            return [self._task_po_to_dict(by_id[tid])
+                    for tid in ids if tid in by_id]
         finally:
             session.close()
 

@@ -21,7 +21,11 @@
 """
 from __future__ import annotations
 
+import copy
 import logging
+import os
+import threading
+import time
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
@@ -34,6 +38,23 @@ from task_service.application.algorithm.algorithm_param_crud_service import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 算法选项（下拉框）短 TTL 进程内缓存：选项数据量小且变更极少，每次请求
+# 经 gRPC 打 algorithm_service 会占用 task_service 工作线程并放大并发尾延迟。
+# TTL 由 ALGORITHM_OPTIONS_CACHE_TTL_SECONDS 控制（默认 30s，0=关闭）。
+# 注意：算法定义/选项的增删改由 algorithm_service 写入，本进程缓存**无主动
+# 失效/订阅通知**，因此变更最长约一个 TTL（默认 30s）后才在 /algorithm/options
+# 可见；需要立即生效可设 ALGORITHM_OPTIONS_CACHE_TTL_SECONDS=0 或重启 task_service。
+_OPTIONS_CACHE_LOCK = threading.Lock()
+_OPTIONS_CACHE = {'expires_at': 0.0, 'data': None, 'refreshing': False}
+
+
+def _algorithm_options_ttl_seconds() -> float:
+    try:
+        return max(0.0, float(os.environ.get(
+            'ALGORITHM_OPTIONS_CACHE_TTL_SECONDS', '30') or 0))
+    except (TypeError, ValueError):
+        return 30.0
 
 
 class AlgorithmCrudService(AlgorithmGroupCrudService, AlgorithmParamCrudService):
@@ -495,26 +516,86 @@ class AlgorithmCrudService(AlgorithmGroupCrudService, AlgorithmParamCrudService)
             logger.error(f"查询算法定义列表失败: {e}")
             return {'success': False, 'message': str(e), 'code': 500}
 
-    def get_algorithm_options(self) -> Dict[str, Any]:
-        """获取算法选项（下拉框用）"""
-        try:
-            algorithms = self.repo.list_online_algorithm_definitions()
+    @staticmethod
+    def _build_algorithm_options_data(algorithms) -> Dict[str, Any]:
+        return {
+            'algorithms': [
+                {
+                    'value': a.type,
+                    'name': a.name,
+                    'group_id': a.group_id,
+                    'group_name': a.group_name,
+                    'icon': a.icon,
+                }
+                for a in algorithms
+            ]
+        }
 
+    @staticmethod
+    def _refresh_algorithm_options_cache(ttl: float) -> Dict[str, Any]:
+        """同步回源并写入缓存（持有 _OPTIONS_CACHE_LOCK 调用方负责状态）。"""
+        algorithms = algorithm_crud_service.repo.list_online_algorithm_definitions()
+        data = AlgorithmCrudService._build_algorithm_options_data(algorithms)
+        _OPTIONS_CACHE['data'] = data
+        _OPTIONS_CACHE['expires_at'] = time.monotonic() + ttl
+        return data
+
+    @staticmethod
+    def _schedule_algorithm_options_refresh(ttl: float) -> None:
+        """缓存过期时后台刷新（stale-while-revalidate），请求线程不阻塞。"""
+        def _worker():
+            try:
+                algorithms = algorithm_crud_service.repo.list_online_algorithm_definitions()
+                data = AlgorithmCrudService._build_algorithm_options_data(algorithms)
+                with _OPTIONS_CACHE_LOCK:
+                    _OPTIONS_CACHE['data'] = data
+                    _OPTIONS_CACHE['expires_at'] = time.monotonic() + ttl
+            except Exception as exc:
+                logger.warning('算法选项后台刷新失败，继续使用旧快照: %s', exc)
+            finally:
+                with _OPTIONS_CACHE_LOCK:
+                    _OPTIONS_CACHE['refreshing'] = False
+
+        thread = threading.Thread(
+            target=_worker, name='algorithm-options-refresh', daemon=True)
+        thread.start()
+
+    def get_algorithm_options(self) -> Dict[str, Any]:
+        """获取算法选项（下拉框用）。
+
+        短 TTL 进程内缓存（默认 30s；上游 algorithm_service 的增删改无主动
+        失效，最长约 30s 后生效）：
+        - 命中：直接返回拷贝，零跨服务调用；
+        - 已过期但有旧快照：立即返回旧快照，同时至多一个后台线程回源
+          （stale-while-revalidate；上游慢/抖动不阻塞请求线程）；
+        - 冷启动无快照：同步回源一次，其余并发等待后命中缓存。
+        上游失败不覆盖既有快照（无旧快照时返回失败，由调用方容忍）。
+        """
+        try:
+            ttl = _algorithm_options_ttl_seconds()
+            if ttl > 0:
+                now = time.monotonic()
+                with _OPTIONS_CACHE_LOCK:
+                    data = _OPTIONS_CACHE['data']
+                    if data is not None:
+                        if _OPTIONS_CACHE['expires_at'] > now:
+                            return {'success': True, 'message': '',
+                                    'data': copy.deepcopy(data)}
+                        if not _OPTIONS_CACHE['refreshing']:
+                            _OPTIONS_CACHE['refreshing'] = True
+                            self._schedule_algorithm_options_refresh(ttl)
+                        return {'success': True, 'message': '',
+                                'data': copy.deepcopy(data)}
+                    # 冷启动：持锁同步回源（并发请求等待后命中缓存）
+                    data = self._refresh_algorithm_options_cache(ttl)
+                    return {'success': True, 'message': '',
+                            'data': copy.deepcopy(data)}
+
+            algorithms = self.repo.list_online_algorithm_definitions()
             return {
                 'success': True,
                 'message': '',
-                'data': {
-                    'algorithms': [
-                        {
-                            'value': a.type,
-                            'name': a.name,
-                            'group_id': a.group_id,
-                            'group_name': a.group_name,
-                            'icon': a.icon
-                        }
-                        for a in algorithms
-                    ]
-                },
+                'data': self._build_algorithm_options_data(algorithms),
             }
         except Exception as e:
             logger.error(f"获取算法选项失败: {e}")

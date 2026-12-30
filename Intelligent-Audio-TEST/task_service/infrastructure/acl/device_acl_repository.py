@@ -25,26 +25,40 @@ class DeviceAclRepository:
     def get_device_statuses(self, device_ids: List[int]) -> List[dict]:
         """批量查询设备状态。
 
-        封装 device_service.DeviceConfigService.GetDeviceStatuses RPC，
-        返回 [{'id', 'name', 'status', ...}, ...]；失败返回空列表。
+        Perf：`GetDeviceStatuses` 底层只是 `devices` 表窄字段查询，task 列表每次
+        请求跨服务 RPC 一次（实测 9~150ms，且占用 device_service 线程池）。所有
+        服务共用同一 Postgres 库，改共享库只读投影一次 IN 查询（口径同源实现：
+        `deleted = FALSE`），返回 [{'id', 'name', 'status', 'last_online_at'}, ...]；
+        失败返回空列表（与旧实现降级口径一致）。
         """
         if not device_ids:
             return []
-        from shared.clients.grpc_clients import get_device_config_service_stub
-        from shared.proto import device_service_pb2 as e2e_pb
-        try:
-            stub = get_device_config_service_stub()
-            resp = stub.GetDeviceStatuses(e2e_pb.GetDeviceStatusesRequest(
-                data=json.dumps({"ids": list(device_ids)}),
-            ))
-            if not resp.success:
-                _logger.warning("GetDeviceStatuses gRPC 失败: %s", resp.message)
-                return []
-            payload = _loads(resp.data, {}) or {}
-            return payload.get('items', []) if isinstance(payload, dict) else (payload if isinstance(payload, list) else [])
-        except Exception as e:
-            _logger.warning("GetDeviceStatuses gRPC 异常: %s", e)
+        int_ids = []
+        for raw in device_ids:
+            try:
+                int_ids.append(int(raw))
+            except (TypeError, ValueError):
+                continue
+        if not int_ids:
             return []
+        from shared.models.database import get_db_session
+        from task_service.infrastructure.acl._read_projection import fetch_rows
+        rows = fetch_rows(
+            get_db_session(),
+            'SELECT id, name, status, last_online_at FROM devices '
+            'WHERE id IN :ids AND deleted = FALSE',
+            int_ids,
+        )
+        return [
+            {
+                'id': int(r[0]),
+                'name': r[1],
+                'status': r[2],
+                'last_online_at': (
+                    r[3].isoformat() if r[3] is not None else None),
+            }
+            for r in rows
+        ]
 
     def get_device(self, device_id: int) -> dict:
         """查询单个设备详情（含 serial_number）。

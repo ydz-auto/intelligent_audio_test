@@ -188,19 +188,27 @@ class ApiTestAclRepository:
     def fetch_api_list(self, api_ids: List) -> list:
         """批量获取 API 列表（含 id/name/status）。
 
-        封装 api_test_service.APITestService.GetAPIConfig 逐个查询，
-        失败时返回空列表。
+        Perf：原实现逐 id 调 `GetAPIConfig`（一页任务 N 次串行 RPC，且每次
+        打满 task_service gRPC 线程池），改为共享库窄字段只读投影一次 IN 查询
+        （口径同 `GetAPIConfig` / `fetch_api_summaries`：`apis.deleted = FALSE`）。
+        失败按空结果降级（与旧实现一致）。
         """
         if not api_ids:
             return []
+        summaries = self.fetch_api_summaries(api_ids)
+        if not summaries:
+            return []
         result = []
-        for api_id in api_ids:
-            api_data = self.get_api_config(api_id)
-            if isinstance(api_data, dict):
+        for raw_id in api_ids:
+            try:
+                item = summaries.get(int(raw_id))
+            except (TypeError, ValueError):
+                continue
+            if item:
                 result.append({
-                    'id': api_data.get('id'),
-                    'name': api_data.get('name'),
-                    'status': api_data.get('status'),
+                    'id': item.get('id'),
+                    'name': item.get('name'),
+                    'status': item.get('status'),
                 })
         return result
 

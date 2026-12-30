@@ -121,6 +121,46 @@ class Config(BaseConfig):
     AUTH_PERMISSION_RPC_TIMEOUT_SECONDS = int(os.environ.get(
         'AUTH_PERMISSION_RPC_TIMEOUT_SECONDS', '3'))
 
+    # ===== 通用接口限流（令牌桶，见 api_gateway/rate_limit.py）=====
+    # 默认开启；压测/排障可用 RATE_LIMIT_ENABLED=false 整体关闭。
+    RATE_LIMIT_ENABLED = os.environ.get(
+        'RATE_LIMIT_ENABLED', 'true').strip().lower() in (
+        '1', 'true', 'yes', 'on')
+    # 身份桶（Bearer token 哈希；匿名回退 IP）默认阈值：N req/s + 突发容量
+    RATE_LIMIT_DEFAULT_RATE = float(os.environ.get(
+        'RATE_LIMIT_DEFAULT_RATE', '50'))
+    RATE_LIMIT_DEFAULT_BURST = int(os.environ.get(
+        'RATE_LIMIT_DEFAULT_BURST', '100'))
+    # 客户端 IP 聚合桶阈值（防同一来源换 token 绕过）
+    RATE_LIMIT_IP_RATE = float(os.environ.get(
+        'RATE_LIMIT_IP_RATE', '150'))
+    RATE_LIMIT_IP_BURST = int(os.environ.get(
+        'RATE_LIMIT_IP_BURST', '300'))
+    # 豁免路径（逗号分隔；空 = 使用代码内默认集合：health/docs/认证入口等）。
+    # 注意：非空自定义值会整体替换默认豁免集（不是追加），需要保留默认项时请
+    # 把完整列表一并写入。
+    RATE_LIMIT_EXEMPT_PREFIXES = tuple(
+        p.strip() for p in os.environ.get(
+            'RATE_LIMIT_EXEMPT_PREFIXES', '').split(',') if p.strip()
+    ) or (
+        '/health', '/docs', '/openapi.json', '/redoc', '/socket.io',
+        '/api/v1/auth/login', '/api/v1/auth/register', '/api/v1/auth/refresh',
+        '/api/v1/auth/encryption-key', '/api/v1/auth/mode',
+        '/api/v1/auth/callback', '/api/v1/sse',
+    )
+    # 接口分组规则（JSON 数组：[{"method":"GET","prefix":"/api/v1/reports","rate":20,"burst":40}]）
+    RATE_LIMIT_RULES = ()
+    # 反代场景按 X-Forwarded-For 首跳取客户端 IP（默认关，防伪造）
+    RATE_LIMIT_TRUST_FORWARDED_FOR = os.environ.get(
+        'RATE_LIMIT_TRUST_FORWARDED_FOR', 'false').strip().lower() in (
+        '1', 'true', 'yes', 'on')
+    # 是否读取系统选项 security.rate_limit（库内关闭即整体放行）
+    RATE_LIMIT_HONOR_SYSTEM_OPTION = os.environ.get(
+        'RATE_LIMIT_HONOR_SYSTEM_OPTION', 'true').strip().lower() in (
+        '1', 'true', 'yes', 'on')
+    RATE_LIMIT_SYSTEM_OPTION_TTL_SECONDS = float(os.environ.get(
+        'RATE_LIMIT_SYSTEM_OPTION_TTL_SECONDS', '10'))
+
     # 开发模式 - 本地 OAuth
     DEV_OAUTH_CLIENT_ID = os.environ.get('DEV_OAUTH_CLIENT_ID', 'local_dev_client')
     DEV_OAUTH_CLIENT_SECRET = os.environ.get('DEV_OAUTH_CLIENT_SECRET', 'local_dev_secret')

@@ -953,6 +953,9 @@ service TaskDataService {
   rpc GetTaskCaseByIds(GetTaskCaseByIdsRequest) returns (TaskDataResponse);
   // 按 task_id 读取 Task 详情
   rpc GetTaskById(GetTaskByIdRequest) returns (TaskDataResponse);
+  // 按 task_id 列表批量读取 Task 详情（Perf：报告列表补 task_name 等整页批量
+  // 取数，替代逐条 GetTaskById 的 N+1；缺失 id 跳过不报错）
+  rpc GetTasksByIds(GetTasksByIdsRequest) returns (TaskDataResponse);
   // 按 task_id 读取关联设备
   rpc GetTaskDevices(GetTaskDevicesRequest) returns (TaskDataResponse);
   // 按 task_id 读取关联 API
@@ -1035,6 +1038,9 @@ message GetTaskCaseByIdsRequest {
 }
 message GetTaskByIdRequest {
   int32 task_id = 1;
+}
+message GetTasksByIdsRequest {
+  repeated int32 task_ids = 1;
 }
 message GetTaskDevicesRequest {
   int32 task_id = 1;
