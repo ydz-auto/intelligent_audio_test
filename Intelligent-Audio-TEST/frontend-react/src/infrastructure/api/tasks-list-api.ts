@@ -107,6 +107,8 @@ export async function fetchPublishedTaskList(
     startDate?: string
     endDate?: string
     algorithmType?: string | null
+    /** 中止信号（Tab/筛选快速切换时取消旧请求，避免旧响应回写最终态） */
+    signal?: AbortSignal
   } = {}
 ): Promise<{ items: PublishedTaskItem[]; total: number }> {
   const params: Record<string, unknown> = {
@@ -123,7 +125,7 @@ export async function fetchPublishedTaskList(
     'GET',
     '/published-tasks',
     undefined,
-    { params }
+    { params, signal: query.signal }
   )
   return toPublishedTaskListPage(dto)
 }

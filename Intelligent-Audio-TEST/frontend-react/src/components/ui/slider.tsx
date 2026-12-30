@@ -26,6 +26,7 @@ function Slider({
   value,
   min = 0,
   max = 100,
+  'aria-label': ariaLabel,
   ...props
 }: SliderPrimitive.Root.Props) {
   const _values = Array.isArray(value)
@@ -33,6 +34,15 @@ function Slider({
     : Array.isArray(defaultValue)
       ? defaultValue
       : [min, max]
+  const thumbCount = _values.length
+  // Base UI 的 aria-label 只落在 Root 容器上，真正 role=slider 的是 Thumb 内的
+  // input[type=range]；这里把标签透传给每个拇指（多值滑块按索引区分）。
+  const getThumbAriaLabel = (index: number): string => {
+    if (typeof ariaLabel === 'string' && ariaLabel) {
+      return thumbCount > 1 ? `${ariaLabel} ${index + 1}` : ariaLabel
+    }
+    return thumbCount > 1 ? `滑块 ${index + 1}` : '滑块'
+  }
 
   return (
     <SliderPrimitive.Root
@@ -55,10 +65,11 @@ function Slider({
             className='bg-primary select-none data-horizontal:h-full data-vertical:w-full'
           />
         </SliderPrimitive.Track>
-        {Array.from({ length: _values.length }, (_, index) => (
+        {Array.from({ length: thumbCount }, (_, index) => (
           <SliderPrimitive.Thumb
             data-slot='slider-thumb'
             key={index}
+            getAriaLabel={() => getThumbAriaLabel(index)}
             className='border-ring ring-ring/50 relative block size-3 shrink-0 rounded-full border bg-white transition-[color,box-shadow] select-none after:absolute after:-inset-2 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:ring-3 disabled:pointer-events-none disabled:opacity-50'
           />
         ))}

@@ -11,7 +11,13 @@ import { request } from '@/infrastructure/api/client'
  * INT-1032 返修：原实现直通 raw snake_case 致工作台消费端
  * （summary.recentTasks/topGroups 等 camelCase 访问）崩溃——改用 adapter 归一。
  */
-export async function fetchHomeStatsSummary(): Promise<HomeStatsSummary> {
-  const dto = await request<HomeStatsSummaryDto>('GET', '/home/stats/summary')
+export async function fetchHomeStatsSummary(options: {
+  signal?: AbortSignal
+} = {}): Promise<HomeStatsSummary> {
+  const dto = options.signal
+    ? await request<HomeStatsSummaryDto>('GET', '/home/stats/summary', undefined, {
+        signal: options.signal,
+      })
+    : await request<HomeStatsSummaryDto>('GET', '/home/stats/summary')
   return toHomeStatsSummary(dto)
 }

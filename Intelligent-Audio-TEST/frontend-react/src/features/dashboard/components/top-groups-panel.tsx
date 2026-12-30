@@ -18,7 +18,8 @@ export function TopGroupsPanel() {
 
   const groups = summaryQuery.data?.topGroups ?? []
   const loading = summaryQuery.isLoading
-  const empty = !loading && groups.length === 0
+  const error = summaryQuery.isError
+  const empty = !loading && !error && groups.length === 0
   const maxCount = Math.max(...groups.map((group) => group.caseCount), 0)
   const canOpenGroup = hasPermission('testcase:read')
 
@@ -34,6 +35,12 @@ export function TopGroupsPanel() {
       }
       description='按用例数量排序的前 5 个分组'
       loading={loading}
+      error={error}
+      errorContent={
+        <div className='text-muted-foreground flex h-72 items-center justify-center text-sm'>
+          统计暂不可用
+        </div>
+      }
       empty={empty}
       emptyMessage='在用例管理中创建分组后，这里会显示排行'
       height='h-72'
@@ -53,7 +60,7 @@ export function TopGroupsPanel() {
                 <Link
                   to='/testcases'
                   // TODO(API 接线): ?group={id} 查询参数随 INT-356 用例页路由落定后接线
-                  className='text-foreground min-w-0 flex-1 truncate text-sm font-medium transition-colors hover:underline'
+                  className='text-foreground min-w-0 flex-1 truncate text-sm font-medium transition-colors hover:underline max-md:inline-flex max-md:min-h-11 max-md:min-w-11 max-md:items-center'
                 >
                   {group.name}
                 </Link>

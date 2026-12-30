@@ -11,6 +11,7 @@ import { useTaskDomainStats } from '@/application/dashboard/use-task-domain-stat
 import type { TrendGranularity } from '@/application/dashboard/use-task-domain-stats'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { DashboardQueryError } from '@/features/dashboard/components/dashboard-query-error'
 import { useThemeRadiusPx } from '@/features/dashboard/lib/vchart'
 import {
   GRANULARITY_OPTIONS,
@@ -57,6 +58,7 @@ function ChartCardShell(props: {
   title: string
   actions?: ReactNode
   loading: boolean
+  error?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -76,6 +78,8 @@ function ChartCardShell(props: {
         <div className='p-3 sm:p-5'>
           <Skeleton className='h-[300px] w-full sm:h-96' />
         </div>
+      ) : props.error != null ? (
+        <div className='p-3 sm:p-4'>{props.error}</div>
       ) : (
         props.children
       )}
@@ -88,6 +92,31 @@ export function TaskCharts() {
   const [granularity, setGranularity] = useState<TrendGranularity>('day')
   const statsQuery = useTaskDomainStats(granularity)
   const chartRadius = useThemeRadiusPx()
+  const queryError = statsQuery.isError
+    ? (statsQuery.error ?? new Error('统计加载失败'))
+    : undefined
+  const retrying = statsQuery.isError && statsQuery.isFetching
+  const handleRetry = () => {
+    void statsQuery.refetch()
+  }
+  // 默认日粒度与平台概览共用同一 queryKey，429/错误提示与重试统一由概览卡横幅承接；
+  // 其他粒度失败时图表区自带限流/错误提示与重试（仍保留粒度切换入口）。
+  const errorPlaceholder = (
+    <p className='text-muted-foreground py-6 text-center text-sm'>
+      任务统计暂不可用
+    </p>
+  )
+  const primaryError = statsQuery.isError
+    ? granularity === 'day'
+      ? errorPlaceholder
+      : (
+          <DashboardQueryError
+            error={queryError}
+            onRetry={handleRetry}
+            retrying={retrying}
+          />
+        )
+    : undefined
 
   return (
     <section className='flex flex-col gap-4'>
@@ -103,6 +132,7 @@ export function TaskCharts() {
         icon={<ChartNoAxesCombined />}
         title='任务完成趋势'
         loading={statsQuery.isLoading}
+        error={primaryError}
         actions={
           <>
             <SegmentedButtonGroup
@@ -135,6 +165,7 @@ export function TaskCharts() {
         icon={<Activity />}
         title='任务状态分布'
         loading={statsQuery.isLoading}
+        error={statsQuery.isError ? errorPlaceholder : undefined}
       >
         <div className='h-[300px] p-1.5 sm:h-96 sm:p-2'>
           <LazyChartCanvas

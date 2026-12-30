@@ -8,7 +8,7 @@ import { fetchHomeStatsSummary } from '@/infrastructure/api/home-api'
 export function useDashboardSummary() {
   return useQuery({
     queryKey: ['home', 'stats-summary'],
-    queryFn: fetchHomeStatsSummary,
+    queryFn: ({ signal }) => fetchHomeStatsSummary({ signal }),
     staleTime: 30_000,
   })
 }

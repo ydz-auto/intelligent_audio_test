@@ -206,6 +206,7 @@ export function DimensionTable({
                   <td className='px-3 py-2'>
                     <WeightCell
                       value={dimension.weight ?? WEIGHT_MIN}
+                      label={dimension.name}
                       disabled={!canManage}
                       pending={weightPendingIds.has(dimension.id)}
                       onCommit={(weight) =>
@@ -412,11 +413,13 @@ function ActionButton({
  */
 function WeightCell({
   value,
+  label,
   disabled,
   pending,
   onCommit,
 }: {
   value: number
+  label: string
   disabled?: boolean
   pending: boolean
   onCommit: (weight: number) => void
@@ -447,7 +450,7 @@ function WeightCell({
         onValueChange={(next) => setDraft(toNumber(next))}
         onValueCommitted={(next) => handleCommit(toNumber(next))}
         className='w-24'
-        aria-label={`权重 ${value}`}
+        aria-label={`权重：${label}`}
       />
       <span className='tabular-nums'>{draft}</span>
       {pending && <Spinner className='size-3.5' />}

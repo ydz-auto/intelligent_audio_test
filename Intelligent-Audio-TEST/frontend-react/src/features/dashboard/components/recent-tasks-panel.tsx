@@ -26,7 +26,8 @@ export function RecentTasksPanel() {
 
   const tasks = summaryQuery.data?.recentTasks ?? []
   const loading = summaryQuery.isLoading
-  const empty = !loading && tasks.length === 0
+  const error = summaryQuery.isError
+  const empty = !loading && !error && tasks.length === 0
 
   return (
     <PanelWrapper
@@ -40,6 +41,12 @@ export function RecentTasksPanel() {
       }
       description='最新创建的 5 个任务'
       loading={loading}
+      error={error}
+      errorContent={
+        <div className='text-muted-foreground flex h-72 items-center justify-center text-sm'>
+          统计暂不可用
+        </div>
+      }
       empty={empty}
       emptyMessage='发起第一次测试后，最近任务会显示在这里'
       height='h-72'
@@ -49,7 +56,7 @@ export function RecentTasksPanel() {
           {hasPermission('task:read') && (
             <Link
               to='/tasks'
-              className='text-muted-foreground hover:text-foreground text-xs font-medium transition-colors'
+              className='text-muted-foreground hover:text-foreground text-xs font-medium transition-colors max-md:inline-flex max-md:min-h-11 max-md:min-w-11 max-md:items-center'
             >
               查看全部
             </Link>

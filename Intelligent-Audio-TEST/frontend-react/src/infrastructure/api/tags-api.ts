@@ -48,8 +48,12 @@ export async function fetchTags(): Promise<TagItem[]> {
 
 /** 标签按分类分组（GET /tags/by-category；INT-487 口径——报告筛选 taxonomy 阶梯② 兜底数据源，
  *  返回分类→标签组，category=null 组即「未分类」） */
-export async function fetchTagsByCategory(): Promise<TagCategoryGroup[]> {
-  const dto = await apiClient.get<TagByCategoryListDataDto>('/tags/by-category')
+export async function fetchTagsByCategory(options: {
+  signal?: AbortSignal
+} = {}): Promise<TagCategoryGroup[]> {
+  const dto = await apiClient.get<TagByCategoryListDataDto>('/tags/by-category', {
+    signal: options.signal,
+  })
   return (dto.items ?? []).map(toTagCategoryGroup)
 }
 
@@ -57,13 +61,17 @@ export async function fetchTagsByCategory(): Promise<TagCategoryGroup[]> {
  * 标签名列表（GET /tags/names；keyword 服务端过滤）——用例表单标签 Combobox 建议下拉
  * 与「已有标签」搜索共用（11_用例域.md §5.1 / §4.3 `['tags','names']`，INT-1591）。
  */
-export async function fetchTagNames(keyword?: string): Promise<string[]> {
+export async function fetchTagNames(
+  keyword?: string,
+  options: { signal?: AbortSignal } = {}
+): Promise<string[]> {
   const dto = await apiClient.get<TagNameListDataDto>('/tags/names', {
     params: {
       page: 1,
       per_page: TAG_LIST_PAGE_SIZE,
       keyword: keyword?.trim() || undefined,
     },
+    signal: options.signal,
   })
   return dto.items ?? []
 }

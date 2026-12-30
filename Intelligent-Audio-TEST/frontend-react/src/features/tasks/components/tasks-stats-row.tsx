@@ -17,7 +17,7 @@ export function TasksStatsRow() {
   const canRead = hasPermission('task:read')
   const statsQuery = useQuery({
     queryKey: ['tasks', 'stats', 'day'],
-    queryFn: () => fetchTaskDomainStats('day'),
+    queryFn: ({ signal }) => fetchTaskDomainStats('day', { signal }),
     staleTime: 30_000,
     enabled: canRead,
   })

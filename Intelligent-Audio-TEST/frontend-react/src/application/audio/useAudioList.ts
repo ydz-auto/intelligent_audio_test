@@ -77,7 +77,7 @@ export function useAudioList(options: AudioListQueryOptions = {}) {
         algorithmType: options.algorithmType || undefined,
       },
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       fetchAudios({
         page,
         perPage,
@@ -89,6 +89,7 @@ export function useAudioList(options: AudioListQueryOptions = {}) {
         tags,
         visibility: options.visibility ?? undefined,
         algorithmType: options.algorithmType || undefined,
+        signal,
       }),
     enabled: options.enabled,
     staleTime: 30_000,
@@ -100,7 +101,7 @@ export function useAudioList(options: AudioListQueryOptions = {}) {
 export function useAudioTags() {
   return useQuery({
     queryKey: ['audio-tags'],
-    queryFn: fetchAudioTags,
+    queryFn: ({ signal }) => fetchAudioTags({ signal }),
     staleTime: 5 * 60_000,
   })
 }
@@ -110,7 +111,7 @@ export function useAudioTags() {
 export function useAudioTagGroups(enabled = true) {
   return useQuery({
     queryKey: ['tags', 'by-category'],
-    queryFn: fetchTagsByCategory,
+    queryFn: ({ signal }) => fetchTagsByCategory({ signal }),
     staleTime: 5 * 60_000,
     enabled,
   })
@@ -122,7 +123,7 @@ export function useAudioTagGroups(enabled = true) {
 export function useFolderTree(enabled = false) {
   return useQuery({
     queryKey: ['audio-folder-tree'],
-    queryFn: fetchFolderTree,
+    queryFn: ({ signal }) => fetchFolderTree({ signal }),
     staleTime: 5 * 60_000,
     enabled,
   })

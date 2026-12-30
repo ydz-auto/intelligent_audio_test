@@ -944,3 +944,120 @@ For commercial licensing, please contact support@quantumnous.com
     animation: none;
   }
 }
+
+/* ── 移动端触控热区（≥44×44，WCAG 2.5.5 / 设计规范移动端目标尺寸） ─────────────
+ * 桌面端视觉不变；仅在 <768px 视口统一抬升可点击控件的最小热区。
+ * 复选框/开关/滑块拇指的视觉本体在各自规则内用伪元素保原尺寸，只放大命中区域。 */
+@media screen and (max-width: 767px) {
+  :is(
+    button,
+    [role='button'],
+    [role='tab'],
+    [role='checkbox'],
+    [role='switch'],
+    [role='slider'],
+    [role='combobox'],
+    [role='option'],
+    [role='menuitem'],
+    [role='menuitemcheckbox'],
+    [role='menuitemradio'],
+    [role='radio'],
+    a[href],
+    select,
+    input:not([type='hidden']):not([type='range']):not([type='file']):not([type='checkbox']):not([type='radio']),
+    textarea,
+    [data-slot='select-trigger']
+  ) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* 面包屑文字链接改为行内弹性盒，让 min-height 生效且不破坏页头排版 */
+  nav[aria-label='面包屑'] a[href] {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* 复选框：44×44 透明命中盒 + 16px 视觉方框（伪元素绘制，勾选态同步着色） */
+  [data-slot='checkbox'] {
+    min-height: 44px;
+    min-width: 44px;
+    border-color: transparent;
+    background-color: transparent;
+  }
+  [data-slot='checkbox']::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--input);
+    border-radius: 4px;
+    background-color: var(--background);
+  }
+  [data-slot='checkbox'][data-checked]::before {
+    border-color: var(--primary);
+    background-color: var(--primary);
+  }
+
+  /* 开关：44×44 透明命中盒 + 居中 32×18.4 轨道（伪元素），滑块偏移按视觉轨道居中 */
+  [data-slot='switch'] {
+    min-height: 44px;
+    min-width: 44px;
+    justify-content: center;
+    border-color: transparent;
+    background-color: transparent;
+  }
+  [data-slot='switch']::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 32px;
+    height: 18.4px;
+    border-radius: 9999px;
+    background-color: var(--input);
+    transform: translate(-50%, -50%);
+  }
+  [data-slot='switch'][data-checked]::before {
+    background-color: var(--primary);
+  }
+  [data-slot='switch'][data-size='sm']::before {
+    width: 24px;
+    height: 14px;
+  }
+  [data-slot='switch'] [data-slot='switch-thumb'] {
+    position: relative;
+    z-index: 1;
+    translate: -7px 0;
+  }
+  [data-slot='switch'][data-checked] [data-slot='switch-thumb'] {
+    translate: 7px 0;
+  }
+  [data-slot='switch'][data-size='sm'] [data-slot='switch-thumb'] {
+    translate: -5px 0;
+  }
+  [data-slot='switch'][data-size='sm'][data-checked] [data-slot='switch-thumb'] {
+    translate: 5px 0;
+  }
+
+  /* 滑块拇指：44×44 透明命中盒 + 居中 12px 视觉圆点 */
+  [data-slot='slider-thumb'] {
+    min-height: 44px;
+    min-width: 44px;
+    border-color: transparent;
+    background-color: transparent;
+  }
+  [data-slot='slider-thumb']::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 12px;
+    height: 12px;
+    border: 1px solid var(--ring);
+    border-radius: 9999px;
+    background-color: #fff;
+  }
+}

@@ -41,18 +41,23 @@ import type { EvaluationDimensionItem } from '@/domain/models/evaluationDimensio
 
 /** 维度选项（facet singleSelect；仅主维度，子维度折叠进主维度 Popover 内滚动） */
 export async function fetchDimensionOptions(
-  algorithmType?: string
+  algorithmType?: string,
+  options: { signal?: AbortSignal } = {}
 ): Promise<EvaluationDimensionItem[]> {
   const dto = await request<DimensionOptionsDataDto>('GET', '/evaluation/dimensions/options', undefined, {
     params: { algorithm_type: algorithmType || '' },
+    signal: options.signal,
   })
   return toDimensionOptionsList(dto)
 }
 
 /** 评估维度全量（列表/分组双视图；主/子同屏聚合，前端过滤分页；per_page=200 覆盖现有维度规模） */
-export async function fetchEvaluationDimensions(): Promise<Dimension[]> {
+export async function fetchEvaluationDimensions(options: {
+  signal?: AbortSignal
+} = {}): Promise<Dimension[]> {
   const dto = await request<DimensionListDataDto>('GET', '/evaluation/dimensions', undefined, {
     params: { per_page: 200 },
+    signal: options.signal,
   })
   return (dto?.items ?? []).map(toDimension)
 }
@@ -63,12 +68,14 @@ export async function fetchEvaluationDimensions(): Promise<Dimension[]> {
  * 该派生布尔只在 `GET /evaluation/dimensions/options` 下发（真实库 63 条中 30 条为 true），
  * 故维度云的音乐图标须由本函数取值后按 id 合并进 Dimension。
  */
-export async function fetchDimensionAudioFlags(): Promise<Map<number, boolean>> {
+export async function fetchDimensionAudioFlags(options: {
+  signal?: AbortSignal
+} = {}): Promise<Map<number, boolean>> {
   const dto = await request<DimensionOptionsDataDto>(
     'GET',
     '/evaluation/dimensions/options',
     undefined,
-    { params: { algorithm_type: '' } }
+    { params: { algorithm_type: '' }, signal: options.signal }
   )
   const flags = new Map<number, boolean>()
   for (const item of dto?.dimensions ?? []) {
@@ -86,20 +93,27 @@ export async function fetchEvaluationDimensionDetail(
 }
 
 /** 评估分类（分类 facet + 分组视图组头 + 分类表单） */
-export async function fetchEvaluationCategories(): Promise<EvaluationCategory[]> {
+export async function fetchEvaluationCategories(options: {
+  signal?: AbortSignal
+} = {}): Promise<EvaluationCategory[]> {
   const dto = await request<CategoryListDataDto>('GET', '/evaluation/categories', undefined, {
     params: { per_page: 100 },
+    signal: options.signal,
   })
   return (dto?.items ?? []).map(toEvaluationCategory)
 }
 
 /** 算法选项（关联算法 facet singleSelect + 维度表单关联算法 Combobox；algorithm:read） */
-export async function fetchAlgorithmOptions(): Promise<
+export async function fetchAlgorithmOptions(options: {
+  signal?: AbortSignal
+} = {}): Promise<
   Array<{ value: string; label: string }>
 > {
   const dto = await request<{ algorithms: Array<{ value: string; name: string }> }>(
     'GET',
-    '/algorithm/options'
+    '/algorithm/options',
+    undefined,
+    { signal: options.signal }
   )
   return toAlgorithmOptionsList(dto)
 }
@@ -119,11 +133,14 @@ export interface DimensionAlgorithmLink {
  * 评估维度页据此按算法批量补齐「关联算法」列与筛选（INT-2252）。
  */
 export async function fetchAlgorithmDimensionLinks(
-  algorithmType: string
+  algorithmType: string,
+  options: { signal?: AbortSignal } = {}
 ): Promise<DimensionAlgorithmLink[]> {
   const dto = await request<AlgorithmDimensionsDataDto>(
     'GET',
-    `/algorithm/dimensions/${encodeURIComponent(algorithmType)}`
+    `/algorithm/dimensions/${encodeURIComponent(algorithmType)}`,
+    undefined,
+    { signal: options.signal }
   )
   return (dto?.dimensions ?? []).map((d) => ({
     dimensionId: Number(d.id),

@@ -224,8 +224,8 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
   // query 提供（per_page=1 取 total，staleTime 与列表 query 对齐）。
   const publishedCountQuery = useQuery({
     queryKey: ['tasks', 'count', 'published', algorithmType],
-    queryFn: async () =>
-      (await fetchPublishedTaskList({ perPage: 1, algorithmType })).total,
+    queryFn: async ({ signal }) =>
+      (await fetchPublishedTaskList({ perPage: 1, algorithmType, signal })).total,
     enabled: hasPermission('published_task:read'),
     staleTime: 15_000,
   })
@@ -250,7 +250,7 @@ export function TasksPage({ tab }: { tab: TasksTabKey }) {
   /** 标签 facet 数据源：全量标签名（GET /tags/names）+ 本页任务标签兜底 */
   const tagNamesQuery = useQuery({
     queryKey: ['tags', 'names', 'task-filter'],
-    queryFn: () => fetchTagNames(),
+    queryFn: ({ signal }) => fetchTagNames(undefined, { signal }),
     enabled: tab === 'daily' && hasPermission('tag:read'),
     staleTime: 30_000,
   })

@@ -11,10 +11,12 @@ import type { TaskDomainStatsDto } from '@/infrastructure/dto/task.dto'
 
 /** GET /api/v1/tasks/stats?granularity=day|week|month|year（任务域全量聚合统计） */
 export async function fetchTaskDomainStats(
-  granularity: TaskDomainStats['granularity']
+  granularity: TaskDomainStats['granularity'],
+  options: { signal?: AbortSignal } = {}
 ): Promise<TaskDomainStats> {
   const dto = await request<TaskDomainStatsDto>('GET', '/tasks/stats', undefined, {
     params: { granularity },
+    signal: options.signal,
   })
   return {
     total: dto.total ?? 0,
