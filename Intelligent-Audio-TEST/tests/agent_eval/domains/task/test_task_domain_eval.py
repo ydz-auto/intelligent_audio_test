@@ -224,6 +224,40 @@ def test_task_list_filter_arrays_are_declared_as_string_arrays():
     }) is None
 
 
+def test_task_list_mcp_schema_and_query_params_include_array_filters():
+    """直接调用 task_list（MCP 长尾工具）也声明 tags/device_ids/case_ids。"""
+    import urllib.parse
+    from api_gateway.schemas.task import TaskListQuery
+
+    tool = mcp_registry.get_tool('task_list')
+    assert tool['method'] == 'GET' and tool['path'] == '/api/v1/tasks'
+    props = tool['inputSchema']['properties']
+    for name in ('tags', 'device_ids', 'case_ids'):
+        assert props[name]['type'] == 'array', name
+        assert props[name]['items'] == {'type': 'string'}, name
+        assert name in tool['query_params'], name
+
+    filters = {'tags', 'device_ids', 'case_ids'}
+    assert filters <= set(intent_tools.TASK_QUERY_PARAMS['list'])
+    assert filters <= set(tool['query_params'])
+
+    args = {
+        'tags': ['远场', '车载'],
+        'device_ids': ['11', '12'],
+        'case_ids': ['case-1'],
+    }
+    path = mcp_registry.build_path(tool, args)
+    parts = urllib.parse.urlsplit(path)
+    assert parts.path == '/api/v1/tasks'
+    parsed = urllib.parse.parse_qs(parts.query)
+    query = TaskListQuery.model_validate({
+        name: parsed[name] for name in ('tags', 'device_ids', 'case_ids')
+    })
+    assert query.tags == ['远场', '车载']
+    assert query.device_ids == ['11', '12']
+    assert query.case_ids == ['case-1']
+
+
 def test_domain_stats_granularity_matches_gateway_schema():
     from api_gateway.schemas.task import TaskDomainStatsQuery
 
