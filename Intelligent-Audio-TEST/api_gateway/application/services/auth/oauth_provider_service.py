@@ -226,6 +226,8 @@ class OAuthProviderService:
         if config is None:
             raise OAuthProviderError(f'OAuth 提供方不存在或未启用: {slug}')
         OAuthProviderService._verify_state(state, slug, intent=intent)
+        # SEC-03：state 一次性消费（校验通过后原子标记已用，重放直接拒绝）
+        OAuthProviderService._consume_state(state)
 
         token = OAuthProviderService._exchange_token(config, code, redirect_uri)
         userinfo = OAuthProviderService._fetch_userinfo(config, token)
@@ -247,8 +249,11 @@ class OAuthProviderService:
         供回调路由在登录/绑定分支前判定流程意图；无效 state 抛
         OAuthProviderError。历史 state（无 intent 声明）按 login 处理。
         """
-        payload = jwt.decode(state, Config.JWT_SECRET,
-                             algorithms=[Config.JWT_ALGORITHM])
+        try:
+            payload = jwt.decode(state, Config.JWT_SECRET,
+                                 algorithms=[Config.JWT_ALGORITHM])
+        except Exception as e:
+            raise OAuthProviderError(f'state 校验失败: {e}') from e
         if payload.get('purpose') != 'oauth_state':
             raise OAuthProviderError('state 用途不符')
         if payload.get('slug') != slug:
@@ -313,21 +318,34 @@ class OAuthProviderService:
         /.well-known/openid-configuration。discovery 原文整体返回，
         字段提取由前端表单完成（对齐旧库语义）。
         """
-        import httpx
         from api_gateway.utils.error_codes import ErrorCode
         from api_gateway.utils.response import error_response
-        well_known_url = ((body.get('well_known_url')
-                           or body.get('wellKnownUrl')) or '').strip()
-        issuer_url = ((body.get('issuer_url')
-                       or body.get('issuerUrl')) or '').strip()
+        well_known_raw = body.get('well_known_url') or body.get('wellKnownUrl')
+        issuer_raw = body.get('issuer_url') or body.get('issuerUrl')
+        if (well_known_raw is not None and not isinstance(well_known_raw, str)) or (
+                issuer_raw is not None and not isinstance(issuer_raw, str)):
+            return error_response('Discovery URL 必须为字符串',
+                                  code=ErrorCode.INVALID_PARAMS, http_code=400)
+        well_known_url = (well_known_raw or '').strip()
+        issuer_url = (issuer_raw or '').strip()
         if not well_known_url and not issuer_url:
             return error_response('请填写 Discovery URL 或 Issuer URL',
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)
         target_url = well_known_url or (
             issuer_url.rstrip('/') + '/.well-known/openid-configuration')
+        from shared.utils.ssrf_guard import UnsafeURLError, safe_httpx_get
         try:
-            resp = httpx.get(target_url, headers={'Accept': 'application/json'},
-                             timeout=20)
+            resp = safe_httpx_get(
+                target_url, headers={'Accept': 'application/json'}, timeout=20,
+                allow_private=bool(getattr(
+                    Config, 'OAUTH_DISCOVERY_ALLOW_PRIVATE', False)),
+                allowed_hosts=tuple(getattr(
+                    Config, 'OAUTH_DISCOVERY_ALLOWED_HOSTS', ()) or ()),
+            )
+        except UnsafeURLError:
+            return error_response(
+                'Discovery URL 不合法或指向内网/保留地址，已拒绝访问',
+                code=ErrorCode.INVALID_PARAMS, http_code=400)
         except Exception as exc:
             return error_response(f'获取 Discovery 配置失败: {exc}',
                                   code=ErrorCode.OPERATION_FAILED,
@@ -380,6 +398,25 @@ class OAuthProviderService:
         state_intent = payload.get('intent') or 'login'
         if state_intent != intent:
             raise OAuthProviderError('state 流程意图与请求不符')
+
+    @staticmethod
+    def _consume_state(state: str) -> None:
+        """SEC-03：state 一次性消费；已消费/重放抛 OAuthProviderError。"""
+        from api_gateway.infrastructure.token_revocation_store import (
+            consume_oauth_state,
+        )
+        ttl = int(getattr(Config, 'OAUTH_STATE_TTL_SECONDS', 600) or 600)
+        try:
+            payload = jwt.decode(state, Config.JWT_SECRET,
+                                 algorithms=[Config.JWT_ALGORITHM])
+            exp = payload.get('exp')
+            if exp is not None:
+                import time
+                ttl = max(1, int(exp) - int(time.time()))
+        except Exception:
+            pass
+        if not consume_oauth_state(state, ttl):
+            raise OAuthProviderError('state 已使用或已失效，请重新发起授权')
 
     @staticmethod
     def _exchange_token(config: Dict, code: str, redirect_uri: str) -> str:

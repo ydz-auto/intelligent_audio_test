@@ -186,7 +186,11 @@ class AuthService:
             return error_response(
                 f'不可修改字段: {", ".join(sorted(unknown))}（仅支持 email）',
                 code=ErrorCode.INVALID_PARAMS, http_code=400)
-        email = (body.get('email') or '').strip()
+        email_raw = body.get('email')
+        if email_raw is not None and not isinstance(email_raw, str):
+            return error_response('email 必须为字符串',
+                                  code=ErrorCode.INVALID_PARAMS, http_code=400)
+        email = (email_raw or '').strip()
         if email and not _is_valid_email(email):
             return error_response('邮箱格式不正确',
                                   code=ErrorCode.INVALID_PARAMS, http_code=400)

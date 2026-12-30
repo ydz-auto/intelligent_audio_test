@@ -16,6 +16,12 @@ server {
     root /usr/share/nginx/html;
     index index.html;
 
+    # SEC-10：基础安全响应头（nosniff / 防点击劫持 / Referrer-Policy / CSP）
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob: data: https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'" always;
+
     # INT-2067：api_gateway 容器被 recreate 后 IP 漂移，nginx 启动期只解析一次 upstream 主机名并
     #   缓存 IP，后续仍连旧 IP → 15173/16173 全 /api 502（需重启演示前端才恢复）。
     #   改为 Docker 内嵌 DNS(127.0.0.11) 动态解析：resolver + 变量 proxy_pass 让 nginx 每 30s
@@ -53,23 +59,39 @@ server {
     location ^~ ${BASE_PATH}/static/ {
         try_files $uri @immutable_404;
         add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob: data: https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'" always;
         access_log off;
     }
 
     location ^~ ${BASE_PATH}/assets/ {
         try_files $uri @immutable_404;
         add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob: data: https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'" always;
         access_log off;
     }
 
     location @immutable_404 {
         add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob: data: https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'" always;
         return 404;
     }
 
     # 入口 HTML 不缓存（保证发版后被立即拉取）
     location = ${BASE_PATH}/index.html {
         add_header Cache-Control "no-cache, must-revalidate" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob: data: https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'" always;
     }
 
     # 前缀访问不带尾斜杠时补齐（根路径部署时 ^$ 不匹配任何请求）
@@ -81,6 +103,10 @@ server {
     location ${BASE_PATH}/ {
         try_files $uri $uri/ ${BASE_PATH}/index.html;
         add_header Cache-Control "no-cache" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "SAMEORIGIN" always;
+        add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob: data: https: http:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'" always;
     }
 
     # INT-2200：nginx 默认 proxy_read_timeout 60s，用例全量/大范围导出（POST /testcases/export）

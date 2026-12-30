@@ -39,6 +39,27 @@ _AUDIO_EXT_CONTENT_TYPES = {
 }
 
 
+def _is_storage_not_found_error(exc: Exception) -> bool:
+    """判断存储异常是否属于「对象不存在」（SEC-05：应返回 404 而非 500）。"""
+    if isinstance(exc, FileNotFoundError):
+        return True
+    response = getattr(exc, 'response', None)
+    if isinstance(response, dict):
+        meta = response.get('ResponseMetadata') or {}
+        if meta.get('HTTPStatusCode') == 404:
+            return True
+        err = response.get('Error') or {}
+        if str(err.get('Code') or '') in (
+                'NoSuchKey', 'NoSuchBucket', '404', 'NotFound'):
+            return True
+    code = getattr(exc, 'code', None)
+    if str(code) in ('NoSuchKey', '404', 'NotFound'):
+        return True
+    text = str(exc).lower()
+    return ('nosuchkey' in text or 'no such key' in text
+            or 'not found' in text or '404' in text)
+
+
 def _iter_stream(stream, chunk_size: int = 64 * 1024, limit: int | None = None):
     """分块读取可读流（本地文件 / OSS StreamingBody 通用），供流式响应边读边发。
 
@@ -428,6 +449,9 @@ class AudioQueryService:
             except FileNotFoundError:
                 return error_response("音频文件不存在", code=404, http_code=404)
             except Exception as e:
+                if _is_storage_not_found_error(e):
+                    return error_response("音频文件不存在", code=404,
+                                          http_code=404)
                 logger.error("audio download 读取存储失败: %s, key=%s", e, oss_key)
                 return error_response("读取音频失败", code=500, http_code=500)
 

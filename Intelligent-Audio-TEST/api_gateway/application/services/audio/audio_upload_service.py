@@ -235,6 +235,12 @@ class AudioUploadService:
             return error_response(str(e), 503, http_code=503)
         if algo_err:
             return error_response(algo_err, 400)
+        # SEC-07：URL 导入外呼 SSRF 防护（与 audio_service 侧同源校验）
+        from shared.utils.ssrf_guard import UnsafeURLError, validate_public_url
+        try:
+            validate_public_url((validated.url or '').strip())
+        except UnsafeURLError as e:
+            return error_response(f'URL 不合法或指向内网/保留地址: {e}', 400)
         forward_data = dict(data)
         forward_data['algorithm_type'] = algo_type
 

@@ -115,6 +115,24 @@ class RegisterUploadFileRequest(APIModel):
     task_id: str = Field(...)
     files: Optional[List[Dict]] = Field(default_factory=list)
 
+    @field_validator('files', mode='before')
+    @classmethod
+    def _validate_relative_paths(cls, value):
+        """SEC-08：上传文件 relative_path 拒绝绝对路径/盘符/UNC/`..` 穿越。"""
+        if value is None or not isinstance(value, list):
+            return value
+        from shared.utils.path_guard import UnsafePathError, validate_relative_path
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            for key in ('relative_path', 'relativePath'):
+                if key in item and item[key] is not None:
+                    try:
+                        validate_relative_path(item[key])
+                    except UnsafePathError as exc:
+                        raise ValueError(f'文件 {key} 不合法: {exc}') from exc
+        return value
+
 
 class AudioAlgorithmRelationItem(APIModel):
     algorithm_type: str = Field(...)
