@@ -13,6 +13,8 @@
 - 启动/重启/停止编排（直连成功不起隧道、分组独立失败互不短路、媒体/下载失败不拖累
   其他组与数据面判定、停启顺序）；
 - 分组进程管理（start 幂等、stop 按标识精确停止、status 独立、watchdog 只探本组端口）；
+- INT-453 共享库守卫（start/restart 前校验 plan.runtime_values DATABASE_URL，
+  --allow-shared-db / IAT_ALLOW_SHARED_DB / --test-db / IAT_TEST_DB 放行口径）；
 - CLI 贯通（--help、plan/tunnel 子命令）。
 """
 import hashlib
@@ -46,7 +48,7 @@ def _direct_values(**overrides):
         'IAT_CONNECT_MODE': 'direct',
         'IAT_SERVER_HOST': '10.0.0.9',
         'IAT_DEPLOY_SCHEME': 'alpha',
-        'DATABASE_URL': 'postgresql://u:p@127.0.0.1:5432/intelligent_audio_test',
+        'DATABASE_URL': 'postgresql://u:p@127.0.0.1:5432/intelligent_audio_test_test',
         'REDIS_URL': 'redis://127.0.0.1:6379/0',
         'STORAGE_SERVER_FETCH_URL': 'http://127.0.0.1:15000',
         'TASK_SERVICE_GRPC_PORT': '53061',
@@ -1062,6 +1064,127 @@ class TestHealthOutput:
         result = h.probe_endpoints(endpoints, probe=lambda host, port: port == 1)
         assert result.available is False
         assert [e.label for e in result.unreachable] == ['b']
+
+
+# ---------------------------------------------------------------- INT-453 共享库守卫
+
+class TestSharedDbGuard:
+    _SHARED_URL = 'postgresql://u:p@127.0.0.1:5432/intelligent_audio_test'
+    _ISOLATED_URL = 'postgresql://u:p@127.0.0.1:5432/intelligent_audio_test_test'
+
+    @pytest.fixture(autouse=True)
+    def _clean_guard_env(self, monkeypatch):
+        for key in ('POSTGRES_DB', 'DATABASE_URL',
+                    'IAT_TEST_DB', 'IAT_ALLOW_SHARED_DB'):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setattr(h.control, '_dotenv', lambda: {})
+
+    def _remote(self, tmp_path, **overrides):
+        values = _direct_values(DATABASE_URL=self._SHARED_URL, **overrides)
+        return _write_remote_env(tmp_path / 'remote.env', values)
+
+    def test_start_with_shared_db_rejected_before_tunnel_or_host(self, tmp_path):
+        remote = self._remote(tmp_path)
+        args = _parse('start', '--remote-env', str(remote))
+        fake = _FakeControl()
+        tunnel = _TunnelRecorder()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, tunnel_action=tunnel,
+            control_module=fake, printer=output.append, docker_available=False)
+        assert rc == 1
+        assert fake.events == [] and tunnel.calls == []
+        text = '\n'.join(output)
+        assert '[abort] INT-453 启动守卫' in text
+        assert '--test-db' in text and 'intelligent_audio_test_test' in text
+
+    def test_start_with_allow_shared_flag_allowed(self, tmp_path):
+        remote = self._remote(tmp_path)
+        args = _parse('start', '--allow-shared-db', '--remote-env', str(remote))
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+        assert any('[GUARD]' in line for line in output)
+
+    def test_start_with_allow_shared_env_allowed(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('IAT_ALLOW_SHARED_DB', '1')
+        remote = self._remote(tmp_path)
+        args = _parse('start', '--remote-env', str(remote))
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        assert any('[GUARD]' in line for line in output)
+
+    def test_start_with_test_db_flag_switches_plan_database_url(self, tmp_path):
+        remote = self._remote(tmp_path)
+        args = _parse('start', '--test-db', '--remote-env', str(remote))
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        assert fake.REMOTE_VALUES['DATABASE_URL'] == self._ISOLATED_URL
+        assert any('[TEST-DB]' in line for line in output)
+
+    def test_start_with_test_db_env_switches_plan_database_url(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('IAT_TEST_DB', '1')
+        remote = self._remote(tmp_path)
+        args = _parse('start', '--remote-env', str(remote))
+        fake = _FakeControl()
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=lambda _m: None, docker_available=False)
+        assert rc == 0
+        assert fake.REMOTE_VALUES['DATABASE_URL'] == self._ISOLATED_URL
+
+    def test_start_test_db_falls_back_to_repo_dotenv_url(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(h, '_repo_dotenv',
+                            lambda: {'DATABASE_URL': self._SHARED_URL})
+        values = _direct_values()
+        values.pop('DATABASE_URL')
+        remote = _write_remote_env(tmp_path / 'remote.env', values)
+        args = _parse('start', '--test-db', '--remote-env', str(remote))
+        fake = _FakeControl()
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=lambda _m: None, docker_available=False)
+        assert rc == 0
+        assert fake.REMOTE_VALUES['DATABASE_URL'] == self._ISOLATED_URL
+
+    def test_restart_host_with_shared_db_rejected_before_stop(self, tmp_path):
+        remote = self._remote(tmp_path)
+        args = _parse('restart', 'host', '--remote-env', str(remote))
+        fake = _FakeControl()
+        tunnel = _TunnelRecorder()
+        output = []
+        rc = h.cmd_restart(
+            args, probe=_all_open, tunnel_action=tunnel,
+            control_module=fake, printer=output.append, docker_available=False)
+        assert rc == 1
+        assert fake.events == [] and tunnel.calls == []
+        assert any('INT-453 启动守卫' in line for line in output)
+
+    def test_restart_host_with_test_db_allowed(self, tmp_path):
+        remote = self._remote(tmp_path)
+        args = _parse('restart', 'host', '--test-db', '--remote-env', str(remote))
+        fake = _FakeControl()
+        rc = h.cmd_restart(
+            args, probe=_all_open, control_module=fake,
+            printer=lambda _m: None, docker_available=False)
+        assert rc == 0
+        assert fake.REMOTE_VALUES['DATABASE_URL'] == self._ISOLATED_URL
+        assert fake.events == [
+            'stop:e2e', 'stop:audio', 'stop:device',
+            'start:device', 'start:audio', 'start:e2e',
+        ]
 
 
 # ---------------------------------------------------------------- 编排

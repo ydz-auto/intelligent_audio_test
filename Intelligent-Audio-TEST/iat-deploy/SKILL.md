@@ -174,12 +174,22 @@ version: 1.3.0
 
 ```powershell
 # 仓库根；AUTH_MODE 必填（off/dev/prod），否则 run_stack 直接退出
-# 取值以 docker/.env 为准（当前为 dev）；临时切换用进程环境覆盖（进程环境优先）
+# 取值以 docker/.env 为准（当前为 dev）；临时切换用进程环境覆盖（进程环境优先：
+# 进程环境 > docker/.env > 仓库根 .env；--test-db 注入的 POSTGRES_DB 不会被文件覆盖）
 python docker/build_stack.py --check          # 引擎体检，20s 内必回
 python docker/build_stack.py                  # 或只构建变动服务，见 §3.2
-python docker/run_stack.py up --build
+python docker/run_stack.py up --build --test-db         # 隔离测试库（实机回归/验收）
+python docker/run_stack.py up --build --allow-shared-db # 连共享业务库（真实栈预览；默认被守卫拒绝）
 python docker/run_stack.py health             # 13+ 端点：HTTP/gRPC/infra
 ```
+
+- **INT-453 启动守卫**：`docker/run_stack.py up`、`stack.py up/restart` 与
+  `host_onestart.py start/restart` 启动前校验目标库（`POSTGRES_DB` / 宿主
+  `DATABASE_URL`）。目标为共享业务库 `intelligent_audio_test` 且未显式放行时打印
+  `[abort] INT-453 启动守卫…` 并返回非 0（零进程零写入）。放行：`--test-db`（等价
+  `IAT_TEST_DB=1` 或 `POSTGRES_DB=intelligent_audio_test_test`）；真实库栈/走查用
+  `--allow-shared-db`（等价 `IAT_ALLOW_SHARED_DB=1`）。`host_onestart.py` 传
+  `--test-db` 会把 `plan.runtime_values['DATABASE_URL']` 换库名为隔离测试库。
 
 - 网关 `http://localhost:5700/health`；前端 `http://localhost:8080`（容器内 nginx 80，
   反代 `/api`、`/socket.io`）。
@@ -196,7 +206,7 @@ python docker/run_stack.py health             # 13+ 端点：HTTP/gRPC/infra
 ### B. Docker 业务栈 + 宿主三件套（日常联调，硬件必须宿主）
 
 ```powershell
-python stack.py up            # compose up（含数据面 audio_service）+ 宿主 e2e/audio_agent/device
+python stack.py up --test-db  # compose up + 宿主三件套（整栈切隔离测试库；真实库栈用 --allow-shared-db）
 python stack.py status        # 容器 + 宿主服务端口
 python stack.py health        # HTTP /health + gRPC/基础设施 TCP
 python stack.py logs audio    # e2e/audio_agent/device（audio_agent.log / audio_agent_shim.log）
@@ -204,7 +214,9 @@ python stack.py restart host  # 只重启宿主三件套
 python stack.py down          # 停宿主 + compose（保留数据卷）
 
 # 只看宿主三件套的一键入口（直连优先、不通才起对应方案隧道，见 §4.6）：
-python host_onestart.py
+# 共享库默认被 INT-453 拒绝：测试用 --test-db，真实库栈显式 --allow-shared-db
+python host_onestart.py start --test-db
+python host_onestart.py start --allow-shared-db
 ```
 
 - 宿主服务解释器：`D:\00_env\conda_envs\intelligent_audio_test\python.exe`
@@ -568,7 +580,9 @@ pwsh -File ssh_tunnels_local.ps1 stop
 不重启线上、不修改任何隧道脚本。
 
 ```powershell
-python host_onestart.py                      # 默认 = start：直连优先，直连不通才起本方案分组隧道
+python host_onestart.py                      # 默认 = start：直连优先，直连不通才起本方案分组隧道（共享库默认被守卫拒绝）
+python host_onestart.py start --test-db      # 三件套切隔离测试库 intelligent_audio_test_test
+python host_onestart.py start --allow-shared-db   # 显式放行连共享业务库（真实库栈/走查例外）
 python host_onestart.py start --audio-mode shim   # 无声卡环境影子音频（同 stack.py）
 python host_onestart.py plan                 # 只解析并打印连接方案、分组与端点，不启动
 python host_onestart.py status               # 宿主服务 PID/端口 + 各隧道分组状态 + 数据面端点

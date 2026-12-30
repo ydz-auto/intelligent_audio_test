@@ -28,6 +28,8 @@
 用法（仓库根目录，``python host_onestart.py`` 缺省等价 ``start``）：
 
     python host_onestart.py                    # 一键启动（直连优先，失败回退分组隧道）
+    python host_onestart.py start --test-db    # 宿主三件套切隔离测试库（INT-453）
+    python host_onestart.py start --allow-shared-db  # 显式放行连共享业务库（默认拒绝）
     python host_onestart.py start --audio-mode shim
     python host_onestart.py plan               # 只打印选择结果与端点，不启动
     python host_onestart.py status             # 宿主服务 + 隧道分组 + 数据面端点状态
@@ -59,6 +61,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 sys.path.insert(0, str(REPO))
+from shared.utils import db_guard  # noqa: E402
 
 
 def _import_control():
@@ -1297,6 +1300,66 @@ def apply_plan_to_control(control_module, plan: ConnectPlan) -> None:
     control_module.REMOTE_VALUES = dict(plan.runtime_values)
 
 
+def _repo_dotenv() -> dict[str, str]:
+    """仓库根 .env（与 control.host_env 同源；缺失/不可读返回空）。"""
+    try:
+        return dict(control._dotenv() or {})
+    except Exception:
+        return {}
+
+
+def _isolated_base_url(plan: ConnectPlan) -> str:
+    """为 --test-db 推导隔离库连接串的 Postgres 基准 URL（只换库名，不换主机/端口/凭据）。"""
+    for raw in (
+        (plan.runtime_values or {}).get('DATABASE_URL'),
+        _repo_dotenv().get('DATABASE_URL'),
+        os.environ.get('DATABASE_URL'),
+    ):
+        url = str(raw or '').strip()
+        if not url:
+            continue
+        if db_guard.database_name_of(url):
+            return url
+        # remote.env 显式写了非 Postgres URL 时不静默跳过（避免误用其它来源）
+        if (plan.runtime_values or {}).get('DATABASE_URL') == url:
+            raise OnestartError(
+                f'--test-db 无法切换隔离测试库：DATABASE_URL 非 Postgres（{url!r}）')
+    raise OnestartError(
+        '--test-db 无法推导隔离测试库连接串：remote.env / 仓库根 .env 缺少 Postgres '
+        'DATABASE_URL')
+
+
+def guard_host_db(plan: ConnectPlan, args, printer=print) -> int | None:
+    """INT-453：启动三件套前校验 plan 目标库；--test-db 切隔离库，共享库默认拒绝。
+
+    校验口径：宿主服务的实际 DATABASE_URL 取 plan.runtime_values（remote.env）
+    覆盖值；未提供时与 control.host_env 一致，取进程环境/仓库根 .env 的 POSTGRES_DB
+    或默认共享库。--allow-shared-db / IAT_ALLOW_SHARED_DB=1 为 INT-1190 显式例外。
+    """
+    test_db = db_guard.test_db_requested(getattr(args, 'test_db', False))
+    allow_shared = db_guard.allow_shared_requested(
+        getattr(args, 'allow_shared_db', False))
+    if test_db:
+        base_url = _isolated_base_url(plan)
+        if db_guard.database_name_of(base_url) != db_guard.ISOLATED_TEST_DB_NAME:
+            plan.runtime_values['DATABASE_URL'] = db_guard.with_database_name(
+                base_url, db_guard.ISOLATED_TEST_DB_NAME)
+            printer(f'[TEST-DB] 宿主三件套已切隔离测试库：'
+                    f'{db_guard.ISOLATED_TEST_DB_NAME}（共享业务库本栈不可见）')
+    names = db_guard.resolve_startup_db_names(
+        test_db=test_db, compose=False, host=True, environ=os.environ,
+        root_env=_repo_dotenv(), remote_values=plan.runtime_values,
+        default_db=db_guard.SHARED_BUSINESS_DB_NAME,
+        env_database_url=False)
+    try:
+        db_guard.assert_not_shared_db(
+            names, allow_shared_db=allow_shared, printer=printer)
+    except RuntimeError as exc:
+        printer(f'[abort] {exc}')
+        return 1
+    return None
+
+
 # ---------------------------------------------------------------- 健康检查
 
 @dataclass(frozen=True)
@@ -1652,9 +1715,12 @@ def cmd_start(args, *, probe=None, tunnel_action=None, wait_ready=None,
         plan = _load_plan(args, probe=probe,
                           control_module=control_module,
                           docker_available=docker_available)
+        guard_rc = guard_host_db(plan, args, printer)
     except OnestartError as exc:
         printer(f'[fail] {exc}')
         return 1
+    if guard_rc is not None:
+        return guard_rc
     printer(format_plan(plan))
     return _execute_plan(
         plan, args, probe=probe, tunnel_action=tunnel_action,
@@ -1824,16 +1890,19 @@ def cmd_restart(args, *, probe=None, tunnel_action=None, wait_ready=None,
             profile, roles, tunnel_action=tunnel_action,
             wait_ready=wait_ready, printer=printer)
 
-    rc = stop_host_services(control_module, printer)
-    if rc != 0:
-        return rc
     try:
         plan = _load_plan(args, probe=probe,
                           control_module=control_module,
                           docker_available=docker_available)
+        guard_rc = guard_host_db(plan, args, printer)
     except OnestartError as exc:
         printer(f'[fail] {exc}')
         return 1
+    if guard_rc is not None:
+        return guard_rc
+    rc = stop_host_services(control_module, printer)
+    if rc != 0:
+        return rc
     printer(format_plan(plan))
     if target == 'all' and plan.mode == 'tunnel':
         profile = plan.tunnel_profile
@@ -1988,6 +2057,12 @@ def _add_plan_args(parser: argparse.ArgumentParser) -> None:
                         help='单端点 TCP 探测超时秒数')
     parser.add_argument('--tunnel-timeout', type=float, default=30.0,
                         help='隧道分组启动后等待本组就绪的秒数')
+    parser.add_argument('--test-db', action='store_true',
+                        help='宿主三件套整栈切隔离测试库 intelligent_audio_test_test'
+                             '（INT-453 守卫；等价环境变量 IAT_TEST_DB=1）')
+    parser.add_argument('--allow-shared-db', action='store_true',
+                        help='显式放行直连共享业务库 intelligent_audio_test（INT-1190 '
+                             '真实库栈专用，默认拒绝；等价 IAT_ALLOW_SHARED_DB=1）')
     _add_tunnel_role_arg(parser)
 
 

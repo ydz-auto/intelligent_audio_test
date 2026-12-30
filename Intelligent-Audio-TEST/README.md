@@ -143,16 +143,21 @@ python stack.py up --test-db
 
 说明：
 
-- **INT-453 启动守卫（测试/业务库隔离）**：`stack.py up` 与 `stack.py restart
-  host|all|e2e|audio|device` 启动前检查目标库（`POSTGRES_DB`：进程环境 >
-  `docker/.env` > 仓库根 `.env` > 默认 `intelligent_audio_test`；宿主链另叠加
-  `remote.env` 的 `DATABASE_URL`）。目标为共享业务库 `intelligent_audio_test`
-  且未显式 `--test-db` / `--allow-shared-db` 时，打印 `[abort] INT-453 启动守卫…`
-  并返回非 0（零进程零写入）。放行方式：
+- **INT-453 启动守卫（测试/业务库隔离）**：共享实现 `shared/utils/db_guard.py`，
+  覆盖 `stack.py up` / `stack.py restart host|all|e2e|audio|device`、
+  `docker/run_stack.py up` 与 `host_onestart.py start|restart host|all`。启动前检查
+  目标库（`stack.py`/`run_stack.py` 取 `POSTGRES_DB`：进程环境 > `docker/.env` >
+  仓库根 `.env` > 默认 `intelligent_audio_test`；宿主链另叠加 `remote.env` 的
+  `DATABASE_URL`）。目标为共享业务库 `intelligent_audio_test` 且未显式
+  `--test-db` / `--allow-shared-db` 时，打印 `[abort] INT-453 启动守卫…` 并返回非 0
+  （零进程零写入）。放行方式：
   - `--test-db`（或等价 `IAT_TEST_DB=1`，或 `POSTGRES_DB=intelligent_audio_test_test`）：
-    整栈切隔离测试库 `intelligent_audio_test_test`；
+    整栈切隔离测试库 `intelligent_audio_test_test`（`host_onestart.py` 同时把
+    `plan.runtime_values['DATABASE_URL']` 换库名为隔离库）；
   - `--allow-shared-db`（或等价 `IAT_ALLOW_SHARED_DB=1`）：仅真实库栈/走查显式放行；
-  - `status` / `health` / `down` / `logs` / `build` / `tunnel` 不启动服务，不受守卫影响。
+  - `status` / `health` / `down` / `logs` / `build` / `tunnel` / `plan` 不启动服务，不受守卫影响。
+- `docker/run_stack.py` 环境变量优先级：进程环境（shell / `--test-db` 注入）>
+  `docker/.env` > 仓库根 `.env`，进程环境最高。
 - 端口口径不在脚本里硬编码：`stack.py` 与 `docker/run_stack.py` 都按
   `docker compose config` 的解析结果取宿主端口（`docker/.env`），宿主服务环境由
   `scripts/host_services/control.py` 统一注入。

@@ -49,8 +49,9 @@ except ValueError as exc:
     print(f'[fail] 宿主服务配置错误: {exc}', file=sys.stderr)
     raise SystemExit(2)
 from shared.constants.database import (  # noqa: E402
-    ISOLATED_TEST_DB_NAME, SHARED_BUSINESS_DB_NAME, database_name_of,
+    ISOLATED_TEST_DB_NAME, SHARED_BUSINESS_DB_NAME,
 )
+from shared.utils import db_guard  # noqa: E402
 
 RUN_STACK = REPO / 'docker' / 'run_stack.py'
 BUILD_STACK = REPO / 'docker' / 'build_stack.py'
@@ -83,61 +84,26 @@ def _print(msg: str) -> None:
 
 # ---------------------------------------------------------------- INT-453 启动守卫
 
-# 与 --test-db / --allow-shared-db 等价的进程环境变量（纳入 session / CI 口径）。
-TEST_DB_ENV = 'IAT_TEST_DB'
-ALLOW_SHARED_DB_ENV = 'IAT_ALLOW_SHARED_DB'
-_TRUE_FLAGS = {'1', 'true', 'yes', 'on'}
-
-
-def _env_flag(raw) -> bool:
-    return str(raw or '').strip().lower() in _TRUE_FLAGS
-
-
-def _read_dotenv_values(path: Path) -> dict[str, str]:
-    """读取单个 .env 文件（缺失/不可读返回空）；不修改进程环境。"""
-    if not path.is_file():
-        return {}
-    try:
-        from dotenv import dotenv_values
-        return {k: v for k, v in dotenv_values(path).items() if v is not None}
-    except ImportError:
-        pass
-    except OSError:
-        return {}
-    values: dict[str, str] = {}
-    try:
-        text = path.read_text(encoding='utf-8', errors='replace')
-    except OSError:
-        return values
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith('#') or '=' not in line:
-            continue
-        key, _, value = line.partition('=')
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
+# 守卫核心实现已抽到共享模块 shared/utils/db_guard.py（stack.py / docker/run_stack.py /
+# host_onestart.py 共用同一语义）；这里保留 stack.py 侧的上下文注入与兼容包装。
+TEST_DB_ENV = db_guard.TEST_DB_ENV
+ALLOW_SHARED_DB_ENV = db_guard.ALLOW_SHARED_DB_ENV
+_env_flag = db_guard.env_flag
+_read_dotenv_values = db_guard.read_dotenv_values
 
 
 def _test_db_requested(cli_value: bool) -> bool:
-    return bool(cli_value) or _env_flag(os.environ.get(TEST_DB_ENV))
+    return db_guard.test_db_requested(cli_value)
 
 
 def _allow_shared_requested(cli_value: bool) -> bool:
-    return bool(cli_value) or _env_flag(os.environ.get(ALLOW_SHARED_DB_ENV))
+    return db_guard.allow_shared_requested(cli_value)
 
 
 def _resolve_startup_db_names(*, test_db: bool = False, compose: bool = True,
                               host: bool = True, environ=None, root_env=None,
                               docker_env=None, remote_values=None) -> list[str]:
-    """解析本次启动实际会连接的库名（compose / 宿主服务两条链分别取）。
-
-    口径与 control.host_env / docker/run_stack.py 对齐：
-    - compose：进程环境 POSTGRES_DB（--test-db 时置隔离库）> docker/.env >
-      仓库根 .env > 默认共享库；
-    - 宿主服务：进程环境 POSTGRES_DB（--test-db 时置隔离库）> 仓库根 .env >
-      默认共享库；remote.env 的 DATABASE_URL 若给出则覆盖宿主目标库。
-    """
-    env = os.environ if environ is None else environ
+    """解析本次启动实际会连接的库名（stack.py 上下文：.env / docker/.env / remote.env）。"""
     root = control._dotenv() if root_env is None else root_env
     if docker_env is None:
         docker_env = _read_dotenv_values(REPO / 'docker' / '.env')
@@ -145,67 +111,18 @@ def _resolve_startup_db_names(*, test_db: bool = False, compose: bool = True,
         remote_values = getattr(control, 'REMOTE_VALUES', {}) or {}
     default_db = getattr(control, 'DEFAULT_DB_NAME', SHARED_BUSINESS_DB_NAME) \
         or SHARED_BUSINESS_DB_NAME
-
-    if test_db or _env_flag(env.get(TEST_DB_ENV)):
-        env_db = ISOLATED_TEST_DB_NAME
-    else:
-        env_db = str(env.get('POSTGRES_DB') or '').strip()
-        if not env_db:
-            # 旧守卫语义的环境变量例外：shell 显式 DATABASE_URL（Postgres）也算
-            # 目标库；共享库仍拒绝，隔离库/其它库放行。实际启动前会同步回 POSTGRES_DB。
-            env_url = str(env.get('DATABASE_URL') or '').strip()
-            if env_url:
-                env_db = database_name_of(env_url) or ''
-    root_db = str((root or {}).get('POSTGRES_DB') or '').strip()
-    docker_db = str((docker_env or {}).get('POSTGRES_DB') or '').strip()
-
-    names: list[str] = []
-    if compose:
-        names.append(env_db or docker_db or root_db or default_db)
-    if host:
-        host_db = env_db or root_db or default_db
-        remote_url = str((remote_values or {}).get('DATABASE_URL') or '').strip()
-        if remote_url:
-            host_db = database_name_of(remote_url) or ''
-        names.append(host_db)
-    result: list[str] = []
-    for name in names:
-        if name and name not in result:
-            result.append(name)
-    return result
+    return db_guard.resolve_startup_db_names(
+        test_db=test_db, compose=compose, host=host, environ=environ,
+        root_env=root, docker_env=docker_env, remote_values=remote_values,
+        default_db=default_db, env_database_url=True)
 
 
 def _assert_not_shared_db(database_names=None, allow_shared_db: bool = False) -> None:
-    """INT-453：拒绝无 --test-db / --allow-shared-db 直连共享业务库（INT-246 同语义）。
-
-    目标库（POSTGRES_DB / 宿主 DATABASE_URL）指向共享业务库
-    ``intelligent_audio_test`` 且未显式 --test-db（或等价环境变量 IAT_TEST_DB /
-    POSTGRES_DB=隔离库）时启动即 RuntimeError、零进程零写入；隔离测试库
-    ``intelligent_audio_test_test``、非 Postgres（sqlite）与其它非共享库名不受影响。
-
-    INT-1190：真实库栈是唯一被授权的例外，必须显式 --allow-shared-db
-    （或 IAT_ALLOW_SHARED_DB=1），默认仍拒绝。
-    """
+    """INT-453：拒绝无 --test-db / --allow-shared-db 直连共享业务库（兼容入口）。"""
     if database_names is None:
         database_names = _resolve_startup_db_names()
-    elif isinstance(database_names, str):
-        database_names = [database_names]
-    names = [str(name).strip() for name in database_names if str(name or '').strip()]
-    shared = [name for name in names if name == SHARED_BUSINESS_DB_NAME]
-    allow_shared_db = _allow_shared_requested(allow_shared_db)
-    if shared and not allow_shared_db:
-        raise RuntimeError(
-            "INT-453 启动守卫：当前启动目标数据库（POSTGRES_DB/DATABASE_URL）"
-            f"指向共享业务库 '{SHARED_BUSINESS_DB_NAME}' 且未显式 --test-db / "
-            "--allow-shared-db，拒绝启动（零进程零写入）。共享业务库只允许负责人"
-            "手动操作、冒烟只读探测与真实库栈（--allow-shared-db，INT-1190）；"
-            f"请带 --test-db 起栈（自动切隔离测试库 {ISOLATED_TEST_DB_NAME}），"
-            f"或指定测试库（POSTGRES_DB={ISOLATED_TEST_DB_NAME}）。")
-    if shared:
-        _print(
-            f"[GUARD] INT-453 守卫已显式放行直连共享业务库 '{SHARED_BUSINESS_DB_NAME}'"
-            "（--allow-shared-db / IAT_ALLOW_SHARED_DB，INT-1190 真实库栈专用；"
-            "仅走查/设计/页面实测）。")
+    db_guard.assert_not_shared_db(
+        database_names, allow_shared_db=allow_shared_db, printer=_print)
 
 
 def _guard_startup_db(*, test_db: bool, allow_shared_db: bool,
@@ -230,11 +147,16 @@ def _apply_test_db_env() -> None:
 
 def _sync_postgres_db_from_env() -> None:
     """进程环境显式 DATABASE_URL（Postgres）且未设 POSTGRES_DB 时，把库名同步给
-    POSTGRES_DB，保证守卫判定的目标库与实际 compose/宿主服务连的库一致。"""
+    POSTGRES_DB，保证守卫判定的目标库与实际 compose/宿主服务连的库一致。
+
+    仅取 DATABASE_URL 中的库名（不搬运主机/端口/凭据/query）：主机与端口仍由
+    compose 内置服务名或 control.host_env 按发布口口径决定，避免仓库根 .env 里
+    给测试用的 localhost:5432 等宿主口径泄漏进 compose 容器。
+    """
     if str(os.environ.get('POSTGRES_DB') or '').strip():
         return
     url = str(os.environ.get('DATABASE_URL') or '').strip()
-    name = database_name_of(url) if url else None
+    name = db_guard.database_name_of(url) if url else None
     if name:
         os.environ['POSTGRES_DB'] = name
 

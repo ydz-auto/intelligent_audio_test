@@ -10,13 +10,16 @@
   POSTGRES_DB=intelligent_audio_test_test）放行并切隔离库；
 - --allow-shared-db / IAT_ALLOW_SHARED_DB=1 显式放行真实库栈（默认仍拒绝）；
 - 守卫覆盖 up 与 restart 启动目标；down/status 等非启动命令不受影响；
-- run_stack._load_env_file 不覆盖进程环境显式 POSTGRES_DB（--test-db 生效前提）。
+- run_stack._load_env_file 不覆盖进程环境显式 POSTGRES_DB（--test-db 生效前提）；
+- docker/run_stack.py up 直调同样受共享守卫保护（--test-db/--allow-shared-db/env）。
 """
 import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+from shared.utils import db_guard
 
 import pytest
 
@@ -345,3 +348,99 @@ class TestRunStackEnvPrecedence:
             assert os.environ['POSTGRES_DB'] == 'docker_db'
         finally:
             os.environ.pop('POSTGRES_DB', None)
+
+
+# ---------------------------------------------------------------- 共享模块与 run_stack 守卫
+
+class TestSharedDbGuardModule:
+    def test_module_rejects_shared_and_allows_isolated(self, monkeypatch):
+        monkeypatch.delenv('IAT_ALLOW_SHARED_DB', raising=False)
+        with pytest.raises(RuntimeError, match='INT-453 启动守卫'):
+            db_guard.assert_not_shared_db([SHARED])
+        db_guard.assert_not_shared_db([ISOLATED])
+        db_guard.assert_not_shared_db(['another_dev_db'])
+
+    def test_module_allow_flag_and_env(self, monkeypatch, capsys):
+        db_guard.assert_not_shared_db([SHARED], allow_shared_db=True)
+        assert '[GUARD]' in capsys.readouterr().out
+        monkeypatch.setenv('IAT_ALLOW_SHARED_DB', '1')
+        db_guard.assert_not_shared_db([SHARED])
+        assert '[GUARD]' in capsys.readouterr().out
+
+    def test_module_with_database_name_preserves_host_port_and_query(self):
+        url = ('postgresql+psycopg2://u:p@106.54.49.79:5433/'
+               'intelligent_audio_test?sslmode=require')
+        new_url = db_guard.with_database_name(url, ISOLATED)
+        assert new_url == ('postgresql+psycopg2://u:p@106.54.49.79:5433/'
+                           f'{ISOLATED}?sslmode=require')
+        with pytest.raises(ValueError, match='非 Postgres'):
+            db_guard.with_database_name('sqlite:///tmp.db', ISOLATED)
+
+
+class TestRunStackUpGuard:
+    def _load(self, monkeypatch):
+        path = PROJECT_ROOT / 'docker' / 'run_stack.py'
+        spec = importlib.util.spec_from_file_location('_run_stack_guard_test', path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        calls = []
+        monkeypatch.setattr(mod, '_compose', lambda *args: calls.append(args) or 0)
+        monkeypatch.setattr(mod, '_read_env_file', lambda path: {})
+        monkeypatch.setattr(mod, '_require_auth_mode', lambda: None)
+        return mod, calls
+
+    def _args(self, **overrides):
+        values = dict(build=False, test_db=False, allow_shared_db=False)
+        values.update(overrides)
+        return type('Args', (), values)()
+
+    def test_run_stack_up_shared_rejected_zero_compose(self, monkeypatch, capsys):
+        mod, calls = self._load(monkeypatch)
+        rc = mod.cmd_up(self._args())
+        assert rc == 1
+        assert calls == []
+        out = capsys.readouterr().out
+        assert '[abort] INT-453 启动守卫' in out and '--test-db' in out
+
+    def test_run_stack_up_test_db_flag_allowed(self, monkeypatch):
+        mod, calls = self._load(monkeypatch)
+        assert mod.cmd_up(self._args(test_db=True)) == 0
+        assert os.environ['POSTGRES_DB'] == ISOLATED
+        assert calls and calls[0][0] == 'up'
+
+    def test_run_stack_up_test_db_env_allowed(self, monkeypatch):
+        monkeypatch.setenv('IAT_TEST_DB', '1')
+        mod, calls = self._load(monkeypatch)
+        assert mod.cmd_up(self._args()) == 0
+        assert os.environ['POSTGRES_DB'] == ISOLATED
+        assert calls
+
+    def test_run_stack_up_isolated_postgres_db_env_allowed(self, monkeypatch):
+        monkeypatch.setenv('POSTGRES_DB', ISOLATED)
+        mod, calls = self._load(monkeypatch)
+        assert mod.cmd_up(self._args()) == 0
+        assert calls
+
+    def test_run_stack_up_allow_shared_flag_and_env(self, monkeypatch, capsys):
+        mod, calls = self._load(monkeypatch)
+        assert mod.cmd_up(self._args(allow_shared_db=True)) == 0
+        assert calls and '[GUARD]' in capsys.readouterr().out
+        calls.clear()
+        monkeypatch.setenv('IAT_ALLOW_SHARED_DB', '1')
+        assert mod.cmd_up(self._args()) == 0
+        assert calls and '[GUARD]' in capsys.readouterr().out
+
+    def test_run_stack_cli_rejects_shared_before_auth(self):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ('POSTGRES_DB', 'DATABASE_URL',
+                            'IAT_TEST_DB', 'IAT_ALLOW_SHARED_DB', 'AUTH_MODE')}
+        env['POSTGRES_DB'] = SHARED
+        env['PYTHONUTF8'] = '1'
+        result = subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / 'docker' / 'run_stack.py'), 'up'],
+            cwd=str(PROJECT_ROOT), env=env, capture_output=True, text=True,
+            encoding='utf-8', errors='replace', timeout=60)
+        output = (result.stdout or '') + (result.stderr or '')
+        assert result.returncode == 1
+        assert 'INT-453 启动守卫' in output and '--test-db' in output
+        assert 'compose' not in output.lower()

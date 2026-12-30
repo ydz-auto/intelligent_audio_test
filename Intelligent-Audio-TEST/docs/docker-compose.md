@@ -18,7 +18,9 @@ export AUTH_MODE=dev
 
 # 2. 拉起全栈（构建 + 分离模式启动；容器归 daemon 托管）
 #    base（环境无关）+ dev 叠加层（本地端口/宿主地址/eval_server）
-python docker/run_stack.py up --build
+#    INT-453 守卫：共享业务库默认拒绝；隔离测试库用 --test-db，真实库栈/走查显式 --allow-shared-db
+python docker/run_stack.py up --build --test-db
+#    连现役共享业务库：python docker/run_stack.py up --build --allow-shared-db
 #    手动 compose 等价写法：
 #    docker compose -p intelligent-audio-test \
 #      -f docker/docker-compose.yml -f docker/docker-compose.dev.yml up -d
