@@ -1508,6 +1508,52 @@ class TestAlgorithmExistenceFailClosed:
         with pytest.raises(AlgorithmExistenceCheckError):
             algorithm_definition_exists('asr')
 
+    def test_column_missing_with_table_name_does_not_fail_open(self, monkeypatch):
+        """列缺失等其它错误即使文案含表名 + does not exist 也不能误判 fail-open。"""
+        from sqlalchemy.exc import OperationalError
+        import shared.models.database as db_mod
+
+        class _FakeEngine:
+            def connect(self):
+                raise OperationalError(
+                    'SELECT 1 FROM algorithm_definitions WHERE missing_col = 1', {},
+                    Exception('column "missing_col" does not exist\n'
+                              'LINE 1: SELECT 1 FROM algorithm_definitions'))
+
+        monkeypatch.setattr(db_mod, 'get_engine', lambda: _FakeEngine())
+        with pytest.raises(AlgorithmExistenceCheckError):
+            algorithm_definition_exists('asr')
+
+    def test_table_missing_driver_variants_fail_open(self, monkeypatch):
+        """SQLite / PostgreSQL / MySQL / UndefinedTable 表缺失仍 fail-open 返回 None。"""
+        from sqlalchemy.exc import OperationalError, ProgrammingError
+        import shared.models.database as db_mod
+
+        class UndefinedTable(Exception):
+            pass
+
+        def _raise(exc):
+            class _FakeEngine:
+                def connect(self):
+                    raise exc
+            return _FakeEngine()
+
+        cases = [
+            OperationalError(
+                'SELECT 1 FROM algorithm_definitions', {},
+                Exception('no such table: algorithm_definitions')),
+            ProgrammingError(
+                'SELECT 1 FROM algorithm_definitions', {},
+                Exception('relation "algorithm_definitions" does not exist')),
+            OperationalError(
+                'SELECT 1 FROM algorithm_definitions', {},
+                Exception("(1146, \"Table 'intelligent_audio_test.algorithm_definitions' doesn't exist\")")),
+            UndefinedTable('algorithm_definitions missing'),
+        ]
+        for exc in cases:
+            monkeypatch.setattr(db_mod, 'get_engine', lambda exc=exc: _raise(exc))
+            assert algorithm_definition_exists('asr') is None, repr(exc)
+
     def test_gateway_device_create_maps_db_error_to_503(self, monkeypatch):
         from api_gateway.application.services.device import device_command_service as mod
         from api_gateway.infrastructure.request_adapter import set_current_request
