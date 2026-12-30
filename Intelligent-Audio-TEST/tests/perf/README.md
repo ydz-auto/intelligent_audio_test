@@ -1,0 +1,93 @@
+# tests/perf — 性能与只读金丝雀脚本
+
+只对**隔离本地 Docker 栈**（`localhost` 回环 + 隔离测试库 `intelligent_audio_test_test`）操作的
+只读基准/巡检脚本；不写库、不提交产物。
+
+| 脚本 | 用途 | 备注 |
+| --- | --- | --- |
+| `readonly_load.py` | 只读接口基线负载（20 并发 × 每接口 200 请求）与突发/恢复（定时并发 15s） | `baseline` / `burst` 两模式；结果 JSON 经 `--report` 输出到 `tests/ui/artifacts/qa_perf/` |
+| `microbench_auth.py` | 热点纯函数微基准：JWT HS256 签发/校验、bcrypt 校验、RSA-OAEP 解密、PEM 加载、200 条列表 JSON 序列化 | 纯 CPU，不连业务接口；仍先过隔离门禁（`--api` 或 `QA_PERF_API_BASE` 指向的栈需为隔离库） |
+| `canary_readonly.py` | 第 7 层发版后只读金丝雀（本地替身）：`/health`、关键页面可达、静态资源缓存/压缩头、安全头现状 | 默认拒绝非 localhost 目标；还要求 `/health.database` 为隔离库；生产金丝雀需生产地址与书面授权 |
+| `logs_load.py`（既有） | 日志域 `/logs`、`/logs/stats` 压测 | 口令需显式 `--password` 或环境变量，脚本内默认账号不适用于当前本地库 |
+| `cherry_pick_candidates_latency.py`（既有） | 挑选合并候选聚合耗时（只读 DB） | 需宿主可连 5432 与相关 gRPC 端口；device 端口未映射时自动降级 |
+| `int2047_tag_acl_refresh_ab.py`（既有） | 标签快照 TTL 刷新 A/B | 依赖旧版 clone（`D:\00_code\V9.7.31\...`）与新 task_service；旧实现解析为空时不通过 |
+
+## 隔离门禁（硬门禁）
+
+`readonly_load.py`、`microbench_auth.py`、`canary_readonly.py` 启动前统一执行：
+
+1. **仅回环地址**：目标 host 必须是 `localhost` / `127.0.0.1` / `::1`。
+2. **仅隔离测试库**：`GET <api>/health` 的 `database` 必须等于
+   `shared.constants.database.ISOLATED_TEST_DB_NAME`（`intelligent_audio_test_test`）。
+3. 不满足则直接 `SystemExit` 并提示先起隔离栈；**仅显式设置
+   `SEC_ALLOW_SHARED_STACK=1`** 可绕过（与安全套件同名，输出 `[WARN][GATE]` 风险告警；
+   共享业务库 `intelligent_audio_test` 上压测/探测的风险由操作者承担，禁止默认放开）。
+
+> 为什么不能在共享库上压测/写入：`intelligent_audio_test` 是负责人业务库（含既有任务/报告/
+> 账号数据）。性能压测的高并发负载会拖慢同栈其它 E2E/回归 run 并污染延迟统计；任何写入或
+> 故障注入还可能破坏既有业务数据。隔离栈使用独立 compose project + 独立 postgres 数据卷 +
+> 独立端口段，跑完即毁。
+
+## 先起隔离栈
+
+```bash
+# 从仓库根目录（Intelligent-Audio-TEST/）；compose project 名只允许 [a-z0-9-]
+python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev
+# 或把现役栈切隔离库（共享宿主进程形态）：
+python stack.py up --test-db
+```
+
+`--offset 2800` 端口映射：网关 `7800`、前端 `10880`、Postgres `8232`、Redis `9179`、
+RustFS `11800/11801`、gRPC 端口段 `52851-53869`。全新隔离库由 `db_bootstrap` 自举，
+数据量远小于现役库，延迟/分页行为与现役栈不同属正常。
+
+> 已知环境差异（2026-12-30 实测，均属起栈工具/环境、非本目录脚本问题）：
+> - compose project 名只允许 `[a-z0-9-]`，`--name qa_perf_iso` 会被拒绝，请用 `qa-perf-iso`；
+> - 本机 Docker Compose v5.6 要求 `--profile` 置于 `up` 之前，而 `run_stack_iso.py` 当前拼成
+>   `up -d --profile ...` 会报 `unknown flag: --profile`；
+> - 工作树无 `docker/.env` 时需导出 `STORAGE_LOCAL_HOST_DIR`（如 `F:/00_static/static`），
+>   且需给 `AUDIO_SERVICE_PUBLISHED_PORT` 偏移（base 50054 + offset，否则与现役栈 50054 冲突）；
+> - `eval_server` 在 dev 叠加层固定映射 8888，与现役栈冲突时需本地覆盖端口；
+> - 全新库 `scripts/seed.py` 对 `system_options.value` 等 JSON 列直接传 Python bool/dict，
+>   psycopg2 报 `column is of type json but expression is of type boolean`，需本地临时修 seed
+>   或修复后重建 `db_bootstrap`（勿把临时补丁提交进仓库）。
+> 遇到时可临时设置上述环境变量并以上述同样的 `-f docker-compose.yml -f docker-compose.dev.yml
+> -f docker-compose.iso.yml` + `--profile container-e2e` 顺序手动起栈（不改仓库工具脚本）。
+
+## 跑法（隔离栈，仓库根目录）
+
+```bash
+# 账号/口令走环境变量，不落盘、不打印；隔离栈默认引导 admin（AUTH_MODE=dev）
+export UI_TEST_USERNAME=admin
+export UI_TEST_PASSWORD='<隔离栈账号口令>'
+export QA_PERF_API_BASE=http://127.0.0.1:7800
+
+python tests/perf/readonly_load.py baseline --base "$QA_PERF_API_BASE" --username "$UI_TEST_USERNAME" \
+    --concurrency 20 --requests 200 --report tests/ui/artifacts/qa_perf/iso_load_baseline.json
+python tests/perf/readonly_load.py burst --base "$QA_PERF_API_BASE" --username "$UI_TEST_USERNAME" \
+    --concurrency 60 --duration 15 --recovery-concurrency 20 --recovery-requests 60 \
+    --report tests/ui/artifacts/qa_perf/iso_load_burst.json
+
+python tests/perf/microbench_auth.py --api "$QA_PERF_API_BASE" --iterations 200
+python tests/perf/canary_readonly.py --frontend http://127.0.0.1:10880 --api "$QA_PERF_API_BASE"
+
+# 清理
+python docker/run_stack_iso.py down --name qa-perf-iso -v --yes
+```
+
+## 门禁自检（应拒绝）
+
+```bash
+# 指向共享现役栈（database=intelligent_audio_test）→ 退出非 0 并提示先起隔离栈
+python tests/perf/readonly_load.py baseline --base http://127.0.0.1:15000
+python tests/perf/microbench_auth.py --api http://127.0.0.1:15000
+python tests/perf/canary_readonly.py --frontend http://localhost:15173 --api http://localhost:15000
+```
+
+## 口径
+
+- 账号：本地栈 `AUTH_MODE=dev`，当前库可用账号为 `admin`（admin 角色）；口令仅经环境变量/CLI
+  传入，不写入脚本、报告、截图或日志。
+- 压测只针对只读 GET 接口，规模适中；产物统一落 `tests/ui/artifacts/qa_perf/`（已 gitignore）。
+- 真实生产金丝雀需要生产地址与书面授权；`canary_readonly.py` 默认拒绝非 localhost 目标，
+  需显式 `--allow-remote` 或 `SEC_ALLOW_SHARED_STACK=1` 才放行并在输出/报告标注风险。

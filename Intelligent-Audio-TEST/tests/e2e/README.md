@@ -1,0 +1,74 @@
+# tests/e2e — React 前端性能、无障碍与故障注入（QA 性能/韧性卡）
+
+只对**隔离本地 Docker 栈**（回环地址 + 隔离测试库 `intelligent_audio_test_test`）运行的
+只读探测脚本。不写库、不改生产代码；所有故障注入在浏览器侧用 `page.route()` 完成，
+写接口（如 `PUT /api/option/`）一律拦截在浏览器内，不落到真实后端。
+
+## 脚本
+
+| 脚本 | 覆盖 | 产物 |
+| --- | --- | --- |
+| `qa_perf_cwv_ux.py` | 10 条主路由冷加载 LCP/CLS、侧栏 SPA 切换 INP、20 次路由切换 JS heap 采样、对比度（浅/深）、重复 `<main>`/无标签控件/破图/脏文本、移动端横向溢出与 <44px 热区 | `tests/ui/artifacts/qa_perf/cwv_ux.json` + 截图 |
+| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留）、慢提交零重复、慢筛选 + 快速切 Tab、第三方/CDN 屏蔽 | `tests/ui/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
+
+`tests/ui/artifacts/` 已在 `.gitignore` 中忽略。截图与 JSON 仅留工作树，不提交。
+
+## 隔离门禁（硬门禁）
+
+两个脚本启动前（登录/启动浏览器之前）统一校验 `--base`：
+
+1. host 仅允许 `localhost` / `127.0.0.1` / `::1`；
+2. `GET <base>/health`（前端 nginx 反代到本栈网关）的 `database` 必须等于
+   `shared.constants.database.ISOLATED_TEST_DB_NAME`（`intelligent_audio_test_test`）；
+3. 不满足则直接 `SystemExit` 并提示先起隔离栈；**仅显式设置 `SEC_ALLOW_SHARED_STACK=1`**
+   可绕过（输出 `[WARN][GATE]` 风险告警，共享业务库上的探测/故障注入风险由操作者承担）。
+
+> 为什么不能在共享库上跑：`intelligent_audio_test` 是负责人业务库。CWV 探针会加载真实列表/
+> 报告数据并触发筛选请求，故障注入虽在浏览器侧拦截写入，但仍会把共享栈拖入高并发/429 场景，
+> 干扰同栈其它 E2E/回归 run 并污染负责人数据环境；一律用隔离栈。
+
+## 先起隔离栈
+
+```bash
+# 从仓库根目录（Intelligent-Audio-TEST/）；compose project 名只允许 [a-z0-9-]
+python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev
+```
+
+隔离栈前端地址 `http://127.0.0.1:10880`（网关 `http://127.0.0.1:7800`，库
+`intelligent_audio_test_test`）。全新库数据量小，空态/列表行数会与现役栈不同。
+
+## 依赖与账号
+
+- Python 默认解释器需装 `playwright`（本机 1.63 + chromium）。
+- 登录账号默认 `admin`（隔离栈 `AUTH_MODE=dev` 由 db_bootstrap 种子；口令走环境变量）。
+- 口令不写死、不落盘：用环境变量 `UI_TEST_PASSWORD` 或 `--password` 传入。
+
+## 跑法（隔离栈，仓库根目录）
+
+```bash
+export UI_TEST_USERNAME=admin
+export UI_TEST_PASSWORD='<隔离栈账号口令>'
+python tests/e2e/qa_perf_cwv_ux.py --base http://127.0.0.1:10880 --username "$UI_TEST_USERNAME"
+python tests/e2e/qa_perf_resilience.py --base http://127.0.0.1:10880 --username "$UI_TEST_USERNAME"
+
+# 清理
+python docker/run_stack_iso.py down --name qa-perf-iso -v --yes
+```
+
+## 门禁自检（应拒绝）
+
+```bash
+# 指向共享现役栈（database=intelligent_audio_test）→ 退出非 0 并提示先起隔离栈
+python tests/e2e/qa_perf_cwv_ux.py --base http://localhost:15173
+python tests/e2e/qa_perf_resilience.py --base http://localhost:15173
+```
+
+## 说明与限制
+
+- axe-core 未离线安装（`frontend-react/node_modules` 不在本工作树）：无障碍以等价检查替代
+  （重复 `<main>`、无名称按钮/链接/输入框、图片 alt、对比度/WCAG 相对亮度计算）。
+  渐变背景按钮（如「灵犀Agent」白字）会被对比度算法误报，已在解读时剔除。
+- 本项目为全中文单语应用，i18n 键对齐与未翻译文本检查不适用。
+- 弹窗裁切仅尝试打开「新建分组 / 创建新任务」，当前版本未弹出 `role=dialog` 元素，未做完整弹窗裁切矩阵。
+- 内存采样基于 CDP `HeapProfiler.collectGarbage` + `Runtime.getHeapUsage`，同一浏览器上下文 SPA 切换 20 次。
+- 隔离栈若未构建/未启动前端容器，则两个 e2e 脚本无法运行，需在报告中注明跳过原因。
