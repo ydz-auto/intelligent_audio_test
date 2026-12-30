@@ -77,8 +77,7 @@ def test_top_nav_public_pages_render(desktop_light):
     errors = []
     for route, text in route_expect.items():
         try:
-            goto_url(page, settings.base_url + route, timeout=15000)
-            wait_page_ready(page, text)
+            goto_page(page, settings, route, must_text=text, wait_after=250)
             body = page.locator('body').inner_text()
             assert len(body.strip()) > 40, f'{route} 正文过短'
             guard.audit(label=f'topnav:{route}')

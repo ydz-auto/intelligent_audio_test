@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """P2 修复正向回归（b344a7a7c / fix-e2e-p2-frontend@b65bc6dee）。
 
-覆盖原 7 项 P2 基线转正：
+覆盖 8 项已修复 P2 基线转正：
 - 唯一 <main id="content">（原嵌套/重复 main）；
 - 侧栏「切换侧边栏」/ 弹窗「关闭」中文可访问名称（原 Toggle Sidebar / Close）；
 - 缺失创建人显示「未知用户」且不出现「用户#N」（首访 404 后缓存）；
-- 浅色/深色核心页对比度 >= 4.5:1（CONTRAST_AUDIT_JS 无命中）。
+- 浅色/深色核心页对比度 >= 4.5:1（CONTRAST_AUDIT_JS 无命中）；
+- Sonner toast 关闭按钮「关闭提示」/ 容器「通知 alt+T」（原 Close toast，3c1a41252）。
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import pytest
 from support.guardrails import CONTRAST_AUDIT_JS
 from support.ui import (
     goto_page, wait_body_contains, wait_dialog_open, wait_dialogs_closed,
-    wait_page_ready, goto_url,
+    wait_page_ready, wait_toast, goto_url,
 )
 
 
@@ -112,7 +113,7 @@ def test_unknown_user_display_not_raw_user_id(desktop_light, task_factory, api):
 
     cdp = s['ctx'].new_cdp_session(page)
     cdp.send('Fetch.enable', {
-        'patterns': [{'urlPattern': '*api/v1/tasks?*', 'requestStage': 'Request'}],
+        'patterns': [{'urlPattern': '*api/v1/tasks?page=*', 'requestStage': 'Request'}],
     })
 
     def _on_paused(event):
@@ -148,4 +149,38 @@ def test_unknown_user_display_not_raw_user_id(desktop_light, task_factory, api):
     assert ghost_requests and ghost_requests[0] == 404, f'未观察到 /auth/users/9999 404: {ghost_requests}'
     assert len(ghost_requests) == 1, f'/auth/users/9999 重复请求（未缓存）: {ghost_requests}'
     guard.audit(label='p2:未知用户')
+    guard.assert_clean()
+
+
+def test_toast_close_button_chinese_a11y_label(fresh_desktop):
+    """Sonner toast 无障碍文案中文化（E2E-KNOWN-008 / 3c1a41252）。
+
+    触发登录失败 toast，断言关闭按钮可访问名称为「关闭提示」且可见可用，
+    页面不出现英文 `Close toast`；容器 aria-label 为 Sonner 固定格式「通知 alt+T」，
+    仅要求含中文「通知」且不含英文 Notifications/Close toast。
+    """
+    s = fresh_desktop
+    page, guard = s['page'], s['guard']
+    settings = s['settings']
+    guard.allow_http(r'/api/v1/auth/login$', 401)
+    goto_url(page, settings.base_url + '/login', wait_selector='#username')
+    page.wait_for_selector('#username', timeout=20000)
+    page.fill('#username', settings.username)
+    page.fill('#password', 'NotARealPassword!qa_e2e_toast')
+    page.click("button[type='submit']")
+    wait_toast(page, '登录失败', timeout=15000)
+
+    close_btn = page.get_by_role('button', name='关闭提示')
+    assert close_btn.count() >= 1, 'toast 关闭按钮缺少中文可访问名称「关闭提示」'
+    assert close_btn.first.is_visible() and close_btn.first.is_enabled(), \
+        'toast 关闭按钮不可见或不可用'
+    body = page.locator('body').inner_text()
+    assert 'Close toast' not in body, 'toast 仍出现旧英文 Close toast'
+    labels = page.eval_on_selector_all(
+        '[aria-label]', "els => els.map(e => e.getAttribute('aria-label') || '')")
+    assert not any(('Close toast' in l) or l.strip() == 'Notifications' for l in labels), \
+        f'toast 无障碍标签仍含英文: {labels[:20]}'
+    assert any('通知' in l for l in labels), \
+        '未找到中文 toast 容器 aria-label（Sonner 固定格式「通知 alt+T」）'
+    guard.audit(label='p2:toast中文无障碍')
     guard.assert_clean()

@@ -135,11 +135,16 @@ class ApiClient:
                 time.sleep(0.5)
         raise ApiError(0, f'网关 GET 超时/中断: {last}')
 
-    def find_tasks(self, search: str, per_page: int = 100) -> list[dict]:
+    def find_tasks(self, search: str, per_page: int = 100,
+                   deleted: bool = False) -> list[dict]:
+        """按名称搜索任务；deleted=True 查回收站软删行（GET /tasks?deleted=true）。"""
         url = f'{self.api_url}/api/v1/tasks'
-        r = self._get_retry(url, params={'page': 1, 'per_page': per_page, 'search': search})
+        params = {'page': 1, 'per_page': per_page, 'search': search}
+        if deleted:
+            params['deleted'] = 'true'
+        r = self._get_retry(url, params=params)
         if r.status_code != 200:
-            return []
+            raise ApiError(r.status_code, f'查询任务列表失败: {r.text[:200]}')
         data = (r.json() or {}).get('data') or {}
         items = data.get('items') or []
         return [i for i in items if search in (i.get('name') or '')]
@@ -179,11 +184,16 @@ class ApiClient:
             pass
         return ok
 
-    def find_cases(self, keyword: str, per_page: int = 100) -> list[dict]:
+    def find_cases(self, keyword: str, per_page: int = 100,
+                   deleted: bool = False) -> list[dict]:
+        """按关键字搜索用例；deleted=True 查回收站软删行（only_deleted=true）。"""
         url = f'{self.api_url}/api/v1/testcases'
-        r = self._get_retry(url, params={'page': 1, 'per_page': per_page, 'keyword': keyword})
+        params = {'page': 1, 'per_page': per_page, 'keyword': keyword}
+        if deleted:
+            params['only_deleted'] = 'true'
+        r = self._get_retry(url, params=params)
         if r.status_code != 200:
-            return []
+            raise ApiError(r.status_code, f'查询用例列表失败: {r.text[:200]}')
         data = (r.json() or {}).get('data') or {}
         items = data.get('items') or []
         return [i for i in items if keyword in (i.get('name') or '')]
@@ -218,6 +228,66 @@ class ApiClient:
         items = (data or {}).get('items') or []
         return [t for t in items if (t.get('name') or '').startswith(prefix)]
 
+    # ── 报告 ──────────────────────────────────────────────
+    def find_reports(self, keyword: str, per_page: int = 100,
+                     deleted: bool = False) -> list[dict]:
+        """按关键字查报告；deleted=True 查回收站（GET /reports?deleted=true）。"""
+        url = f'{self.api_url}/api/v1/reports'
+        params = {'page': 1, 'per_page': per_page, 'keyword': keyword}
+        if deleted:
+            params['deleted'] = 'true'
+        r = self._get_retry(url, params=params)
+        if r.status_code != 200:
+            raise ApiError(r.status_code, f'查询报告列表失败: {r.text[:200]}')
+        data = (r.json() or {}).get('data') or {}
+        items = data.get('items') or []
+        return [i for i in items if keyword in (i.get('name') or '')
+                or keyword in (i.get('task_name') or '')]
+
+    def generate_task_report(self, task_id, name: str | None = None,
+                             description: str = '') -> dict:
+        body = {'task_id': int(task_id), 'ai_analysis': False}
+        if name:
+            body['name'] = name
+        if description:
+            body['description'] = description
+        return self.request('POST', '/reports/generate-task', json_body=body)
+
+    def get_report_by_task(self, task_id):
+        try:
+            return self.request('GET', f'/reports/by_task/{task_id}')
+        except ApiError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def get_report(self, report_id):
+        try:
+            return self.request('GET', f'/reports/{report_id}')
+        except ApiError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def publish_report(self, report_id):
+        return self.request('POST', f'/reports/{report_id}/publish')
+
+    def delete_report_hard(self, report_id) -> bool:
+        if not report_id:
+            return False
+        ok = False
+        try:
+            self.request('DELETE', f'/reports/{report_id}')
+            ok = True
+        except ApiError:
+            pass
+        try:
+            self.request('DELETE', f'/reports/{report_id}/purge')
+            ok = True
+        except ApiError:
+            pass
+        return ok
+
     # ── 分组 ──────────────────────────────────────────────
     def create_group(self, name: str, description: str = '',
                      algorithm_type: str = 'voice_llm') -> dict:
@@ -229,10 +299,11 @@ class ApiClient:
             raise ApiError(200, f'创建分组响应缺少 id: {str(res)[:200]}')
         return data
 
-    def list_groups(self) -> list[dict]:
+    def list_groups(self, only_deleted: bool = False) -> list[dict]:
         out, page = [], 1
+        suffix = '&only_deleted=true' if only_deleted else ''
         while True:
-            res = self.request('GET', '/groups?page=%d&per_page=100' % page)
+            res = self.request('GET', '/groups?page=%d&per_page=100%s' % (page, suffix))
             data = res.get('data') if isinstance(res, dict) else res
             items = (data or {}).get('items') or []
             out.extend(items)
@@ -249,51 +320,81 @@ class ApiClient:
         except ApiError:
             return False
 
-    def find_groups_with_prefix(self, prefix: str) -> list[dict]:
-        return [g for g in self.list_groups()
+    def find_groups_with_prefix(self, prefix: str, only_deleted: bool = False) -> list[dict]:
+        return [g for g in self.list_groups(only_deleted=only_deleted)
                 if (g.get('name') or '').startswith(prefix)]
 
     # ── 本 run 数据清理 ───────────────────────────────────
     def cleanup_prefix(self, prefix: str, extra_task_ids=None, extra_case_ids=None) -> dict:
-        """清理本 run 前缀的任务/用例/标签/分组；返回清理摘要（不含凭据）。"""
-        report = {'tasks_deleted': 0, 'cases_deleted': 0, 'tags_deleted': 0,
-                  'groups_deleted': 0, 'residue_tasks': 0, 'residue_cases': 0,
-                  'residue_groups': 0}
+        """清理本 run 前缀的任务/用例/标签/分组，并核对 active + 回收站残留。
+
+        - 任务/用例同时清理 active 与 deleted=true（软删未 purge）行；
+        - 残留统计含 tasks_active/tasks_deleted/cases_active/cases_deleted/
+          groups_active/groups_soft_deleted/tags_active；查询失败直接抛错不静默归零；
+        - 分组仅支持后端软删（无 hard-purge），groups_soft_deleted 如实统计并在
+          conftest 中作为显式告警，不冒充 0。
+        """
+        report = {
+            'tasks_deleted': 0, 'cases_deleted': 0, 'tags_deleted': 0,
+            'groups_deleted': 0, 'warnings': [],
+        }
         seen_tasks = set()
         for tid in (extra_task_ids or []):
             if tid and tid not in seen_tasks:
                 seen_tasks.add(tid)
                 self.delete_task_hard(tid)
                 report['tasks_deleted'] += 1
-        for t in self.find_tasks(prefix):
-            tid = t.get('id')
-            if tid and tid not in seen_tasks:
-                seen_tasks.add(tid)
-                self.delete_task_hard(tid)
-                report['tasks_deleted'] += 1
+        # active + 回收站（软删未 purge）都尝试彻底清理
+        for deleted in (False, True):
+            for t in self.find_tasks(prefix, deleted=deleted):
+                tid = t.get('id')
+                if tid and tid not in seen_tasks:
+                    seen_tasks.add(tid)
+                    self.delete_task_hard(tid)
+                    report['tasks_deleted'] += 1
         seen_cases = set()
         for cid in (extra_case_ids or []):
             if cid and cid not in seen_cases:
                 seen_cases.add(cid)
                 self.delete_case_hard(cid)
                 report['cases_deleted'] += 1
-        for c in self.find_cases(prefix):
-            cid = c.get('id')
-            if cid and cid not in seen_cases:
-                seen_cases.add(cid)
-                self.delete_case_hard(cid)
-                report['cases_deleted'] += 1
+        for deleted in (False, True):
+            for c in self.find_cases(prefix, deleted=deleted):
+                cid = c.get('id')
+                if cid and cid not in seen_cases:
+                    seen_cases.add(cid)
+                    self.delete_case_hard(cid)
+                    report['cases_deleted'] += 1
         for tag in self.find_tags_with_prefix(prefix):
             if self.delete_tag(tag.get('id')):
                 report['tags_deleted'] += 1
+            else:
+                report['warnings'].append(f"标签删除失败: {tag.get('id')}")
         for g in self.find_groups_with_prefix(prefix):
             if self.delete_group(g.get('id')):
                 report['groups_deleted'] += 1
-        report['residue_tasks'] = len(self.find_tasks(prefix))
-        report['residue_cases'] = len(self.find_cases(prefix))
-        report['residue_groups'] = len(self.find_groups_with_prefix(prefix))
+            else:
+                report['warnings'].append(f"分组删除失败: {g.get('id')}")
+        seen_reports = set()
+        for deleted in (False, True):
+            for rp in self.find_reports(prefix, deleted=deleted):
+                rid = rp.get('id')
+                if rid and rid not in seen_reports:
+                    seen_reports.add(rid)
+                    if self.delete_report_hard(rid):
+                        report['reports_deleted'] = report.get('reports_deleted', 0) + 1
+        report['residue'] = {
+            'tasks_active': len(self.find_tasks(prefix)),
+            'tasks_deleted': len(self.find_tasks(prefix, deleted=True)),
+            'cases_active': len(self.find_cases(prefix)),
+            'cases_deleted': len(self.find_cases(prefix, deleted=True)),
+            'groups_active': len(self.find_groups_with_prefix(prefix)),
+            'groups_soft_deleted': len(self.find_groups_with_prefix(prefix, only_deleted=True)),
+            'tags_active': len(self.find_tags_with_prefix(prefix)),
+            'reports_active': len(self.find_reports(prefix)),
+            'reports_deleted': len(self.find_reports(prefix, deleted=True)),
+        }
         return report
-
 
 def extract_tokens_from_storage_state(state) -> list[str]:
     """从 Playwright storage_state 中提取 token 用于脱敏（不输出其值）。"""
@@ -303,7 +404,7 @@ def extract_tokens_from_storage_state(state) -> list[str]:
             for item in origin.get('localStorage') or []:
                 name = item.get('name') or ''
                 val = item.get('value') or ''
-                if re.search(r'token', name, re.I) and len(str(val)) >= 8:
+                if re.search(r'token', name, re.I) and str(val) != '':
                     tokens.append(str(val))
     except Exception:
         pass

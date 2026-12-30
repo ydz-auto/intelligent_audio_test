@@ -80,18 +80,14 @@ def test_testcases_group_and_tag_views_search_favorite(desktop_light, case_facto
         page.get_by_role('button', name='只看收藏').click()
     wait_body_contains(page, case_b, timeout=25000)
 
-    # 切到按标签视图：自建标签分组可见（标签创建失败时验证空态）
+    # 切到按标签视图：自建标签分组必须可见（标签创建由 case_factory 保证，失败即失败）
+    assert tag_a, '自建标签缺失，无法执行按标签视图断言'
     page.get_by_role('tab', name='按标签').first.click()
     wait_url_matches(page, r'/testcases/by-tag')
     wait_page_ready(page, '按标签')
     page.wait_for_timeout(600)
-    body = page.locator('main').last.inner_text()
-    if tag_a:
-        print(f'[E2E][note] 按标签视图校验自建标签: {tag_a}')
-        wait_body_contains(page, tag_a, timeout=15000)
-        assert tag_a in page.locator('main').last.inner_text()
-    else:
-        assert ('没有找到' in body) or ('个标签' in body)
+    wait_body_contains(page, tag_a, timeout=25000)
+    assert tag_a in page.locator('main').last.inner_text()
     guard.audit(label='testcases:按标签')
     guard.assert_clean()
 

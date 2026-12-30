@@ -88,16 +88,23 @@ def test_task_list_search_filters_and_tabs(desktop_light, task_factory, api):
         it = items[0]
         return it.get('executionStatus') or it.get('execution_status') or it.get('status')
 
-    deadline = time.time() + 30
+    labels = {
+        'pending': '待执行', 'queued': '排队中', 'running': '执行中',
+        'completed': '已完成', 'failed': '执行失败', 'paused': '已暂停',
+        'stopped': '已停止', 'skipped': '已跳过', 'merged': '已合并',
+    }
+    terminal = {'completed', 'failed', 'stopped', 'skipped', 'merged'}
+    deadline = time.time() + 40
     status = None
     while time.time() < deadline:
         status = _exec_status()
-        if status == 'completed':
+        if status in terminal:
             break
-        page.wait_for_timeout(500)
-    label = {'completed': '已完成', 'pending': '待执行',
-             'failed': '执行失败', 'stopped': '已停止'}.get(status, '已完成')
-    other = '待执行' if label != '待执行' else '已完成'
+        page.wait_for_timeout(700)
+    label = labels.get(status)
+    assert label, f'未获取到可映射的任务执行状态: {status!r}'
+    # 排除项选该任务不可能处于的稳定终态，避免非终态流转导致负向断言抖动
+    other = '已停止' if label != '已停止' else '已跳过'
 
     page.get_by_role('button', name=re.compile(r'^执行状态\s+全部$')).click()
     page.get_by_role('button', name=label, exact=True).click()

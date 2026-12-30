@@ -131,10 +131,10 @@ tests/e2e/playwright/
 ├── test_tasks.py            # 任务列表搜索/筛选/页签、收藏/重命名/标签/删除、详情、创建入口
 ├── test_testcases.py        # 用例分组/标签视图、搜索、新增/编辑/预览弹窗、分组 CRUD
 ├── test_algorithm.py        # 算法配置列表/搜索/参数策略弹窗、新建校验 + 脏态离开守卫
-├── test_reports.py          # 报告中心搜索/筛选/空态/详情、展示页、导出/分享弹窗
+├── test_reports.py          # 报告中心/展示页空态与筛选骨架（empty_state_only）
 ├── test_ui_matrix.py        # 视口(桌面/移动) × 主题(浅/深) 2-Way 矩阵（4 组）
 ├── test_settings_resilience.py  # 站点设置脏表单契约、CDP 503 故障注入 + 重试
-├── test_p2_fixes_regression.py  # P2 修复正向回归：唯一 main/中文文案/未知用户/对比度
+├── test_p2_fixes_regression.py  # P2 修复正向回归：唯一 main/中文文案/未知用户/对比度/toast 关闭提示
 ├── coverage-manifest.json   # 路由 → 用例覆盖清单（含未覆盖原因）
 └── artifacts/               # 产物（.gitignore 排除，不提交）
 ```
@@ -148,26 +148,33 @@ tests/e2e/playwright/
   用 `待执行/已完成` 筛选与「只看收藏」验证列表逻辑；删除用 UI 确认后 API 彻底清理。
 - 用例/分组/标签：`case_factory` 建分组 + 标签 + 用例；分组/标签筛选、编辑抽屉、
   分组 CRUD 均对自建数据断言；全新库无音源时「预览音频」校验禁用态。
-- 报告中心/展示页：0 报告时校验空态、计数与筛选骨架；存在报告时（例如
-  隔离库预置数据）自动走详情/导出/分享弹窗完整链路。
+- 报告中心/展示页：隔离全新库 0 报告，只校验空态、计数与筛选骨架；报告详情
+  （`/report/:id`）与导出/分享弹窗依赖任务执行结果落库，当前未自动造数，已在
+  `coverage-manifest.json` 明确标注 `empty_state_only` / `uncovered`（不再用条件
+  分支伪装 covered）。
 - 登录/导航/算法/站点设置/故障注入不依赖业务数据，直接在隔离库执行。
 
 ## 验证记录（2026-12-30）
 
-- 全量运行基线：`b344a7a7c`（含 `ydz-auto/fix-e2e-p2-frontend@b65bc6dee`）、
-  隔离栈 `qa-e2e-iso`（offset 2600，库 `intelligent_audio_test_test`，前端用该
-  HEAD 重新构建的 dist）：`pytest tests/e2e/playwright -q` → **28 passed /
-  0 failed / 0 skipped**，耗时约 188.6s；原 7 项 P2 基线命中 0（已移除基线并转
-  正向断言，`test_p2_fixes_regression.py` 4 条通过），仅保留未修复的
-  `E2E-KNOWN-008`（Sonner toast 关闭按钮 aria-label 仍为 `Close toast`）。
-- 护栏语义对齐（已 rebase 到 `28d6295c5`，直接复用 `tests/security/stack_guard.py`）：
+- 最新全量（评审修复后）：HEAD `3c1a41252`（含 `E2E-KNOWN-008` Sonner toast
+  中文化修复）、隔离栈 `qa-e2e-iso`（offset 2600，库 `intelligent_audio_test_test`，
+  前端按 `3c1a41252` 重新构建 `dist`，入口 `index.9240386cac.js`）：
+  `pytest tests/e2e/playwright -q` → **29 passed / 0 failed / 0 skipped**，
+  耗时 300.55s（用例合计 287.64s），已知基线命中 **无**；其中
+  `test_p2_fixes_regression.py::test_toast_close_button_chinese_a11y_label` 验证
+  toast 关闭按钮可访问名称「关闭提示」、容器 aria-label 含「通知」（Sonner 固定
+  格式「通知 alt+T」）、页面无 `Close toast`。P3 记录 4 条均为本机 Docker 端口
+  转发传输层 reset（`transport_reset`/`chunk_load_error`，不阻塞）。
+- 此前 `b344a7a7c` 隔离栈全量 28 passed 记录（7 项 P2 转正向断言）已被上条覆盖；
+  `report-center`/`reports` 现为 `empty_state_only`，`/report/:id` 标 `uncovered`。
+- 护栏语义（rebase 到 `28d6295c5` 起直接复用 `tests/security/stack_guard.py`，本次复核）：
   门禁矩阵实测（共享现役栈 `localhost:15000` / 非回环 `198.18.0.1:15000`）：
   - 共享栈默认：**exit 2**（`共享业务库永不豁免`，未执行用例/写入）；
   - 共享栈 + `SEC_ALLOW_SHARED_STACK=1`：打印「已废止」`[WARN][GATE]`，仍 **exit 2**；
   - 非回环 host 默认 / 仅 `SEC_ALLOW_NON_LOOPBACK=1`：**exit 2**（旧开关失效并告警）；
   - 非回环 host + `SEC_ALLOW_NON_LOCAL_HOST=1`：打印 host 放宽 `[WARN][GATE]` 后，
     因目标仍为共享库继续 **exit 2**（仅放宽 host，数据库隔离校验仍强制）；
-  - `pytest --collect-only` 正常收集 28 条。隔离栈复跑为可选，本次未再起栈。
+  - `pytest --collect-only` 正常收集 29 条。
 - 已知环境噪声：本机 Docker Desktop 端口转发偶发对 `/static/` 静态 chunk 或
   `/api/v1/home/site` 返回 `ERR_CONNECTION_RESET`/`ERR_NO_BUFFER_SPACE`。
   套件对整页导航做重试；这类传输层 reset 与 `ChunkLoadError` 记为 **P3**
@@ -184,16 +191,15 @@ tests/e2e/playwright/
   重复/嵌套 `<main>`、轻量 WCAG AA 对比度审计（< 4.5:1 正文 / < 3:1 大字）。
 - **P3（只记录不阻塞）**：横向滚动溢出、弹窗视口裁切 / 内部横向溢出、移动端点击热区
   `< 44×44`。
-- **缺陷基线**（`support/known_issues.py`）：**2026-12-30 验证**——原 7 项 P2
+- **缺陷基线**（`support/known_issues.py`）：**当前基线为空**。原 7 项 P2
   （嵌套 main、Toggle Sidebar/Close 英文、缺失用户「用户#N」、浅/深色对比度、
-  标签回退色对比度）已在 `ydz-auto/fix-e2e-p2-frontend@b65bc6dee` 合入
-  `b344a7a7c`，并在隔离栈 qa-e2e-iso 重跑验证全部不再命中，**基线匹配已移除**：
-  回归重现将作为未登记 P2 直接失败；正向断言见 `test_p2_fixes_regression.py`
-  （唯一 `<main id="content">`、中文「切换侧边栏/关闭」、无「用户#N」且显示
-  「未知用户」、浅/深色对比度 ≥4.5:1）。
-  当前唯一保留基线：`E2E-KNOWN-008`（Sonner toast 关闭按钮 aria-label 仍为
-  英文 `Close toast`，未修复，P2）；命中它不使用例失败但写入 findings/summary，
-  其余未登记 P0/P1/P2 直接失败。
+  标签回退色对比度）已随 `b344a7a7c` 修复验证；`E2E-KNOWN-008`（Sonner toast
+  关闭按钮英文 `Close toast`）已随 `3c1a41252` 修复（`closeButtonAriaLabel:
+  '关闭提示'`、`containerAriaLabel: '通知'`，容器 aria-label 为 Sonner 固定格式
+  「通知 alt+T」），已移出基线匹配并记入 `RESOLVED_ISSUES`。回归重现将作为
+  未登记 P2 直接失败；正向断言见 `test_p2_fixes_regression.py`（唯一
+  `<main id="content">`、中文「切换侧边栏/关闭」、无「用户#N」且显示「未知用户」、
+  浅/深色对比度 ≥4.5:1、toast 关闭按钮「关闭提示」且无 `Close toast`）。
 
 轻量对比度说明：环境离线、无 `axe-core` 包，采用 `guardrails.py` 的
 `CONTRAST_AUDIT_JS`（遍历可见文本节点、解析计算后的 `rgb` 前/背景、WCAG 相对

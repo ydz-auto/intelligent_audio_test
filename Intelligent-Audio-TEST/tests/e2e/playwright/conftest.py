@@ -29,6 +29,7 @@ from support.ui import login_ui  # noqa: E402
 _SETTINGS: Settings | None = None
 _SECRETS: list[str] = []
 _GATE_INFO: dict | None = None
+_CLEANUP_FAILURE: str | None = None
 
 VIEWPORTS = {
     'desktop': {'width': 1440, 'height': 900},
@@ -66,7 +67,7 @@ def pytest_runtest_makereport(item, call):
 def _redact(text: str, secrets) -> str:
     out = str(text or '')
     for s in secrets or []:
-        if s and len(str(s)) >= 4:
+        if s is not None and str(s) != '':
             out = out.replace(str(s), '[REDACTED]')
     return out
 
@@ -104,20 +105,45 @@ def browser(playwright_instance, settings):
 
 @pytest.fixture(scope='session')
 def api(settings):
-    global _SECRETS
+    global _SECRETS, _CLEANUP_FAILURE
     client = ApiClient(settings.api_url)
     client.login(settings.username, settings.password)
     _SECRETS = list(dict.fromkeys(_SECRETS + [settings.password, client.token]))
     yield client
-    # 会话收尾兜底清理本 run 前缀数据（按 API 搜索/列表的残留）
+    # 会话收尾清理本 run 前缀数据，并断言残留归零（清理失败不静默）
+    cleanup_path = settings.artifact_root / 'cleanup.json'
+    report = None
+    cleanup_error = None
     try:
-        summary = client.cleanup_prefix(settings.data_prefix)
-        (settings.artifact_root / 'cleanup.json').write_text(
-            json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+        report = client.cleanup_prefix(settings.data_prefix)
     except Exception as exc:  # noqa: BLE001
-        (settings.artifact_root / 'cleanup.json').write_text(
-            json.dumps({'error': _redact(str(exc), _SECRETS)}, ensure_ascii=False),
-            encoding='utf-8')
+        cleanup_error = _redact(str(exc), _SECRETS)
+    payload = dict(report or {})
+    if cleanup_error:
+        payload['error'] = cleanup_error
+    problems = []
+    if cleanup_error:
+        problems.append(f'清理过程异常: {cleanup_error}')
+    elif report is not None:
+        residue = report.get('residue') or {}
+        for key in ('tasks_active', 'tasks_deleted', 'cases_active',
+                    'cases_deleted', 'groups_active', 'tags_active',
+                    'reports_active', 'reports_deleted'):
+            if residue.get(key):
+                problems.append(f'{key}={residue.get(key)}')
+        if residue.get('groups_soft_deleted'):
+            warn = (f"[E2E][WARN] 软删分组残留 {residue['groups_soft_deleted']} 条"
+                    '（后端 DELETE /groups 仅软删、无 hard-purge 接口；列表已不可见）')
+            print(warn, flush=True)
+            payload['soft_deleted_groups_warning'] = warn
+    else:
+        problems.append('cleanup_prefix 未返回摘要')
+    cleanup_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+    if problems:
+        _CLEANUP_FAILURE = '; '.join(problems)
+        raise AssertionError(
+            f'[E2E][CLEANUP] 数据清理未归零: {_CLEANUP_FAILURE}（详见 {cleanup_path}）')
 
 
 @pytest.fixture(scope='session')
@@ -315,17 +341,27 @@ def case_factory(api, settings):
         group = api.create_group(group_name, description='Playwright E2E 分组自建')
         tag = None
         tags = []
-        if with_tag:
-            tag_name = f'{settings.data_prefix}_{suffix}_tag'
-            try:
+        try:
+            if with_tag:
+                tag_name = f'{settings.data_prefix}_{suffix}_tag'
                 tag_data = api.create_tag(tag_name, description='Playwright E2E 标签自建')
                 tag = {'id': tag_data.get('id'),
                        'name': tag_data.get('name') or tag_name}
                 tags = [tag['name']]
+            case_name = f'{settings.data_prefix}_{suffix}_JG0236'
+            case = api.create_case(case_name, group_id=group['id'], tags=tags)
+        except Exception:
+            # create_case/标签失败：回滚已建标签与分组，避免遗留孤儿数据
+            try:
+                if tag:
+                    api.delete_tag(tag['id'])
             except Exception:
-                tag = None
-        case_name = f'{settings.data_prefix}_{suffix}_JG0236'
-        case = api.create_case(case_name, group_id=group['id'], tags=tags)
+                pass
+            try:
+                api.delete_group(group['id'])
+            except Exception:
+                pass
+            raise
         rec = {
             'group': {'id': group['id'], 'name': group_name},
             'case': {'id': case['id'], 'name': case_name},
@@ -353,19 +389,28 @@ def case_factory(api, settings):
 
 @pytest.fixture
 def group_cleaner(api, settings):
-    """用例结束清理本 run 前缀的用例分组与标签。"""
+    """用例结束清理本 run 前缀的用例分组与标签；清理异常显式失败。"""
     yield
+    errors = []
     try:
         for g in api.find_groups_with_prefix(settings.data_prefix):
-            api.delete_group(g.get('id'))
+            if not api.delete_group(g.get('id')):
+                errors.append(f"group {g.get('id')}")
         for t in api.find_tags_with_prefix(settings.data_prefix):
-            api.delete_tag(t.get('id'))
-    except Exception:
-        pass
+            if not api.delete_tag(t.get('id')):
+                errors.append(f"tag {t.get('id')}")
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f'{type(exc).__name__}: {exc}')
+    if errors:
+        raise AssertionError('[E2E][CLEANUP] group_cleaner 清理失败: ' + ', '.join(errors))
 
 
 def pytest_sessionfinish(session, exitstatus):
     settings = _SETTINGS
+    if _CLEANUP_FAILURE:
+        print('\n[E2E][CLEANUP] 会话末数据清理未通过: %s' % _CLEANUP_FAILURE)
+        if not session.exitstatus:
+            session.exitstatus = 1
     if settings is None:
         return
     records_dir = settings.artifact_root / 'records'

@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse, parse_qsl, urlunparse, urlencode
 
+from .config import _sec_guard
 from .known_issues import classify_known
 
 # ── 页面 DOM 审计 JS ────────────────────────────────────────
@@ -321,7 +322,18 @@ class Guard:
         self.page = page
         self.settings = settings
         self.context_label = ''
-        self._secrets = [s for s in (secrets or []) if s and len(str(s)) >= 4]
+        # 脱敏集合包含所有非空 secret（不按长度过滤）
+        self._secrets = [str(s) for s in (secrets or []) if s is not None and str(s) != '']
+        # 被监控的目标 host：回环地址 + 配置的 base/api host（SEC_ALLOW_NON_LOCAL_HOST
+        # 显式放宽 host 时仍持续启用 HTTP 护栏，不静默关闭）。
+        self._target_hosts = set()
+        for u in (getattr(settings, 'base_url', '') or '', getattr(settings, 'api_url', '') or ''):
+            try:
+                h = (urlparse(u).hostname or '').lower()
+                if h:
+                    self._target_hosts.add(h)
+            except Exception:
+                pass
         self._allowed_http = []    # [(compiled pattern, status)]
         self._findings: list[Finding] = []
         self._dedupe = set()
@@ -348,9 +360,17 @@ class Guard:
         return out
 
     def _local_url(self, url: str) -> bool:
+        """URL 是否属于被监控的本栈目标。
+
+        回环判定复用 tests/security/stack_guard.py::is_loopback_url（localhost、
+        127.0.0.0/8、::1 等）；同时接受 settings 中配置的目标 host，确保在
+        SEC_ALLOW_NON_LOCAL_HOST 放宽 host 的模式下 HTTP 护栏仍生效而非静默关闭。
+        """
         try:
+            if _sec_guard.is_loopback_url(url):
+                return True
             h = (urlparse(url).hostname or '').lower()
-            return h in ('localhost', '127.0.0.1', '::1')
+            return bool(h) and h in self._target_hosts
         except Exception:
             return False
 
@@ -475,12 +495,12 @@ class Guard:
         kept = []
         for f in self._findings:
             msg = f.message or ''
+            static_asset = '/static/' in msg
             transient = (
-                f.kind in ('request_failed', 'console_error')
-                and (
-                    ('ERR_CONNECTION_RESET' in msg and '/static/' in msg)
-                    or 'ChunkLoadError' in msg
-                )
+                f.kind in ('request_failed', 'console_error',
+                           'chunk_load_error', 'transport_reset')
+                and static_asset
+                and ('ERR_CONNECTION_RESET' in msg or 'ChunkLoadError' in msg)
             )
             if not transient:
                 kept.append(f)
@@ -670,7 +690,7 @@ def sanitize_trace_zip(path: Path, secrets):
     """把 trace.zip 中可能出现的密码/Token/Authorization 替换为 [REDACTED]。"""
     if not path.exists():
         return
-    secrets = [str(s) for s in (secrets or []) if s and len(str(s)) >= 4]
+    secrets = [str(s) for s in (secrets or []) if s is not None and str(s) != '']
     tmp = str(path) + '.tmp'
     try:
         with zipfile.ZipFile(path, 'r') as zin, \

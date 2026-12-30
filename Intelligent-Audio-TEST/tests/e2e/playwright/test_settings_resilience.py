@@ -47,7 +47,7 @@ def test_system_settings_dirty_form_contract(desktop_light):
 
 
 def test_tasks_list_error_state_fault_injection_and_retry(desktop_light):
-    """故障注入：CDP 仅让 /api/v1/tasks 返回 503 → ErrorState + 重试；恢复后重试成功。
+    """故障注入：CDP 仅让 /api/v1/tasks 列表（带查询参数）返回 503 → ErrorState + 重试。
 
     用 CDP Fetch.fulfillRequest 而非 Playwright page.route（后者在本 React 栈会卡死应用）。
     本用例预期 503 通过 guard.allow_http 显式登记，不作为生产缺陷。
@@ -57,11 +57,11 @@ def test_tasks_list_error_state_fault_injection_and_retry(desktop_light):
     settings = s['settings']
 
     goto_page(page, settings, '/dashboard', must_text='工作台')
-    guard.allow_http(r'/api/v1/tasks', 503)
+    guard.allow_http(r'^/api/v1/tasks$', 503)
 
     cdp = s['ctx'].new_cdp_session(page)
     cdp.send('Fetch.enable', {
-        'patterns': [{'urlPattern': '*api/v1/tasks*', 'requestStage': 'Request'}],
+        'patterns': [{'urlPattern': '*api/v1/tasks?page=*', 'requestStage': 'Request'}],
     })
 
     def _on_paused(event):
