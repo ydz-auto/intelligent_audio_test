@@ -33,6 +33,17 @@ if PROJECT_ROOT not in sys.path:
 
 from shared.constants.database import ISOLATED_TEST_DB_NAME  # noqa: E402
 
+
+def _platform_version() -> str:
+    try:
+        from shared.infrastructure.config import BaseConfig
+        return BaseConfig.PLATFORM_VERSION
+    except Exception:  # noqa: BLE001 - 未配置 OSS/DB 时回落默认版本
+        return os.environ.get('PLATFORM_VERSION', 'V10.11.2')
+
+
+_PLATFORM_MARKER = _platform_version()
+
 from tests.ui.pages.base_page import BasePage, ARTIFACTS_DIR  # noqa: E402
 from tests.ui.utils.api_client import ApiClient  # noqa: E402
 from tests.ui.utils import bootstrap  # noqa: E402
@@ -124,9 +135,10 @@ def _isolated_db_guard(_live_stack_gate):
     if r.status_code != 200:
         pytest.fail(f'UI 门禁：/health 返回 {r.status_code}，栈未就绪。', pytrace=False)
     body = r.json() if 'json' in r.headers.get('content-type', '') else {}
-    if body.get('version') != 'V9.7.31':
-        pytest.fail(f"UI 门禁：同端口疑似非 V9.7.31 网关（version={body.get('version')!r}），"
-                    '拒绝误连。', pytrace=False)
+    if body.get('version') != _PLATFORM_MARKER:
+        pytest.fail(f"UI 门禁：同端口疑似非 {_PLATFORM_MARKER} 网关"
+                    f"（version={body.get('version')!r}），拒绝误连。",
+                    pytrace=False)
     db_name = body.get('database', '')
     if db_name != ISOLATED_TEST_DB_NAME:
         pytest.fail(

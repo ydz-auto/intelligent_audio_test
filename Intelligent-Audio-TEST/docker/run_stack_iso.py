@@ -53,6 +53,17 @@ import sys
 import time
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+try:
+    from shared.infrastructure.config import BaseConfig
+
+    _CURRENT_PLATFORM_VERSION = BaseConfig.PLATFORM_VERSION
+except Exception:  # noqa: BLE001 - 脚本独立运行兜底读环境/旧版本兼容
+    _CURRENT_PLATFORM_VERSION = os.environ.get('PLATFORM_VERSION', 'V10.11.2')
+# 当前平台版本优先，保留历史栈版本兼容（V9.7.31/V9.7.10 为旧网关/单体口径）
+_ACCEPTED_PLATFORM_VERSIONS = tuple(
+    v for v in (_CURRENT_PLATFORM_VERSION, 'V9.7.31', 'V9.7.10') if v)
 COMPOSE_FILE = os.path.join(PROJECT_ROOT, 'docker', 'docker-compose.yml')
 DEV_OVERRIDE = os.path.join(PROJECT_ROOT, 'docker', 'docker-compose.dev.yml')
 ISO_OVERRIDE = os.path.join(PROJECT_ROOT, 'docker', 'docker-compose.iso.yml')
@@ -170,7 +181,7 @@ def _http_health(port: int, timeout: float = 3.0) -> bool:
     if resp.status != 200:
         return False
     if 'version' in body:
-        return body.get('version') in ('V9.7.31', 'V9.7.10')
+        return body.get('version') in _ACCEPTED_PLATFORM_VERSIONS
     return body.get('status') in ('ok', 'healthy')
 
 

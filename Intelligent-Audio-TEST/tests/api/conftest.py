@@ -23,9 +23,17 @@ SAMPLE_AUDIO_FILES = ['2026144010.wav', '2026144019.wav', '2026144026.wav']
 
 
 # ── 后端健康检查 ──────────────────────────────────────────
-# 平台版本标记：V9.7.31 网关 /health 返回 version=V9.7.31；同端口可能被
-# V9.7.10 单体版进程占用（返回体无此标记），据此区分避免跨版本误连假失败。
-_PLATFORM_MARKER = 'V9.7.31'
+# 平台版本标记：优先取代码当前平台版本（BaseConfig.PLATFORM_VERSION）；同端口可能被
+# 其它版本进程占用，据此区分避免跨版本误连假失败。
+def _platform_version() -> str:
+    try:
+        from shared.infrastructure.config import BaseConfig
+        return BaseConfig.PLATFORM_VERSION
+    except Exception:  # noqa: BLE001 - 单测环境未配置 OSS/DB 时回落默认版本
+        return os.environ.get('PLATFORM_VERSION', 'V10.11.2')
+
+
+_PLATFORM_MARKER = _platform_version()
 
 
 def _backend_alive() -> bool:
@@ -44,7 +52,7 @@ def _backend_alive() -> bool:
 def _live_stack_gate():
     """实机栈用例默认退出回归（INT-163 隔离规范）。
 
-    本目录全部用例直击运行中的 V9.7.31 实机栈：栈在跑时它们被偶然纳入
+    本目录全部用例直击运行中的实机栈：栈在跑时它们被偶然纳入
     并行回归，与栈的既有业务数据/其它在途验收互相污染，产生大批非确定性
     失败（INT-163 当轮 60+ 假失败）；栈不在跑时又整体 skip——同一命令两
     种结果，回归口径不稳。故默认一律 skip，实机验收显式
@@ -87,11 +95,11 @@ def _live_stack_gate():
 
 @pytest.fixture(scope='session')
 def require_backend():
-    """V9.7.31 后端未运行（或端口被其他版本进程占用）时跳过全部 API 测试。"""
+    """当前平台版本后端未运行（或端口被其他版本进程占用）时跳过全部 API 测试。"""
     if not _backend_alive():
         pytest.skip(
-            f'V9.7.31 后端未运行（/health 无 {_PLATFORM_MARKER} 标记，'
-            '可能为 V9.7.10 单体占用端口），跳过 API 集成测试。')
+            f'后端未运行或版本不符（/health 无 {_PLATFORM_MARKER} 标记），'
+            '跳过 API 集成测试。')
 
 
 # ── httpx 客户端 ──────────────────────────────────────────
