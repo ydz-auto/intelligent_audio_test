@@ -5,23 +5,30 @@
 
 | 脚本 | 用途 | 备注 |
 | --- | --- | --- |
-| `readonly_load.py` | 只读接口基线负载（20 并发 × 每接口 200 请求）与突发/恢复（定时并发 15s） | `baseline` / `burst` 两模式；结果 JSON 经 `--report` 输出到 `tests/ui/artifacts/qa_perf/` |
+| `readonly_load.py` | 只读接口基线负载（20 并发 × 每接口 200 请求）与突发/恢复（定时并发 15s） | `baseline` / `burst` 两模式；`--strict` 未达门槛非 0 退出；结果 JSON 经 `--report` 输出到 `tests/ui/artifacts/qa_perf/` |
 | `microbench_auth.py` | 热点纯函数微基准：JWT HS256 签发/校验、bcrypt 校验、RSA-OAEP 解密、PEM 加载、200 条列表 JSON 序列化 | 纯 CPU，不连业务接口；仍先过隔离门禁（`--api` 或 `QA_PERF_API_BASE` 指向的栈需为隔离库） |
-| `canary_readonly.py` | 第 7 层发版后只读金丝雀（本地替身）：`/health`、关键页面可达、静态资源缓存/压缩头、安全头现状 | 默认拒绝非 localhost 目标；还要求 `/health.database` 为隔离库；生产金丝雀需生产地址与书面授权 |
+| `canary_readonly.py` | 第 7 层发版后只读金丝雀（本地替身）：`/health`、关键页面可达、静态资源缓存/压缩头、安全头现状 | 默认仅回环 + 隔离库；`--allow-remote` 同时放行非回环与共享库并写入报告 target 标注；生产金丝雀需生产地址与书面授权 |
 | `logs_load.py`（既有） | 日志域 `/logs`、`/logs/stats` 压测 | 口令需显式 `--password` 或环境变量，脚本内默认账号不适用于当前本地库 |
 | `cherry_pick_candidates_latency.py`（既有） | 挑选合并候选聚合耗时（只读 DB） | 需宿主可连 5432 与相关 gRPC 端口；device 端口未映射时自动降级 |
 | `int2047_tag_acl_refresh_ab.py`（既有） | 标签快照 TTL 刷新 A/B | 依赖旧版 clone（`D:\00_code\V9.7.31\...`）与新 task_service；旧实现解析为空时不通过 |
 
 ## 隔离门禁（硬门禁）
 
-`readonly_load.py`、`microbench_auth.py`、`canary_readonly.py` 启动前统一执行：
+`readonly_load.py`、`microbench_auth.py`、`canary_readonly.py`（以及 `tests/e2e` 两个脚本）
+共用 `tests/perf/stack_guard.py`（口径与安全套件 `tests/security/stack_guard.py` 对齐——该文件
+目前在安全分支，本分支先放公共模块，后续合并时可收敛为同一实现），启动前统一执行：
 
-1. **仅回环地址**：目标 host 必须是 `localhost` / `127.0.0.1` / `::1`。
+1. **仅回环地址**：目标 host 必须是 `localhost` / `127.0.0.1` / `::1`；仅显式设置
+   `SEC_ALLOW_NON_LOOPBACK` 可放行非回环（输出 `[WARN][GATE]`）。
 2. **仅隔离测试库**：`GET <api>/health` 的 `database` 必须等于
-   `shared.constants.database.ISOLATED_TEST_DB_NAME`（`intelligent_audio_test_test`）。
-3. 不满足则直接 `SystemExit` 并提示先起隔离栈；**仅显式设置
-   `SEC_ALLOW_SHARED_STACK=1`** 可绕过（与安全套件同名，输出 `[WARN][GATE]` 风险告警；
-   共享业务库 `intelligent_audio_test` 上压测/探测的风险由操作者承担，禁止默认放开）。
+   `shared.constants.database.ISOLATED_TEST_DB_NAME`（`intelligent_audio_test_test`）；仅显式设置
+   `SEC_ALLOW_SHARED_STACK` 可放行共享业务库（输出 `[WARN][GATE]`）。
+3. 两个开关均接受 `1` / `true` / `yes` / `on`（忽略大小写），其它值视为未设置；**默认
+   fail-closed**，不满足直接 `SystemExit`（非 0）并提示先起隔离栈。共享业务库
+   `intelligent_audio_test` 上压测/探测的风险由操作者承担，禁止默认放开。
+4. `canary_readonly.py --allow-remote` 按文档语义**同时**放行非回环与共享库校验，并在
+   输出打印告警、在报告 `target` 中记录 `allow_remote` / `bypassed_non_loopback` /
+   `bypassed_shared_stack` / `health_database`。
 
 > 为什么不能在共享库上压测/写入：`intelligent_audio_test` 是负责人业务库（含既有任务/报告/
 > 账号数据）。性能压测的高并发负载会拖慢同栈其它 E2E/回归 run 并污染延迟统计；任何写入或
@@ -75,6 +82,13 @@ python tests/perf/canary_readonly.py --frontend http://127.0.0.1:10880 --api "$Q
 python docker/run_stack_iso.py down --name qa-perf-iso -v --yes
 ```
 
+### 门槛口径（`readonly_load.py`）
+
+- **baseline**：0% `5xx` / 超时 / 网络错误；本地读接口 P95 < 100ms、P99 < 250ms。
+- **burst / recovery**：0 `5xx` / 超时 / 网络错误；状态码仅允许 200 或优雅限流 409/429。
+- 默认仅打印 `PASS/FAIL` 汇总并以 0 退出；加 `--strict` 时任一采样未达门槛退出码为 1
+  （适合门禁接入）。
+
 ## 门禁自检（应拒绝）
 
 ```bash
@@ -82,6 +96,11 @@ python docker/run_stack_iso.py down --name qa-perf-iso -v --yes
 python tests/perf/readonly_load.py baseline --base http://127.0.0.1:15000
 python tests/perf/microbench_auth.py --api http://127.0.0.1:15000
 python tests/perf/canary_readonly.py --frontend http://localhost:15173 --api http://localhost:15000
+
+# 开关语义自检（安全套件同口径）
+# - 仅设 SEC_ALLOW_SHARED_STACK：放行共享库，但非回环目标仍被拒
+# - 仅设 SEC_ALLOW_NON_LOOPBACK：放行非回环，但共享库仍被拒
+# - canary --allow-remote：同时放行非回环与共享库，并在报告 target 标注
 ```
 
 ## 口径
@@ -89,5 +108,6 @@ python tests/perf/canary_readonly.py --frontend http://localhost:15173 --api htt
 - 账号：本地栈 `AUTH_MODE=dev`，当前库可用账号为 `admin`（admin 角色）；口令仅经环境变量/CLI
   传入，不写入脚本、报告、截图或日志。
 - 压测只针对只读 GET 接口，规模适中；产物统一落 `tests/ui/artifacts/qa_perf/`（已 gitignore）。
-- 真实生产金丝雀需要生产地址与书面授权；`canary_readonly.py` 默认拒绝非 localhost 目标，
-  需显式 `--allow-remote` 或 `SEC_ALLOW_SHARED_STACK=1` 才放行并在输出/报告标注风险。
+- 真实生产金丝雀需要生产地址与书面授权；`canary_readonly.py` 默认 fail-closed，需显式
+  `--allow-remote`（同时放行回环与库校验）或分别设置 `SEC_ALLOW_NON_LOOPBACK` /
+  `SEC_ALLOW_SHARED_STACK`，并在输出/报告 target 标注风险。

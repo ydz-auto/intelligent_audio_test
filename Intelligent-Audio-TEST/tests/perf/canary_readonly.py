@@ -7,9 +7,12 @@
   3. 静态资源缓存头：带 hash 资源是否 immutable / 压缩（br|gzip），index.html 是否 no-cache；
   4. 安全响应头现状（已知 SEC-10：缺失安全头，顺带记录，不判失败）。
 
-硬门禁：默认仅允许回环地址（localhost/127.0.0.1/::1），且 API /health.database 必须为
-隔离测试库 intelligent_audio_test_test（共享业务库默认拒绝）；仅显式 --allow-remote /
-SEC_ALLOW_SHARED_STACK=1 可绕过并在输出/报告标注风险。
+硬门禁（默认 fail-closed）：目标仅允许回环地址（localhost/127.0.0.1/::1），且 API
+/health.database 必须为隔离测试库 intelligent_audio_test_test。与非回环/共享库相关的显式
+开关与安全套件同口径（取值 1/true/yes/on）：
+  - SEC_ALLOW_NON_LOOPBACK：放行非回环目标；
+  - SEC_ALLOW_SHARED_STACK：放行共享业务库；
+  - ``--allow-remote``：同时放行非回环与共享库校验（并在输出/报告 target 字段标注风险）。
 
 用法（仓库根目录；隔离栈 offset 2800 示例）::
 
@@ -30,76 +33,9 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
-# ── 隔离门禁：仅本地回环 + 隔离测试库（性能/韧性/金丝雀脚本硬门禁）──────
-LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
-ALLOW_SHARED_STACK_ENV = 'SEC_ALLOW_SHARED_STACK'
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-
-def _isolated_db_name():
-    try:
-        from shared.constants.database import ISOLATED_TEST_DB_NAME
-        return ISOLATED_TEST_DB_NAME
-    except Exception:  # noqa: BLE001
-        return 'intelligent_audio_test_test'
-
-
-def _assert_loopback(url, label):
-    from urllib.parse import urlparse
-    host = (urlparse(url).hostname or '').lower()
-    if host in LOOPBACK_HOSTS:
-        return
-    if os.environ.get(ALLOW_SHARED_STACK_ENV) == '1':
-        print(f'[WARN][GATE] {label} 目标 {host} 非回环地址；已设置 {ALLOW_SHARED_STACK_ENV}=1 '
-              '强制绕过，风险由操作者承担！', flush=True)
-        return
-    raise SystemExit(
-        f'[GATE] 拒绝执行：{label} 目标地址 {url} 非本机回环地址（仅允许 localhost/127.0.0.1/::1）。'
-        f'如确需访问非回环目标，请显式设置 {ALLOW_SHARED_STACK_ENV}=1（高风险）。')
-
-
-def _assert_isolated_stack(base_url, label='目标栈'):
-    """启动前硬门禁：目标仅限回环地址，且 /health.database == 隔离测试库。
-
-    仅显式设置 SEC_ALLOW_SHARED_STACK=1 可绕过（输出 WARN，共享业务库上压测/
-    故障注入风险由操作者承担）；默认拒绝，避免把负载或写入打向负责人业务库。
-    """
-    import json
-    import urllib.request
-    _assert_loopback(base_url, label)
-    isolated = _isolated_db_name()
-    health_url = base_url.rstrip('/') + '/health'
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    last_exc = None
-    status, body = 0, {}
-    for _attempt in range(2):  # 共享/高负载主机上 /health 偶尔 >8s，重试一次再判失败
-        try:
-            with opener.open(health_url, timeout=12) as resp:
-                status = resp.status
-                body = json.loads(resp.read().decode('utf-8'))
-            last_exc = None
-            break
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-    if last_exc is not None:
-        raise SystemExit(
-            f'[GATE] 拒绝执行：{label} {health_url} 不可达（{type(last_exc).__name__}: {last_exc}）。'
-            '请先起隔离栈：`python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 '
-            '--auth-mode dev` 或 `python stack.py up --test-db`。')
-    db_name = body.get('database') if isinstance(body, dict) else None
-    if status == 200 and db_name == isolated:
-        return
-    hint = ('`python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev` '
-            '或 `python stack.py up --test-db`')
-    if os.environ.get(ALLOW_SHARED_STACK_ENV) == '1':
-        print(f'[WARN][GATE] {label} /health 显示 database={db_name!r}（非隔离库 {isolated!r}）；'
-              f'已设置 {ALLOW_SHARED_STACK_ENV}=1 强制绕过，共享业务库上的压测/探测风险由操作者承担！',
-              flush=True)
-        return
-    raise SystemExit(
-        f'[GATE] 拒绝执行：{label} /health 显示 database={db_name!r}，要求隔离测试库 '
-        f'{isolated!r}（共享业务库 intelligent_audio_test 禁止压测/写入/故障注入）。'
-        f'请先起隔离栈：{hint}；仅显式设置 {ALLOW_SHARED_STACK_ENV}=1 可绕过（高风险）。')
-# ── 隔离门禁结束 ──────────────────────────────────────────────────────
+from stack_guard import assert_isolated_stack, assert_loopback, env_flag  # noqa: E402
 
 _CLIENT = dict(timeout=10, trust_env=False, follow_redirects=False)
 SECURITY_HEADERS = (
@@ -199,30 +135,31 @@ def main():
     ap.add_argument('--frontend', default='http://localhost:15173')
     ap.add_argument('--api', default='http://localhost:15000')
     ap.add_argument('--allow-remote', action='store_true',
-                    help='显式允许非 localhost 目标（生产金丝雀需要书面授权）')
+                    help='显式允许远程/共享库目标：同时放行非回环与共享库校验'
+                         '（生产金丝雀需要生产地址与书面授权）')
     ap.add_argument('--report', default='')
     args = ap.parse_args()
-    bypassed = False
-    for name, url in (('frontend', args.frontend), ('api', args.api)):
-        host = (urlparse(url).hostname or '').lower()
-        if host not in LOOPBACK_HOSTS:
-            if args.allow_remote or os.environ.get(ALLOW_SHARED_STACK_ENV) == '1':
-                bypassed = True
-                print(f'[WARN][GATE] canary {name} 目标 {host} 非本机回环；已显式允许（'
-                      f'{"--allow-remote" if args.allow_remote else ALLOW_SHARED_STACK_ENV + "=1"}），'
-                      '生产/远程巡检需地址与书面授权，风险由操作者承担！', flush=True)
-            else:
-                print(f'REFUSE: {name} 目标 {host} 非 localhost；生产金丝雀需要地址与书面授权，'
-                      f'确需执行请加 --allow-remote 或显式设置 {ALLOW_SHARED_STACK_ENV}=1')
-                return 2
-    # 硬门禁：/health.database 必须为隔离测试库（共享业务库默认拒绝；显式标志可绕过并告警）
-    _assert_isolated_stack(args.api, 'API 网关')
-
+    allow_remote = bool(args.allow_remote)
+    if allow_remote:
+        print('[WARN][GATE] canary 已启用 --allow-remote：同时放行非回环与共享库校验；'
+              '生产/远程巡检需生产地址与书面授权，风险由操作者承担！', flush=True)
+    frontend_bypassed_non_loopback = assert_loopback(
+        args.frontend, '前端', allow_non_loopback=allow_remote)
+    gate_info = assert_isolated_stack(
+        args.api, 'API 网关', allow_shared=allow_remote,
+        allow_non_loopback=allow_remote)
     report = {
-        'target': {'frontend': args.frontend, 'api': args.api,
-                   'note': '本地 Docker 栈替身（非生产）；生产金丝雀需生产地址与授权',
-                   'allow_shared_stack_bypass': os.environ.get(ALLOW_SHARED_STACK_ENV) == '1',
-                   'allow_remote': bool(args.allow_remote)},
+        'target': {
+            'frontend': args.frontend, 'api': args.api,
+            'note': '本地 Docker 栈替身（非生产）；生产金丝雀需生产地址与授权',
+            'allow_remote': allow_remote,
+            'bypassed_non_loopback': bool(
+                frontend_bypassed_non_loopback or gate_info.get('bypassed_non_loopback')),
+            'bypassed_shared_stack': bool(gate_info.get('bypassed_shared')),
+            'health_database': gate_info.get('database'),
+            'env_allow_shared_stack': env_flag('SEC_ALLOW_SHARED_STACK'),
+            'env_allow_non_loopback': env_flag('SEC_ALLOW_NON_LOOPBACK'),
+        },
         'api': check_api(args.api.rstrip('/')),
         'frontend': check_frontend(args.frontend.rstrip('/')),
     }

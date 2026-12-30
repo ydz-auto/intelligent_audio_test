@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """React 前端（localhost:15173）故障注入韧性矩阵（§7C，Playwright page.route）。
 
-所有写接口（PUT /api/option/ 等）均在浏览器侧拦截并直接 fulfill/延迟，
-绝不把写请求放行到真实后端；只读语义，不写库、不改生产代码。
+所有写接口均在浏览器侧拦截：/api/option/ 的任意非 GET 请求一律 fulfill/挂起，
+其余非 GET 请求由兜底路由 abort，绝不把写请求放行到真实后端；只读语义，不写库、不改生产代码。
 
-硬门禁：--base 必须为回环地址且 <base>/health 的 database == intelligent_audio_test_test
-（隔离栈；仅 SEC_ALLOW_SHARED_STACK=1 可绕过并告警）。先起隔离栈：
+硬门禁（默认 fail-closed）：--base 必须为回环地址且 <base>/health 的 database ==
+intelligent_audio_test_test（隔离栈）；开关与安全套件同口径（取值 1/true/yes/on）：
+SEC_ALLOW_SHARED_STACK 放行共享库、SEC_ALLOW_NON_LOOPBACK 放行非回环（均告警）。先起隔离栈：
 python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev
 
 用法（仓库根目录）::
@@ -24,82 +25,13 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, PROJECT_ROOT)
+sys.path.insert(0, os.path.join(PROJECT_ROOT, 'tests', 'perf'))
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-# ── 隔离门禁：仅本地回环 + 隔离测试库（性能/韧性/金丝雀脚本硬门禁）──────
-LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
-ALLOW_SHARED_STACK_ENV = 'SEC_ALLOW_SHARED_STACK'
-
-
-def _isolated_db_name():
-    try:
-        from shared.constants.database import ISOLATED_TEST_DB_NAME
-        return ISOLATED_TEST_DB_NAME
-    except Exception:  # noqa: BLE001
-        return 'intelligent_audio_test_test'
-
-
-def _assert_loopback(url, label):
-    from urllib.parse import urlparse
-    host = (urlparse(url).hostname or '').lower()
-    if host in LOOPBACK_HOSTS:
-        return
-    if os.environ.get(ALLOW_SHARED_STACK_ENV) == '1':
-        print(f'[WARN][GATE] {label} 目标 {host} 非回环地址；已设置 {ALLOW_SHARED_STACK_ENV}=1 '
-              '强制绕过，风险由操作者承担！', flush=True)
-        return
-    raise SystemExit(
-        f'[GATE] 拒绝执行：{label} 目标地址 {url} 非本机回环地址（仅允许 localhost/127.0.0.1/::1）。'
-        f'如确需访问非回环目标，请显式设置 {ALLOW_SHARED_STACK_ENV}=1（高风险）。')
-
-
-def _assert_isolated_stack(base_url, label='目标栈'):
-    """启动前硬门禁：目标仅限回环地址，且 /health.database == 隔离测试库。
-
-    仅显式设置 SEC_ALLOW_SHARED_STACK=1 可绕过（输出 WARN，共享业务库上压测/
-    故障注入风险由操作者承担）；默认拒绝，避免把负载或写入打向负责人业务库。
-    """
-    import json
-    import urllib.request
-    _assert_loopback(base_url, label)
-    isolated = _isolated_db_name()
-    health_url = base_url.rstrip('/') + '/health'
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    last_exc = None
-    status, body = 0, {}
-    for _attempt in range(2):  # 共享/高负载主机上 /health 偶尔 >8s，重试一次再判失败
-        try:
-            with opener.open(health_url, timeout=12) as resp:
-                status = resp.status
-                body = json.loads(resp.read().decode('utf-8'))
-            last_exc = None
-            break
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-    if last_exc is not None:
-        raise SystemExit(
-            f'[GATE] 拒绝执行：{label} {health_url} 不可达（{type(last_exc).__name__}: {last_exc}）。'
-            '请先起隔离栈：`python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 '
-            '--auth-mode dev` 或 `python stack.py up --test-db`。')
-    db_name = body.get('database') if isinstance(body, dict) else None
-    if status == 200 and db_name == isolated:
-        return
-    hint = ('`python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev` '
-            '或 `python stack.py up --test-db`')
-    if os.environ.get(ALLOW_SHARED_STACK_ENV) == '1':
-        print(f'[WARN][GATE] {label} /health 显示 database={db_name!r}（非隔离库 {isolated!r}）；'
-              f'已设置 {ALLOW_SHARED_STACK_ENV}=1 强制绕过，共享业务库上的压测/探测风险由操作者承担！',
-              flush=True)
-        return
-    raise SystemExit(
-        f'[GATE] 拒绝执行：{label} /health 显示 database={db_name!r}，要求隔离测试库 '
-        f'{isolated!r}（共享业务库 intelligent_audio_test 禁止压测/写入/故障注入）。'
-        f'请先起隔离栈：{hint}；仅显式设置 {ALLOW_SHARED_STACK_ENV}=1 可绕过（高风险）。')
-# ── 隔离门禁结束 ──────────────────────────────────────────────────────
+from stack_guard import assert_isolated_stack  # noqa: E402
 
 ART = os.path.join(PROJECT_ROOT, 'tests', 'ui', 'artifacts', 'qa_perf', 'resilience')
-os.makedirs(ART, exist_ok=True)
 
 
 def login(page, base, username, password):
@@ -134,10 +66,26 @@ def page_summary(page):
 def shot(page, name):
     path = os.path.join(ART, name)
     try:
+        os.makedirs(ART, exist_ok=True)
         page.screenshot(path=path)
     except Exception:
         pass
     return os.path.basename(path)
+
+
+def report_filter_snapshot(page):
+    """报告中心列表筛选 UI 快照：URL 筛选参数 + 统计徽章选中态 + 主区文本。"""
+    return page.evaluate(r"""
+    () => ({
+      href: location.pathname + location.search,
+      badges: Array.from(document.querySelectorAll('button[aria-pressed]'))
+        .filter(b => /全部报告|已发布|草稿|对比报告/.test(b.innerText || ''))
+        .map(b => ({label: (b.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 24),
+                    pressed: b.getAttribute('aria-pressed') === 'true'})),
+      mainText: (((document.querySelector('main') || {}).innerText) || document.body.innerText || '')
+        .replace(/\s+/g, ' ').slice(0, 1200),
+    })
+    """)
 
 
 def json_route(status, message):
@@ -262,18 +210,43 @@ def case_502_testcases_list(browser, base):
 
 
 def case_503_dirty_form(browser, base):
-    state = {'puts': 0}
+    state = {'puts': 0, 'methods': [], 'fulfilled_503': 0, 'responses': [],
+             'other_writes': 0, 'other_write_urls': []}
 
     def setup(page, ctx):
+        page.on('response', lambda resp: state['responses'].append(resp.status)
+                if '/api/option/' in resp.url
+                and resp.request.method not in ('GET', 'HEAD', 'OPTIONS') else None)
+
+        def fallback(route):
+            req = route.request
+            if req.method in ('GET', 'HEAD', 'OPTIONS'):
+                route.continue_()
+                return
+            state['other_writes'] += 1
+            state['other_write_urls'].append(f'{req.method} {req.url[:120]}')
+            try:
+                route.abort()
+            except Exception:  # noqa: BLE001
+                pass
+
         def handler(route):
-            if route.request.method == 'PUT':
-                state['puts'] += 1
+            req = route.request
+            if req.method in ('GET', 'HEAD', 'OPTIONS'):
+                route.continue_()
+                return
+            # 任意非 GET 写请求一律浏览器侧拦截，绝不 continue 到真实后端
+            state['puts'] += 1
+            state['methods'].append(req.method)
+            state['fulfilled_503'] += 1
+            try:
                 route.fulfill(status=503, content_type='application/json; charset=utf-8',
                               body=json.dumps({'success': False, 'code': 503,
                                                'message': '服务暂时不可用', 'data': None},
                                               ensure_ascii=False))
-            else:
-                route.continue_()
+            except Exception:  # noqa: BLE001
+                pass
+        page.route(re.compile(r'^https?://'), fallback)
         page.route(re.compile(r'/api/option/'), handler)
 
     def action(page, ctx):
@@ -290,14 +263,25 @@ def case_503_dirty_form(browser, base):
         page.wait_for_timeout(1500)
         after_val = page.input_value('#site-name')
         s = page_summary(page)
-        out = {'dirty_before_save': baseline != dirty_val, 'save_enabled_when_dirty': enabled_before,
+        responses = list(state['responses'])
+        out = {'dirty_before_save': baseline != dirty_val,
+               'save_enabled_when_dirty': enabled_before,
                'input_retained_after_503': after_val == dirty_val,
                'toasts': s['toasts'], 'puts': state['puts'],
+               'methods': state['methods'],
+               'fulfilled_503': state['fulfilled_503'],
+               'option_write_responses': responses,
+               'response_503_seen': 503 in responses,
+               'other_writes': state['other_writes'],
+               'other_write_urls': state['other_write_urls'][:3],
                'save_enabled_after_error': save_btn.is_enabled(),
                'bodyHead': s['bodyHead']}
         out['screenshot'] = shot(page, '503_site_form_unsaved.png')
-        out['ok'] = (out['save_enabled_when_dirty'] and out['input_retained_after_503']
-                     and (bool(s['toasts']) or s['errorish']))
+        out['ok'] = bool(
+            out['save_enabled_when_dirty'] and out['input_retained_after_503']
+            and (bool(s['toasts']) or s['errorish'])
+            and out['puts'] == 1 and out['fulfilled_503'] == 1
+            and out['response_503_seen'] and out['other_writes'] == 0)
         # 重置（无写请求）
         try:
             page.get_by_role('button', name='重置').click(timeout=3000)
@@ -311,15 +295,32 @@ def case_503_dirty_form(browser, base):
 
 
 def case_slow_submit_dedup(browser, base):
-    state = {'puts': 0, 'pending': []}
+    state = {'puts': 0, 'methods': [], 'pending': [],
+             'other_writes': 0, 'other_write_urls': []}
 
     def setup(page, ctx):
-        def handler(route):
-            if route.request.method == 'PUT':
-                state['puts'] += 1
-                state['pending'].append(route)  # 挂起不响应，模拟慢接口（不阻塞同步事件泵）
-            else:
+        def fallback(route):
+            req = route.request
+            if req.method in ('GET', 'HEAD', 'OPTIONS'):
                 route.continue_()
+                return
+            state['other_writes'] += 1
+            state['other_write_urls'].append(f'{req.method} {req.url[:120]}')
+            try:
+                route.abort()
+            except Exception:  # noqa: BLE001
+                pass
+
+        def handler(route):
+            req = route.request
+            if req.method in ('GET', 'HEAD', 'OPTIONS'):
+                route.continue_()
+                return
+            # 任意非 GET 写请求一律挂起（不 continue / 不 fetch），稍后浏览器侧伪造 200
+            state['puts'] += 1
+            state['methods'].append(req.method)
+            state['pending'].append(route)
+        page.route(re.compile(r'^https?://'), fallback)
         page.route(re.compile(r'/api/option/'), handler)
 
     def action(page, ctx):
@@ -338,7 +339,7 @@ def case_slow_submit_dedup(browser, base):
         if save_btn.is_enabled():
             try:
                 save_btn.click(timeout=800)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
             page.wait_for_timeout(300)
         pending_count_while_slow = len(state['pending'])
@@ -348,87 +349,150 @@ def case_slow_submit_dedup(browser, base):
                 r.fulfill(status=200, content_type='application/json; charset=utf-8',
                           body=json.dumps({'success': True, 'code': 200, 'message': 'ok',
                                            'data': None}, ensure_ascii=False))
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
         page.wait_for_timeout(1200)
         elapsed = round((time.perf_counter() - t0) * 1000)
         s = page_summary(page)
         out = {'disabled_during_slow': disabled_during, 'button_text_during': loading_text,
-               'put_requests': state['puts'], 'pending_while_slow': pending_count_while_slow,
+               'put_requests': state['puts'], 'puts': state['puts'],
+               'methods': state['methods'],
+               'pending_while_slow': pending_count_while_slow,
+               'other_writes': state['other_writes'],
+               'other_write_urls': state['other_write_urls'][:3],
                'elapsed_ms': elapsed, 'toasts': s['toasts'],
                'zero_duplicate_submit': state['puts'] == 1}
         out['screenshot'] = shot(page, 'slow_site_form_submit.png')
-        out['ok'] = out['zero_duplicate_submit'] and disabled_during
+        out['ok'] = bool(
+            out['zero_duplicate_submit'] and out['put_requests'] == 1
+            and out['puts'] == 1 and pending_count_while_slow == 1
+            and out['other_writes'] == 0 and disabled_during)
         return out
     return run_case(browser, base, 'slow_submit_zero_duplicate', setup, action)
 
 
-def case_slow_filter_tabs(browser, base):
-    state = {'pending': [], 'all': [], 'failed': []}
+def case_slow_filter_quick_filter(browser, base):
+    """慢筛选 + 快速点统计徽章（对比报告 → 全部报告）。
+
+    现状报告中心为单一列表视图（无「任务报告/对比报告」页签）；「对比报告」是统计徽章
+    快速筛选（aria-pressed 按钮，写 type=comparison）。断言：
+    - 首次点击「对比报告」真实触发并挂起列表请求（clicked/delayed_requests/pending>0）；
+    - 快速点「全部报告」后发出新的列表请求，最终筛选态为全部报告；
+    - 放到切换后才返回的旧响应被取消（requestfailed）或未回写界面（徽章/URL/主区文本不变）；
+    - 以上全部纳入 ok。
+    """
+    state = {'held': [], 'seen': [], 'failed': [], 'delayed': 0}
 
     def setup(page, ctx):
         page.on('requestfailed', lambda req: state['failed'].append(
-            {'url': req.url.replace(base, '')[:110], 'err': (req.failure or '')[:80]}))
+            {'url': req.url.replace(base, '')[:120], 'err': (req.failure or '')[:80]}))
 
         def handler(route):
             url = route.request.url
-            state['all'].append(url.replace(base, '')[:130])
-            try:
-                resp = route.fetch()  # 立即取真实只读响应体，挂起不返回给页面
-                state['pending'].append((route, resp))
-            except Exception as exc:  # noqa: BLE001
-                state['failed'].append({'url': url[:100], 'err': str(exc)[:80]})
+            state['seen'].append(url.replace(base, '')[:160])
+            if len(state['seen']) == 1:
+                state['delayed'] += 1
                 try:
-                    route.continue_()
-                except Exception:
-                    pass
+                    resp = route.fetch()  # 立即取真实只读响应体，挂起不返回给页面
+                    state['held'].append((route, resp, url))
+                except Exception as exc:  # noqa: BLE001
+                    state['failed'].append({'url': url[:100], 'err': str(exc)[:80]})
+                    try:
+                        route.continue_()
+                    except Exception:  # noqa: BLE001
+                        pass
+            else:
+                route.continue_()
         page.route(re.compile(r'/api/v1/reports\?page=1'), handler)
 
     def action(page, ctx):
         page.goto(base + '/report-center', wait_until='domcontentloaded')
         page.wait_for_timeout(3000)
-        # 点击「任务报告」页签（触发被挂起的第一笔列表请求），随后快速切到「对比报告」
         clicked = False
+        click_err = ''
         try:
-            page.get_by_role('button', name=re.compile('任务报告')).first.click(timeout=4000)
+            badge_cmp = page.locator('button[aria-pressed]').filter(has_text='对比报告').first
+            badge_cmp.wait_for(state='visible', timeout=15000)
+            badge_cmp.click(timeout=5000)
             clicked = True
-        except Exception:
-            pass
-        page.wait_for_timeout(500)
-        pending_after_first = len(state['pending'])
+        except Exception as exc:  # noqa: BLE001
+            click_err = f'{type(exc).__name__}: {exc}'[:140]
+        # 同步 Playwright 需 wait_for_timeout 驱动网络事件泵，等首次慢请求挂起
+        deadline = time.time() + 8
+        while not state['held'] and time.time() < deadline:
+            page.wait_for_timeout(150)
+        pending_after_first = len(state['held'])
         during = page_summary(page)
+        first_urls = list(state['seen'])
+
+        final_clicked = False
+        final_click_err = ''
         try:
-            page.get_by_role('button', name=re.compile('对比报告')).first.click(timeout=4000)
-        except Exception:
-            pass
+            badge_all = page.locator('button[aria-pressed]').filter(has_text='全部报告').first
+            badge_all.click(timeout=5000)
+            final_clicked = True
+        except Exception as exc:  # noqa: BLE001
+            final_click_err = f'{type(exc).__name__}: {exc}'[:140]
+        # 等第二笔列表请求发出并落地（URL 不再带 type=comparison）
+        deadline = time.time() + 10
+        while len(state['seen']) < 2 and time.time() < deadline:
+            page.wait_for_timeout(150)
         page.wait_for_timeout(1200)
-        mid = page_summary(page)
-        aborted_after_switch = len(state['failed'])
-        # 切 Tab 之后才放行第一笔（旧）响应，验证过期响应不会把界面改回旧 Tab / 错误态
-        for route, resp in state['pending']:
+        before = report_filter_snapshot(page)
+
+        # 切换完成后再放行第一笔（旧）响应，验证过期响应不会回写界面
+        fulfill_errors = []
+        for route, resp, url in state['held']:
             try:
                 route.fulfill(response=resp)
             except Exception as exc:  # noqa: BLE001
+                fulfill_errors.append(f'{type(exc).__name__}: {exc}'[:80])
                 state['failed'].append({'url': 'fulfill', 'err': str(exc)[:80]})
         page.wait_for_timeout(1200)
+        after = report_filter_snapshot(page)
         end = page_summary(page)
-        active = page.evaluate(r"""
-        () => Array.from(document.querySelectorAll('button,[role=tab]'))
-          .filter(el => (el.getAttribute('aria-selected') === 'true' || el.getAttribute('data-active') === 'true'
-                         || /bg-primary|text-primary/.test(String(el.className))))
-          .map(el => el.innerText.trim().replace(/\s+/g, ' ').slice(0, 30)).slice(0, 6)
-        """)
-        out = {'tab_clicked': clicked, 'delayed_requests': len(state['pending']),
+
+        aborted = len(state['failed']) > 0
+        stale_ui_changed = (
+            after['href'] != before['href']
+            or after['badges'] != before['badges']
+            or after['mainText'] != before['mainText'])
+        stale_handled = aborted or not stale_ui_changed
+        final_filter_ok = bool(
+            'type=comparison' not in after['href']
+            and any(b['label'].startswith('全部报告') and b['pressed']
+                    for b in after['badges'])
+            and not any(b['label'].startswith('对比报告') and b['pressed']
+                        for b in after['badges']))
+        first_url_has_comparison = any('report_type=comparison' in u for u in first_urls)
+        final_url_ok = (len(state['seen']) >= 2
+                        and 'report_type=comparison' not in state['seen'][-1])
+
+        out = {'clicked': clicked, 'final_clicked': final_clicked,
+               'click_error': click_err, 'final_click_error': final_click_err,
+               'delayed_requests': state['delayed'],
                'pending_after_first': pending_after_first,
-               'aborted_after_switch': aborted_after_switch,
+               'first_url_has_comparison': first_url_has_comparison,
+               'final_request_without_comparison': final_url_ok,
+               'aborted_after_switch': aborted,
+               'fulfill_errors': fulfill_errors[:3],
+               'stale_ui_changed': stale_ui_changed,
+               'stale_response_handled': stale_handled,
+               'final_filter_ok': final_filter_ok,
                'loading_seen': during['loading'],
-               'errorish_mid': mid['errorish'], 'errorish_end': end['errorish'],
-               'text_length_end': end['textLength'], 'active_buttons': active,
-               'request_urls': state['all'][:8], 'failed': state['failed'][:4]}
-        out['screenshot'] = shot(page, 'slow_filter_rapid_tabs.png')
-        out['ok'] = end['textLength'] > 100 and not end['errorish']
+               'errorish_mid': during['errorish'], 'errorish_end': end['errorish'],
+               'text_length_end': end['textLength'],
+               'final_badges': after['badges'], 'final_href': after['href'],
+               'request_urls': state['seen'][:8], 'failed': state['failed'][:4]}
+        out['screenshot'] = shot(page, 'slow_filter_quick_filter.png')
+        out['ok'] = bool(
+            clicked and final_clicked
+            and out['delayed_requests'] > 0 and pending_after_first > 0
+            and first_url_has_comparison and final_url_ok
+            and final_filter_ok and stale_handled
+            and end['textLength'] > 100 and not end['errorish'])
         return out
-    return run_case(browser, base, 'slow_filter_rapid_tab_switch', setup, action)
+    return run_case(browser, base, 'slow_filter_quick_filter_switch', setup, action)
 
 
 def case_third_party_blocked(browser, base):
@@ -469,7 +533,7 @@ def main():
     args = ap.parse_args()
     global base, USER, PASSWORD
     base = args.base.rstrip('/')
-    _assert_isolated_stack(base, '前端/网关')
+    assert_isolated_stack(base, '前端/网关')
     USER = args.username
     PASSWORD = args.password
     os.makedirs(ART, exist_ok=True)
@@ -478,9 +542,11 @@ def main():
         browser = pw.chromium.launch(headless=True)
         for fn in (case_429_tasks, case_429_dashboard, case_503_algorithm_config,
                    case_502_testcases_list, case_503_dirty_form, case_slow_submit_dedup,
-                   case_slow_filter_tabs, case_third_party_blocked):
+                   case_slow_filter_quick_filter, case_third_party_blocked):
             results.append(fn(browser, base))
         browser.close()
+    if args.report:
+        os.makedirs(os.path.dirname(os.path.abspath(args.report)), exist_ok=True)
     with open(args.report, 'w', encoding='utf-8') as fh:
         json.dump(results, fh, ensure_ascii=False, indent=2)
     passed = sum(1 for r in results if r.get('ok'))

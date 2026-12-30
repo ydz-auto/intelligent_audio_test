@@ -4,8 +4,9 @@
 只读语义：仅登录与页面浏览/筛选，不提交任何写请求、不写库；不改生产代码。
 artifacts 输出到 tests/ui/artifacts/qa_perf/（.gitignore 已忽略）。
 
-硬门禁：--base 必须为回环地址且 <base>/health 的 database == intelligent_audio_test_test
-（隔离栈；仅 SEC_ALLOW_SHARED_STACK=1 可绕过并告警）。先起隔离栈：
+硬门禁（默认 fail-closed）：--base 必须为回环地址且 <base>/health 的 database ==
+intelligent_audio_test_test（隔离栈）；开关与安全套件同口径（取值 1/true/yes/on）：
+SEC_ALLOW_SHARED_STACK 放行共享库、SEC_ALLOW_NON_LOOPBACK 放行非回环（均告警）。先起隔离栈：
 python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev
 
 跑法（仓库根目录）::
@@ -25,80 +26,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, PROJECT_ROOT)
+sys.path.insert(0, os.path.join(PROJECT_ROOT, 'tests', 'perf'))
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-# ── 隔离门禁：仅本地回环 + 隔离测试库（性能/韧性/金丝雀脚本硬门禁）──────
-LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
-ALLOW_SHARED_STACK_ENV = 'SEC_ALLOW_SHARED_STACK'
-
-
-def _isolated_db_name():
-    try:
-        from shared.constants.database import ISOLATED_TEST_DB_NAME
-        return ISOLATED_TEST_DB_NAME
-    except Exception:  # noqa: BLE001
-        return 'intelligent_audio_test_test'
-
-
-def _assert_loopback(url, label):
-    from urllib.parse import urlparse
-    host = (urlparse(url).hostname or '').lower()
-    if host in LOOPBACK_HOSTS:
-        return
-    if os.environ.get(ALLOW_SHARED_STACK_ENV) == '1':
-        print(f'[WARN][GATE] {label} 目标 {host} 非回环地址；已设置 {ALLOW_SHARED_STACK_ENV}=1 '
-              '强制绕过，风险由操作者承担！', flush=True)
-        return
-    raise SystemExit(
-        f'[GATE] 拒绝执行：{label} 目标地址 {url} 非本机回环地址（仅允许 localhost/127.0.0.1/::1）。'
-        f'如确需访问非回环目标，请显式设置 {ALLOW_SHARED_STACK_ENV}=1（高风险）。')
-
-
-def _assert_isolated_stack(base_url, label='目标栈'):
-    """启动前硬门禁：目标仅限回环地址，且 /health.database == 隔离测试库。
-
-    仅显式设置 SEC_ALLOW_SHARED_STACK=1 可绕过（输出 WARN，共享业务库上压测/
-    故障注入风险由操作者承担）；默认拒绝，避免把负载或写入打向负责人业务库。
-    """
-    import json
-    import urllib.request
-    _assert_loopback(base_url, label)
-    isolated = _isolated_db_name()
-    health_url = base_url.rstrip('/') + '/health'
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    last_exc = None
-    status, body = 0, {}
-    for _attempt in range(2):  # 共享/高负载主机上 /health 偶尔 >8s，重试一次再判失败
-        try:
-            with opener.open(health_url, timeout=12) as resp:
-                status = resp.status
-                body = json.loads(resp.read().decode('utf-8'))
-            last_exc = None
-            break
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-    if last_exc is not None:
-        raise SystemExit(
-            f'[GATE] 拒绝执行：{label} {health_url} 不可达（{type(last_exc).__name__}: {last_exc}）。'
-            '请先起隔离栈：`python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 '
-            '--auth-mode dev` 或 `python stack.py up --test-db`。')
-    db_name = body.get('database') if isinstance(body, dict) else None
-    if status == 200 and db_name == isolated:
-        return
-    hint = ('`python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev` '
-            '或 `python stack.py up --test-db`')
-    if os.environ.get(ALLOW_SHARED_STACK_ENV) == '1':
-        print(f'[WARN][GATE] {label} /health 显示 database={db_name!r}（非隔离库 {isolated!r}）；'
-              f'已设置 {ALLOW_SHARED_STACK_ENV}=1 强制绕过，共享业务库上的压测/探测风险由操作者承担！',
-              flush=True)
-        return
-    raise SystemExit(
-        f'[GATE] 拒绝执行：{label} /health 显示 database={db_name!r}，要求隔离测试库 '
-        f'{isolated!r}（共享业务库 intelligent_audio_test 禁止压测/写入/故障注入）。'
-        f'请先起隔离栈：{hint}；仅显式设置 {ALLOW_SHARED_STACK_ENV}=1 可绕过（高风险）。')
-# ── 隔离门禁结束 ──────────────────────────────────────────────────────
-
+from stack_guard import assert_isolated_stack  # noqa: E402
 
 ART = os.path.join(PROJECT_ROOT, 'tests', 'ui', 'artifacts', 'qa_perf')
 
@@ -317,7 +249,7 @@ def main():
     ap.add_argument('--report', default=os.path.join(ART, 'cwv_ux.json'))
     args = ap.parse_args()
     base = args.base.rstrip('/')
-    _assert_isolated_stack(base, '前端/网关')
+    assert_isolated_stack(base, '前端/网关')
     os.makedirs(ART, exist_ok=True)
     result = {'base': base, 'routes': {}, 'memory': [], 'spa_nav': []}
 
@@ -345,14 +277,13 @@ def main():
                 rec['lcp_element'] = perf['lcpEl']
                 rec['cls'] = perf['cls']
                 rec['checks_light'] = page.evaluate(CHECK_JS)
-                # 安全交互以采集 INP（点击侧栏当前项/搜索框等）；失败不视为异常
+                # 安全交互以采集 INP：仅点击侧栏当前路由锚点（真实导航元素）；
+                # 找不到锚点则不交互（绝不盲点页面中心，保持只读语义）。
                 try:
                     sid = page.locator(f'a[href="{route}"]').first
                     if sid.count() > 0:
                         sid.click(timeout=3000)
-                    else:
-                        page.mouse.click(720, 420)
-                    page.wait_for_timeout(800)
+                        page.wait_for_timeout(800)
                 except Exception:
                     pass
                 perf2 = read_perf(page)
@@ -482,6 +413,8 @@ def main():
         ctx.close()
         browser.close()
 
+    if args.report:
+        os.makedirs(os.path.dirname(os.path.abspath(args.report)), exist_ok=True)
     with open(args.report, 'w', encoding='utf-8') as fh:
         json.dump(result, fh, ensure_ascii=False, indent=2)
     print('REPORT', args.report)
