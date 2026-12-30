@@ -1,0 +1,208 @@
+# Playwright 真实浏览器 E2E 套件（React 前端 V10.11.2）
+
+对**隔离本地 Docker 测试栈**（回环地址 + 隔离测试库
+`intelligent_audio_test_test`）的真实浏览器回归套件。pytest 直接运行，基于
+Playwright Chromium 同步 API。
+
+## 硬门禁（仅本地 + 隔离测试库）
+
+与安全/性能套件同一口径，在**会话启动、任何浏览器/API/写操作之前**执行
+（实现：`support/config.py` 的 `_local_only` / `assert_isolated_stack`，
+`conftest.py` 的 `pytest_sessionstart`）：
+
+1. **地址守卫**：`E2E_BASE_URL` / `E2E_API_URL` 的 host 仅允许
+   `localhost` / `127.0.0.1` / `::1`；非回环地址直接拒绝。
+2. **隔离测试库门禁**：请求 API 网关 `GET /health`（并尽力校验前端 `/health`），
+   `database` 必须等于 `shared.constants.database.ISOLATED_TEST_DB_NAME`
+   （`intelligent_audio_test_test`）。共享业务库 `intelligent_audio_test`
+   一律拒绝执行，并输出先起隔离栈的完整命令。
+3. **绕过开关**：仅显式设置 `SEC_ALLOW_SHARED_STACK=1` 可绕过上述两项
+   （输出 `[WARN][GATE]` 风险告警，风险由操作者承担）。默认关闭。
+4. 不满足时 pytest 以 **exit code 2** 退出，不跑任何用例、不产生任何写入。
+
+### 为什么不能在共享业务库上跑
+
+`intelligent_audio_test` 是负责人业务库。本套件会：创建 `qa_e2e_<run_id>_*`
+任务/用例/分组/标签并删除、触发任务/分组 CRUD、通过 CDP 向
+`/api/v1/tasks` 注入 503 故障来验证错误态与重试、对全站页面做对比度/文案/
+弹窗扫描。在共享库上执行会污染负责人数据环境、干扰同栈其它 E2E/回归 run；
+因此必须使用独立 compose 隔离栈（独立 postgres 卷 + 独立端口段）。
+
+## 运行
+
+```bash
+# 在项目根目录（Intelligent-Audio-TEST/）
+# 1) 起隔离栈（库 intelligent_audio_test_test；端口段 offset 2600）
+#    注意：compose project 名只允许 [a-z0-9-]，故用 qa-e2e-iso（不能用下划线）
+python docker/run_stack_iso.py up --name qa-e2e-iso --offset 2600 --auth-mode dev
+
+# 2) 指向偏移端口（前端 10680 / 网关 7600），凭据走环境变量（不落盘/不进日志）
+export E2E_BASE_URL=http://127.0.0.1:10680
+export E2E_API_URL=http://127.0.0.1:7600
+export E2E_USERNAME=admin
+export E2E_PASSWORD='<隔离栈 dev 种子口令>'   # docker/.env DEV_DEFAULT_* / 隔离栈种子
+
+# 3) 跑全量（约 2–4 分钟）
+PYTHONUTF8=1 D:/00_env/conda_envs/intelligent_audio_test/python.exe \
+  -m pytest tests/e2e/playwright -q
+
+# 4) 清理隔离栈（含数据卷）
+python docker/run_stack_iso.py down --name qa-e2e-iso -v --yes
+```
+
+只跑某域：`... -m pytest tests/e2e/playwright/test_auth.py -q`。
+
+依赖：`pytest`、`playwright`（1.63，已装 chromium）、`httpx`、`cryptography`
+（均为 `D:/00_env/conda_envs/intelligent_audio_test` 既有依赖）。
+不自动起停容器、不访问非 localhost、不改数据库。
+
+### 门禁自检（应被拒绝）
+
+```bash
+# 指向共享现役栈（database=intelligent_audio_test）→ exit 2 + 明确提示
+E2E_BASE_URL=http://localhost:15173 E2E_API_URL=http://localhost:15000 \
+  python -m pytest tests/e2e/playwright -q
+```
+
+### 本机隔离栈排障记录（2026-12-30 实测，非套件代码）
+
+按当前 HEAD `ad7d0aaec` 在 Docker Compose v5.6.0 上起 `run_stack_iso.py` 时
+遇到三个环境侧阻碍（已在本地用 `logs/iso_stacks/` 下的临时 compose 覆盖/环境
+变量绕过，未改仓库生产代码）：
+
+1. `run_stack_iso.py` 把 `--profile container-e2e` 放在 `up` 之后，v5.6.0 报
+   `unknown flag: --profile`（需挪到 `up` 子命令之前）；
+2. `eval_server` 在 `docker-compose.dev.yml` 固定映射宿主 `8888`，与现役栈冲突
+   （临时覆盖为 `EVAL_SERVER_PORT=8888+offset=11488`）；
+3. 工作树缺 `docker/.env`，需显式提供 `STORAGE_LOCAL_HOST_DIR`（本机
+   `F:/00_static/static`）；且全新库 `scripts/seed.py` 对 `system_options.value`
+   (JSON 列) 写入布尔值触发 DatatypeMismatch（临时挂载 json 列适配后的
+   `seed_fixed.py` 完成引导）。
+   任何修复版本合入后可直接用上面的标准命令。
+
+### 凭据与环境变量
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `E2E_BASE_URL` | `http://localhost:15173` | React 前端（回环地址；非回环需 `SEC_ALLOW_SHARED_STACK=1`） |
+| `E2E_API_URL` | `http://localhost:15000` | API 网关（回环地址；门禁校验其 `/health.database`） |
+| `E2E_USERNAME` | `admin` | 隔离栈 dev 种子账号（docker/.env `DEV_DEFAULT_USERNAME`） |
+| `E2E_PASSWORD` | **无默认，必须设置** | 隔离栈 dev 种子口令；兼容 `UI_TEST_PASSWORD`；套件不内置明文口令（未设置时门禁拒绝） |
+| `E2E_HEADED` | 空（headless） | `1` 打开有头浏览器调试 |
+| `E2E_ARTIFACT_DIR` | `tests/e2e/playwright/artifacts/run_<时间戳>-<pid>` | 产物目录 |
+| `E2E_RUN_ID` | 时间戳 + pid | 测试数据前缀 `qa_e2e_<run_id>_` |
+| `SEC_ALLOW_SHARED_STACK` | 空 | `1` 显式绕过地址/隔离库硬门禁并输出 `[WARN][GATE]`（高风险） |
+
+安全约束：
+- 密码只从环境变量读取，不内置明文、不写进日志、截图、findings、报告；
+- 登录态 storage_state 仅保存在内存，不落盘；
+- 失败 trace 写入前会脱敏（密码、Bearer Token、`access_token`、`password*` 字段）；
+- 失败截图里密码框为 `type=password` 掩码；
+- 测试数据全部使用 `qa_e2e_<run_id>_` 前缀，用例/会话结束自动清理：
+  - 任务：软删 + `DELETE /tasks/{id}/purge` 彻底删除；
+  - 用例：软删 + `DELETE /testcases/{id}/purge` 彻底删除；
+  - 标签：删除；
+  - 用例分组：`DELETE /groups/{id}` 按后端语义为**软删除**（`deleted=true`，
+    列表/接口不可见，但无 hard-purge 端点，DB 行仍保留）。
+  只清理该前缀，不碰既有业务数据。
+
+## 结构
+
+```
+tests/e2e/playwright/
+├── conftest.py              # 会话门禁、浏览器/登录态/护栏/失败取证/清理/汇总
+├── support/
+│   ├── config.py            # 地址守卫、隔离库 /health 门禁、环境变量、凭据
+│   ├── guardrails.py        # P0–P3 护栏 + DOM 审计 + trace 脱敏 + 汇总
+│   ├── known_issues.py      # 已实测基线缺陷登记（E2E-KNOWN-*）
+│   ├── api.py               # RSA-OAEP 登录 + 任务/用例/标签/分组自建与清理
+│   └── ui.py                # 带重试导航、表单登录、算法选择、弹窗助手
+├── test_auth.py             # 登录页/错误口令/登录持久化/登出/路由守卫
+├── test_navigation.py       # 侧栏 16 入口、顶栏公开页、移动端导航与弹窗视口
+├── test_tasks.py            # 任务列表搜索/筛选/页签、收藏/重命名/标签/删除、详情、创建入口
+├── test_testcases.py        # 用例分组/标签视图、搜索、新增/编辑/预览弹窗、分组 CRUD
+├── test_algorithm.py        # 算法配置列表/搜索/参数策略弹窗、新建校验 + 脏态离开守卫
+├── test_reports.py          # 报告中心搜索/筛选/空态/详情、展示页、导出/分享弹窗
+├── test_ui_matrix.py        # 视口(桌面/移动) × 主题(浅/深) 2-Way 矩阵（4 组）
+├── test_settings_resilience.py  # 站点设置脏表单契约、CDP 503 故障注入 + 重试
+├── test_p2_fixes_regression.py  # P2 修复正向回归：唯一 main/中文文案/未知用户/对比度
+├── coverage-manifest.json   # 路由 → 用例覆盖清单（含未覆盖原因）
+└── artifacts/               # 产物（.gitignore 排除，不提交）
+```
+
+## 隔离栈全新库的数据适配
+
+隔离栈 postgres 为独立数据卷，`db_bootstrap` 只种配置类数据（RBAC、算法定义、
+参数/维度、实验室/设备/API），**没有**任务、用例、用例分组、标签、报告等业务行。
+套件因此在需要业务数据的用例内自建唯一前缀数据并在结束清理，不依赖现役栈：
+- 任务列表/详情/CRUD：`task_factory` 经 API 建 `qa_e2e_<run>_*` 任务（待执行），
+  用 `待执行/已完成` 筛选与「只看收藏」验证列表逻辑；删除用 UI 确认后 API 彻底清理。
+- 用例/分组/标签：`case_factory` 建分组 + 标签 + 用例；分组/标签筛选、编辑抽屉、
+  分组 CRUD 均对自建数据断言；全新库无音源时「预览音频」校验禁用态。
+- 报告中心/展示页：0 报告时校验空态、计数与筛选骨架；存在报告时（例如
+  `SEC_ALLOW_SHARED_STACK=1` 或预置数据）自动走详情/导出/分享弹窗完整链路。
+- 登录/导航/算法/站点设置/故障注入不依赖业务数据，直接在隔离库执行。
+
+## 验证记录（2026-12-30）
+
+- 验证基线：本地 HEAD `b344a7a7c`（含 `ydz-auto/fix-e2e-p2-frontend@b65bc6dee`）、
+  隔离栈 `qa-e2e-iso`（offset 2600，库 `intelligent_audio_test_test`，前端用该
+  HEAD 重新构建的 dist）。
+- 全量：`pytest tests/e2e/playwright -q` → **28 passed / 0 failed / 0 skipped**，
+  耗时约 188.6s；原 7 项 P2 基线命中 0（已移除基线并转正向断言，
+  `test_p2_fixes_regression.py` 4 条通过），仅保留未修复的 `E2E-KNOWN-008`
+  （Sonner toast 关闭按钮 aria-label 仍为 `Close toast`）。
+- 共享栈门禁：指向 `localhost:15000`（`database=intelligent_audio_test`）时
+  pytest exit code 2 并打印拒绝原因，未执行任何用例/写入。
+- 已知环境噪声：本机 Docker Desktop 端口转发偶发对 `/static/` 静态 chunk 或
+  `/api/v1/home/site` 返回 `ERR_CONNECTION_RESET`/`ERR_NO_BUFFER_SPACE`。
+  套件对整页导航做重试；这类传输层 reset 与 `ChunkLoadError` 记为 **P3**
+  （不阻塞，见 `guardrails.py`）；若页面因此白屏/错误页仍会触发 P0/P2。
+
+## 护栏口径（每条用例自动挂载）
+
+- **P0（失败）**：未捕获 `pageerror`、白屏（可见文本 < 12）、ErrorBoundary 文案、HTTP 5xx。
+- **P1（失败）**：非预期 4xx（契约 404：`/reports/by_task/{id}`、`/auth/users/{id}` 除外）、
+  请求失败（忽略导航中断 `ERR_ABORTED` 与 SSE；Docker 端口转发对静态 chunk/home/site
+  的传输层 reset 记 P3）、未登录访问受保护页时的数据泄漏。
+- **P2（失败，已登记基线除外）**：`console.error`、破图、脏文本
+  （`NaN`/`undefined`/`Invalid Date`/`[object Object]`/`???`）、未翻译英文 UI 词、
+  重复/嵌套 `<main>`、轻量 WCAG AA 对比度审计（< 4.5:1 正文 / < 3:1 大字）。
+- **P3（只记录不阻塞）**：横向滚动溢出、弹窗视口裁切 / 内部横向溢出、移动端点击热区
+  `< 44×44`。
+- **缺陷基线**（`support/known_issues.py`）：**2026-12-30 验证**——原 7 项 P2
+  （嵌套 main、Toggle Sidebar/Close 英文、缺失用户「用户#N」、浅/深色对比度、
+  标签回退色对比度）已在 `ydz-auto/fix-e2e-p2-frontend@b65bc6dee` 合入
+  `b344a7a7c`，并在隔离栈 qa-e2e-iso 重跑验证全部不再命中，**基线匹配已移除**：
+  回归重现将作为未登记 P2 直接失败；正向断言见 `test_p2_fixes_regression.py`
+  （唯一 `<main id="content">`、中文「切换侧边栏/关闭」、无「用户#N」且显示
+  「未知用户」、浅/深色对比度 ≥4.5:1）。
+  当前唯一保留基线：`E2E-KNOWN-008`（Sonner toast 关闭按钮 aria-label 仍为
+  英文 `Close toast`，未修复，P2）；命中它不使用例失败但写入 findings/summary，
+  其余未登记 P0/P1/P2 直接失败。
+
+轻量对比度说明：环境离线、无 `axe-core` 包，采用 `guardrails.py` 的
+`CONTRAST_AUDIT_JS`（遍历可见文本节点、解析计算后的 `rgb` 前/背景、WCAG 相对
+亮度公式，跳过渐变/半透明/禁用/sr-only 元素）。未引入 axe-core 完整规则集（见
+`coverage-manifest.json`「未覆盖」）。
+
+## 失败取证与产物
+
+- 失败用例：`artifacts/run_<id>/<用例>_<hash>/`
+  - `failure.png`（密码框掩码）、`trace.zip`（已脱敏）、`findings.json`、`error.txt`
+- 所有用例：`artifacts/run_<id>/records/<nodeid>.json`（含已知基线与 P3 命中）
+- 运行汇总：`artifacts/run_<id>/summary.json`、`summary.md`
+- 数据清理结果：`artifacts/run_<id>/cleanup.json`
+
+`artifacts/` 不应提交（已放 `.gitignore`）。
+
+## 约定与维护
+
+- 定位优先级：`aria-label` / `role` + 名称 / `id` / 稳定 `placeholder` / 既有
+  `data-testid`；不绑定哈希 CSS 类名与 DOM 下标。
+- 等待策略：`domcontentloaded` + 显式选择器/正文/接口响应（`expect_response`），
+  不使用 `networkidle`（页面有 SSE 长连接）；15173 偶发首次导航挂起由
+  `support/ui.py::goto_url` 重试 3–4 次兜底。
+- 写操作只用于本 run 前缀的自建数据（任务/用例/标签/分组），用例自清；
+  既有业务数据只读。
+- 运行顺序：默认串行（测试间共享同前缀清理）；不要加 `-n` 并行跑同一前缀。

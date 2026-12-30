@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-30",
+  "target": "React 15173 + gateway 15000 (intelligent_audio_test)",
+  "routes": [
+    {"route": "/login", "tier": "P0", "spec": "test_auth.py", "status": "covered"},
+    {"route": "/dashboard", "tier": "P0", "spec": "test_navigation.py, test_ui_matrix.py", "status": "covered"},
+    {"route": "/tasks/daily", "tier": "P0", "spec": "test_tasks.py, test_ui_matrix.py", "status": "covered", "modals": ["task-create-entry", "task-rename", "task-tags", "task-delete-confirm"]},
+    {"route": "/tasks/published", "tier": "P1", "spec": "test_tasks.py", "status": "covered"},
+    {"route": "/tasks/cherry-picks", "tier": "P1", "spec": "test_tasks.py", "status": "smoke_only"},
+    {"route": "/tasks/:id", "tier": "P1", "spec": "test_tasks.py", "status": "smoke_only"},
+    {"route": "/testcases/by-group", "tier": "P0", "spec": "test_testcases.py, test_ui_matrix.py", "status": "covered", "modals": ["case-mutate-drawer", "case-audio-preview", "group-mutate-dialog", "group-delete-confirm"]},
+    {"route": "/testcases/by-tag", "tier": "P1", "spec": "test_testcases.py", "status": "covered"},
+    {"route": "/start-test", "tier": "P1", "spec": "test_tasks.py", "status": "smoke_only"},
+    {"route": "/AlgorithmConfig", "tier": "P0", "spec": "test_algorithm.py, test_ui_matrix.py", "status": "covered", "modals": ["algorithm-create-sheet", "algorithm-dirty-leave-confirm", "parameter-policy-dialog"]},
+    {"route": "/report-center", "tier": "P0", "spec": "test_reports.py, test_ui_matrix.py", "status": "covered"},
+    {"route": "/reports", "tier": "P1", "spec": "test_reports.py", "status": "covered"},
+    {"route": "/report/:id", "tier": "P1", "spec": "test_reports.py", "status": "covered", "modals": ["report-export-dialog", "report-share-dialog"]},
+    {"route": "/audio-import", "tier": "P1", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/devices/test", "tier": "P1", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/Evaluation", "tier": "P1", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/SPLMapping", "tier": "P1", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/TagManagement", "tier": "P1", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/logs", "tier": "P1", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/system-settings/site/info", "tier": "P1", "spec": "test_settings_resilience.py, test_navigation.py", "status": "covered"},
+    {"route": "/ai-chat", "tier": "P2", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/agent-providers", "tier": "P2", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/agent-skills", "tier": "P2", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/rankings", "tier": "P2", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/user-guide", "tier": "P2", "spec": "test_navigation.py", "status": "smoke_only"},
+    {"route": "/about", "tier": "P2", "spec": "test_navigation.py", "status": "smoke_only"}
+  ],
+  "uncovered": [
+    {"area": "RBAC 多角色越权（非 admin 角色）", "reason": "当前共享测试栈仅 admin 账号密码可用（dev_user 已 404/401，其他账号无凭据）；不新建/修改用户以免污染既有业务数据"},
+    {"area": "用例新增/编辑保存（写路径）", "reason": "新增/编辑抽屉以必填校验与打开/关闭契约覆盖；保存会写入既有算法/分组结构，本轮按数据安全最小化跳过"},
+    {"area": "任务/用例/音频批量导入导出与删除既有数据", "reason": "破坏性或重耗时；导出仅打开弹窗契约，不实际生成产物"},
+    {"area": "完整 axe-core 规则集 / 键盘全链路 / 屏幕阅读器", "reason": "离线环境无 axe-core 包；已做单 main、对比度、未翻译文案与弹窗契约的轻量审计；键盘仅覆盖 Escape 关闭"},
+    {"area": "非中文语言矩阵", "reason": "平台按 AGENTS.md §3.1 全中文硬编码、无 i18n；仅做未翻译英文 UI 词扫描"},
+    {"area": "真实设备/API 执行链路与报告生成", "reason": "依赖硬件/外部服务且耗时长；任务列表/详情已只读覆盖执行结果展示"}
+  ]
+}
