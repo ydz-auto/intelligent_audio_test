@@ -35,11 +35,15 @@ from shared.constants.database import ISOLATED_TEST_DB_NAME  # noqa: E402
 
 
 def _platform_version() -> str:
+    version = ''
     try:
         from shared.infrastructure.config import BaseConfig
-        return BaseConfig.PLATFORM_VERSION
+        version = (BaseConfig.PLATFORM_VERSION or '').strip()
     except Exception:  # noqa: BLE001 - 未配置 OSS/DB 时回落默认版本
-        return os.environ.get('PLATFORM_VERSION', 'V10.11.2')
+        pass
+    return (version
+            or os.environ.get('PLATFORM_VERSION', '').strip()
+            or 'V10.11.2')
 
 
 _PLATFORM_MARKER = _platform_version()

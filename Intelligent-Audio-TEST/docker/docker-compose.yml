@@ -262,6 +262,8 @@ services:
       - MEDIA_TOKEN_SECRET=${MEDIA_TOKEN_SECRET:-}
       - SERVICE_HOST=api_gateway
       - SERVICE_NAME=api_gateway
+      # 平台版本标记（/health version；与代码默认值同源，可经 .env 覆盖）
+      - PLATFORM_VERSION=${PLATFORM_VERSION:-V10.11.2}
       # INT-1962：日志归档阈值（logs 表行数超过它才触发 OSS 归档巡检）。
       # 缺省 300000，与改造前写死的常量一致；置 0 = 禁用归档（巡检直接返回：
       # 不查计数、不上传、不删行）。发版应急开关——姊妹修复（归档先删后传）
@@ -844,6 +846,7 @@ services:
       - SERVICE_HOST=agent_service
       - SERVICE_NAME=agent_service
       - PORT=5011
+      - PLATFORM_VERSION=${PLATFORM_VERSION:-V10.11.2}
       # dev/prod 口径决定主密钥是否强制（prod 缺 AGENT_CREDENTIAL_MASTER_KEY
       # 时本服务启动失败，方案 07 §13-8）；缺省 dev 与现役栈一致。
       - LOG_ENVIRONMENT=${LOG_ENVIRONMENT:-dev}

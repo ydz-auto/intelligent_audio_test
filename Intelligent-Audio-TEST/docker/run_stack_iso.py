@@ -55,12 +55,22 @@ import time
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
-try:
-    from shared.infrastructure.config import BaseConfig
 
-    _CURRENT_PLATFORM_VERSION = BaseConfig.PLATFORM_VERSION
-except Exception:  # noqa: BLE001 - 脚本独立运行兜底读环境/旧版本兼容
-    _CURRENT_PLATFORM_VERSION = os.environ.get('PLATFORM_VERSION', 'V10.11.2')
+
+def resolve_current_platform_version() -> str:
+    """当前平台版本：BaseConfig.PLATFORM_VERSION > env PLATFORM_VERSION > 默认。"""
+    version = ''
+    try:
+        from shared.infrastructure.config import BaseConfig
+        version = (BaseConfig.PLATFORM_VERSION or '').strip()
+    except Exception:  # noqa: BLE001 - 脚本独立运行兜底读环境/旧版本兼容
+        pass
+    return (version
+            or os.environ.get('PLATFORM_VERSION', '').strip()
+            or 'V10.11.2')
+
+
+_CURRENT_PLATFORM_VERSION = resolve_current_platform_version()
 # 当前平台版本优先，保留历史栈版本兼容（V9.7.31/V9.7.10 为旧网关/单体口径）
 _ACCEPTED_PLATFORM_VERSIONS = tuple(
     v for v in (_CURRENT_PLATFORM_VERSION, 'V9.7.31', 'V9.7.10') if v)
@@ -113,8 +123,8 @@ INFRA_PORTS = {
     'RUSTFS_PORT': 9000,
     'RUSTFS_CONSOLE_PORT': 9001,
 }
-# api_test_service 宿主不发布端口，探测走 compose exec 容器内 TCP
-API_TEST_CONTAINER_GRPC_PORT = 50071
+# api_test_service 宿主不发布端口，探测走 compose exec 容器内 TCP（compose GRPC_PORT=51071）
+API_TEST_CONTAINER_GRPC_PORT = 51071
 # 最大 host base 端口（gRPC 51069），偏移上限保证 base+offset <= 65535
 MAX_BASE_PORT = max([
     *HTTP_PORTS.values(), *GRPC_PORTS.values(), *PUBLISHED_TCP_PORTS.values(),
