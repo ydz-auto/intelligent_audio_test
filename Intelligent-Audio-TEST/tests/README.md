@@ -103,7 +103,7 @@ worker 各自重跑 module fixture（全新种子库），凡测试间存在序�
 ## 实机栈用例（tests/api）
 
 - 默认全部 skip（`_live_stack_gate`），回归信号与栈启停解耦。
-- 实机验收：`python run_all.py --test-db` 起栈后
+- 实机验收：`python stack.py up --test-db` 起栈后
   `RUN_LIVE_STACK=1 python -m pytest tests/api -q`（可叠加 `-n 8`，但注意
   用例间共享栈内业务数据，写入型用例以唯一后缀命名）；栈指向共享业务库
   时门禁直接 fail（INT-246）。

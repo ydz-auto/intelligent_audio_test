@@ -131,9 +131,13 @@ def _load_env_file():
     for key in _HOST_SCOPE_ONLY_KEYS:
         root_values.pop(key, None)
     compose_values = _read_env_file(os.path.join(BASE_DIR, 'docker', '.env'))
-    merged = {k: v for k, v in root_values.items() if k not in os.environ}
+    # 文件间优先级 docker/.env > 仓库根 .env；但进程环境（shell / stack.py --test-db
+    # 注入的 POSTGRES_DB 等）最高，绝不被文件覆盖——否则 --test-db 会被 docker/.env
+    # 的 POSTGRES_DB 静默改回共享业务库（INT-453 守卫的前提）。
+    merged = dict(root_values)
     merged.update(compose_values)
-    os.environ.update(merged)
+    for key, value in merged.items():
+        os.environ.setdefault(key, value)
 
 
 def _compose(*args):

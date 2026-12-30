@@ -36,7 +36,7 @@ python tests/ui/utils/parallel_stack.py stop
 **方式 B —— 主栈切隔离库**（共享栈空闲时，INT-246 标准口径）：
 
 ```
-python run_all.py --test-db          # 整栈切隔离库 intelligent_audio_test_test
+python stack.py up --test-db         # 整栈切隔离库 intelligent_audio_test_test
 RUN_LIVE_STACK=1 python -m pytest tests/ui -v
 python scripts/reset_test_db.py      # 冒烟后清库
 ```
