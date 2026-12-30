@@ -1,5 +1,5 @@
 # Logon autostart for host services (e2e / audio / device).
-# Flow: start SSH tunnel -> wait for DB(5433) and Redis(6379) -> stack.py up --no-docker --allow-shared-db (INT-453 guard bypass).
+# Flow: start SSH tunnel -> wait for DB(5433) and Redis(6379) -> stack.py up --no-docker.
 # Keep this file ASCII-only (Windows PowerShell 5.1 reads non-BOM .ps1 as ANSI).
 # Manual stop is respected: this runs once per logon, there is no periodic watchdog.
 $ErrorActionPreference = 'Continue'
@@ -76,6 +76,6 @@ if (-not $python) {
 }
 Write-Log "python: $python"
 Set-Location $Repo
-& $python (Join-Path $Repo 'stack.py') up --no-docker --audio-mode real --allow-shared-db 2>&1 |
+& $python (Join-Path $Repo 'stack.py') up --no-docker --audio-mode real 2>&1 |
   Out-File -Append -Encoding utf8 $Log
 Write-Log "=== logon autostart done rc=$LASTEXITCODE ==="

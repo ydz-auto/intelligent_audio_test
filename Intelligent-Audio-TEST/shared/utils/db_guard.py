@@ -28,12 +28,25 @@ from shared.constants.database import (
 TEST_DB_ENV = 'IAT_TEST_DB'
 ALLOW_SHARED_DB_ENV = 'IAT_ALLOW_SHARED_DB'
 _TRUE_FLAGS = {'1', 'true', 'yes', 'on'}
+_FALSE_FLAGS = {'0', 'false', 'no', 'off'}
 
+
+
+def explicit_flag(raw):
+    """解析显式布尔开关：未配置/空串返回 None；true/false 返回 bool；非法值返回 None。"""
+    value = str(raw or '').strip().lower()
+    if not value:
+        return None
+    if value in _TRUE_FLAGS:
+        return True
+    if value in _FALSE_FLAGS:
+        return False
+    return None
 
 
 def env_flag(raw) -> bool:
     """布尔环境变量：1/true/yes/on 为真（大小写不敏感），其余为假。"""
-    return str(raw or '').strip().lower() in _TRUE_FLAGS
+    return explicit_flag(raw) is True
 
 
 def read_dotenv_values(path) -> dict[str, str]:
@@ -68,10 +81,21 @@ def test_db_requested(cli_value: bool, environ=None) -> bool:
     return bool(cli_value) or env_flag(env.get(TEST_DB_ENV))
 
 
-def allow_shared_requested(cli_value: bool, environ=None) -> bool:
-    """--allow-shared-db 或等价环境变量 IAT_ALLOW_SHARED_DB=1。"""
+def allow_shared_requested(cli_value: bool, environ=None, remote_values=None) -> bool:
+    """是否显式放行共享业务库（--allow-shared-db / IAT_ALLOW_SHARED_DB）。
+
+    优先级：CLI ``cli_value=True`` > 进程环境 IAT_ALLOW_SHARED_DB > ``remote_values``
+    （执行机/宿主链的 logs/host_services/remote.env）。进程环境显式写 0/false 会覆盖
+    remote.env 的 1，便于临时禁用；空串/未设置才回落到 remote.env。
+    """
+    if bool(cli_value):
+        return True
     env = os.environ if environ is None else environ
-    return bool(cli_value) or env_flag(env.get(ALLOW_SHARED_DB_ENV))
+    explicit = explicit_flag(env.get(ALLOW_SHARED_DB_ENV))
+    if explicit is not None:
+        return explicit
+    remote = explicit_flag((remote_values or {}).get(ALLOW_SHARED_DB_ENV))
+    return bool(remote)
 
 
 def with_database_name(url: str, db_name: str) -> str:
@@ -134,13 +158,14 @@ def resolve_startup_db_names(*, test_db: bool = False, compose: bool = True,
 
 
 def assert_not_shared_db(database_names, allow_shared_db: bool = False, *,
-                         printer=print, environ=None) -> None:
+                         printer=print, environ=None, remote_values=None) -> None:
     """INT-453：拒绝无 --test-db / --allow-shared-db 直连共享业务库。
 
     目标库指向共享业务库 ``intelligent_audio_test`` 且未显式 --test-db
     （或等价 IAT_TEST_DB / POSTGRES_DB=隔离库）时抛 RuntimeError；隔离测试库
     ``intelligent_audio_test_test``、非 Postgres（sqlite）与其它非共享库名不受影响。
-    --allow-shared-db（或 IAT_ALLOW_SHARED_DB=1）为 INT-1190 真实库栈唯一例外。
+    --allow-shared-db（或 IAT_ALLOW_SHARED_DB=1，进程环境优先于 remote_values）为
+    INT-1190 真实库栈唯一例外。
     """
     if database_names is None:
         database_names = []
@@ -148,7 +173,8 @@ def assert_not_shared_db(database_names, allow_shared_db: bool = False, *,
         database_names = [database_names]
     names = [str(name).strip() for name in database_names if str(name or '').strip()]
     shared = [name for name in names if name == SHARED_BUSINESS_DB_NAME]
-    allow = allow_shared_requested(allow_shared_db, environ=environ)
+    allow = allow_shared_requested(
+        allow_shared_db, environ=environ, remote_values=remote_values)
     if shared and not allow:
         raise RuntimeError(
             "INT-453 启动守卫：当前启动目标数据库（POSTGRES_DB/DATABASE_URL）"
@@ -167,7 +193,7 @@ def assert_not_shared_db(database_names, allow_shared_db: bool = False, *,
 __all__ = [
     'ALLOW_SHARED_DB_ENV', 'TEST_DB_ENV',
     'allow_shared_requested', 'assert_not_shared_db', 'database_name_of',
-    'env_flag', 'read_dotenv_values', 'resolve_startup_db_names',
+    'env_flag', 'explicit_flag', 'read_dotenv_values', 'resolve_startup_db_names',
     'test_db_requested', 'with_database_name',
     'ISOLATED_TEST_DB_NAME', 'SHARED_BUSINESS_DB_NAME',
 ]

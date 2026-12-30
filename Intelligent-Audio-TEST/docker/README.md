@@ -27,7 +27,8 @@
 - **INT-453 启动守卫**：`python docker/run_stack.py up` 启动前校验 compose 目标库
   （`POSTGRES_DB`）；指向共享业务库 `intelligent_audio_test` 且未显式 `--test-db`
   （隔离测试库 `intelligent_audio_test_test`）或 `--allow-shared-db`（真实库栈/走查例外；
-  等价环境变量 `IAT_TEST_DB=1` / `IAT_ALLOW_SHARED_DB=1`）时打印
+  等价环境变量 `IAT_TEST_DB=1` / `IAT_ALLOW_SHARED_DB=1`；宿主/执行机链另可读
+  `logs/host_services/remote.env` 的 `IAT_ALLOW_SHARED_DB=1`，进程环境优先）时打印
   `[abort] INT-453 启动守卫…` 并返回 1（零进程零写入）。`down/health/ps/logs/wait`
   不受影响。
 

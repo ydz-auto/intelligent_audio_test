@@ -241,6 +241,33 @@ class TestCmdUpGuard:
         assert stack.main(['up', '--no-docker', '--no-host']) == 1
         assert stack.main(['up', '--no-docker', '--no-host', '--test-db']) == 0
 
+    def test_remote_env_allow_shared_value_allows(self, monkeypatch, capsys):
+        # 方案甲 autostart.ps1 红线资产保持原样：执行机经 remote.env 放行
+        monkeypatch.setattr(stack.control, 'REMOTE_VALUES',
+                            {'IAT_ALLOW_SHARED_DB': '1'})
+        fake = _install_fake_host(monkeypatch)
+        assert stack.cmd_up(_up_args()) == 0
+        assert fake.calls
+        assert '[GUARD]' in capsys.readouterr().out
+
+    def test_process_env_false_overrides_remote_env_allow(self, monkeypatch, capsys):
+        monkeypatch.setattr(stack.control, 'REMOTE_VALUES',
+                            {'IAT_ALLOW_SHARED_DB': '1'})
+        monkeypatch.setenv('IAT_ALLOW_SHARED_DB', '0')
+        with pytest.raises(RuntimeError, match='INT-453 启动守卫'):
+            stack._assert_not_shared_db()
+        fake = _install_fake_host(monkeypatch)
+        assert stack.cmd_up(_up_args()) == 1
+        assert fake.calls == []
+        assert '[abort] INT-453 启动守卫' in capsys.readouterr().out
+
+    def test_remote_env_allow_shared_value_allows_restart(self, monkeypatch):
+        monkeypatch.setattr(stack.control, 'REMOTE_VALUES',
+                            {'IAT_ALLOW_SHARED_DB': '1'})
+        fake = _install_fake_host(monkeypatch)
+        assert stack.cmd_restart(_restart_args('host')) == 0
+        assert 'start_device' in [c[0] for c in fake.calls]
+
 
 # ---------------------------------------------------------------- cmd_restart
 
@@ -365,6 +392,30 @@ class TestSharedDbGuardModule:
         assert '[GUARD]' in capsys.readouterr().out
         monkeypatch.setenv('IAT_ALLOW_SHARED_DB', '1')
         db_guard.assert_not_shared_db([SHARED])
+        assert '[GUARD]' in capsys.readouterr().out
+
+    def test_allow_shared_remote_values_and_process_env_precedence(self, monkeypatch, capsys):
+        assert db_guard.allow_shared_requested(
+            False, environ={},
+            remote_values={'IAT_ALLOW_SHARED_DB': '1'}) is True
+        # 进程环境显式 false 覆盖 remote.env 的 true
+        assert db_guard.allow_shared_requested(
+            False, environ={'IAT_ALLOW_SHARED_DB': '0'},
+            remote_values={'IAT_ALLOW_SHARED_DB': '1'}) is False
+        # 进程环境 true 优先于 remote.env false；CLI true 最高
+        assert db_guard.allow_shared_requested(
+            False, environ={'IAT_ALLOW_SHARED_DB': '1'},
+            remote_values={'IAT_ALLOW_SHARED_DB': '0'}) is True
+        assert db_guard.allow_shared_requested(
+            True, environ={'IAT_ALLOW_SHARED_DB': '0'}, remote_values={}) is True
+        # 空串/未设置回落 remote.env
+        assert db_guard.allow_shared_requested(
+            False, environ={'IAT_ALLOW_SHARED_DB': '  '},
+            remote_values={'IAT_ALLOW_SHARED_DB': '1'}) is True
+        # assert_not_shared_db 透传 remote_values
+        db_guard.assert_not_shared_db(
+            [SHARED], environ={},
+            remote_values={'IAT_ALLOW_SHARED_DB': '1'})
         assert '[GUARD]' in capsys.readouterr().out
 
     def test_module_with_database_name_preserves_host_port_and_query(self):

@@ -155,6 +155,10 @@ python stack.py up --test-db
     整栈切隔离测试库 `intelligent_audio_test_test`（`host_onestart.py` 同时把
     `plan.runtime_values['DATABASE_URL']` 换库名为隔离库）；
   - `--allow-shared-db`（或等价 `IAT_ALLOW_SHARED_DB=1`）：仅真实库栈/走查显式放行；
+  - **宿主链/执行机链**（`stack.py` 宿主服务、`host_onestart.py`）在进程环境未设
+    `IAT_ALLOW_SHARED_DB` 时还会读取 `logs/host_services/remote.env` 的
+    `IAT_ALLOW_SHARED_DB=1` 放行（进程环境显式 0/false 优先于 remote.env）；方案甲
+    `autostart.ps1` 红线资产保持原样，执行机经 remote.env 放行（owner B 口径）；
   - `status` / `health` / `down` / `logs` / `build` / `tunnel` / `plan` 不启动服务，不受守卫影响。
 - `docker/run_stack.py` 环境变量优先级：进程环境（shell / `--test-db` 注入）>
   `docker/.env` > 仓库根 `.env`，进程环境最高。

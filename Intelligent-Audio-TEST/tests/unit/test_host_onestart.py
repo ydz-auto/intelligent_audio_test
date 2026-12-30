@@ -1186,6 +1186,68 @@ class TestSharedDbGuard:
             'start:device', 'start:audio', 'start:e2e',
         ]
 
+    def test_remote_env_allow_shared_value_allows(self, tmp_path):
+        remote = self._remote(tmp_path, IAT_ALLOW_SHARED_DB='1')
+        args = _parse('start', '--remote-env', str(remote))
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 0
+        assert fake.events == ['start:device', 'start:audio', 'start:e2e']
+        assert any('[GUARD]' in line for line in output)
+
+    def test_process_env_false_overrides_remote_env_allow(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('IAT_ALLOW_SHARED_DB', '0')
+        remote = self._remote(tmp_path, IAT_ALLOW_SHARED_DB='1')
+        args = _parse('start', '--remote-env', str(remote))
+        fake = _FakeControl()
+        output = []
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=output.append, docker_available=False)
+        assert rc == 1
+        assert fake.events == []
+        assert any('INT-453 启动守卫' in line for line in output)
+
+    def test_test_db_falls_back_to_control_host_env_url(self, tmp_path, monkeypatch):
+        """runtime_values 无 DATABASE_URL 时，用 apply_plan 后 control.host_env() 的 URL
+        （与宿主实际数据面同源）仅换库名，不采用根 .env 里可能错位的 host/port。"""
+        monkeypatch.setattr(
+            h, '_repo_dotenv',
+            lambda: {'DATABASE_URL': 'postgresql://u:p@localhost:9999/intelligent_audio_test'})
+
+        class _HostEnvControl(_FakeControl):
+            def __init__(self):
+                super().__init__()
+                self.host_env_calls = []
+
+            def host_env(self):
+                self.host_env_calls.append(
+                    (self.CONNECT_MODE, self.SERVER_HOST,
+                     dict(getattr(self, 'REMOTE_VALUES', {}))))
+                host = (self.SERVER_HOST
+                        if self.CONNECT_MODE == 'direct' and self.SERVER_HOST
+                        else '127.0.0.1')
+                return {'DATABASE_URL':
+                        f'postgresql://u:p@{host}:5433/intelligent_audio_test'}
+
+        values = _direct_values()
+        values.pop('DATABASE_URL')
+        remote = _write_remote_env(tmp_path / 'remote.env', values)
+        args = _parse('start', '--test-db', '--remote-env', str(remote))
+        fake = _HostEnvControl()
+        rc = h.cmd_start(
+            args, probe=_all_open, control_module=fake,
+            printer=lambda _m: None, docker_available=False)
+        assert rc == 0
+        assert fake.host_env_calls
+        applied_mode, applied_host, _runtime = fake.host_env_calls[0]
+        assert applied_mode == 'direct' and applied_host == '10.0.0.9'
+        assert fake.REMOTE_VALUES['DATABASE_URL'] == (
+            'postgresql://u:p@10.0.0.9:5433/intelligent_audio_test_test')
+
 
 # ---------------------------------------------------------------- 编排
 

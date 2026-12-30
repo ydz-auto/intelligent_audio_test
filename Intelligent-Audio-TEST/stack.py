@@ -96,8 +96,16 @@ def _test_db_requested(cli_value: bool) -> bool:
     return db_guard.test_db_requested(cli_value)
 
 
+def _remote_values() -> dict[str, str]:
+    """remote.env 键值（由 control.py 启动时读取；宿主/执行机链的显式配置来源）。"""
+    return dict(getattr(control, 'REMOTE_VALUES', {}) or {})
+
+
 def _allow_shared_requested(cli_value: bool) -> bool:
-    return db_guard.allow_shared_requested(cli_value)
+    # CLI / 进程环境 / logs/host_services/remote.env 的 IAT_ALLOW_SHARED_DB 均可放行
+    # （方案甲 autostart.ps1 红线资产保持原样，执行机经 remote.env 放行）。
+    return db_guard.allow_shared_requested(
+        cli_value, remote_values=_remote_values())
 
 
 def _resolve_startup_db_names(*, test_db: bool = False, compose: bool = True,
@@ -108,7 +116,7 @@ def _resolve_startup_db_names(*, test_db: bool = False, compose: bool = True,
     if docker_env is None:
         docker_env = _read_dotenv_values(REPO / 'docker' / '.env')
     if remote_values is None:
-        remote_values = getattr(control, 'REMOTE_VALUES', {}) or {}
+        remote_values = _remote_values()
     default_db = getattr(control, 'DEFAULT_DB_NAME', SHARED_BUSINESS_DB_NAME) \
         or SHARED_BUSINESS_DB_NAME
     return db_guard.resolve_startup_db_names(
@@ -122,7 +130,8 @@ def _assert_not_shared_db(database_names=None, allow_shared_db: bool = False) ->
     if database_names is None:
         database_names = _resolve_startup_db_names()
     db_guard.assert_not_shared_db(
-        database_names, allow_shared_db=allow_shared_db, printer=_print)
+        database_names, allow_shared_db=allow_shared_db, printer=_print,
+        remote_values=_remote_values())
 
 
 def _guard_startup_db(*, test_db: bool, allow_shared_db: bool,
