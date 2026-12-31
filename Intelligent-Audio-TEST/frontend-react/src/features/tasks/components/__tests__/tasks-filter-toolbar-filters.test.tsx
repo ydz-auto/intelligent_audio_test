@@ -3,7 +3,8 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import userEvent from '@testing-library/user-event'
+import { useState, type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TasksFilterToolbar } from '@/features/tasks/components/tasks-filter-toolbar'
@@ -62,6 +63,28 @@ function renderToolbar(
       onStartPick={() => undefined}
     />,
     { wrapper }
+  )
+}
+
+/** 受控外壳：onChange 回写 filters，便于验证选择时间范围后的联动展开/收起 */
+function StatefulToolbar({ initial }: { initial: TaskListFilters }) {
+  useAuthStore.setState({ user: makeUser(['task:read']) })
+  const [filters, setFilters] = useState(initial)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return (
+    <QueryClientProvider client={client}>
+      <TasksFilterToolbar
+        tab='daily'
+        filters={filters}
+        tagOptions={[]}
+        onChange={setFilters}
+        onReset={() => setFilters({ page: 1, pageSize: 10 })}
+        onSearch={() => undefined}
+        isFiltered={false}
+      />
+    </QueryClientProvider>
   )
 }
 
@@ -132,7 +155,8 @@ describe('TasksFilterToolbar 筛选扩展', () => {
       ['task:read'],
       onChange
     )
-    fireEvent.click(screen.getByRole('button', { name: /展开/ }))
+    // 自定义时间范围渲染即自动展开高级区，无需手动点「展开」
+    expect(screen.getByRole('button', { name: /收起/ })).toHaveAttribute('aria-expanded', 'true')
     const start = screen.getByLabelText('开始日期') as HTMLInputElement
     const end = screen.getByLabelText('结束日期') as HTMLInputElement
     expect(start.value).toBe('2026-10-01')
@@ -156,9 +180,53 @@ describe('TasksFilterToolbar 筛选扩展', () => {
       },
       ['task:read']
     )
-    fireEvent.click(screen.getByRole('button', { name: /展开/ }))
     expect(screen.getByText('开始日期不能晚于结束日期')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '查询' })).toBeDisabled()
+  })
+
+  it('选择「自定义」时间范围后日期输入自动可见；切回非自定义自动收起', async () => {
+    const user = userEvent.setup()
+    render(<StatefulToolbar initial={{ page: 1, pageSize: 10 }} />)
+    expect(screen.queryByLabelText('开始日期')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('combobox', { name: '时间范围' }))
+    await user.click(await screen.findByRole('option', { name: '自定义' }))
+    expect(screen.getByLabelText('开始日期')).toBeInTheDocument()
+    expect(screen.getByLabelText('结束日期')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /收起/ })).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(screen.getByRole('combobox', { name: '时间范围' }))
+    await user.click(await screen.findByRole('option', { name: '全部时间' }))
+    expect(screen.queryByLabelText('开始日期')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /展开/ })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('自定义态手动收起后保持收起，手动再展开仍可用', async () => {
+    const user = userEvent.setup()
+    render(<StatefulToolbar initial={{ page: 1, pageSize: 10 }} />)
+    await user.click(screen.getByRole('combobox', { name: '时间范围' }))
+    await user.click(await screen.findByRole('option', { name: '自定义' }))
+    await user.click(screen.getByRole('button', { name: /收起/ }))
+    expect(screen.queryByLabelText('开始日期')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /展开/ }))
+    expect(screen.getByLabelText('开始日期')).toBeInTheDocument()
+  })
+
+  it('高级筛选徽标计数与高级区实际项数一致（仅自定义日期 1 项），手动展开/收起可用', () => {
+    renderToolbar('daily', { page: 1, pageSize: 10 }, ['task:read'])
+    const toggle = screen.getByRole('button', { name: /展开/ })
+    expect(within(toggle).getByText('1')).toBeInTheDocument()
+    expect(toggle).not.toHaveTextContent('2')
+
+    fireEvent.click(toggle)
+    expect(
+      screen.getByText('选择「自定义」时间范围后，此处显示开始/结束日期')
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /收起/ }))
+    expect(
+      screen.queryByText('选择「自定义」时间范围后，此处显示开始/结束日期')
+    ).not.toBeInTheDocument()
   })
 
   it('外部 search 变化时同步搜索框文案', () => {

@@ -54,6 +54,9 @@ import {
 import { FavoriteTrashToggle } from '@/features/tasks/components/favorite-trash-toggle'
 import { TasksStatsRow } from '@/features/tasks/components/tasks-stats-row'
 
+/** 高级筛选区实际项数：当前仅「自定义时间范围（开始/结束日期）」1 项 */
+const ADVANCED_FILTER_ITEM_COUNT = 1
+
 export interface TasksFilterToolbarProps {
   tab: TasksTabKey
   filters: TaskListFilters
@@ -255,6 +258,8 @@ export function TasksFilterToolbar({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [caseDialogOpen, setCaseDialogOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
+  /** 高级区是否因选择「自定义」时间范围被自动展开（离开自定义时据此自动收起） */
+  const autoOpenedForCustomRef = useRef(false)
   const [searchInput, setSearchInput] = useState(filters.search ?? '')
   const filtersRef = useRef(filters)
   filtersRef.current = filters
@@ -314,6 +319,18 @@ export function TasksFilterToolbar({
     Boolean(filters.startDate && filters.endDate) &&
     (filters.startDate ?? '') > (filters.endDate ?? '')
   const selectedCaseCount = filters.caseIds?.length ?? 0
+
+  // 选「自定义」时间范围时自动展开高级区，让开始/结束日期立即可见（含 URL/外部状态带入 custom）；
+  // 仅 isCustom 变化时触发，用户手动收起后不会被强制重开；离开自定义且为自动展开时自动收起。
+  useEffect(() => {
+    if (isCustom) {
+      autoOpenedForCustomRef.current = true
+      setAdvancedOpen(true)
+    } else if (autoOpenedForCustomRef.current) {
+      autoOpenedForCustomRef.current = false
+      setAdvancedOpen(false)
+    }
+  }, [isCustom])
 
   return (
     <div className='bg-card/50 rounded-lg border p-2.5 sm:p-3'>
@@ -426,12 +443,16 @@ export function TasksFilterToolbar({
             size='sm'
             aria-expanded={advancedOpen}
             className='text-primary h-8 gap-1 px-2.5'
-            onClick={() => setAdvancedOpen((v) => !v)}
+            onClick={() => {
+              // 手动切换后由用户接管展开态，不再随离开自定义自动收起
+              autoOpenedForCustomRef.current = false
+              setAdvancedOpen((v) => !v)
+            }}
           >
             <SlidersHorizontal aria-hidden='true' className='size-3.5' />
             {advancedOpen ? '收起' : '展开'}
             <span className='text-primary bg-primary/10 inline-flex size-5 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums'>
-              2
+              {ADVANCED_FILTER_ITEM_COUNT}
             </span>
             <ChevronDown
               aria-hidden='true'
