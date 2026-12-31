@@ -104,12 +104,71 @@ def login_page():
     return RedirectResponse(url=entry)
 
 
-def _login_guard_key(request: Request, username: str):
-    """登录失败限流 key（账号 + 客户端 IP）；配置关闭时返回 None。"""
+def _login_guard_keys(request: Request, username: str):
+    """登录失败限流 key 组：(原始标识 key, 规范账号 key|None)；配置关闭返回 None。
+
+    规范账号 key 仅在别名缓存命中时返回，用于验密前预检跨别名锁定；
+    未命中时失败路径会解析一次并写入缓存。
+    """
     if not bool(getattr(Config, 'AUTH_LOGIN_FAILURE_LIMIT_ENABLED', True)):
         return None
-    from api_gateway.rate_limit import login_failure_key
-    return login_failure_key(username, request)
+    from api_gateway.rate_limit import (
+        login_failure_key, lookup_login_account_key,
+    )
+    raw_key = login_failure_key(username, request)
+    cached = lookup_login_account_key(username)
+    canonical_key = (login_failure_key(username, request, cached)
+                     if cached else None)
+    return raw_key, canonical_key
+
+
+def _record_login_failure(limiter, request, username, raw_key, *,
+                          resolve_canonical: bool):
+    """记录一次登录失败；返回 (already_locked, retry_after_seconds)。
+
+    - 账号维度优先按规范账号（``uid:<id>``）归并：用户名/邮箱/工号别名共享计数；
+      缓存未命中且 resolve_canonical=True 时才调 auth_service 解析（仅失败路径，
+      不给成功登录增加 gRPC 开销）；解析不到回落 lower(identifier)。
+    - 规范账号已处于锁定态时返回 (True, retry_after)，调用方回 429；
+      否则记录本次失败（第 N 次仍回原 401/403，第 N+1 次起 429）。
+    """
+    from api_gateway.rate_limit import (
+        login_failure_key, lookup_login_account_key,
+        remember_login_account_key,
+    )
+    canonical = lookup_login_account_key(username)
+    if resolve_canonical and not canonical:
+        canonical = AuthService.resolve_login_account_identifier(username)
+        if canonical:
+            remember_login_account_key(username, canonical)
+    key = login_failure_key(username, request, canonical) if canonical else raw_key
+    if canonical:
+        allowed, retry_after = limiter.check(key)
+        if not allowed:
+            return True, retry_after
+    limiter.record_failure(key)
+    return False, 0
+
+
+def _clear_login_failures(limiter, request, username, result) -> None:
+    """成功登录清零：清除原始 key 与规范账号 key，并缓存标识→uid 供后续预检。"""
+    from api_gateway.rate_limit import (
+        login_failure_key, lookup_login_account_key,
+        remember_login_account_key,
+    )
+    limiter.clear(login_failure_key(username, request))
+    canonical = ''
+    try:
+        uid = ((result or {}).get('user') or {}).get('id')
+        if uid:
+            canonical = f'uid:{int(uid)}'
+    except Exception:
+        canonical = ''
+    if not canonical:
+        canonical = lookup_login_account_key(username) or ''
+    if canonical:
+        remember_login_account_key(username, canonical)
+        limiter.clear(login_failure_key(username, request, canonical))
 
 
 def _login_locked_response(retry_after, max_attempts: int) -> JSONResponse:
@@ -152,7 +211,9 @@ def login_submit(request: Request,
 
     登录失败限流：按「账号 + 客户端 IP」统计失败次数（密码错误/禁用/
     加密载荷无效），窗口内达阈值即临时锁定并返回 429 + Retry-After；
-    成功登录清零。阈值与开关见 Config.AUTH_LOGIN_FAILURE_*。
+    成功登录清零。账号维度优先按规范账号（user_id）归并用户名/邮箱/工号
+    别名，解析不到回落 lower(identifier)。第 N 次失败仍回原 401/403，第 N+1
+    次请求起 429。阈值与开关见 Config.AUTH_LOGIN_FAILURE_*。
     """
     if not any((username, password, password_encrypted, encryption_key_id)):
         body = getattr(request.state, '_json_body', None)
@@ -167,14 +228,20 @@ def login_submit(request: Request,
     )
 
     # 登录失败限流：锁定期间直接 429（不验密/不触达下游）
-    guard_key = _login_guard_key(request, username)
+    guard = _login_guard_keys(request, username)
     limiter = None
-    if guard_key is not None:
+    raw_key = None
+    if guard is not None:
+        raw_key, canonical_key = guard
         from api_gateway.rate_limit import get_login_failure_limiter
         limiter = get_login_failure_limiter()
-        allowed, retry_after = limiter.check(guard_key)
+        allowed, retry_after = limiter.check(raw_key)
         if not allowed:
             return _login_locked_response(retry_after, limiter.max_attempts)
+        if canonical_key:
+            allowed, retry_after = limiter.check(canonical_key)
+            if not allowed:
+                return _login_locked_response(retry_after, limiter.max_attempts)
 
     if Config.AUTH_PASSWORD_ENCRYPTION_ENABLED:
         try:
@@ -183,7 +250,12 @@ def login_submit(request: Request,
                 Config.AUTH_RSA_KEY_PATH, Config.AUTH_RSA_FALLBACK_KEY_PATH)
         except PasswordEncryptionError:
             if limiter is not None:
-                limiter.record_failure(guard_key)
+                locked, retry_after = _record_login_failure(
+                    limiter, request, username, raw_key,
+                    resolve_canonical=False)
+                if locked:
+                    return _login_locked_response(
+                        retry_after, limiter.max_attempts)
             return JSONResponse(
                 status_code=401,
                 content={'detail': '登录加密校验失败，请刷新页面重试',
@@ -192,18 +264,24 @@ def login_submit(request: Request,
     try:
         result = AuthService.login_with_password(username, password)
         if limiter is not None:
-            limiter.clear(guard_key)
+            _clear_login_failures(limiter, request, username, result)
         return to_response(result)
     except PermissionError as e:
         if limiter is not None:
-            limiter.record_failure(guard_key)
+            locked, retry_after = _record_login_failure(
+                limiter, request, username, raw_key, resolve_canonical=True)
+            if locked:
+                return _login_locked_response(retry_after, limiter.max_attempts)
         return JSONResponse(
             status_code=403,
             content={'detail': str(e)},
         )
     except ValueError as e:
         if limiter is not None:
-            limiter.record_failure(guard_key)
+            locked, retry_after = _record_login_failure(
+                limiter, request, username, raw_key, resolve_canonical=True)
+            if locked:
+                return _login_locked_response(retry_after, limiter.max_attempts)
         return JSONResponse(
             status_code=401,
             content={'detail': str(e),

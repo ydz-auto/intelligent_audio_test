@@ -234,7 +234,10 @@ python scripts/seed.py --apply                                     # 写入配�
 | `OSS_ENDPOINT` | `http://localhost:9000` | RustFS 地址 |
 | `OSS_ACCESS_KEY` / `OSS_SECRET_KEY` | `intelligent_audio_test` / `intelligent_audio_test666` | RustFS 凭据 |
 | `AUTH_MODE` | `off` | 认证模式：`dev`(本地OAuth) / `prod`(华为云OAuth) / `off`(无认证) |
-| `AUTH_LOGIN_FAILURE_MAX_ATTEMPTS` | `5` | 登录失败限流阈值：账号+IP 在窗口内失败达阈值即锁定（`AUTH_LOGIN_FAILURE_LIMIT_ENABLED=false` 关闭；详见 docs/部署指南.md §4.1） |
+| `AUTH_LOGIN_FAILURE_LIMIT_ENABLED` | `true` | 登录失败限流开关（置 `false` 关闭；详见 docs/部署指南.md §4.1） |
+| `AUTH_LOGIN_FAILURE_MAX_ATTEMPTS` | `5` | 登录失败限流阈值：账号+IP 在窗口内失败达阈值即锁定（第 N 次仍 401/403，第 N+1 次起 429） |
+| `AUTH_LOGIN_FAILURE_WINDOW_SECONDS` | `60` | 登录失败统计窗口（秒） |
+| `AUTH_LOGIN_FAILURE_LOCKOUT_SECONDS` | `60` | 达阈值后临时锁定（秒）；多副本为每进程独立计数，后续可换 Redis/共享存储 |
 | `DISTRIBUTED_COORDINATOR_ENABLED` | `true` | Redis 分布式锁/信号量，Redis 不可达自动降级 |
 | `LOG_LEVEL` | `INFO` | 日志级别 |
 

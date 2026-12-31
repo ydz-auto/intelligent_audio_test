@@ -9,6 +9,11 @@
 
 复制用例的公共逻辑抽取为 _copy_one_testcase，消除三处重复代码。
 由 TestCaseBatchService 组合复用，不单独实例化。
+
+结构化计数范围：仅 delete / restore / move_to_group 返回结构化计数
+（data.deleted_count / restored_count / moved_count + skipped_count）；
+其余 action（copy / update_* / tags / auto_generate_name / refresh_reference）
+暂不返回结构化计数，data 保持 null。
 """
 from __future__ import annotations
 
@@ -26,23 +31,29 @@ def _unique_id_count(ids) -> int:
     return len({str(i) for i in (ids or [])})
 
 
-def _as_count(value, fallback: int) -> int:
-    """仓储计数值归一：真实仓储返回 int；测试替身非 int 时回退请求条数。"""
-    if isinstance(value, bool):
-        return max(fallback, 0)
-    if isinstance(value, int):
-        return max(value, 0)
-    return max(fallback, 0)
+def _as_count(value) -> int:
+    """仓储计数值归一：仅接受 int；非 int（测试替身/异常返回）记 warning 并回退 0。
+
+    不回退请求条数：避免把被跳过/不可见的行误算成成功变更。
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        logger.warning("批量操作仓储返回值非整数计数: %r，按 0 处理", value)
+        return 0
+    return max(value, 0)
 
 
 class TestCaseCopyMoveMixin:
     """测试用例批量复制/删除/移动 Mixin。"""
 
     def _batch_delete(self, data, common=None):
-        """批量删除（软删除）。返回结构化计数：deleted_count/skipped_count。"""
+        """批量删除（软删除）。返回结构化计数：deleted_count/skipped_count。
+
+        语义：deleted_count 为仓储匹配更新行数（对已软删用例再次 delete 仍计入），
+        skipped_count 仅反映请求中不存在/不可见（私有非 owner）被跳过的行数。
+        """
         ids = data.get('ids', [])
         requested = _unique_id_count(ids)
-        deleted_count = _as_count(self.repo.soft_delete_testcases_by_ids(ids), requested)
+        deleted_count = _as_count(self.repo.soft_delete_testcases_by_ids(ids))
         skipped_count = max(0, requested - deleted_count)
         return BatchSuccess(
             f"已成功批量删除 {len(ids)} 个用例",
@@ -50,10 +61,14 @@ class TestCaseCopyMoveMixin:
         )
 
     def _batch_restore(self, data, common=None):
-        """批量恢复（软删除恢复，仅已删除行计入）。返回 restored_count/skipped_count。"""
+        """批量恢复（软删除恢复，仅已删除行计入）。返回 restored_count/skipped_count。
+
+        restored_count 仅统计实际由 deleted=True 恢复为 False 的可见行；
+        skipped_count 为未删除/不存在/不可见被跳过的行数。
+        """
         ids = data.get('ids', [])
         requested = _unique_id_count(ids)
-        restored_count = _as_count(self.repo.restore_testcases_by_ids(ids), requested)
+        restored_count = _as_count(self.repo.restore_testcases_by_ids(ids))
         skipped_count = max(0, requested - restored_count)
         return BatchSuccess(
             f"已成功恢复 {restored_count} 个用例",
@@ -65,7 +80,8 @@ class TestCaseCopyMoveMixin:
 
         INT-2242：目标分组先校验存在性（软删/不存在 → 404）与可见性
         （他人私有 → 403），避免把用例挂到不可写分组。
-        返回结构化计数：moved_count/skipped_count。
+        返回结构化计数：moved_count/skipped_count。moved_count 为仓储匹配更新
+        行数（已在目标分组的用例仍计入）；skipped_count 仅反映不存在/不可见被跳过。
         """
         ids = data.get('ids', [])
         target_group_id = data.get('target_group_id')
@@ -76,7 +92,7 @@ class TestCaseCopyMoveMixin:
             return error
         requested = _unique_id_count(ids)
         moved_count = _as_count(
-            self.repo.update_testcase_group_id_by_ids(ids, target_group_id), requested)
+            self.repo.update_testcase_group_id_by_ids(ids, target_group_id))
         skipped_count = max(0, requested - moved_count)
         return BatchSuccess(
             f"已成功将 {len(ids)} 个用例移动至目标分组",

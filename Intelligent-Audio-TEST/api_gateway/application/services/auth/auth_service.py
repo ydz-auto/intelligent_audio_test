@@ -84,6 +84,55 @@ class AuthService:
         return AuthService._issue_token(user_info, provider='')
 
     @staticmethod
+    def resolve_login_account_identifier(identifier: str) -> str:
+        """解析登录标识对应的规范账号 key（``uid:<user_id>``），解析不到返回空串。
+
+        仅用于登录失败限流维度归一（结果不进入任何响应体，不引入账号枚举差异）：
+        失败时经 auth_service 现有查询接口把用户名/邮箱/工号别名归一到 user_id，
+        避免同一账号换别名绕过计数：
+        - 先 ``GetUserByUsername``（覆盖 user_login_accounts 工号与 users.username，
+          与 verify_password 前两步同口径）；
+        - 未命中且标识形如邮箱时，用 ``ListUsers(keyword)`` 精确匹配 email
+          （不新增 RPC、不改 auth_service）。
+        任何异常都降级返回空串，由调用方回落 lower(identifier)。
+        """
+        ident = (identifier or '').strip()
+        if not ident:
+            return ''
+        try:
+            from api_gateway.infrastructure.grpc_proxies import auth_config_service
+            from shared.proto import auth_service_pb2 as auth_pb
+            from shared.utils.grpc_json import loads as _loads
+            stub = auth_config_service.stub
+            resp = stub.GetUserByUsername(
+                auth_pb.GetUserByUsernameRequest(username=ident))
+            if resp.success and resp.data:
+                data = _loads(resp.data, {}) or {}
+                uid = data.get('id')
+                if uid:
+                    return f'uid:{int(uid)}'
+            if '@' in ident:
+                resp = stub.ListUsers(auth_pb.ListUsersRequest(
+                    keyword=ident, page_size=100))
+                if resp.success and resp.data:
+                    data = _loads(resp.data, {}) or {}
+                    low = ident.lower()
+                    for item in (data.get('items') or []):
+                        if not isinstance(item, dict):
+                            continue
+                        email = str(item.get('email') or '').strip().lower()
+                        username = str(item.get('username') or '').strip().lower()
+                        if email == low or username == low:
+                            uid = item.get('id')
+                            if uid:
+                                return f'uid:{int(uid)}'
+        except Exception:
+            logger.debug(
+                '解析登录账号规范标识失败，回退原始标识 identifier=%s',
+                ident, exc_info=True)
+        return ''
+
+    @staticmethod
     def handle_callback(code: str, state: str = '') -> dict:
         """
         OAuth 回调（华为云预置提供方，兼容旧 /api/v1/auth/callback 入口）

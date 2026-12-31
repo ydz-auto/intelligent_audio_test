@@ -283,3 +283,22 @@ class TestTestcaseBatchGatewayPassThrough:
         assert http_code == 200
         assert body['success'] is True
         assert body.get('data') is None
+
+
+class TestAsCountFallback:
+    def test_non_int_repo_return_falls_back_zero(self, caplog):
+        from unittest.mock import MagicMock
+        from task_service.application.testcase.testcase_batch_service import (
+            TestCaseBatchService,
+        )
+        repo = MagicMock()
+        repo.soft_delete_testcases_by_ids.return_value = MagicMock()
+        svc = TestCaseBatchService(
+            repo=repo, idempotency_store=_FakeIdempotencyStore())
+        with caplog.at_level('WARNING'):
+            resp = svc.batch_action({
+                'action': 'delete', 'ids': ['a'], 'idempotency_key': 'as-count-1'})
+
+        assert resp['success'] is True
+        assert resp['data'] == {'deleted_count': 0, 'skipped_count': 1}
+        assert any('非整数计数' in r.getMessage() for r in caplog.records)

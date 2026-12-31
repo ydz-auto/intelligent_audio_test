@@ -27,6 +27,8 @@
       429 + ``Retry-After``，成功登录清零；配置见 Config.AUTH_LOGIN_FAILURE_*
       （``AUTH_LOGIN_FAILURE_LIMIT_ENABLED=false`` 可关闭）。refresh / OAuth
       回调 / encryption-key / mode 等非失败登录路径不计数、不误伤。
+      当前为进程内计数，适用于单副本/本机 dev；多副本 prod 时各副本独立计数，
+      后续可切换 Redis/共享存储实现跨副本统一计数。
 
 实现为纯内存 + 小锁，单次检查微秒级；``_buckets`` 有键数上限防止 token
 洪水导致内存无界增长。
@@ -198,9 +200,13 @@ class LoginFailureLimiter:
     - 仅统计失败尝试（密码错误/账号禁用/加密载荷无效等），正常请求不预扣；
     - 同一 key 在 ``window_seconds`` 滑动窗口内累计失败达到 ``max_attempts``
       次后锁定 ``lockout_seconds``；窗口过期自动重新计数；
+    - 第 ``max_attempts`` 次失败仍返回原认证失败响应（401/403，本次完成计数并
+      写入锁定截止时间），第 ``max_attempts + 1`` 次请求起由 ``check`` 拦截并返回
+      429 + ``Retry-After``；
     - 锁定期间 ``check`` 返回 (False, retry_after_seconds)，路由层回 429 +
       ``Retry-After``；成功后调用 ``clear(key)`` 清零；
-    - 多进程/多副本部署时每个进程独立计数（与 TokenBucketLimiter 同口径）。
+    - 当前为进程内计数，适用于单副本/本机 dev；多副本 prod 时各副本独立计数，
+      后续可切换 Redis/共享存储实现跨副本统一计数（与 TokenBucketLimiter 同口径）。
     """
 
     def __init__(
@@ -280,7 +286,15 @@ class LoginFailureLimiter:
 
 
 def client_ip_from_request(request, trust_forwarded_for: Optional[bool] = None) -> str:
-    """解析请求客户端 IP：反代场景按 X-Forwarded-For 首跳，否则取连接地址。"""
+    """解析请求客户端 IP：反代场景取 X-Forwarded-For **最右侧**（最近可信跳），
+    否则取连接地址。
+
+    trust_forwarded_for=true 时不能取首跳：客户端可自带 X-Forwarded-For 伪造首跳
+    绕过限流。约定可信反代（如 docker/nginx-frontend.conf）以
+    ``proxy_set_header X-Forwarded-For $remote_addr`` 覆盖客户端值，只把真实
+    客户端 IP 写给网关；若前面还有可信 L7 代理链，需由最近一跳追加/覆盖，
+    网关始终取最右条目。
+    """
     if trust_forwarded_for is None:
         from api_gateway.config.config import Config
         trust_forwarded_for = bool(
@@ -289,15 +303,68 @@ def client_ip_from_request(request, trust_forwarded_for: Optional[bool] = None) 
         headers = getattr(request, 'headers', None)
         forwarded = headers.get('x-forwarded-for', '') if headers else ''
         if forwarded:
-            return forwarded.split(',')[0].strip() or 'unknown'
+            parts = [p.strip() for p in forwarded.split(',') if p.strip()]
+            if parts:
+                return parts[-1]
     client = getattr(request, 'client', None)
     return (getattr(client, 'host', None) if client else None) or 'unknown'
 
 
-def login_failure_key(username: str, request) -> str:
-    """登录失败限流 key：账号（归一化）+ 客户端 IP（不同账号/IP 互不影响）。"""
-    account = (username or '').strip().lower() or '-'
+def login_failure_key(username: str, request,
+                      canonical_account: Optional[str] = None) -> str:
+    """登录失败限流 key：账号 + 客户端 IP（不同账号/IP 互不影响）。
+
+    canonical_account 为解析后的规范账号标识（如 ``uid:42``，见
+    AuthService.resolve_login_account_identifier）；提供时以它作为账号维度，
+    使同一账号的用户名/邮箱/工号别名共享计数；解析不到时回退 lower(identifier)。
+    """
+    account = (canonical_account or '').strip()
+    if not account:
+        account = (username or '').strip().lower() or '-'
     return f'login:{account}:{client_ip_from_request(request)}'
+
+
+# 登录标识（lower）→ 规范账号（uid:<id>）缓存：失败时解析一次，后续同标识
+# 请求无需重复 gRPC 查询即可按规范账号预检锁定态；TTL 覆盖默认窗口/锁定时长。
+_LOGIN_ACCOUNT_KEY_CACHE_TTL_SECONDS = 300.0
+_login_account_key_cache: Dict[str, Tuple[str, float]] = {}
+_login_account_key_cache_lock = threading.Lock()
+
+
+def remember_login_account_key(identifier: str, canonical_account: str,
+                               now: Optional[float] = None) -> None:
+    """缓存登录标识 → 规范账号映射（空值忽略）。"""
+    ident = (identifier or '').strip().lower()
+    canonical = (canonical_account or '').strip()
+    if not ident or not canonical:
+        return
+    now = time.monotonic() if now is None else now
+    with _login_account_key_cache_lock:
+        if len(_login_account_key_cache) >= 20000:
+            oldest = sorted(
+                _login_account_key_cache,
+                key=lambda k: _login_account_key_cache[k][1])[:1000]
+            for key in oldest:
+                _login_account_key_cache.pop(key, None)
+        _login_account_key_cache[ident] = (canonical, now)
+
+
+def lookup_login_account_key(identifier: str,
+                             now: Optional[float] = None) -> Optional[str]:
+    """查询登录标识的规范账号缓存（过期/未命中返回 None）。"""
+    ident = (identifier or '').strip().lower()
+    if not ident:
+        return None
+    now = time.monotonic() if now is None else now
+    with _login_account_key_cache_lock:
+        entry = _login_account_key_cache.get(ident)
+        if entry is None:
+            return None
+        canonical, at = entry
+        if now - at >= _LOGIN_ACCOUNT_KEY_CACHE_TTL_SECONDS:
+            _login_account_key_cache.pop(ident, None)
+            return None
+        return canonical
 
 
 _login_failure_limiter: Optional[LoginFailureLimiter] = None
@@ -329,11 +396,13 @@ def get_login_failure_limiter() -> LoginFailureLimiter:
 
 
 def reset_login_failure_limiter() -> None:
-    """清空登录失败限流状态（测试/运维用）。"""
+    """清空登录失败限流状态与账号别名缓存（测试/运维用）。"""
     global _login_failure_limiter
     with _login_failure_limiter_lock:
         if _login_failure_limiter is not None:
             _login_failure_limiter.reset()
+    with _login_account_key_cache_lock:
+        _login_account_key_cache.clear()
 
 
 def _read_security_rate_limit_option() -> bool:

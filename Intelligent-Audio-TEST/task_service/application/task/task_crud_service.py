@@ -388,8 +388,9 @@ class TaskCrudService:
 
                 deleted_count = int(
                     task_repository.batch_stop_and_soft_delete(task_ids) or 0)
-                # 结构化计数（向后兼容：message 保持原格式）：skipped_count 为
-                # 请求中不存在/不可见而未删除的任务数（按去重请求 id 计）。
+                # 结构化计数（向后兼容：message 保持原格式）：deleted_count 为
+                # 仓储匹配更新行数（已软删任务再次 delete 仍计入），skipped_count
+                # 为请求中不存在/不可见而未删除的任务数（按去重请求 id 计）。
                 requested_count = len({str(tid) for tid in raw_task_ids})
                 skipped_count = max(0, requested_count - deleted_count)
 

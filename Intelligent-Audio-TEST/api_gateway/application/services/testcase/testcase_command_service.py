@@ -280,9 +280,10 @@ class TestCaseCommandService:
         if isinstance(data, dict) and data.get('task_id'):
             return success_response(data, result.get('message', '已提交异步任务'))
 
-        # 结构化计数结果（如 delete/restore/move_to_group 的 deleted_count /
-        # restored_count / moved_count / skipped_count）原样透传；无数据时保持
-        # 历史成功结构 data=null 向后兼容。
+        # 结构化计数结果（仅 delete/restore/move_to_group 返回 deleted_count /
+        # restored_count / moved_count / skipped_count）原样透传；其余 action
+        # （copy/update_*/tags/auto_generate_name/refresh_reference）暂不返回
+        # 结构化计数，data 保持 null 向后兼容。
         if isinstance(data, dict) and data:
             return success_response(data, result.get('message', '批量操作执行成功'))
 

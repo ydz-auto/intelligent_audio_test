@@ -83,7 +83,14 @@ def store():
 
 @pytest.fixture
 def service(store):
-    return BatchService(repo=MagicMock(), idempotency_store=store)
+    repo = MagicMock()
+    repo.soft_delete_testcases_by_ids.side_effect = (
+        lambda ids: len(set(map(str, ids))))
+    repo.restore_testcases_by_ids.side_effect = (
+        lambda ids: len(set(map(str, ids))))
+    repo.update_testcase_group_id_by_ids.side_effect = (
+        lambda ids, gid: len(set(map(str, ids))))
+    return BatchService(repo=repo, idempotency_store=store)
 
 
 # ---------- 键/指纹解析 ----------

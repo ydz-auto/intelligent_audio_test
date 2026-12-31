@@ -150,7 +150,11 @@ class Config(BaseConfig):
     )
     # 接口分组规则（JSON 数组：[{"method":"GET","prefix":"/api/v1/reports","rate":20,"burst":40}]）
     RATE_LIMIT_RULES = ()
-    # 反代场景按 X-Forwarded-For 首跳取客户端 IP（默认关，防伪造）
+    # 反代场景按 X-Forwarded-For **最右侧**（最近可信跳）取客户端 IP（默认关，
+    # 防伪造）。生产（Docker/nginx 反代）必须置 true 且配合 nginx 以
+    # `proxy_set_header X-Forwarded-For $remote_addr` 覆盖客户端自带值；
+    # 若为 false，网关看到的都是 nginx 容器 IP，登录失败限流会退化为账号级
+    # 全局锁定（知道用户名即可 60s 内 5 次错密码锁号，存在 DoS 风险）。
     RATE_LIMIT_TRUST_FORWARDED_FOR = os.environ.get(
         'RATE_LIMIT_TRUST_FORWARDED_FOR', 'false').strip().lower() in (
         '1', 'true', 'yes', 'on')
@@ -163,10 +167,16 @@ class Config(BaseConfig):
 
     # ===== 登录失败限流（按「账号 + 客户端 IP」失败计数，见 api_gateway/rate_limit.py）=====
     # 默认开启：同一账号 + IP 在 AUTH_LOGIN_FAILURE_WINDOW_SECONDS 秒内累计
-    # AUTH_LOGIN_FAILURE_MAX_ATTEMPTS 次登录失败（密码错误/禁用/加密载荷无效等）
-    # 后临时锁定 AUTH_LOGIN_FAILURE_LOCKOUT_SECONDS 秒，期间登录返回 429 +
-    # Retry-After；成功登录清零。置 AUTH_LOGIN_FAILURE_LIMIT_ENABLED=false 关闭。
+    # AUTH_LOGIN_FAILURE_MAX_ATTEMPTS 次登录失败（密码错误/禁用/加密载荷无效等，
+    # 加密载荷无效计入失败）后临时锁定 AUTH_LOGIN_FAILURE_LOCKOUT_SECONDS 秒。
+    # 语义：第 N 次失败仍返回原认证失败响应（401/403，本次完成计数并写入锁定），
+    # 第 N+1 次请求起返回 429 + Retry-After；成功登录清零。
+    # 账号维度优先按解析后的规范账号（user_id）归并，用户名/邮箱/工号别名共享
+    # 计数；解析不到（不存在用户等）回退 lower(identifier)。
+    # 置 AUTH_LOGIN_FAILURE_LIMIT_ENABLED=false 关闭。
     # 与通用接口限流 RATE_LIMIT_ENABLED 独立；refresh/OAuth 回调等路径不计数。
+    # 多副本口径：当前为进程内计数，适用于单副本/本机 dev；多副本 prod 时各副本
+    # 独立计数，后续可切换 Redis/共享存储实现跨副本统一计数。
     AUTH_LOGIN_FAILURE_LIMIT_ENABLED = os.environ.get(
         'AUTH_LOGIN_FAILURE_LIMIT_ENABLED', 'true').strip().lower() in (
         '1', 'true', 'yes', 'on')

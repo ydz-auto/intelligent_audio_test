@@ -107,7 +107,14 @@ def fake_store():
 
 @pytest.fixture
 def service(fake_store):
-    svc = BatchService(repo=MagicMock(), idempotency_store=fake_store)
+    repo = MagicMock()
+    repo.soft_delete_testcases_by_ids.side_effect = (
+        lambda ids: len(set(map(str, ids))))
+    repo.restore_testcases_by_ids.side_effect = (
+        lambda ids: len(set(map(str, ids))))
+    repo.update_testcase_group_id_by_ids.side_effect = (
+        lambda ids, gid: len(set(map(str, ids))))
+    svc = BatchService(repo=repo, idempotency_store=fake_store)
     return svc
 
 
