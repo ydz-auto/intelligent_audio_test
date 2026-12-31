@@ -226,7 +226,7 @@ function SelectFilter({
 }) {
   return (
     <Select value={value} onValueChange={(next) => onChange(next ?? '')}>
-      <SelectTrigger size='sm' className='h-8 gap-1.5 px-2.5' aria-label={label}>
+      <SelectTrigger size='sm' className='h-8 shrink-0 gap-1.5 px-2.5' aria-label={label}>
         <SelectValue>{options.find((o) => o.value === value)?.label ?? label}</SelectValue>
       </SelectTrigger>
       <SelectContent align='start'>
@@ -317,9 +317,9 @@ export function TasksFilterToolbar({
 
   return (
     <div className='bg-card/50 rounded-lg border p-2.5 sm:p-3'>
-      {/* 筛选行（primaryFilters 网格） */}
-      <div className='grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] sm:items-start'>
-        <div className='relative'>
+      {/* 筛选行：flex-wrap 换行（各筛选器保持单行不压缩，间距一致、行内居中对齐） */}
+      <div className='flex flex-wrap items-center gap-2'>
+        <div className='relative w-full sm:w-[240px] sm:shrink-0 lg:w-[260px]'>
           <Search
             aria-hidden='true'
             className='text-muted-foreground absolute start-2 top-1/2 size-3.5 -translate-y-1/2'
@@ -329,7 +329,7 @@ export function TasksFilterToolbar({
             value={searchInput}
             onChange={(e) => handleSearchChange(e.target.value)}
             placeholder='搜索任务名称、描述或标签'
-            className='h-8 w-full sm:w-[200px] lg:w-[240px] ps-7'
+            className='h-8 w-full ps-7'
             aria-label='搜索任务'
           />
         </div>
