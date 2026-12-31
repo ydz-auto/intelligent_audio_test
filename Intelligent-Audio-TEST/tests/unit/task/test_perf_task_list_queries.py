@@ -164,6 +164,7 @@ def test_device_types_derived_from_case_rows_and_relation_fallback(db, monkeypat
         api_fallback = _add_task(session, 'api-fallback')
         mixed_fallback = _add_task(session, 'mixed-fallback')
         blank_case = _add_task(session, 'blank-case')
+        reverse_case = _add_task(session, 'reverse-case')
 
         session.add_all([
             # 用例级 device_type 优先（多路由去重）
@@ -185,6 +186,13 @@ def test_device_types_derived_from_case_rows_and_relation_fallback(db, monkeypat
             TaskAPI(task_id=api_fallback.id, api_id=1),
             TaskDevice(task_id=mixed_fallback.id, device_id=1),
             TaskAPI(task_id=mixed_fallback.id, api_id=1),
+            # 逆序插入：输出仍按 device_type 字符串固定排序（不随 GROUP BY 行序）
+            TaskCase(task_id=reverse_case.id, test_case_id='tc5',
+                     execution_status='completed', evaluation_status='completed',
+                     device_type='physical', device_id='1'),
+            TaskCase(task_id=reverse_case.id, test_case_id='tc6',
+                     execution_status='completed', evaluation_status='completed',
+                     device_type='http_api', device_id='2'),
         ])
         session.commit()
         ids = {
@@ -193,6 +201,7 @@ def test_device_types_derived_from_case_rows_and_relation_fallback(db, monkeypat
             'dev_fallback': dev_fallback.id,
             'api_fallback': api_fallback.id,
             'mixed_fallback': mixed_fallback.id,
+            'reverse_case': reverse_case.id,
         }
     finally:
         remove_db_session()
@@ -203,7 +212,8 @@ def test_device_types_derived_from_case_rows_and_relation_fallback(db, monkeypat
     assert by_id[ids['blank_case']]['device_types'] == ['physical']
     assert by_id[ids['dev_fallback']]['device_types'] == ['physical']
     assert by_id[ids['api_fallback']]['device_types'] == ['http_api']
-    assert by_id[ids['mixed_fallback']]['device_types'] == ['physical', 'http_api']
+    assert by_id[ids['mixed_fallback']]['device_types'] == ['http_api', 'physical']
+    assert by_id[ids['reverse_case']]['device_types'] == ['http_api', 'physical']
 
 
 def test_page_count_merged_and_empty_page_falls_back_to_count(db, monkeypatch):

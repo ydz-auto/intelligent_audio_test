@@ -327,8 +327,9 @@ def main():
                     help='每个 worker 每次请求后的等待毫秒数（默认 0=无间隔）。'
                          '网关限流开启且单账号压测时，默认身份桶 50rps/burst100：'
                          '20 并发 × 200 请求无间隔会在 <1s 打满 burst 出现预期 429；'
-                         '按真实节拍（如 20 并发设 300~400ms）或压测环境设 '
-                         'RATE_LIMIT_ENABLED=false 可避免')
+                         '按真实节拍需满足 pace_ms >= 1000×并发数/50 − 平均延迟'
+                         '（20 并发建议 >=450ms；350ms 在非满桶起步或持续压测下仍会 429）；'
+                         '隔离栈压测可设 RATE_LIMIT_ENABLED=false')
     ap.add_argument('--strict', action='store_true',
                     help='未达门槛时以非 0 退出（基线 ok==total 全 200、0 4xx/0 5xx/0 超时/P95<100ms/P99<250ms；突发 0 5xx/仅 200|409|429）')
     ap.add_argument('--report', default='')

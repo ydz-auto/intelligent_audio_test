@@ -104,3 +104,41 @@ def test_shared_variant_keeps_camel_case_aliasing():
         'taskName': 'T',
         'nestedItem': {'innerKey': 1, 'itemsList': [{'aB': None}]},
     }
+
+def test_nat_is_normalized_to_none_like_old_pd_isna():
+    """pd.NaT 是 datetime 子类：快路径不得原样放行，需按旧 pd.isna 归一为 None。"""
+    try:
+        import pandas as pd
+    except ImportError:  # pragma: no cover - 无 pandas 环境跳过 NaT 专项
+        return
+    nat = pd.NaT
+    assert isinstance(nat, datetime)
+    assert nat != nat  # NaT != NaT 为 True
+    dt = datetime(2026, 1, 2, 3, 4, 5)
+    d = date(2026, 1, 2)
+    t = time(3, 4, 5)
+    payload = {
+        'nat': nat,
+        'ts_nat': pd.Timestamp('NaT'),
+        'dt': dt,
+        'd': d,
+        't': t,
+        'nested': [nat, {'x': nat}],
+        'nan': float('nan'),
+        'inf': float('inf'),
+    }
+    out = _normalize_payload_data(payload)
+    assert out['nat'] is None
+    assert out['ts_nat'] is None
+    assert out['dt'] is dt and out['d'] is d and out['t'] is t
+    assert out['nested'] == [None, {'x': None}]
+    assert out['nan'] is None and out['inf'] is None
+
+    shared_out = shared_normalize({
+        'nat': nat,
+        'nested_item': {'ts_nat': pd.Timestamp('NaT'), 'nan': float('nan')},
+    })
+    assert shared_out == {
+        'nat': None,
+        'nestedItem': {'tsNat': None, 'nan': None},
+    }

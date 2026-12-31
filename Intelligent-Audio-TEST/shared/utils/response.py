@@ -31,8 +31,11 @@ def _normalize_payload_data(value):
     # 快路径：JSON 原生标量与日期类型直接放行，避免每个标量都执行
     # ``import numpy/pandas`` + ``pd.isna``（列表页几百个标量时单次响应
     # 可省 0.3~0.6ms CPU）。第三方数值标量走下方兜底。
-    if value is None or isinstance(value, (str, bool, int, date, datetime, time)):
+    if value is None or isinstance(value, (str, bool, int)):
         return value
+    if isinstance(value, (date, datetime, time)):
+        # pd.NaT 是 datetime 子类：NaT != NaT 为 True，按旧 pd.isna 语义归一为 None
+        return None if value != value else value
     if isinstance(value, float):
         if math.isnan(value) or math.isinf(value):
             return None

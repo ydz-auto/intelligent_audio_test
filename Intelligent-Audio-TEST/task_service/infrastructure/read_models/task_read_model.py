@@ -675,7 +675,10 @@ class TaskReadModel(
                 for _tid in page_task_ids:
                     _dts = _case_device_types.get(_tid)
                     if _dts:
-                        device_types_map[_tid] = _dts
+                        # GROUP BY 行序在 PG 哈希聚合下不保证；按 device_type
+                        # 字符串排序固定输出口径（与旧 fetch_task_device_types
+                        # 集合语义一致）。
+                        device_types_map[_tid] = sorted(_dts)
                         continue
                     _fb: List[str] = []
                     if _tid in device_rel_task_ids:
@@ -683,7 +686,7 @@ class TaskReadModel(
                     if _tid in api_rel_task_ids:
                         _fb.append(DeviceType.HTTP_API.value)
                     if _fb:
-                        device_types_map[_tid] = _fb
+                        device_types_map[_tid] = sorted(_fb)
             for task in tasks:
                 # INT-301：SQL 派生的执行/评估双状态（评估推进只落评估侧）
                 task_execution_status, task_evaluation_status = dual_status_map.get(
