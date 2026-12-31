@@ -176,8 +176,9 @@ class TestAllActionsPublishCaseEvents:
 class TestEventDegradationAndReplay:
     def test_replay_publishes_no_second_event(self, service, published):
         assert service.batch_action({'action': 'delete', 'ids': ['a']})['success'] is True
-        assert service.batch_action({'action': 'delete', 'ids': ['a']})['data'] == {
-            'idempotent_replay': True}
+        replay = service.batch_action({'action': 'delete', 'ids': ['a']})
+        assert replay['data']['idempotent_replay'] is True
+        assert replay['data']['deleted_count'] == 1
         assert len(published) == 1
 
     def test_event_publish_failure_does_not_break_operation(self, service, monkeypatch):

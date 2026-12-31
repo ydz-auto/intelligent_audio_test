@@ -5,6 +5,7 @@
 登录/回调/登出/刷新/获取当前用户信息/登录密码加密公钥（INT-147）。
 """
 import logging
+import time
 
 from fastapi import APIRouter, Request, Form, Query
 from fastapi.responses import RedirectResponse, JSONResponse
@@ -103,6 +104,34 @@ def login_page():
     return RedirectResponse(url=entry)
 
 
+def _login_guard_key(request: Request, username: str):
+    """登录失败限流 key（账号 + 客户端 IP）；配置关闭时返回 None。"""
+    if not bool(getattr(Config, 'AUTH_LOGIN_FAILURE_LIMIT_ENABLED', True)):
+        return None
+    from api_gateway.rate_limit import login_failure_key
+    return login_failure_key(username, request)
+
+
+def _login_locked_response(retry_after, max_attempts: int) -> JSONResponse:
+    """登录失败锁定响应：429 + Retry-After + 明确中文文案。"""
+    seconds = max(1, int(retry_after))
+    return JSONResponse(
+        status_code=429,
+        content={
+            'success': False,
+            'code': 429,
+            'detail': f'登录失败次数过多，已临时锁定，请 {seconds} 秒后重试',
+            'error': 'rate_limited',
+        },
+        headers={
+            'Retry-After': str(seconds),
+            'X-RateLimit-Limit': str(max_attempts),
+            'X-RateLimit-Remaining': '0',
+            'X-RateLimit-Reset': str(int(time.time()) + seconds),
+        },
+    )
+
+
 @router.post('/login')
 def login_submit(request: Request,
                  username: str = Form(''),
@@ -120,6 +149,10 @@ def login_submit(request: Request,
     用户名枚举，但以 error code 区分语义（INT-188）：加密载荷无效
     （旧缓存包/明文回退/公钥轮换）回 AUTH_ENCRYPTION_INVALID 并引导
     刷新页面，凭证错误回 AUTH_CREDENTIALS_INVALID。
+
+    登录失败限流：按「账号 + 客户端 IP」统计失败次数（密码错误/禁用/
+    加密载荷无效），窗口内达阈值即临时锁定并返回 429 + Retry-After；
+    成功登录清零。阈值与开关见 Config.AUTH_LOGIN_FAILURE_*。
     """
     if not any((username, password, password_encrypted, encryption_key_id)):
         body = getattr(request.state, '_json_body', None)
@@ -132,12 +165,25 @@ def login_submit(request: Request,
     from api_gateway.application.services.auth.password_encryption import (
         PasswordEncryptionError, PasswordEncryptionService,
     )
+
+    # 登录失败限流：锁定期间直接 429（不验密/不触达下游）
+    guard_key = _login_guard_key(request, username)
+    limiter = None
+    if guard_key is not None:
+        from api_gateway.rate_limit import get_login_failure_limiter
+        limiter = get_login_failure_limiter()
+        allowed, retry_after = limiter.check(guard_key)
+        if not allowed:
+            return _login_locked_response(retry_after, limiter.max_attempts)
+
     if Config.AUTH_PASSWORD_ENCRYPTION_ENABLED:
         try:
             password = PasswordEncryptionService.decrypt_password(
                 password_encrypted, encryption_key_id,
                 Config.AUTH_RSA_KEY_PATH, Config.AUTH_RSA_FALLBACK_KEY_PATH)
         except PasswordEncryptionError:
+            if limiter is not None:
+                limiter.record_failure(guard_key)
             return JSONResponse(
                 status_code=401,
                 content={'detail': '登录加密校验失败，请刷新页面重试',
@@ -145,13 +191,19 @@ def login_submit(request: Request,
             )
     try:
         result = AuthService.login_with_password(username, password)
+        if limiter is not None:
+            limiter.clear(guard_key)
         return to_response(result)
     except PermissionError as e:
+        if limiter is not None:
+            limiter.record_failure(guard_key)
         return JSONResponse(
             status_code=403,
             content={'detail': str(e)},
         )
     except ValueError as e:
+        if limiter is not None:
+            limiter.record_failure(guard_key)
         return JSONResponse(
             status_code=401,
             content={'detail': str(e),

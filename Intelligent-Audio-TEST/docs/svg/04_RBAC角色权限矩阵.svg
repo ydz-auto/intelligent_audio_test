@@ -28,7 +28,8 @@
   <rect x="0" y="0" width="1240" height="1600" fill="#f1f5f9"/>
 
   <text x="24" y="44" font-size="21" font-weight="700" fill="#0f172a">RBAC 角色权限矩阵</text>
-  <text x="24" y="68" font-size="12" fill="#64748b">docs / RBAC权限划分.md — 5 角色 · 17 权限点分组（资源:操作）· 角色-权限矩阵 · 数据模型 · 白名单与 P1-P5 实施路线</text>
+  <text x="24" y="68" font-size="12" fill="#64748b">docs / RBAC权限划分.md — 历史示意 · 17 权限点分组（资源:操作）· 角色-权限矩阵 · 数据模型 · 白名单与 P1-P5 实施路线</text>
+  <text x="24" y="84" font-size="10.5" font-weight="700" fill="#b91c1c">注：本图角色/权限点数量为历史示意，实际矩阵以 docs/RBAC权限划分.md 与 scripts/seed_data.json 为准（8 个系统角色 · 134 个权限点）。</text>
 
   <!-- ① 角色定义 -->
   <rect x="24" y="92" width="1192" height="250" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.4" filter="url(#softShadow)"/>
@@ -36,7 +37,7 @@
   <rect x="24" y="118" width="1192" height="12" fill="#e0e7ff"/>
   <circle cx="46" cy="111" r="11" fill="#6366f1"/>
   <text x="46" y="115" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
-  <text x="66" y="116" class="sec-title" fill="#3730a3">角色定义 — 5 个系统内置角色（is_system=true 不可删除）· 对齐 5 个业务角色（测试工程师/测试主管/算法工程师/质量负责人/设备管理员）</text>
+  <text x="66" y="116" class="sec-title" fill="#3730a3">角色定义 — 历史示意（5 角色卡片）；实际 8 个系统内置角色，以 docs/RBAC权限划分.md 与 seed_data.json 为准</text>
 
   <rect x="44" y="142" width="220" height="190" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="1.4"/>
   <rect x="109" y="150" width="90" height="24" rx="12" fill="#dc2626"/>
@@ -48,7 +49,7 @@
   <text x="60" y="256" class="body">可管理用户 / 角色 / 权限</text>
   <text x="60" y="272" class="body">持有 * 超级通配权限</text>
   <rect x="60" y="290" width="188" height="24" rx="12" fill="#fee2e2"/>
-  <text x="154" y="306" class="pill-t" fill="#b91c1c">权限点：全部</text>
+  <text x="154" y="306" class="pill-t" fill="#b91c1c">权限点：* 通配 134 点</text>
 
   <rect x="277" y="142" width="220" height="190" rx="8" fill="#ffffff" stroke="#16a34a" stroke-width="1.4"/>
   <rect x="342" y="150" width="90" height="24" rx="12" fill="#16a34a"/>
@@ -58,9 +59,9 @@
   <line x1="293" y1="222" x2="481" y2="222" stroke="#e2e8f0" stroke-width="1"/>
   <text x="293" y="240" class="body">执行测试 · 管理用例/音频</text>
   <text x="293" y="256" class="body">任务 / 报告 / 评估 / 算法参数</text>
-  <text x="293" y="272" class="body">不含设备管理与用户角色管理</text>
+  <text x="293" y="272" class="body">含设备/SPL 写 · 不含用户角色管理</text>
   <rect x="293" y="290" width="188" height="24" rx="12" fill="#dcfce7"/>
-  <text x="387" y="306" class="pill-t" fill="#15803d">权限点：约 55</text>
+  <text x="387" y="306" class="pill-t" fill="#15803d">权限点：119</text>
 
   <rect x="510" y="142" width="220" height="190" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.4"/>
   <rect x="575" y="150" width="90" height="24" rx="12" fill="#7c3aed"/>
@@ -70,9 +71,9 @@
   <line x1="526" y1="222" x2="714" y2="222" stroke="#e2e8f0" stroke-width="1"/>
   <text x="526" y="240" class="body">报告查看 / 对比 / 趋势分析</text>
   <text x="526" y="256" class="body">报告发布 · 算法配置管理</text>
-  <text x="526" y="272" class="body">不可执行测试、不可设备操作</text>
+  <text x="526" y="272" class="body">含任务执行/设备/SPL 写（非只读）</text>
   <rect x="526" y="290" width="188" height="24" rx="12" fill="#f5f3ff"/>
-  <text x="620" y="306" class="pill-t" fill="#6d28d9">权限点：约 40</text>
+  <text x="620" y="306" class="pill-t" fill="#6d28d9">权限点：108</text>
 
   <rect x="743" y="142" width="220" height="190" rx="8" fill="#ffffff" stroke="#f59e0b" stroke-width="1.4"/>
   <rect x="808" y="150" width="90" height="24" rx="12" fill="#f59e0b"/>
@@ -81,10 +82,10 @@
   <text x="759" y="213" class="note">系统内置 · 不可删除</text>
   <line x1="759" y1="222" x2="947" y2="222" stroke="#e2e8f0" stroke-width="1"/>
   <text x="759" y="240" class="body">被测设备 / 播放设备管理</text>
-  <text x="759" y="256" class="body">SPL 校准 · 驱动生成</text>
+  <text x="759" y="256" class="body">SPL 校准 · 驱动生成 · 实验室</text>
   <text x="759" y="272" class="body">不可管理用例 / 任务 / 报告</text>
   <rect x="759" y="290" width="188" height="24" rx="12" fill="#fef3c7"/>
-  <text x="853" y="306" class="pill-t" fill="#b45309">权限点：约 25</text>
+  <text x="853" y="306" class="pill-t" fill="#b45309">权限点：32</text>
 
   <rect x="976" y="142" width="220" height="190" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.4"/>
   <rect x="1041" y="150" width="90" height="24" rx="12" fill="#64748b"/>
@@ -92,11 +93,11 @@
   <text x="992" y="196" font-size="13" font-weight="700" fill="#0f172a">游客</text>
   <text x="992" y="213" class="note">系统内置 · 不可删除</text>
   <line x1="992" y1="222" x2="1180" y2="222" stroke="#e2e8f0" stroke-width="1"/>
-  <text x="992" y="240" class="body">只读访问报告与首页统计</text>
+  <text x="992" y="240" class="body">报告只读 · 对比 · 首页/状态/SSE</text>
   <text x="992" y="256" class="body">支持报告对比</text>
   <text x="992" y="272" class="body">不可看日志、不可任何写操作</text>
   <rect x="992" y="290" width="188" height="24" rx="12" fill="#e2e8f0"/>
-  <text x="1086" y="306" class="pill-t" fill="#475569">权限点：约 8</text>
+  <text x="1086" y="306" class="pill-t" fill="#475569">权限点：10</text>
 
   <!-- ② 权限点分组 -->
   <rect x="24" y="358" width="1192" height="254" rx="10" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.4" filter="url(#softShadow)"/>
@@ -153,7 +154,7 @@
   <rect x="24" y="654" width="1192" height="12" fill="#dcfce7"/>
   <circle cx="46" cy="647" r="11" fill="#16a34a"/>
   <text x="46" y="651" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
-  <text x="66" y="652" class="sec-title" fill="#166534">角色-权限矩阵 — 17 组权限点 × 5 角色；✓ 拥有 · △ 部分/只读 · ✗ 无（admin 持有全部权限，不再单列）</text>
+  <text x="66" y="652" class="sec-title" fill="#166534">角色-权限矩阵（历史示意：17 组 × 5 角色；实际 8 角色/134 权限点见 docs/RBAC权限划分.md）— ✓ 拥有 · △ 部分/只读 · ✗ 无（admin 持全部权限）</text>
 
   <rect x="44" y="684" width="1152" height="24" rx="4" fill="#bbf7d0"/>
   <text x="56" y="700" font-size="11" font-weight="700" fill="#166534">权限点（17 组）</text>
@@ -299,7 +300,7 @@
   <text x="968" y="1026" font-size="12" font-weight="700" fill="#16a34a" text-anchor="middle">✓</text>
   <text x="1120" y="1026" font-size="12" font-weight="700" fill="#16a34a" text-anchor="middle">✓</text>
 
-  <text x="56" y="1044" class="note">tester 约 55 点（业务全权）· algo_engineer 约 40 点（报告/评估/算法，含发布）· device_admin 约 25 点（设备/SPL/首页/SSE）· guest 约 8 点（报告只读 + 对比 + 首页 + SSE + 认证）</text>
+  <text x="56" y="1044" class="note">实际矩阵（seed_data.json）：tester 119 · test_manager 119 · algo_engineer 108 · dev_manager 108 · device_admin 32 · project_manager 30 · guest 10 · admin * 通配全部 134 点（历史示意，实际以 docs/RBAC权限划分.md 与 seed_data.json 为准）</text>
 
   <!-- ④ 数据模型 -->
   <rect x="24" y="1064" width="1192" height="260" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4" filter="url(#softShadow)"/>
@@ -338,7 +339,7 @@
   <text x="602" y="1272" font-size="9.5" fill="#334155" text-anchor="middle">user_permissions（granted=true 授予 / granted=false 撤销）</text>
 
   <text x="56" y="1304" class="body" font-weight="600" fill="#991b1b">校验顺序：① 角色权限（遍历 role.permissions 匹配 name 或 *）→ ② 用户附加权限（授予/撤销）→ ③ 判定通过</text>
-  <text x="56" y="1322" class="note">种子数据：5 个系统角色 + 全部权限点 + 角色-权限映射，建议在 auth_service 初始化脚本或 migration 中执行</text>
+  <text x="56" y="1322" class="note">种子数据：8 个系统角色 + 134 个权限点 + 528 条 role_permissions 映射（以 scripts/seed_data.json 为准）</text>
 
   <!-- ⑤ 落地要点 -->
   <rect x="24" y="1340" width="1192" height="200" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="1.4" filter="url(#softShadow)"/>

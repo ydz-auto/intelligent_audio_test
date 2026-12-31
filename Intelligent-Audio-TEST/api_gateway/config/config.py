@@ -161,6 +161,22 @@ class Config(BaseConfig):
     RATE_LIMIT_SYSTEM_OPTION_TTL_SECONDS = float(os.environ.get(
         'RATE_LIMIT_SYSTEM_OPTION_TTL_SECONDS', '10'))
 
+    # ===== 登录失败限流（按「账号 + 客户端 IP」失败计数，见 api_gateway/rate_limit.py）=====
+    # 默认开启：同一账号 + IP 在 AUTH_LOGIN_FAILURE_WINDOW_SECONDS 秒内累计
+    # AUTH_LOGIN_FAILURE_MAX_ATTEMPTS 次登录失败（密码错误/禁用/加密载荷无效等）
+    # 后临时锁定 AUTH_LOGIN_FAILURE_LOCKOUT_SECONDS 秒，期间登录返回 429 +
+    # Retry-After；成功登录清零。置 AUTH_LOGIN_FAILURE_LIMIT_ENABLED=false 关闭。
+    # 与通用接口限流 RATE_LIMIT_ENABLED 独立；refresh/OAuth 回调等路径不计数。
+    AUTH_LOGIN_FAILURE_LIMIT_ENABLED = os.environ.get(
+        'AUTH_LOGIN_FAILURE_LIMIT_ENABLED', 'true').strip().lower() in (
+        '1', 'true', 'yes', 'on')
+    AUTH_LOGIN_FAILURE_MAX_ATTEMPTS = int(os.environ.get(
+        'AUTH_LOGIN_FAILURE_MAX_ATTEMPTS', '5'))
+    AUTH_LOGIN_FAILURE_WINDOW_SECONDS = float(os.environ.get(
+        'AUTH_LOGIN_FAILURE_WINDOW_SECONDS', '60'))
+    AUTH_LOGIN_FAILURE_LOCKOUT_SECONDS = float(os.environ.get(
+        'AUTH_LOGIN_FAILURE_LOCKOUT_SECONDS', '60'))
+
     # 开发模式 - 本地 OAuth
     DEV_OAUTH_CLIENT_ID = os.environ.get('DEV_OAUTH_CLIENT_ID', 'local_dev_client')
     DEV_OAUTH_CLIENT_SECRET = os.environ.get('DEV_OAUTH_CLIENT_SECRET', 'local_dev_secret')

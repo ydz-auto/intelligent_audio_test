@@ -35,6 +35,7 @@ from task_service.application.testcase.testcase_batch_reference_mixin import (
 from task_service.application.testcase.testcase_batch_copy_move_mixin import TestCaseCopyMoveMixin
 from task_service.application.testcase.testcase_batch_config_update_mixin import TestCaseConfigUpdateMixin
 from task_service.application.testcase.testcase_batch_tag_mixin import TestCaseTagMixin
+from task_service.application.testcase.testcase_batch_result import BatchSuccess
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +291,7 @@ class TestCaseBatchService(
 
         try:
             result = handler(data, common=common)
+            success_data = None
             # handler 返回 dict 表示提前返回（如异步任务提交）
             if isinstance(result, dict):
                 response = {'success': True, 'message': result.get('message', ''), 'data': result, 'code': 0}
@@ -299,9 +301,13 @@ class TestCaseBatchService(
                     status='submitted', async_task_id=result.get('task_id', ''),
                 )
                 return response
+            if isinstance(result, BatchSuccess):
+                # 结构化成功结果：message 保持兼容，data 携带计数字段
+                message = result.message
+                success_data = result.data
             # handler 返回 (message, is_error[, code]) tuple
             # INT-2242：可选第三项为业务码（如目标分组 403/404），缺省沿用 400
-            if isinstance(result, tuple) and len(result) >= 2:
+            elif isinstance(result, tuple) and len(result) >= 2:
                 message, is_error = result[0], result[1]
                 error_code = result[2] if len(result) > 2 else 400
                 if is_error:
@@ -327,7 +333,7 @@ class TestCaseBatchService(
             except Exception:
                 logger.warning("批量操作后刷新统计缓存失败", exc_info=True)
 
-            response = {'success': True, 'message': message, 'data': None}
+            response = {'success': True, 'message': message, 'data': success_data}
             self._idempotency_complete(idem_key, idem_ttl, response)
             self._publish_batch_event(action, ids, message, idempotency_key=idem_key)
             return response

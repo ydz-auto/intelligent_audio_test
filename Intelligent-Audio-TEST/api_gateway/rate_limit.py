@@ -21,9 +21,12 @@
     - 尊重系统选项 ``security.rate_limit``（缺省 True，库内显式关闭即整体
       放行；短 TTL 缓存避免每请求查库）；
     - 与登录失败限流的分工：本中间件默认豁免 ``/api/v1/auth/login`` 等认证
-      入口，登录失败锁定/限流仍由认证链路（安全分支）独立实现，二者不双重
-      计数；如需统一出口，可将本模块的 ``TokenBucketLimiter`` 作为共享存储
-      复用（pending_depends 直接在 AuthMiddleware 里调用同一 limiter 实例）。
+      入口（正常频率不拦、不参与失败计数）；登录失败限流由本模块的
+      ``LoginFailureLimiter`` 在 ``POST /api/v1/auth/login`` 路由内独立实现：
+      按「账号 + 客户端 IP」统计失败次数，窗口内达到阈值即临时锁定并返回
+      429 + ``Retry-After``，成功登录清零；配置见 Config.AUTH_LOGIN_FAILURE_*
+      （``AUTH_LOGIN_FAILURE_LIMIT_ENABLED=false`` 可关闭）。refresh / OAuth
+      回调 / encryption-key / mode 等非失败登录路径不计数、不误伤。
 
 实现为纯内存 + 小锁，单次检查微秒级；``_buckets`` 有键数上限防止 token
 洪水导致内存无界增长。
@@ -45,7 +48,7 @@ from starlette.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 
-# 默认豁免路径：健康检查、文档、认证入口（登录失败限流由安全分支独立处理）
+# 默认豁免路径：健康检查、文档、认证入口（登录失败由 LoginFailureLimiter 独立计数）
 DEFAULT_EXEMPT_PREFIXES = (
     '/health',
     '/docs',
@@ -188,6 +191,151 @@ class TokenBucketLimiter:
             self._buckets.clear()
 
 
+class LoginFailureLimiter:
+    """登录失败计数 + 临时锁定（按「账号 + 客户端 IP」维度，进程内线程安全）。
+
+    语义：
+    - 仅统计失败尝试（密码错误/账号禁用/加密载荷无效等），正常请求不预扣；
+    - 同一 key 在 ``window_seconds`` 滑动窗口内累计失败达到 ``max_attempts``
+      次后锁定 ``lockout_seconds``；窗口过期自动重新计数；
+    - 锁定期间 ``check`` 返回 (False, retry_after_seconds)，路由层回 429 +
+      ``Retry-After``；成功后调用 ``clear(key)`` 清零；
+    - 多进程/多副本部署时每个进程独立计数（与 TokenBucketLimiter 同口径）。
+    """
+
+    def __init__(
+        self,
+        max_attempts: int = 5,
+        window_seconds: float = 60.0,
+        lockout_seconds: float = 60.0,
+        max_keys: int = 20000,
+    ):
+        self.max_attempts = max(1, int(max_attempts))
+        self.window_seconds = max(1.0, float(window_seconds))
+        self.lockout_seconds = max(1.0, float(lockout_seconds))
+        self._max_keys = max(100, int(max_keys or 20000))
+        self._lock = threading.Lock()
+        # key -> (window_start, failures, locked_until)
+        self._records: Dict[str, Tuple[float, int, float]] = {}
+
+    def check(self, key: str, now: Optional[float] = None) -> Tuple[bool, int]:
+        """检查 key 是否处于锁定态，返回 (allowed, retry_after_seconds)。"""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            rec = self._records.get(key)
+            if rec is None:
+                return True, 0
+            window_start, failures, locked_until = rec
+            if locked_until > now:
+                return False, max(1, int(math.ceil(locked_until - now)))
+            if locked_until or now - window_start >= self.window_seconds:
+                # 锁定期已过或统计窗口过期：记录作废
+                self._records.pop(key, None)
+            return True, 0
+
+    def record_failure(self, key: str, now: Optional[float] = None) -> Tuple[bool, int]:
+        """记录一次失败，返回 (locked, retry_after_seconds)。
+
+        达到阈值时写入锁定截止时间；调用方通常继续返回原认证失败响应，
+        下一次请求起由 ``check`` 拦截为 429。
+        """
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            rec = self._records.get(key)
+            if rec is not None and rec[2] > now:
+                return True, max(1, int(math.ceil(rec[2] - now)))
+            if rec is not None and not rec[2] and now - rec[0] < self.window_seconds:
+                window_start, failures = rec[0], rec[1]
+            else:
+                window_start, failures = now, 0
+            failures += 1
+            locked_until = 0.0
+            if failures >= self.max_attempts:
+                locked_until = now + self.lockout_seconds
+            self._records[key] = (window_start, failures, locked_until)
+            self._evict_if_needed_locked()
+            if locked_until > now:
+                return True, max(1, int(math.ceil(locked_until - now)))
+            return False, 0
+
+    def clear(self, key: str) -> None:
+        """清除 key 的失败记录（成功登录清零）。"""
+        with self._lock:
+            self._records.pop(key, None)
+
+    def _evict_if_needed_locked(self) -> None:
+        if len(self._records) <= self._max_keys:
+            return
+        overflow = len(self._records) - self._max_keys
+        oldest = sorted(
+            self._records,
+            key=lambda k: max(self._records[k][0], self._records[k][2]),
+        )[:overflow]
+        for key in oldest:
+            self._records.pop(key, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._records.clear()
+
+
+def client_ip_from_request(request, trust_forwarded_for: Optional[bool] = None) -> str:
+    """解析请求客户端 IP：反代场景按 X-Forwarded-For 首跳，否则取连接地址。"""
+    if trust_forwarded_for is None:
+        from api_gateway.config.config import Config
+        trust_forwarded_for = bool(
+            getattr(Config, 'RATE_LIMIT_TRUST_FORWARDED_FOR', False))
+    if trust_forwarded_for:
+        headers = getattr(request, 'headers', None)
+        forwarded = headers.get('x-forwarded-for', '') if headers else ''
+        if forwarded:
+            return forwarded.split(',')[0].strip() or 'unknown'
+    client = getattr(request, 'client', None)
+    return (getattr(client, 'host', None) if client else None) or 'unknown'
+
+
+def login_failure_key(username: str, request) -> str:
+    """登录失败限流 key：账号（归一化）+ 客户端 IP（不同账号/IP 互不影响）。"""
+    account = (username or '').strip().lower() or '-'
+    return f'login:{account}:{client_ip_from_request(request)}'
+
+
+_login_failure_limiter: Optional[LoginFailureLimiter] = None
+_login_failure_limiter_lock = threading.Lock()
+
+
+def get_login_failure_limiter() -> LoginFailureLimiter:
+    """按当前 Config 阈值返回登录失败限流器单例（阈值变更时重建）。"""
+    from api_gateway.config.config import Config
+    max_attempts = max(1, int(getattr(
+        Config, 'AUTH_LOGIN_FAILURE_MAX_ATTEMPTS', 5)))
+    window = max(1.0, float(getattr(
+        Config, 'AUTH_LOGIN_FAILURE_WINDOW_SECONDS', 60.0)))
+    lockout = max(1.0, float(getattr(
+        Config, 'AUTH_LOGIN_FAILURE_LOCKOUT_SECONDS', 60.0)))
+    global _login_failure_limiter
+    with _login_failure_limiter_lock:
+        limiter = _login_failure_limiter
+        if limiter is None or (
+                limiter.max_attempts, limiter.window_seconds,
+                limiter.lockout_seconds) != (max_attempts, window, lockout):
+            limiter = LoginFailureLimiter(
+                max_attempts=max_attempts,
+                window_seconds=window,
+                lockout_seconds=lockout,
+            )
+            _login_failure_limiter = limiter
+        return limiter
+
+
+def reset_login_failure_limiter() -> None:
+    """清空登录失败限流状态（测试/运维用）。"""
+    global _login_failure_limiter
+    with _login_failure_limiter_lock:
+        if _login_failure_limiter is not None:
+            _login_failure_limiter.reset()
+
+
 def _read_security_rate_limit_option() -> bool:
     """读取系统选项 security.rate_limit（缺省 True；异常回退默认值）。"""
     try:
@@ -296,12 +444,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return any(_match_prefix(path, prefix) for prefix in self.exempt_prefixes)
 
     def _client_ip(self, request) -> str:
-        if self.trust_forwarded_for:
-            forwarded = request.headers.get('x-forwarded-for', '')
-            if forwarded:
-                return forwarded.split(',')[0].strip() or 'unknown'
-        client = getattr(request, 'client', None)
-        return (getattr(client, 'host', None) if client else None) or 'unknown'
+        return client_ip_from_request(request, self.trust_forwarded_for)
 
     def _identity(self, request, ip: str) -> str:
         auth = request.headers.get('authorization', '') or ''
