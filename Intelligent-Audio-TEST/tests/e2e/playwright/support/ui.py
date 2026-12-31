@@ -200,3 +200,33 @@ def wait_toast(page, text: str | None = None, timeout: int = 8000):
 def wait_body_contains(page, text: str, timeout: int = 25000):
     page.wait_for_function(
         "t => (document.body.innerText || '').includes(t)", arg=text, timeout=timeout)
+
+
+# 报告中心统计徽章行（ReportStatsRow）稳定定位（前端 883cf52be 起）：
+# 根节点（含加载骨架态）带 data-slot="report-stats-row"，四枚统计徽章按钮带
+# data-slot="report-stats-badge"（保留 aria-pressed/title）。加载骨架态只有根节点、
+# 没有徽章按钮，需等四枚徽章渲染完成后再断言/点击。不要裸用 button[aria-pressed]：
+# report-filter-toolbar（视图切换）、report-hero（类型/状态 chips）、
+# generate-report-dialog、report-compare-dialog 也有 aria-pressed 按钮会误命中。
+STATS_ROW_SELECTOR = '[data-slot="report-stats-row"]'
+STATS_BADGE_SELECTOR = (
+    '[data-slot="report-stats-row"] [data-slot="report-stats-badge"]'
+)
+STATS_BADGE_COUNT = 4
+
+
+def wait_stats_badges_ready(page, timeout: int = 15000):
+    """等待统计徽章行渲染完成：根节点存在且四枚 data-slot 徽章按钮全部出现。"""
+    page.wait_for_function(
+        """([rowSel, badgeSel, count]) => {
+          const row = document.querySelector(rowSel);
+          return !!row && row.querySelectorAll(badgeSel).length === count;
+        }""",
+        arg=[STATS_ROW_SELECTOR, STATS_BADGE_SELECTOR, STATS_BADGE_COUNT],
+        timeout=timeout,
+    )
+
+
+def stats_badge_locator(page, label: str):
+    """返回统计徽章行内文案为 label 的徽章按钮（data-slot 定位，保留 aria-pressed）。"""
+    return page.locator(STATS_BADGE_SELECTOR).filter(has_text=label).first

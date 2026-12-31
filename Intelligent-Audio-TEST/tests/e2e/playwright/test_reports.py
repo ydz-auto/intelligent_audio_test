@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import re
 
-from support.ui import goto_page, wait_page_ready
+from support.ui import (
+    STATS_BADGE_COUNT, STATS_BADGE_SELECTOR, STATS_ROW_SELECTOR,
+    goto_page, stats_badge_locator, wait_page_ready, wait_stats_badges_ready,
+)
 
 ROW = 'table tbody tr'
 
@@ -22,7 +25,7 @@ def _wait_report_count(page):
 
 
 def test_report_center_empty_state_search_and_filter(desktop_light):
-    """报告中心（隔离全新库 0 报告）：空态计数、搜索空态、已发布筛选骨架。"""
+    """报告中心（隔离全新库 0 报告）：空态计数、搜索空态、统计徽章 data-slot 已发布筛选骨架。"""
     s = desktop_light
     page, guard = s['page'], s['guard']
     settings = s['settings']
@@ -31,6 +34,14 @@ def test_report_center_empty_state_search_and_filter(desktop_light):
               api_pattern=r'/api/v1/reports\?')
     _wait_report_count(page)
     page.wait_for_timeout(500)
+    # 统计徽章行按 data-slot 稳定定位（不裸用 button[aria-pressed] 误命中 hero/toolbar）；
+    # 加载骨架态只有根节点、无徽章按钮，等四枚徽章渲染完成后再断言/点击。
+    wait_stats_badges_ready(page)
+    assert page.locator(STATS_ROW_SELECTOR).count() == 1, '报告中心应有唯一统计徽章行'
+    badges = page.locator(STATS_BADGE_SELECTOR)
+    assert badges.count() == STATS_BADGE_COUNT, \
+        f'统计徽章行应渲染 {STATS_BADGE_COUNT} 枚 data-slot 徽章，实际 {badges.count()}'
+    assert badges.first.get_attribute('aria-pressed') in ('true', 'false')
     main = page.locator('main').last
     body = main.inner_text()
     assert re.search(r'共\s*0\s*个报告', body), \
@@ -58,8 +69,17 @@ def test_report_center_empty_state_search_and_filter(desktop_light):
     assert ('共 0 个报告' in body) or ('未找到匹配报告' in body)
     assert page.locator(ROW).count() == 0
 
-    # 已发布筛选：仍为空态，页面不崩、无 5xx
-    page.get_by_role('button', name='已发布', exact=True).first.click()
+    # 已发布筛选：点击统计徽章行 data-slot 徽章（保留 aria-pressed 选中态断言）；
+    # 仍为空态，页面不崩、无 5xx
+    published_badge = stats_badge_locator(page, '已发布')
+    published_badge.click()
+    page.wait_for_function(
+        """sel => {
+          const el = Array.from(document.querySelectorAll(sel))
+            .find(b => (b.innerText || '').includes('已发布'));
+          return !!el && el.getAttribute('aria-pressed') === 'true';
+        }""",
+        arg=STATS_BADGE_SELECTOR, timeout=10000)
     page.wait_for_timeout(1200)
     body = main.inner_text()
     assert ('共 0 个报告' in body) or ('未找到匹配报告' in body)

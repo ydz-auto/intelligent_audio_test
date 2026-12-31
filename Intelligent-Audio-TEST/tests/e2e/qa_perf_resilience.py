@@ -34,19 +34,34 @@ from stack_guard import assert_isolated_stack  # noqa: E402
 
 ART = os.path.join(PROJECT_ROOT, 'tests', 'ui', 'artifacts', 'qa_perf', 'resilience')
 
-#: 统计徽章行（ReportStatsRow）容器定位：容器直接子按钮带 aria-pressed，且直接子按钮
-#: 文案同时含「全部报告」「对比报告」。不依赖 title 文案；ReportHero 类型 chip 位于
-#: <nav aria-label="报告类型筛选">、状态 chip 位于 role=group，均非该容器直接子按钮。
-#: 若前端后续在 ReportStatsRow 根节点增加 data-slot="report-stats-row"，可进一步简化
-#: 定位（仅建议，本分支不改生产代码）。
-STATS_BADGE_ROW_SELECTOR = "div:has(> button[aria-pressed])"
+#: 统计徽章行（ReportStatsRow）稳定定位：前端 883cf52be 起根节点（含加载骨架态）带
+#: data-slot="report-stats-row"，四枚统计徽章按钮带 data-slot="report-stats-badge"
+#: （保留 aria-pressed/title）。加载骨架态下只有根节点、没有徽章按钮，需等待四枚徽章
+#: 渲染完成后再快照/点击。不要裸用 button[aria-pressed]：reports 页的
+#: report-filter-toolbar（视图切换）、report-hero（类型/状态 chips）、
+#: generate-report-dialog、report-compare-dialog 也有 aria-pressed 按钮会误命中。
+STATS_BADGE_ROW_SELECTOR = '[data-slot="report-stats-row"]'
+STATS_BADGE_SELECTOR = (
+    '[data-slot="report-stats-row"] [data-slot="report-stats-badge"]'
+)
+STATS_BADGE_COUNT = 4
+
+
+def wait_stats_badges_ready(page, timeout=15000):
+    """等待统计徽章行渲染完成：根节点存在且四枚 data-slot 徽章按钮全部出现。"""
+    page.wait_for_function(
+        """([rowSel, badgeSel, count]) => {
+          const row = document.querySelector(rowSel);
+          return !!row && row.querySelectorAll(badgeSel).length === count;
+        }""",
+        arg=[STATS_BADGE_ROW_SELECTOR, STATS_BADGE_SELECTOR, STATS_BADGE_COUNT],
+        timeout=timeout,
+    )
 
 
 def stats_badge_locator(page, label):
-    """返回统计徽章行容器内文案为 label 的 aria-pressed 按钮 locator。"""
-    row = (page.locator(STATS_BADGE_ROW_SELECTOR)
-           .filter(has_text='全部报告').filter(has_text='对比报告'))
-    return row.locator('button[aria-pressed]').filter(has_text=label).first
+    """返回统计徽章行内文案为 label 的徽章按钮 locator（data-slot 定位）。"""
+    return page.locator(STATS_BADGE_SELECTOR).filter(has_text=label).first
 
 
 def login(page, base, username, password):
@@ -90,32 +105,30 @@ def shot(page, name):
 
 
 def report_filter_snapshot(page):
-    """报告中心列表筛选 UI 快照：URL 筛选参数 + 统计徽章行选中态 + 主区文本。"""
-    return page.evaluate(r"""
-    () => {
-      const statsRow = Array.from(document.querySelectorAll('div')).find(d => {
-        const btns = Array.from(d.children).filter(
-          c => c.tagName === 'BUTTON' && c.hasAttribute('aria-pressed'));
-        if (!btns.length) return false;
-        const joined = btns.map(b => b.innerText || '').join(' ');
-        return joined.includes('全部报告') && joined.includes('对比报告');
-      });
-      const badges = statsRow
-        ? Array.from(statsRow.children)
-            .filter(c => c.tagName === 'BUTTON' && c.hasAttribute('aria-pressed'))
-            .map(b => ({label: (b.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 24),
-                        pressed: b.getAttribute('aria-pressed') === 'true'}))
-        : [];
-      return {
-        href: location.pathname + location.search,
-        badges,
-        mainText: (((document.querySelector('main') || {}).innerText) || document.body.innerText || '')
-          .replace(/\s+/g, ' ').slice(0, 1200),
-        listText: ((document.querySelector('table') || {}).innerText || '')
-          .replace(/\s+/g, ' ').slice(0, 800),
-      };
-    }
-    """)
+    """报告中心列表筛选 UI 快照：URL 筛选参数 + 统计徽章行选中态 + 主区文本。
+
+    徽章行按 data-slot 定位（report-stats-row / report-stats-badge），不误命中其它
+    aria-pressed 按钮；加载骨架态仅根节点无徽章，调用前先 wait_stats_badges_ready。
+    """
+    return page.evaluate(
+        r"""([rowSel, badgeSel]) => {
+          const statsRow = document.querySelector(rowSel);
+          const badges = statsRow
+            ? Array.from(statsRow.querySelectorAll(badgeSel))
+                .map(b => ({label: (b.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 24),
+                            pressed: b.getAttribute('aria-pressed') === 'true'}))
+            : [];
+          return {
+            href: location.pathname + location.search,
+            badges,
+            mainText: (((document.querySelector('main') || {}).innerText) || document.body.innerText || '')
+              .replace(/\s+/g, ' ').slice(0, 1200),
+            listText: ((document.querySelector('table') || {}).innerText || '')
+              .replace(/\s+/g, ' ').slice(0, 800),
+          };
+        }""",
+        [STATS_BADGE_ROW_SELECTOR, STATS_BADGE_SELECTOR],
+    )
 
 
 def json_route(status, message):
@@ -483,8 +496,9 @@ def case_slow_filter_quick_filter(browser, base):
     """慢「对比报告」筛选 + 快速切回「全部报告」。
 
     现状报告中心为单一列表视图（挂载即请求 GET /api/v1/reports?page=1 全量）。
-    「对比报告」是统计徽章快速筛选（aria-pressed 按钮，写 type=comparison →
-    report_type=comparison）。断言：
+    「对比报告」是统计徽章快速筛选（data-slot="report-stats-badge"、aria-pressed
+    按钮，写 type=comparison → report_type=comparison）。徽章行按 data-slot 定位，
+    加载骨架态仅根节点无徽章，需等四枚徽章渲染完成后再快照/点击。断言：
     - 仅对 report_type=comparison 的列表请求 fetch 并挂起（首屏全量请求直接放行）；
     - 点击统计徽章行内「对比报告」真实触发并挂起该请求（clicked/delayed_requests/pending>0）；
     - 快速点统计徽章行内「全部报告」后 URL/徽章/主区回到全部报告（回切可能复用首屏
@@ -541,6 +555,8 @@ def case_slow_filter_quick_filter(browser, base):
         while not (state['initial_all_done'] and state['counts_done']) and time.time() < deadline0:
             page.wait_for_timeout(150)
         page.wait_for_timeout(1200)
+        # 统计徽章行加载骨架态只有根节点、无徽章按钮：等四枚徽章渲染完成后再快照/点击
+        wait_stats_badges_ready(page)
         clicked = False
         click_err = ''
         try:
@@ -575,20 +591,16 @@ def case_slow_filter_quick_filter(browser, base):
         switched_back = False
         while time.time() < deadline:
             try:
-                cur = page.evaluate("""() => {
-                  const row = Array.from(document.querySelectorAll('div')).find(d => {
-                    const bs = Array.from(d.children).filter(
-                      c => c.tagName === 'BUTTON' && c.hasAttribute('aria-pressed'));
-                    if (!bs.length) return false;
-                    const t = bs.map(b => b.innerText || '').join(' ');
-                    return t.includes('全部报告') && t.includes('对比报告');
-                  });
-                  const all = row ? Array.from(row.children)
-                    .filter(c => c.tagName === 'BUTTON' && c.hasAttribute('aria-pressed'))
-                    .find(b => (b.innerText || '').includes('全部报告')) : null;
-                  return {href: location.pathname + location.search,
-                          all_pressed: !!(all && all.getAttribute('aria-pressed') === 'true')};
-                }""")
+                cur = page.evaluate(
+                    """([rowSel, badgeSel]) => {
+                      const row = document.querySelector(rowSel);
+                      const all = row ? Array.from(row.querySelectorAll(badgeSel))
+                        .find(b => (b.innerText || '').includes('全部报告')) : null;
+                      return {href: location.pathname + location.search,
+                              all_pressed: !!(all && all.getAttribute('aria-pressed') === 'true')};
+                    }""",
+                    [STATS_BADGE_ROW_SELECTOR, STATS_BADGE_SELECTOR],
+                )
             except Exception:  # noqa: BLE001
                 cur = {'href': '', 'all_pressed': False}
             if 'type=comparison' not in cur['href'] and cur['all_pressed']:
@@ -596,6 +608,7 @@ def case_slow_filter_quick_filter(browser, base):
                 break
             page.wait_for_timeout(150)
         page.wait_for_timeout(1200)
+        wait_stats_badges_ready(page)
         before = report_filter_snapshot(page)
 
         # 回切完成后再放行被挂起的旧「对比报告」响应：fulfill 前在响应体注入一条
@@ -618,6 +631,7 @@ def case_slow_filter_quick_filter(browser, base):
                 fulfill_errors.append(f'{type(exc).__name__}: {exc}'[:80])
                 state['failed'].append({'url': 'fulfill', 'err': str(exc)[:80]})
         page.wait_for_timeout(1200)
+        wait_stats_badges_ready(page)
         after = report_filter_snapshot(page)
         end = page_summary(page)
         try:

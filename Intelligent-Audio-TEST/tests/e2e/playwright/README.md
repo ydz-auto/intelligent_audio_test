@@ -143,13 +143,13 @@ tests/e2e/playwright/
 │   ├── guardrails.py        # P0–P3 护栏 + DOM 审计 + trace 脱敏 + 汇总
 │   ├── known_issues.py      # 已实测基线缺陷登记（E2E-KNOWN-*）
 │   ├── api.py               # RSA-OAEP 登录 + 任务/用例/标签/分组自建与清理
-│   └── ui.py                # 带重试导航、表单登录、算法选择、弹窗助手
+│   └── ui.py                # 带重试导航、表单登录、算法选择、弹窗助手、统计徽章 data-slot 助手
 ├── test_auth.py             # 登录页/错误口令/登录持久化/登出/路由守卫
 ├── test_navigation.py       # 侧栏 16 入口、顶栏公开页、移动端导航与弹窗视口
 ├── test_tasks.py            # 任务列表搜索/筛选/页签、收藏/重命名/标签/删除、详情、创建入口
 ├── test_testcases.py        # 用例分组/标签视图、搜索、新增/编辑/预览弹窗、分组 CRUD
 ├── test_algorithm.py        # 算法配置列表/搜索/参数策略弹窗、新建校验 + 脏态离开守卫
-├── test_reports.py          # 报告中心/展示页空态与筛选骨架（empty_state_only）
+├── test_reports.py          # 报告中心/展示页空态与统计徽章 data-slot 筛选骨架（empty_state_only）
 ├── test_ui_matrix.py        # 视口(桌面/移动) × 主题(浅/深) 2-Way 矩阵（4 组）
 ├── test_settings_resilience.py  # 站点设置脏表单契约、CDP 503 故障注入 + 重试
 ├── test_p2_fixes_regression.py  # P2 修复正向回归：唯一 main/中文文案/未知用户/对比度/toast 关闭提示
@@ -192,6 +192,8 @@ tests/e2e/playwright/
   `localhost:15173/15000`：直接运行与 `pytest tests -k ...` 两条路径均被硬门禁
   拒绝（Exit，rc=2），未进入浏览器/写操作。
 - `report-center`/`reports` 现为 `empty_state_only`，`/report/:id` 标 `uncovered`。
+- 统计徽章定位已迁移到 `data-slot`（前端 `883cf52be` 起）；上述 2026-12-30 全量记录
+  早于该迁移，迁移后隔离栈前端构建须包含 `883cf52be` 再复跑。
 - 护栏语义（rebase 到 `28d6295c5` 起直接复用 `tests/security/stack_guard.py`，本次复核）：
   门禁矩阵实测（共享现役栈 `localhost:15000` / 非回环 `198.18.0.1:15000`）：
   - 共享栈默认：**exit 2**（`共享业务库永不豁免`，未执行用例/写入）；
@@ -244,7 +246,14 @@ tests/e2e/playwright/
 ## 约定与维护
 
 - 定位优先级：`aria-label` / `role` + 名称 / `id` / 稳定 `placeholder` / 既有
-  `data-testid`；不绑定哈希 CSS 类名与 DOM 下标。
+  `data-testid` / 稳定 `data-slot`；不绑定哈希 CSS 类名与 DOM 下标。
+- 报告中心统计徽章行（`ReportStatsRow`，前端 `883cf52be` 起）：统一用
+  `[data-slot="report-stats-row"] [data-slot="report-stats-badge"]`（四枚徽章按钮，保留
+  `aria-pressed`/`title`）定位，`support/ui.py` 提供 `wait_stats_badges_ready` /
+  `stats_badge_locator`。**不要裸用 `button[aria-pressed]`**：`report-filter-toolbar`
+  （视图切换）、`report-hero`（类型/状态 chips）、`generate-report-dialog`、
+  `report-compare-dialog` 也有 `aria-pressed` 按钮会误命中。加载骨架态只有根节点、
+  没有徽章按钮，断言/点击前先等四枚徽章渲染完成。隔离栈前端构建须包含 `883cf52be`。
 - 等待策略：`domcontentloaded` + 显式选择器/正文/接口响应（`expect_response`），
   不使用 `networkidle`（页面有 SSE 长连接）；15173 偶发首次导航挂起由
   `support/ui.py::goto_url` 重试 3–4 次兜底。
