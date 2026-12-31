@@ -174,7 +174,7 @@ function SortableHeader({
     <button
       type='button'
       className={cn(
-        'hover:text-foreground inline-flex items-center gap-1 text-xs font-medium transition-colors',
+        'hover:text-foreground inline-flex shrink-0 items-center gap-1 text-xs font-medium whitespace-nowrap transition-colors',
         active ? 'text-foreground' : 'text-muted-foreground'
       )}
       title={dir ? (dir === 'asc' ? '升序排列（点击切换降序）' : '降序排列（点击切换升序）') : '点击排序'}
@@ -405,43 +405,43 @@ export function DailyTaskTable({
                 />
               </th>
               {col('name') && (
-                <th className='px-3 py-2 text-left font-medium'>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>
                   <SortableHeader label='任务名称' sort={sort} onSort={handleSort} />
                 </th>
               )}
-              {col('id') && <th className='px-3 py-2 text-left font-medium'>任务 ID</th>}
+              {col('id') && <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>任务 ID</th>}
               {col('execution') && (
-                <th className='px-3 py-2 text-left font-medium'>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>
                   <SortableHeader label='执行状态' sort={sort} onSort={handleSort} />
                 </th>
               )}
               {col('evaluation') && (
-                <th className='px-3 py-2 text-left font-medium'>评估状态</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>评估状态</th>
               )}
               {col('progress') && (
-                <th className='px-3 py-2 text-left font-medium'>用例进度</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>用例进度</th>
               )}
               {col('expectedComplete') && (
-                <th className='px-3 py-2 text-left font-medium'>预计完成</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>预计完成</th>
               )}
               {col('resources') && (
-                <th className='px-3 py-2 text-left font-medium'>设备/API</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>设备/API</th>
               )}
               {col('tags') && (
-                <th className='px-3 py-2 text-left font-medium'>标签</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>标签</th>
               )}
               {col('createdAt') && (
-                <th className='px-3 py-2 text-left font-medium'>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>
                   <SortableHeader label='创建时间' sort={sort} onSort={handleSort} />
                 </th>
               )}
               {col('creator') && (
-                <th className='px-3 py-2 text-left font-medium'>创建人</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>创建人</th>
               )}
               {col('updatedBy') && (
-                <th className='px-3 py-2 text-left font-medium'>更新人</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>更新人</th>
               )}
-              <th className='w-28 px-3 py-2 text-right font-medium'>操作</th>
+              <th className='w-28 px-3 py-2 text-right font-medium whitespace-nowrap'>操作</th>
             </tr>
           </thead>
           <tbody>

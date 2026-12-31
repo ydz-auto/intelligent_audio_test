@@ -33,11 +33,13 @@ export function CaseSubGroupHeader({
           style={{ backgroundColor: group.color }}
         />
       )}
-      <span className={cn('text-sm font-medium', muted && 'text-muted-foreground')}>
+      <span className={cn('text-sm font-medium whitespace-nowrap', muted && 'text-muted-foreground')}>
         {group.label}
       </span>
       {group.categoryName && (
-        <span className='text-muted-foreground text-xs'>{group.categoryName}</span>
+        <span className='text-muted-foreground shrink-0 text-xs whitespace-nowrap'>
+          {group.categoryName}
+        </span>
       )}
       <Badge
         variant='secondary'

@@ -1,7 +1,7 @@
 /**
  * 任务筛选工具栏（09_任务域.md §3.5，LogsFilterToolbar 形态：
  * `bg-card/50 rounded-lg border p-2.5 sm:p-3` 容器；三行结构——
- * 筛选行（primaryFilters 网格）→ stats 徽章行 + 动作行 → 高级筛选展开区）。
+ * 筛选行（flex-wrap 换行，各筛选器不压缩）→ stats 徽章行 + 动作行 → 高级筛选展开区）。
  * 表单模式：点「查询」才提交（onSearch 显式查询，对齐 usage-logs 行为）。
  * 页签裁剪：评估状态仅日常；发布状态仅已发布；合并状态仅合并。
  * 任务类型 facet 已移除（INT-1241，负责人 2026-10-22：前端不再区分 API测试/端到端测试）。

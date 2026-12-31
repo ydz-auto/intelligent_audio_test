@@ -488,14 +488,14 @@ export function PublishedTaskTable({
             <thead>
               <tr className='bg-[var(--table-header)] text-xs'>
                 <th className='w-11 px-3 py-2' />
-                <th className='px-3 py-2 text-left font-medium'>版本</th>
-                <th className='px-3 py-2 text-left font-medium'>名称/说明</th>
-                <th className='px-3 py-2 text-left font-medium'>状态</th>
-                <th className='px-3 py-2 text-left font-medium'>Benchmark</th>
-                <th className='px-3 py-2 text-left font-medium'>版本数</th>
-                <th className='px-3 py-2 text-left font-medium'>发布人/发布时间</th>
-                <th className='px-3 py-2 text-left font-medium'>创建人</th>
-                <th className='px-3 py-2 text-right font-medium'>操作</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>版本</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>名称/说明</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>状态</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>Benchmark</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>版本数</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>发布人/发布时间</th>
+                <th className='px-3 py-2 text-left font-medium whitespace-nowrap'>创建人</th>
+                <th className='px-3 py-2 text-right font-medium whitespace-nowrap'>操作</th>
               </tr>
             </thead>
             <tbody>
