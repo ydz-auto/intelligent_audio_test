@@ -33,7 +33,7 @@ export function FavoriteTrashToggle({
 
   return (
     <div
-      className='bg-muted/60 inline-flex h-7 items-center rounded-lg border p-0.5'
+      className='bg-muted/60 inline-flex h-7 shrink-0 items-center rounded-lg border p-0.5'
       onMouseLeave={() => setHover(null)}
     >
       <button
@@ -44,7 +44,7 @@ export function FavoriteTrashToggle({
         onClick={toggleFavorite}
         onMouseEnter={() => setHover('favorite')}
         className={cn(
-          'inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
+          'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-40',
           value.favorite
             ? 'bg-background text-foreground shadow-sm'
             : 'text-muted-foreground hover:text-foreground'
@@ -52,7 +52,7 @@ export function FavoriteTrashToggle({
       >
         <Star
           aria-hidden='true'
-          className={cn('size-3.5', hover === 'favorite' && 'fill-current')}
+          className={cn('size-3.5 shrink-0', hover === 'favorite' && 'fill-current')}
         />
         只看收藏
       </button>
@@ -63,7 +63,7 @@ export function FavoriteTrashToggle({
         onClick={toggleTrash}
         onMouseEnter={() => setHover('trash')}
         className={cn(
-          'inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
+          'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap transition-colors',
           value.trash
             ? 'bg-background text-foreground shadow-sm'
             : 'text-muted-foreground hover:text-foreground'
@@ -71,7 +71,7 @@ export function FavoriteTrashToggle({
       >
         <Trash2
           aria-hidden='true'
-          className={cn('size-3.5', hover === 'trash' && 'text-destructive')}
+          className={cn('size-3.5 shrink-0', hover === 'trash' && 'text-destructive')}
         />
         回收站
       </button>

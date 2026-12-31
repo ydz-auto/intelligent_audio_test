@@ -695,7 +695,7 @@ export function TestCasesFilterToolbar({
   return (
     <div className='bg-card/50 rounded-lg border p-2.5 sm:p-3'>
       <div className='flex flex-wrap items-center gap-2'>
-        <div className='relative'>
+        <div className='relative w-full sm:w-[240px] sm:shrink-0 lg:w-[260px]'>
           <Search
             aria-hidden='true'
             className='text-muted-foreground absolute start-2 top-1/2 size-3.5 -translate-y-1/2'
@@ -705,7 +705,7 @@ export function TestCasesFilterToolbar({
             value={searchInput}
             onChange={(e) => handleSearchChange(e.target.value)}
             placeholder='搜索用例名称或描述'
-            className='h-8 w-full sm:w-[200px] lg:w-[240px] ps-7'
+            className='h-8 w-full ps-7'
             aria-label='搜索用例'
           />
         </div>
@@ -742,7 +742,7 @@ export function TestCasesFilterToolbar({
           clearLabel='全部'
           triggerLabel='评估维度'
           ariaLabel='评估维度筛选'
-          triggerClassName='h-8 gap-1.5 rounded-lg px-2.5 font-normal'
+          triggerClassName='h-8 shrink-0 gap-1.5 rounded-lg px-2.5 font-normal'
         />
 
         {!readOnly && (
