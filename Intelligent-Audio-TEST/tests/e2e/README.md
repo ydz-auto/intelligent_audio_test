@@ -20,7 +20,7 @@
 | 脚本 | 覆盖 | 产物 |
 | --- | --- | --- |
 | `qa_perf_cwv_ux.py` | 10 条主路由冷加载 LCP/CLS、侧栏 SPA 切换 INP、20 次路由切换 JS heap 采样、对比度（浅/深）、重复 `<main>`/无标签控件/破图/脏文本、移动端横向溢出与 <44px 热区 | `tests/ui/artifacts/qa_perf/cwv_ux.json` + 截图 |
-| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留，断言 1 次写请求且收到 503）、慢提交零重复（断言 1 次写请求）、慢「对比报告」筛选（仅挂起 report_type=comparison 请求，徽章按统计徽章行容器定位）+ 快速切回「全部报告」（放行旧响应前注入唯一标记报告，断言 href/徽章/主区文本不回写且标记不可见）、第三方/CDN 屏蔽 | `tests/ui/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
+| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留，断言 1 次写请求且收到 503）、慢提交零重复（断言 1 次写请求）、慢「对比报告」筛选（仅挂起 report_type=comparison 请求，徽章按 `data-slot="report-stats-row"` / `data-slot="report-stats-badge"` 定位，等四枚徽章渲染完成）+ 快速切回「全部报告」（放行旧响应前注入唯一标记报告，断言 href/徽章/主区文本不回写且标记不可见）、第三方/CDN 屏蔽 | `tests/ui/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
 
 `tests/ui/artifacts/` 已在 `.gitignore` 中忽略。截图与 JSON 仅留工作树，不提交。
 
@@ -95,12 +95,17 @@ python tests/e2e/qa_perf_resilience.py --base http://localhost:15173
 - 空库区分力：隔离栈新库 0 报告时全部/对比列表皆空，fulfill 前会改写旧对比响应体注入一条
   唯一标记报告（`QA_PERF_STALE_MARKER_<ts>`，`name/task_name` 为该标记），若旧响应被回写
   界面必然出现标记并改变 mainText；`ok` 要求 `marker_injected` 且 `marker_visible_after=false`。
-- 统计徽章定位：通过容器定位（`div:has(> button[aria-pressed])` 且直接子按钮文案同时含
-  「全部报告」「对比报告」）不依赖 `title` 文案；建议前端后续在 `ReportStatsRow` 根节点补
-  `data-slot="report-stats-row"` 稳定属性（本分支不改生产代码）。
+- 统计徽章定位：统一用前端 `883cf52be` 起的稳定 `data-slot` 属性——
+  `[data-slot="report-stats-row"] [data-slot="report-stats-badge"]`（四枚徽章按钮，保留
+  `aria-pressed`/`title`）。**不要裸用 `button[aria-pressed]`**：reports 页的
+  `report-filter-toolbar`（视图切换）、`report-hero`（类型/状态 chips）、
+  `generate-report-dialog`、`report-compare-dialog` 也有 `aria-pressed` 按钮会误命中。
+  `ReportStatsRow` 加载骨架态只有根节点（`data-slot="report-stats-row"`）没有徽章按钮，
+  快照/点击前需等待四枚徽章渲染完成（`wait_stats_badges_ready`）。
 - 隔离栈实跑记录（2026-12-30）：qa-perf-iso（offset 2800，库 intelligent_audio_test_test）
   实跑 `qa_perf_resilience.py` 结果 **8/8 PASS**（此前 429_dashboard_status_init 的失败系旧前端
   不含 dashboard 429 降级修复所致）。**被测前端构建 git sha：`eeae0b6de`**（基于 `46d3f8cef`，
   前端源码与 `46d3f8cef` 一致，含 `935362bf7`/`1991d6502` dashboard 429 显式降级修复；本分支
-  仅改 tests/，不改生产代码）。建议后续 `docker/run_stack_iso.py` 在 plan/日志中记录前端构建
-  git sha，避免旧前端假失败（本分支不改工具）。
+  仅改 tests/，不改生产代码）。该记录早于 data-slot 选择器迁移：迁移后隔离栈前端构建须包含
+  `883cf52be`（`ReportStatsRow` 的 `data-slot`），否则徽章定位会等不到四枚徽章。建议后续
+  `docker/run_stack_iso.py` 在 plan/日志中记录前端构建 git sha，避免旧前端假失败（本分支不改工具）。
