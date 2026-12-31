@@ -386,9 +386,21 @@ class TaskCrudService:
                         except Exception:
                             logger.debug("批量删除时从队列移除任务失败 task_id=%s", tid, exc_info=True)
 
-                deleted_count = task_repository.batch_stop_and_soft_delete(task_ids)
+                deleted_count = int(
+                    task_repository.batch_stop_and_soft_delete(task_ids) or 0)
+                # 结构化计数（向后兼容：message 保持原格式）：skipped_count 为
+                # 请求中不存在/不可见而未删除的任务数（按去重请求 id 计）。
+                requested_count = len({str(tid) for tid in raw_task_ids})
+                skipped_count = max(0, requested_count - deleted_count)
 
-                return {'success': True, 'message': f'成功删除 {deleted_count} 个任务', 'data': None}
+                return {
+                    'success': True,
+                    'message': f'成功删除 {deleted_count} 个任务',
+                    'data': {
+                        'deleted_count': deleted_count,
+                        'skipped_count': skipped_count,
+                    },
+                }
 
             elif action == 'restore':
                 if not task_ids:

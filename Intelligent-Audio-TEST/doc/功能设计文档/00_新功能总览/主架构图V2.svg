@@ -698,12 +698,12 @@
   <rect x="24" y="2021" width="1192" height="12" fill="#c7d2fe"/>
   <circle cx="46" cy="2014" r="11" fill="#6366f1"/>
   <text x="46" y="2018" class="num-badge">7</text>
-  <text x="66" y="2019" class="sec-title" fill="#312e81">角色权限控制 + 登录认证 — RBAC 5 角色 · 16 域 88 权限点 · OAuth 双模式 · 统一鉴权链路</text>
+  <text x="66" y="2019" class="sec-title" fill="#312e81">角色权限控制 + 登录认证 — RBAC 8 角色 · 134 权限点（历史示意，实际以 docs/RBAC权限划分.md 与 seed_data.json 为准）· OAuth 双模式</text>
 
-  <!-- ① 5 系统内置角色 -->
+  <!-- ① 8 系统内置角色（历史示意：5 角色卡片） -->
   <rect x="48" y="2041" width="1144" height="118" fill="#ffffff" rx="8" stroke="#c7d2fe" stroke-width="1" filter="url(#softShadow)"/>
   <rect x="48" y="2041" width="1144" height="24" rx="8" fill="#e0e7ff"/>
-  <text x="60" y="2057" class="box-name" fill="#3730a3">① 5 系统内置角色 — is_system=true 不可删除 · 可挂用户 · 权限点可调</text>
+  <text x="60" y="2057" class="box-name" fill="#3730a3">① 8 系统内置角色（历史示意：5 角色卡片）— 实际以 docs/RBAC权限划分.md 与 seed_data.json 为准 · is_system=true 不可删除</text>
 
   <!-- admin -->
   <rect x="56" y="2071" width="216" height="80" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="0.8"/>
@@ -711,8 +711,8 @@
   <rect x="56" y="2089" width="216" height="6" fill="#4f46e5"/>
   <text x="164" y="2088" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">admin · 超级管理员</text>
   <rect x="66" y="2110" width="96" height="18" rx="9" fill="#6366f1" opacity="0.12"/>
-  <text x="114" y="2122" text-anchor="middle" class="chip-t" fill="#4338ca" font-weight="700">88 点 · 全量</text>
-  <text x="66" y="2140" class="cell-s" fill="#64748b">全 16 域 88 权限点 · * 全局通配 · 授权/审计</text>
+  <text x="114" y="2122" text-anchor="middle" class="chip-t" fill="#4338ca" font-weight="700">134 点 · * 通配</text>
+  <text x="66" y="2140" class="cell-s" fill="#64748b">全部 134 权限点 · * 全局通配 · 授权/审计</text>
 
   <!-- tester -->
   <rect x="280" y="2071" width="216" height="80" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="0.8"/>
@@ -720,7 +720,7 @@
   <rect x="280" y="2089" width="216" height="6" fill="#2563eb"/>
   <text x="388" y="2088" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">tester · 测试工程师+主管</text>
   <rect x="290" y="2110" width="96" height="18" rx="9" fill="#3b82f6" opacity="0.12"/>
-  <text x="338" y="2122" text-anchor="middle" class="chip-t" fill="#1d4ed8" font-weight="700">55 点 · 执行</text>
+  <text x="338" y="2122" text-anchor="middle" class="chip-t" fill="#1d4ed8" font-weight="700">119 点 · 执行</text>
   <text x="290" y="2140" class="cell-s" fill="#64748b">任务·用例·报告·执行 核心权 · home/sse 推送</text>
 
   <!-- algo_engineer -->
@@ -729,8 +729,8 @@
   <rect x="504" y="2089" width="216" height="6" fill="#7c3aed"/>
   <text x="612" y="2088" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">algo_engineer · 算法+质量</text>
   <rect x="514" y="2110" width="96" height="18" rx="9" fill="#8b5cf6" opacity="0.12"/>
-  <text x="562" y="2122" text-anchor="middle" class="chip-t" fill="#6d28d9" font-weight="700">40 点 · 算法</text>
-  <text x="514" y="2140" class="cell-s" fill="#64748b">算法·评估·质量 负责人 · 报告 只读</text>
+  <text x="562" y="2122" text-anchor="middle" class="chip-t" fill="#6d28d9" font-weight="700">108 点 · 算法</text>
+  <text x="514" y="2140" class="cell-s" fill="#64748b">算法·评估·质量 负责人 · 含任务执行写（非只读）</text>
 
   <!-- device_admin -->
   <rect x="728" y="2071" width="216" height="80" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="0.8"/>
@@ -738,7 +738,7 @@
   <rect x="728" y="2089" width="216" height="6" fill="#059669"/>
   <text x="836" y="2088" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">device_admin · 设备管理员</text>
   <rect x="738" y="2110" width="96" height="18" rx="9" fill="#10b981" opacity="0.12"/>
-  <text x="786" y="2122" text-anchor="middle" class="chip-t" fill="#047857" font-weight="700">25 点 · 设备</text>
+  <text x="786" y="2122" text-anchor="middle" class="chip-t" fill="#047857" font-weight="700">32 点 · 设备</text>
   <text x="738" y="2140" class="cell-s" fill="#64748b">设备·播放·采集 管理 · SPL 声学数据</text>
 
   <!-- guest -->
@@ -747,13 +747,13 @@
   <rect x="952" y="2089" width="216" height="6" fill="#64748b"/>
   <text x="1060" y="2088" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ffffff">guest · 只读游客</text>
   <rect x="962" y="2110" width="96" height="18" rx="9" fill="#94a3b8" opacity="0.15"/>
-  <text x="1010" y="2122" text-anchor="middle" class="chip-t" fill="#475569" font-weight="700">8 点 · 只读</text>
+  <text x="1010" y="2122" text-anchor="middle" class="chip-t" fill="#475569" font-weight="700">10 点 · 只读</text>
   <text x="962" y="2140" class="cell-s" fill="#64748b">首页/SSE/报告 浏览 · 不可写 · 不可看日志</text>
 
   <!-- ② 权限模型 -->
   <rect x="48" y="2167" width="1144" height="132" fill="#ffffff" rx="8" stroke="#c7d2fe" stroke-width="1" filter="url(#softShadow)"/>
   <rect x="48" y="2167" width="1144" height="24" rx="8" fill="#e0e7ff"/>
-  <text x="60" y="2183" class="box-name" fill="#3730a3">② 权限模型 — 16 权限域 · 88 权限点 · 命名「资源:操作」· 支持域通配 *</text>
+  <text x="60" y="2183" class="box-name" fill="#3730a3">② 权限模型 — 16 权限域（历史示意）· 134 权限点 · 命名「资源:操作」· 支持域通配 *</text>
 
   <!-- 16 域 chips 4x4 -->
   <rect x="56" y="2197" width="126" height="20" rx="4" fill="#eef2ff" stroke="#a5b4fc" stroke-width="0.8"/>
@@ -820,7 +820,7 @@
   <!-- ③ 角色-权限矩阵 -->
   <rect x="48" y="2311" width="1144" height="356" fill="#ffffff" rx="8" stroke="#c7d2fe" stroke-width="1" filter="url(#softShadow)"/>
   <rect x="48" y="2311" width="1144" height="24" rx="8" fill="#e0e7ff"/>
-  <text x="60" y="2327" class="box-name" fill="#3730a3">③ 角色-权限矩阵 — 16 域 × 5 角色（✓ 全 · ◐ 部分 · ✗ 无）· 合计 88 权限点</text>
+  <text x="60" y="2327" class="box-name" fill="#3730a3">③ 角色-权限矩阵 — 16 域 × 5 角色（历史示意；实际 8 角色/134 权限点见 docs/RBAC权限划分.md 与 seed_data.json）· ✓ 全 · ◐ 部分 · ✗ 无</text>
 
   <!-- 表头 -->
   <line x1="56" y1="2344" x2="1176" y2="2344" stroke="#e2e8f0" stroke-width="0.8"/>
@@ -998,13 +998,13 @@
   <!-- 汇总行 -->
   <rect x="56" y="2640" width="1120" height="22" rx="4" fill="#eef2ff" stroke="#a5b4fc" stroke-width="0.8"/>
   <text x="56" y="2654" class="cell" font-weight="700" fill="#3730a3">角色权限汇总</text>
-  <text x="196" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">88</text>
-  <text x="216" y="2654" class="cell-s" fill="#3730a3">guest 仅 report:view / home / sse 3 域只读</text>
-  <text x="638" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">88</text>
-  <text x="746" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">~55</text>
-  <text x="854" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">~40</text>
-  <text x="962" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">~25</text>
-  <text x="1070" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">~8</text>
+  <text x="196" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">134</text>
+  <text x="216" y="2654" class="cell-s" fill="#3730a3">实际 8 角色/134 权限点 · 以 docs/RBAC权限划分.md 与 seed_data.json 为准</text>
+  <text x="638" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">134</text>
+  <text x="746" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">119</text>
+  <text x="854" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">108</text>
+  <text x="962" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">32</text>
+  <text x="1070" y="2654" class="cell" text-anchor="middle" font-weight="700" fill="#3730a3">10</text>
 
   <!-- ④ 数据模型 -->
   <rect x="48" y="2679" width="1144" height="200" fill="#ffffff" rx="8" stroke="#c7d2fe" stroke-width="1" filter="url(#softShadow)"/>
@@ -1018,7 +1018,7 @@
   <text x="164" y="2723" text-anchor="middle" class="chip-t" font-weight="600" fill="#ffffff">roles 角色表</text>
   <text x="66" y="2746" class="cell" fill="#1e293b">id · code · name</text>
   <text x="66" y="2759" class="cell-s" fill="#64748b">description · is_system</text>
-  <text x="66" y="2774" class="cell-s" fill="#475569">5 系统角色种子数据</text>
+  <text x="66" y="2774" class="cell-s" fill="#475569">8 系统角色种子数据</text>
   <text x="66" y="2788" class="cell-s" fill="#94a3b8">is_system=true 不可删除</text>
 
   <!-- permissions 表 -->
@@ -1028,7 +1028,7 @@
   <text x="388" y="2723" text-anchor="middle" class="chip-t" font-weight="600" fill="#ffffff">permissions 权限表</text>
   <text x="290" y="2746" class="cell" fill="#1e293b">id · code 资源:操作</text>
   <text x="290" y="2759" class="cell-s" fill="#64748b">description · enabled</text>
-  <text x="290" y="2774" class="cell-s" fill="#475569">16 域 88 权限点清单</text>
+  <text x="290" y="2774" class="cell-s" fill="#475569">134 权限点清单（17 组）</text>
   <text x="290" y="2788" class="cell-s" fill="#94a3b8">支持 * 通配（admin）</text>
 
   <!-- role_permissions 表 -->
@@ -1039,7 +1039,7 @@
   <text x="514" y="2746" class="cell" fill="#1e293b">role_id ↔ permission_id</text>
   <text x="514" y="2759" class="cell-s" fill="#64748b">多对多关联表</text>
   <text x="514" y="2774" class="cell-s" fill="#475569">每个权限点授予即占用</text>
-  <text x="514" y="2788" class="cell-s" fill="#94a3b8">admin 全量 88 条映射</text>
+  <text x="514" y="2788" class="cell-s" fill="#94a3b8">role_permissions 共 528 条</text>
 
   <!-- users 表 -->
   <rect x="728" y="2709" width="216" height="92" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="0.8"/>

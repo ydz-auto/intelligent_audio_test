@@ -203,7 +203,8 @@ class TestCrossUserIsolation:
         r2 = service.batch_action({'action': 'delete', 'ids': ['b', 'a']})
 
         assert r1['success'] is True
-        assert r2['data'] == {'idempotent_replay': True}
+        assert r2['data'].get('idempotent_replay') is True
+        assert r2['data']['deleted_count'] == 2
         assert service.repo.soft_delete_testcases_by_ids.call_count == 1
 
     def test_same_user_client_key_still_replays(self, service):

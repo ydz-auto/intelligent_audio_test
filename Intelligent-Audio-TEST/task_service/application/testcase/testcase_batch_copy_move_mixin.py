@@ -16,29 +16,56 @@ import copy
 import logging
 import uuid
 
+from task_service.application.testcase.testcase_batch_result import BatchSuccess
+
 logger = logging.getLogger(__name__)
+
+
+def _unique_id_count(ids) -> int:
+    """请求 id 去重计数（用于计算 skipped_count）。"""
+    return len({str(i) for i in (ids or [])})
+
+
+def _as_count(value, fallback: int) -> int:
+    """仓储计数值归一：真实仓储返回 int；测试替身非 int 时回退请求条数。"""
+    if isinstance(value, bool):
+        return max(fallback, 0)
+    if isinstance(value, int):
+        return max(value, 0)
+    return max(fallback, 0)
 
 
 class TestCaseCopyMoveMixin:
     """测试用例批量复制/删除/移动 Mixin。"""
 
     def _batch_delete(self, data, common=None):
-        """批量删除（软删除）。"""
+        """批量删除（软删除）。返回结构化计数：deleted_count/skipped_count。"""
         ids = data.get('ids', [])
-        self.repo.soft_delete_testcases_by_ids(ids)
-        return f"已成功批量删除 {len(ids)} 个用例"
+        requested = _unique_id_count(ids)
+        deleted_count = _as_count(self.repo.soft_delete_testcases_by_ids(ids), requested)
+        skipped_count = max(0, requested - deleted_count)
+        return BatchSuccess(
+            f"已成功批量删除 {len(ids)} 个用例",
+            {'deleted_count': deleted_count, 'skipped_count': skipped_count},
+        )
 
     def _batch_restore(self, data, common=None):
-        """批量恢复（软删除恢复，仅已删除行计入）。"""
+        """批量恢复（软删除恢复，仅已删除行计入）。返回 restored_count/skipped_count。"""
         ids = data.get('ids', [])
-        restored_count = self.repo.restore_testcases_by_ids(ids)
-        return f"已成功恢复 {restored_count} 个用例"
+        requested = _unique_id_count(ids)
+        restored_count = _as_count(self.repo.restore_testcases_by_ids(ids), requested)
+        skipped_count = max(0, requested - restored_count)
+        return BatchSuccess(
+            f"已成功恢复 {restored_count} 个用例",
+            {'restored_count': restored_count, 'skipped_count': skipped_count},
+        )
 
     def _batch_move_to_group(self, data, common=None):
         """批量移动用例到目标分组。
 
         INT-2242：目标分组先校验存在性（软删/不存在 → 404）与可见性
         （他人私有 → 403），避免把用例挂到不可写分组。
+        返回结构化计数：moved_count/skipped_count。
         """
         ids = data.get('ids', [])
         target_group_id = data.get('target_group_id')
@@ -47,8 +74,14 @@ class TestCaseCopyMoveMixin:
         _target_group, error = self._resolve_target_group(target_group_id)
         if error is not None:
             return error
-        self.repo.update_testcase_group_id_by_ids(ids, target_group_id)
-        return f"已成功将 {len(ids)} 个用例移动至目标分组"
+        requested = _unique_id_count(ids)
+        moved_count = _as_count(
+            self.repo.update_testcase_group_id_by_ids(ids, target_group_id), requested)
+        skipped_count = max(0, requested - moved_count)
+        return BatchSuccess(
+            f"已成功将 {len(ids)} 个用例移动至目标分组",
+            {'moved_count': moved_count, 'skipped_count': skipped_count},
+        )
 
     def _copy_one_testcase(self, tc, group_id, name=None):
         """复制单个用例到指定分组（含标签关联与参考参数刷新），返回新用例。

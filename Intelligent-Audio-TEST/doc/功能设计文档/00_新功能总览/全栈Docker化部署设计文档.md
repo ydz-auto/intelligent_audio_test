@@ -69,7 +69,7 @@
 
 ### 3.4 frontend（1）
 
-- 生产构建 + nginx（`Dockerfile.frontend`：node:20-alpine 构建 → nginx:alpine 托管 `dist/`），宿主 **5173 → 容器 80**。
+- 生产构建 + nginx（`Dockerfile.frontend`：node:22-alpine 构建 + pnpm 11.20.0 → nginx:alpine 托管 `dist/`），宿主 **5173 → 容器 80**。
 - `VITE_AUTH_MODE` 构建期必填守卫（INT-181：缺失时 compose 直接报错，禁止静默默认 off）；`AUTH_MODE` 亦为 compose 强制校验项（`:?`），`prod` 形态 `run_stack.py` 拦截缺省 `JWT_SECRET`。
 - nginx 反代契约与 vite dev 代理一致（`/api/`、`/socket.io/`、`/ws`、SSE 禁缓冲）；`client_max_body_size 2048m` 对齐网关 `DATA_TRANSFER_MAX_UPLOAD_MB` 缺省 2048（`shared/infrastructure/config.py`），消除容器形态 >1MB 导入 413 回归（INT-272 审计 P2-1）。
 

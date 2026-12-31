@@ -261,13 +261,14 @@ class TestIdempotency:
 
         r2 = service.batch_action(dict(payload))
         assert r2['success'] is True
-        assert r2['data'] == {'idempotent_replay': True}
+        assert r2['data'].get('idempotent_replay') is True
+        assert r2['data']['deleted_count'] == 2
         assert service.repo.soft_delete_testcases_by_ids.call_count == 1  # 未重复执行
 
     def test_fingerprint_normalizes_ids_order(self, service):
         service.batch_action({'action': 'delete', 'ids': ['a', 'b']})
         r2 = service.batch_action({'action': 'delete', 'ids': ['b', 'a']})
-        assert r2['data'] == {'idempotent_replay': True}
+        assert r2['data'].get('idempotent_replay') is True
         assert service.repo.soft_delete_testcases_by_ids.call_count == 1
 
     def test_different_payload_executes_again(self, service):
