@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const batchTagTasks = vi.hoisted(() => vi.fn())
 const batchRestoreTasks = vi.hoisted(() => vi.fn())
 const batchPurgeTasks = vi.hoisted(() => vi.fn())
+const batchDeleteTasks = vi.hoisted(() => vi.fn())
 
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), info: vi.fn(), error: vi.fn() },
@@ -20,7 +21,7 @@ vi.mock('@/infrastructure/api/tasks-actions-api', () => ({
   batchTagTasks,
   batchRestoreTasks,
   batchPurgeTasks,
-  batchDeleteTasks: vi.fn(),
+  batchDeleteTasks,
   deleteTask: vi.fn(),
   favoriteTask: vi.fn(),
   purgeTask: vi.fn(),
@@ -189,5 +190,73 @@ describe('useTaskActions 批量恢复/彻底删除 toast 按后端计数展示',
 
     expect(toast.success).toHaveBeenCalledWith('已批量恢复 2 个')
     expect(toast.success).toHaveBeenCalledWith('已批量彻底删除 2 个')
+  })
+})
+
+describe('useTaskActions 批量删除 toast 按后端 deleted_count/skipped_count 展示', () => {
+  it('所选 3 个但后端删除 2 个、跳过 1 个 → 提示实际 2 个并补充跳过数', async () => {
+    const result = setup()
+    batchDeleteTasks.mockResolvedValueOnce({ deletedCount: 2, skippedCount: 1 })
+
+    await act(async () => {
+      await result.current.batchRemove.mutateAsync([11, 12, 13])
+    })
+
+    expect(toast.success).toHaveBeenCalledWith('已批量移入回收站 2 个（跳过 1 个）')
+    expect(toast.success).not.toHaveBeenCalledWith('已批量移入回收站 3 个')
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it('deleted_count>0 且 skipped_count=0 → 只提示实际删除数', async () => {
+    const result = setup()
+    batchDeleteTasks.mockResolvedValueOnce({ deletedCount: 1, skippedCount: 0 })
+
+    await act(async () => {
+      await result.current.batchRemove.mutateAsync([11, 12])
+    })
+
+    expect(toast.success).toHaveBeenCalledWith('已批量移入回收站 1 个')
+  })
+
+  it('deleted_count=0 且 skipped_count=2 → info 提示未删除任何任务并说明跳过数', async () => {
+    const result = setup()
+    batchDeleteTasks.mockResolvedValueOnce({ deletedCount: 0, skippedCount: 2 })
+
+    await act(async () => {
+      await result.current.batchRemove.mutateAsync([11, 12])
+    })
+
+    expect(toast.info).toHaveBeenCalledWith(
+      '未删除任何任务：2 个任务已跳过（可能不存在、已删除或无权限）'
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('deleted_count=0 且 skipped_count=0 → info 提示未删除任何任务', async () => {
+    const result = setup()
+    batchDeleteTasks.mockResolvedValueOnce({ deletedCount: 0, skippedCount: 0 })
+
+    await act(async () => {
+      await result.current.batchRemove.mutateAsync([11])
+    })
+
+    expect(toast.info).toHaveBeenCalledWith(
+      '未删除任何任务：所选任务可能不存在、已删除或无权限'
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('响应缺 deleted_count（null）→ 回退按所选任务数提示', async () => {
+    const result = setup()
+    batchDeleteTasks.mockResolvedValueOnce({
+      deletedCount: null,
+      skippedCount: null,
+    })
+
+    await act(async () => {
+      await result.current.batchRemove.mutateAsync([11, 12])
+    })
+
+    expect(toast.success).toHaveBeenCalledWith('已批量移入回收站 2 个')
   })
 })

@@ -6,7 +6,11 @@
  * 顶层显式映射上行为 snake_case（Infrastructure 独占），值内 Dict 为动态结构原样透传——
  * 与 Vue 基准一致（如 playback_devices.deviceId 保持 camelCase，后端 gRPC 实体层消费）。
  * 页面/应用层只见 camelCase 领域载荷。
+ * 响应计数（delete/restore/move_to_group 的 deleted_count/restored_count/moved_count/
+ * skipped_count，旧字段 updated_count/failed_count）由本层解包为可空 camelCase 计数：
+ * 仅接受非负整数，0 保留，缺失/非法/旧响应 data=null 归一为 null。
  */
+import { parseCount } from './batch-counts'
 import { apiClient } from './client'
 
 /** 批量操作动作（对照旧 Vue testcasesApi.batchAction 的 action 取值） */
@@ -76,8 +80,17 @@ export interface TestcaseBatchPayload {
 export interface TestcaseBatchResult {
   /** 异步任务（refresh_reference 返回 task_id） */
   taskId?: string | null
-  updatedCount?: number
-  failedCount?: number
+  /** 参考刷新等旧响应计数（可空；0 为有效值，缺失/非法为 null） */
+  updatedCount?: number | null
+  failedCount?: number | null
+  /** delete 动作：实际软删数 / 请求中被跳过的数量 */
+  deletedCount?: number | null
+  /** restore 动作：实际恢复数 / 请求中被跳过的数量 */
+  restoredCount?: number | null
+  /** move_to_group 动作：实际移动数 / 请求中被跳过的数量 */
+  movedCount?: number | null
+  /** delete / restore / move_to_group 共用：不存在、已删或不可见而跳过的数量 */
+  skippedCount?: number | null
   refreshedTestCaseIds?: string[]
 }
 
@@ -124,7 +137,7 @@ export async function batchTestcaseAction(
   ids: string[],
   payload: TestcaseBatchPayload = {}
 ): Promise<TestcaseBatchResult> {
-  const raw = await apiClient.post<Record<string, unknown>>(
+  const raw = await apiClient.post<Record<string, unknown> | null>(
     '/testcases/batch',
     toBatchActionDto(action, ids, payload)
   )
@@ -133,14 +146,12 @@ export async function batchTestcaseAction(
       (raw?.task_id as string | undefined) ??
       (raw?.taskId as string | undefined) ??
       null,
-    updatedCount:
-      (raw?.updated_count as number | undefined) ??
-      (raw?.updatedCount as number | undefined) ??
-      0,
-    failedCount:
-      (raw?.failed_count as number | undefined) ??
-      (raw?.failedCount as number | undefined) ??
-      0,
+    updatedCount: parseCount(raw?.updated_count) ?? parseCount(raw?.updatedCount),
+    failedCount: parseCount(raw?.failed_count) ?? parseCount(raw?.failedCount),
+    deletedCount: parseCount(raw?.deleted_count) ?? parseCount(raw?.deletedCount),
+    restoredCount: parseCount(raw?.restored_count) ?? parseCount(raw?.restoredCount),
+    movedCount: parseCount(raw?.moved_count) ?? parseCount(raw?.movedCount),
+    skippedCount: parseCount(raw?.skipped_count) ?? parseCount(raw?.skippedCount),
     refreshedTestCaseIds:
       (raw?.refreshed_test_case_ids as string[] | undefined) ??
       (raw?.refreshedTestCaseIds as string[] | undefined) ??
@@ -148,12 +159,24 @@ export async function batchTestcaseAction(
   }
 }
 
+/** 批量彻底删除结果：purgedCount 为实际彻底删除的用例数（无权/不存在行被跳过） */
+export interface PurgeTestcasesResult {
+  purgedCount: number | null
+}
+
 /**
  * 批量彻底删除（POST /testcases/purge；INT-141 favorite_trash_bp，batch 无 purge 动作，
  * 走独立批量路由）。admin 放行整批；非 admin 逐行 owner 校验，全部不可 purge 时后端 403。
+ * 响应 data.purged_count 按可空非负整数解包。
  */
-export async function purgeTestcases(ids: string[]): Promise<void> {
-  await apiClient.post('/testcases/purge', { ids })
+export async function purgeTestcases(
+  ids: string[]
+): Promise<PurgeTestcasesResult> {
+  const dto = await apiClient.post<{ purged_count?: unknown } | null>(
+    '/testcases/purge',
+    { ids }
+  )
+  return { purgedCount: parseCount(dto?.purged_count) }
 }
 
 /** 参考刷新任务状态（GET /testcases/refresh_task/{taskId}；对照 Vue pollRefreshTaskStatus） */

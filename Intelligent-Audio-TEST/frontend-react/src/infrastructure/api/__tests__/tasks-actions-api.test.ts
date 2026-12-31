@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { API_BASE_URL, setSessionExpiredHandler } from '@/infrastructure/api/client'
 import {
+  batchDeleteTasks,
   batchPurgeTasks,
   batchRestoreTasks,
   batchTagTasks,
@@ -108,5 +109,66 @@ describe('tasks-actions-api 批量动作计数解包', () => {
     const [url, init] = lastCall()
     expect(url).toBe(`${API_BASE_URL}/tasks/purge`)
     expect(JSON.parse(init.body as string)).toEqual({ ids: [11, 12] })
+  })
+
+  it('batchDeleteTasks 解包 data.deleted_count / skipped_count 并提交 delete 动作', async () => {
+    queueResponses(
+      jsonResponse({
+        success: true,
+        data: { deleted_count: 2, skipped_count: 1 },
+        message: '成功删除 2 个任务',
+      })
+    )
+    const result = await batchDeleteTasks([11, 12, 13])
+    expect(result).toEqual({ deletedCount: 2, skippedCount: 1 })
+    const [url, init] = lastCall()
+    expect(url).toBe(`${API_BASE_URL}/tasks/batch-action`)
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(init.body as string)).toEqual({
+      action: 'delete',
+      task_ids: [11, 12, 13],
+    })
+  })
+
+  it('batchDeleteTasks 保留 deleted_count/skipped_count 的 0 值', async () => {
+    queueResponses(
+      jsonResponse({
+        success: true,
+        data: { deleted_count: 0, skipped_count: 0 },
+        message: '成功删除 0 个任务',
+      })
+    )
+    await expect(batchDeleteTasks([11])).resolves.toEqual({
+      deletedCount: 0,
+      skippedCount: 0,
+    })
+  })
+
+  it('batchDeleteTasks 响应 data=null 或计数非法 → 计数为 null', async () => {
+    queueResponses(
+      jsonResponse({ success: true, data: null, message: '成功删除 2 个任务' }),
+      jsonResponse({
+        success: true,
+        data: { deleted_count: -1, skipped_count: '1' },
+        message: 'ok',
+      }),
+      jsonResponse({
+        success: true,
+        data: { deleted_count: 1.5, skipped_count: true },
+        message: 'ok',
+      })
+    )
+    await expect(batchDeleteTasks([11])).resolves.toEqual({
+      deletedCount: null,
+      skippedCount: null,
+    })
+    await expect(batchDeleteTasks([11])).resolves.toEqual({
+      deletedCount: null,
+      skippedCount: null,
+    })
+    await expect(batchDeleteTasks([11])).resolves.toEqual({
+      deletedCount: null,
+      skippedCount: null,
+    })
   })
 })

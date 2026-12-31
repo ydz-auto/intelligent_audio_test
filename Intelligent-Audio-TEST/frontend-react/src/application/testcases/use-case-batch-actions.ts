@@ -15,6 +15,12 @@ import { toast } from 'sonner'
 import type { TestCaseListFilters } from '@/application/testcases/use-testcases-list'
 import type { BatchActionKey } from '@/features/testcases/components/case-bulk-actions'
 import type { CaseConfirmState } from '@/features/testcases/modals/case-confirms'
+import {
+  describeCaseBatchDeleteFeedback,
+  describeCaseBatchPurgeFeedback,
+  describeCaseBatchRestoreFeedback,
+  showBatchFeedback,
+} from '@/application/testcases/batch-result-feedback'
 import { deleteGroup } from '@/infrastructure/api/groups-api'
 import {
   batchTestcaseAction,
@@ -199,31 +205,61 @@ export function useCaseBatchActions({
           }
           toast.success('删除分组成功')
           break
-        case 'restore-all':
+        case 'restore-all': {
           // INT-997：全部恢复接 POST /testcases/batch（restore），ids 为当前回收站可见已删用例
-          if (ids.length > 0) await batchTestcaseAction('restore', ids, {})
-          toast.success(`已恢复 ${state.count ?? 0} 个用例`)
+          const result =
+            ids.length > 0
+              ? await batchTestcaseAction('restore', ids, {})
+              : null
+          showBatchFeedback(
+            describeCaseBatchRestoreFeedback(
+              result?.restoredCount ?? null,
+              result?.skippedCount ?? null,
+              `已恢复 ${state.count ?? 0} 个用例`
+            )
+          )
           break
+        }
         case 'batch-copy':
           // INT-997：批量复制接 POST /testcases/batch（copy，保留原分组、名称追加 _copy）
           await batchTestcaseAction('copy', ids, {})
           toast.success('批量复制成功')
           break
-        case 'batch-delete':
+        case 'batch-delete': {
           // INT-997：批量删除接 POST /testcases/batch（delete，批量软删入回收站）
-          await batchTestcaseAction('delete', ids, {})
-          toast.success('已批量移入回收站')
+          const result = await batchTestcaseAction('delete', ids, {})
+          showBatchFeedback(
+            describeCaseBatchDeleteFeedback(
+              result?.deletedCount ?? null,
+              result?.skippedCount ?? null,
+              '已批量移入回收站'
+            )
+          )
           break
-        case 'batch-restore':
+        }
+        case 'batch-restore': {
           // INT-997：批量恢复接 POST /testcases/batch（restore，仅已删行计入）
-          await batchTestcaseAction('restore', ids, {})
-          toast.success('已批量恢复')
+          const result = await batchTestcaseAction('restore', ids, {})
+          showBatchFeedback(
+            describeCaseBatchRestoreFeedback(
+              result?.restoredCount ?? null,
+              result?.skippedCount ?? null,
+              '已批量恢复'
+            )
+          )
           break
-        case 'batch-purge':
+        }
+        case 'batch-purge': {
           // INT-997：批量彻底删除接 POST /testcases/purge（batch 无 purge 动作，走独立路由）
-          await purgeTestcases(ids)
-          toast.success('已批量彻底删除')
+          const result = await purgeTestcases(ids)
+          showBatchFeedback(
+            describeCaseBatchPurgeFeedback(
+              result?.purgedCount ?? null,
+              '已批量彻底删除'
+            )
+          )
           break
+        }
         case 'auto-name':
           // INT-710：批量自动生成名称走真实 POST /testcases/batch（auto_generate_name）
           await batchTestcaseAction('auto_generate_name', ids, {})
