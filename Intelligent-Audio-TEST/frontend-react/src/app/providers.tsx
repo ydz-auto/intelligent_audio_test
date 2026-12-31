@@ -7,6 +7,7 @@ import { OAuthHashCallbackBridge } from '@/features/auth/lib/oauth-hash-bridge'
 import { ensureAuthSession } from '@/infrastructure/stores/auth-store'
 import { ensureSiteConfig } from '@/infrastructure/stores/site-config-store'
 import { AiIconGradientDefs } from '@/components/common/ai-icon-gradient'
+import { NotificationToastToolbar } from '@/components/notification-toast-toolbar'
 import { Toaster } from '@/components/ui/sonner'
 import { ThemeCustomizationProvider } from '@/context/theme-customization-provider'
 import { ThemeProvider } from '@/context/theme-provider'
@@ -44,6 +45,7 @@ export function Providers() {
           <OAuthHashCallbackBridge />
           <AiIconGradientDefs />
           <Toaster />
+          <NotificationToastToolbar />
         </QueryClientProvider>
       </ThemeCustomizationProvider>
     </ThemeProvider>

@@ -59,6 +59,8 @@ describe('mapSseEventToNotification', () => {
     )
     expect(item?.kind).toBe('error')
     expect(item?.content).toBe('超时')
+    expect(item?.level).toBe('error')
+    expect(item?.toastGroupKey).toBe('report-error:3')
   })
 
   it('import_progress 按 percentage 取标题', () => {
@@ -80,6 +82,28 @@ describe('mapSseEventToNotification', () => {
     expect(error?.kind).toBe('error')
     expect(error?.content).toBe('请求失败')
     expect(error?.testCaseId).toBe('c-1')
+    expect(error?.level).toBe('error')
+    expect(error?.toastGroupKey).toBe('task-log:5:ERROR')
+
+    // 同任务同级别不同日志 id → 同一个 toast 聚合键（计数合并，不逐条新弹）
+    const secondError = mapSseEventToNotification(
+      makeEvent('task_log', {
+        task_id: 5,
+        log_payload: { id: 102, level: 'ERROR', module: 'api', content: '第二次失败' },
+      })
+    )
+    expect(secondError?.toastGroupKey).toBe(error?.toastGroupKey)
+    expect(secondError?.dedupeKey).not.toBe(error?.dedupeKey)
+
+    // 同任务 WARNING 走独立聚合键
+    const warning = mapSseEventToNotification(
+      makeEvent('task_log', {
+        task_id: 5,
+        log_payload: { id: 103, level: 'WARNING', module: 'api', content: '响应偏慢' },
+      })
+    )
+    expect(warning?.level).toBe('warning')
+    expect(warning?.toastGroupKey).toBe('task-log:5:WARNING')
 
     const info = mapSseEventToNotification(
       makeEvent('task_log', {

@@ -230,6 +230,7 @@ export async function resolveNotificationNames(
     const name = await resolveTaskName(item.taskId)
     const caseLabel = item.testCaseId ? ` · 用例：${item.testCaseId}` : ''
     const prefix = `任务：${name}${caseLabel} — `
+    resolved = { ...resolved, taskName: name }
     if (!item.content.startsWith(prefix)) {
       resolved = { ...resolved, content: `${prefix}${item.content}` }
     }
