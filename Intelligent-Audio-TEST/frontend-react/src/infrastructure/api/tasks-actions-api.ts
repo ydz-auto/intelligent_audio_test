@@ -13,10 +13,12 @@
  *   PUT    /tasks/{task_id}                       （task:update；更新任务名称/描述，INT-1277 挑选合并重命名）
  * 请求一律经 infrastructure/api/client.ts；snake_case 只在 infrastructure 层出现，
  * 页面层只见 camelCase。批量变更有实际变更计数的端点（标签 add_tags/remove_tags 回
- * data.updated_count、恢复回 data.restored_count、彻底删除回 data.purged_count）由本层
- * 解包为 camelCase 计数；计数缺失/非非负整数时归一为 null（调用方可回退所选数量，不以 0 冒充）。
+ * data.updated_count、删除回 data.deleted_count/skipped_count、恢复回 data.restored_count、
+ * 彻底删除回 data.purged_count）由本层解包为 camelCase 计数；计数缺失/非非负整数时归一为
+ * null（调用方可回退所选数量，不以 0 冒充）。
  */
 import type { TargetMode } from '@/domain/models/testExecution'
+import { parseCount } from '@/infrastructure/api/batch-counts'
 import { apiClient } from '@/infrastructure/api/client'
 
 /** 单个删除（软删 → 回收站）：DELETE /tasks/{id} */
@@ -50,12 +52,6 @@ export async function updateTask(
   })
 }
 
-/** 后端计数归一：仅接受非负整数，缺省/非法/负值一律 null（0 是有效值，不可按假值回落） */
-function parseCount(value: unknown): number | null {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) return null
-  return value
-}
-
 /** 批量标签操作结果：updatedCount 为实际新增/移除的任务-标签关联条数 */
 export interface BatchTagTasksResult {
   updatedCount: number | null
@@ -75,12 +71,27 @@ export async function batchTagTasks(
   return { updatedCount: parseCount(dto?.updated_count) }
 }
 
-/** 批量删除（回收站）：POST /tasks/batch-action {action: 'delete', task_ids} */
-export async function batchDeleteTasks(taskIds: number[]): Promise<void> {
-  await apiClient.post<unknown>('/tasks/batch-action', {
+/** 批量删除结果：deletedCount 为实际移入回收站的任务数，skippedCount 为不存在/不可见而跳过的任务数 */
+export interface BatchDeleteTasksResult {
+  deletedCount: number | null
+  skippedCount: number | null
+}
+
+/** 批量删除（回收站）：POST /tasks/batch-action {action: 'delete', task_ids}；data.deleted_count/skipped_count */
+export async function batchDeleteTasks(
+  taskIds: number[]
+): Promise<BatchDeleteTasksResult> {
+  const dto = await apiClient.post<{
+    deleted_count?: unknown
+    skipped_count?: unknown
+  } | null>('/tasks/batch-action', {
     action: 'delete',
     task_ids: taskIds,
   })
+  return {
+    deletedCount: parseCount(dto?.deleted_count),
+    skippedCount: parseCount(dto?.skipped_count),
+  }
 }
 
 /** 收藏：POST /tasks/{id}/favorite（幂等） */

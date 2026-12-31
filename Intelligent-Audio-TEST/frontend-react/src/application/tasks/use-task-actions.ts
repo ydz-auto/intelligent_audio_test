@@ -10,6 +10,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import type { TargetMode } from '@/domain/models/testExecution'
+import { notifyTaskBatchDeleteResult } from '@/application/tasks/batch-delete-feedback'
 import { ApiError } from '@/infrastructure/api/api-error'
 import {
   batchDeleteTasks,
@@ -102,8 +103,8 @@ export function useTaskActions() {
 
   const batchRemove = useMutation({
     mutationFn: (taskIds: number[]) => batchDeleteTasks(taskIds),
-    onSuccess: (_data, taskIds) => {
-      toast.success(`已批量移入回收站 ${taskIds.length} 个`)
+    onSuccess: (data, taskIds) => {
+      notifyTaskBatchDeleteResult(data, taskIds.length)
       invalidateTasks()
     },
     onError: (error) => toast.error(toErrorMessage(error, '批量删除失败')),

@@ -25,6 +25,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import type { TestCaseGroup } from '@/domain/models/testCaseGroup'
+import {
+  describeCaseBatchMoveFeedback,
+  showBatchFeedback,
+} from '@/application/testcases/batch-result-feedback'
 import { EMPTY_SELECTION_HINT } from '@/application/testcases/use-case-batch-actions'
 import { createGroup } from '@/infrastructure/api/groups-api'
 import {
@@ -73,10 +77,19 @@ export function BatchAdjustGroupDialog({
       }
       const action: TestcaseBatchAction =
         mode === 'move' ? 'move_to_group' : 'copy_to_group'
-      await batchTestcaseAction(action, ids, { targetGroupId })
-      toast.success(
-        `批量操作执行成功（${mode === 'move' ? '移动' : '复制'} ${ids.length} 个用例）`
-      )
+      const result = await batchTestcaseAction(action, ids, { targetGroupId })
+      if (action === 'move_to_group') {
+        showBatchFeedback(
+          describeCaseBatchMoveFeedback(
+            result?.movedCount ?? null,
+            result?.skippedCount ?? null,
+            `批量操作执行成功（移动 ${ids.length} 个用例）`
+          )
+        )
+      } else {
+        // copy_to_group 后端仍返回 data=null，保持按所选数回退
+        toast.success(`批量操作执行成功（复制 ${ids.length} 个用例）`)
+      }
       onOpenChange(false)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '批量调整分组失败')

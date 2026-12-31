@@ -6,12 +6,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BatchDeviceDialog } from '@/features/testcases/modals/batch-device-dialog'
 
 const batchActionMock = vi.hoisted(() => vi.fn())
 
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}))
 vi.mock('@/infrastructure/api/testcases-batch-api', () => ({
   batchTestcaseAction: batchActionMock,
 }))
@@ -83,6 +87,19 @@ describe('BatchDeviceDialog 逻辑音箱 Select（INT-1686 P2）', () => {
           playbackDevices: { speakerGroupId: 8 },
         })
       )
+    })
+  })
+
+  it('update_* 仍 data=null → 保持按所选数提示（不猜结构化计数字段）', async () => {
+    batchActionMock.mockResolvedValueOnce({})
+    const user = userEvent.setup()
+    setup()
+    await user.click(await screen.findByRole('combobox'))
+    await user.click(await screen.findByRole('option', { name: GROUP_LABEL }))
+    await user.click(screen.getByRole('button', { name: '确定' }))
+
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith('批量操作执行成功（更新 2 个）')
     })
   })
 })

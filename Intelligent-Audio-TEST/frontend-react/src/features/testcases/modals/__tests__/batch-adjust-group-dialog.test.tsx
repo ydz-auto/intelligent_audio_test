@@ -5,16 +5,22 @@
  */
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { toast } from 'sonner'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { TestCaseGroup } from '@/domain/models/testCaseGroup'
 import { BatchAdjustGroupDialog } from '@/features/testcases/modals/batch-adjust-group-dialog'
 import { batchTestcaseAction } from '@/infrastructure/api/testcases-batch-api'
 
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}))
 vi.mock('@/infrastructure/api/groups-api', () => ({ createGroup: vi.fn() }))
 vi.mock('@/infrastructure/api/testcases-batch-api', () => ({
   batchTestcaseAction: vi.fn(),
 }))
+
+const mockedBatch = vi.mocked(batchTestcaseAction)
 
 const GROUP_ID = '31d8cb2d-b349-4187-b7e0-d3f7cadc0d26'
 const GROUPS: TestCaseGroup[] = [
@@ -65,6 +71,63 @@ describe('BatchAdjustGroupDialog 目标分组 Select（INT-1686 P2）', () => {
   it('未选时显示占位符「请选择分组」', () => {
     setup()
     expect(screen.getByRole('combobox')).toHaveTextContent('请选择分组')
+  })
+})
+
+describe('BatchAdjustGroupDialog 批量移动/复制 toast 计数口径', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const selectGroupAndSubmit = async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.click(screen.getByRole('combobox'))
+    await user.click(await screen.findByRole('option', { name: '接线测试_分组A' }))
+    await user.click(screen.getByRole('button', { name: '确定' }))
+  }
+
+  it('移动：按后端 moved_count/skipped_count 提示实际移动数与跳过数', async () => {
+    mockedBatch.mockResolvedValueOnce({ movedCount: 1, skippedCount: 1 })
+    await selectGroupAndSubmit()
+
+    expect(mockedBatch).toHaveBeenCalledWith('move_to_group', ['tc-1', 'tc-2'], {
+      targetGroupId: GROUP_ID,
+    })
+    expect(toast.success).toHaveBeenCalledWith('已移动 1 个用例（跳过 1 个）')
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it('移动：moved_count=0 且 skipped_count=2 → info 提示未移动任何用例', async () => {
+    mockedBatch.mockResolvedValueOnce({ movedCount: 0, skippedCount: 2 })
+    await selectGroupAndSubmit()
+
+    expect(toast.info).toHaveBeenCalledWith(
+      '未移动任何用例：2 个用例已跳过（可能不存在、已删除或无权限）'
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('移动：计数缺失（旧响应）→ 回退按所选数提示', async () => {
+    mockedBatch.mockResolvedValueOnce({})
+    await selectGroupAndSubmit()
+
+    expect(toast.success).toHaveBeenCalledWith('批量操作执行成功（移动 2 个用例）')
+  })
+
+  it('复制：copy_to_group 仍 data=null → 保持按所选数提示', async () => {
+    mockedBatch.mockResolvedValueOnce({})
+    const user = userEvent.setup()
+    setup()
+    await user.click(screen.getByRole('combobox'))
+    await user.click(await screen.findByRole('option', { name: '接线测试_分组A' }))
+    await user.click(screen.getByText('复制到目标分组'))
+    await user.click(screen.getByRole('button', { name: '确定' }))
+
+    expect(mockedBatch).toHaveBeenCalledWith('copy_to_group', ['tc-1', 'tc-2'], {
+      targetGroupId: GROUP_ID,
+    })
+    expect(toast.success).toHaveBeenCalledWith('批量操作执行成功（复制 2 个用例）')
   })
 })
 
