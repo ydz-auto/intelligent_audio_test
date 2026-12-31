@@ -9,7 +9,7 @@
   级 background_noise）+ 扁平 `audios[].audio_id` + `noise_audio_id`；
 - 老包（无 audios/、manifest 无 audios）行为不变；重写后才校验；预览不报假缺失且不登记。
 
-全部在宿主树直跑服务层，gRPC 用替身隔离（真实链路见 tests/ui/probe_int2215_*）。
+全部在宿主树直跑服务层，gRPC 用替身隔离（真实链路探针已随旧 UI 套件退役）。
 """
 import hashlib
 import io

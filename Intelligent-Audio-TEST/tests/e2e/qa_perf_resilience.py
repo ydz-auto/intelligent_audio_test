@@ -15,7 +15,7 @@ python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode d
 
     UI_TEST_PASSWORD=... python tests/e2e/qa_perf_resilience.py --base http://127.0.0.1:10880
 
-结果 JSON：tests/ui/artifacts/qa_perf/resilience.json（含失败截图文件名）。
+结果 JSON：tests/artifacts/qa_perf/resilience.json（含失败截图文件名）。
 """
 import argparse
 import json
@@ -33,7 +33,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 from stack_guard import assert_isolated_stack  # noqa: E402
 
-ART = os.path.join(PROJECT_ROOT, 'tests', 'ui', 'artifacts', 'qa_perf', 'resilience')
+ART = os.path.join(PROJECT_ROOT, 'tests', 'artifacts', 'qa_perf', 'resilience')
 
 #: 统计徽章行（ReportStatsRow）稳定定位：前端 883cf52be 起根节点（含加载骨架态）带
 #: data-slot="report-stats-row"，四枚统计徽章按钮带 data-slot="report-stats-badge"
@@ -729,7 +729,7 @@ def main():
     ap.add_argument('--base', default='http://localhost:15173')
     ap.add_argument('--username', default=os.environ.get('UI_TEST_USERNAME', 'admin'))
     ap.add_argument('--password', default=os.environ.get('UI_TEST_PASSWORD', ''))
-    ap.add_argument('--report', default=os.path.join(PROJECT_ROOT, 'tests', 'ui', 'artifacts',
+    ap.add_argument('--report', default=os.path.join(PROJECT_ROOT, 'tests', 'artifacts',
                                                      'qa_perf', 'resilience.json'))
     args = ap.parse_args()
     global base, USER, PASSWORD

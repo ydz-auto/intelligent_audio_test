@@ -459,7 +459,7 @@ _LIVE = os.environ.get('AGENT_EVAL_LIVE') == '1'
 @pytest.mark.skipif(not _LIVE, reason='AGENT_EVAL_LIVE!=1：默认离线，真机契约核对按需开启')
 def test_live_algorithm_contracts_match_documented_shapes():
     """连 docker 网关核对：状态取值、表单 Schema 键、参数两种形态、参考参数必填。"""
-    from tests.ui.utils.api_client import ApiClient, ApiError
+    from tests.support.api_client import ApiClient, ApiError
 
     base = os.environ.get('AGENT_EVAL_BASE', 'http://127.0.0.1:15000')
     client = ApiClient(base)

@@ -88,7 +88,7 @@
 - **并存形态**：宿主旧栈（标准端口 5000-5010 / 5173 / 50052-50053）与 compose 栈并存；第二套 compose 栈用 `*_PORT` 覆盖（scratch 段，如 15xxx）拉起，互不击穿。
 - **切换窗口**：停宿主旧栈仅限负责人口令，切换时点待负责人裁定。
 - **宿主形态边界**：`run_all.py` 宿主形态保留仅限本地调试（且不再清场）；生产/验收形态一律 compose。
-- **测试栈口径（2026-10-16 INT-472 确认）**：测试 agent 的并行隔离栈（`tests/ui/utils/parallel_stack.py`，端口 +1000、隔离库 `intelligent_audio_test_test`）**服务进程仍宿主形态**——门禁（smoke_gate/run_gate/conftest）硬编码 +1000 网关与隔离库语义，转第二套 compose 栈需另做引导链与门禁常量改造；其 **infra 复用容器栈**（postgres 5432 / redis 6379 / rustfs 9000，隔离库与共享库同容器 postgres 分库共存）。隔离库在容器 postgres 需预建（`CREATE DATABASE intelligent_audio_test_test` + 建表/迁移链）。
+- **测试栈口径（2026-10-16 INT-472 确认）**：测试 agent 的并行隔离栈（原 `tests/ui/utils/parallel_stack.py`，旧 UI 套件退役后迁至 `tests/support/parallel_stack.py`；端口 +1000、隔离库 `intelligent_audio_test_test`）**服务进程仍宿主形态**——门禁（smoke_gate/conftest）硬编码 +1000 网关与隔离库语义，转第二套 compose 栈需另做引导链与门禁常量改造；其 **infra 复用容器栈**（postgres 5432 / redis 6379 / rustfs 9000，隔离库与共享库同容器 postgres 分库共存）。隔离库在容器 postgres 需预建（`CREATE DATABASE intelligent_audio_test_test` + 建表/迁移链）。
 - **容器形态例外**：device_service 物理设备链路——Linux 容器无宿主 USB 栈，容器内 adb/hdc 无法触达宿主实机；容器形态覆盖设备管理面全链路（CRUD/状态/告警），E2E 真机验收时该服务可保留宿主形态例外（成员保留裁定权）。
 - **mock_services（INT-137/182）**：仅联调/验收用、默认关闭，不进生产编排与镜像。
 

@@ -1,7 +1,7 @@
 /**
  * 自定义 Skill API 单测（INT-2550 §4.4 / §11 契约）：路径 / 多行转换 / 逐项
  * 校验明细（顶层 issues）/ 导入 multipart / 导出包读正文 / 204 删除。
- * fetch 全部 mock；连真实后端的证据由 tests/ui/probe_int2550_skill_manage.py 补。
+ * fetch 全部 mock；连真实后端的证据原由已退役的旧 UI 探针脚本补充。
  */
 import JSZip from 'jszip'
 import { afterEach, describe, expect, it, vi } from 'vitest'

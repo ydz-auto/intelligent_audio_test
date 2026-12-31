@@ -627,7 +627,7 @@ docker compose build frontend
 
 ### 6.1 本地 dev server 的 mode 生效规则（INT-363）
 
-vite dev（`npm run dev` / run_all.py 前端 / tests/ui 并行栈）下 served
+vite dev（`npm run dev` / run_all.py 前端 / 旧 tests/ui 并行栈，已退役）下 served
 `VITE_AUTH_MODE` 按 vite env 优先级解析：
 
 **进程 env > `.env.[mode]`（如 `.env.development`）> `.env.local` > `.env`**
@@ -645,6 +645,7 @@ VITE_AUTH_MODE=dev npm run dev
 ```
 
 运行中 dev server **不会**热加载 .env 文件变更，改文件后必须重启进程。
-UI 门禁（tests/ui）的 served-mode 口径见 `tests/ui/README.md`：并行隔离栈
-由 launcher 进程 env 固定注入 `dev/dev`；served=off 时认证链路用例
-（test_ui_01/ui_02）显式 skip。
+旧 UI 门禁（tests/ui，Selenium/旧 Vue 套件）已退役删除，其 served-mode 口径（并行隔离栈
+由 launcher 进程 env 固定注入 `dev/dev`；served=off 时 test_ui_01/ui_02 显式 skip）仅作历史留档。
+现役 UI 验收入口为 `tests/e2e/playwright`（`E2E_ENABLE=1 pytest tests/e2e/playwright` +
+隔离栈硬门禁），运行说明见 `tests/README.md` 与 `tests/e2e/playwright/README.md`。

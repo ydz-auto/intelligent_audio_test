@@ -22,7 +22,7 @@
 # Junction links (frontend/node_modules -> main repo) are removed first, and the
 # main repo node_modules integrity is verified before/after.
 #
-# Canonical source: repo `tests/ui/worktree_sweep.ps1`.
+# Canonical source: repo `scripts/maintenance/worktree_sweep.ps1` (moved from retired UI test dir).
 # Installed copy  : `C:\Users\public.DESKTOP-3SNNDSS\docker-watchdog\worktree-sweep.ps1`
 # Scheduled task  : `MulticaWorktreeSweep` (see INT-522 comment for registration).
 #

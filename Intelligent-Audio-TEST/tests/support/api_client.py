@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""UI 用例 API 客户端：登录（RSA-OAEP 加密口径，对齐前端 authApi）+ 测试数据自建自清。
+"""测试用 API 客户端（原旧 UI 套件 utils 目录，随旧 UI 套件退役迁入 tests/support）：
+登录（RSA-OAEP 加密口径，对齐前端 authApi）+ 测试数据自建自清。
 
 与 tests/api/conftest.py 的实机登录同口径：
 - GET  /auth/login/encryption-key 取公钥（INT-188：加密启用时明文登录被网关拒绝）

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""隔离库引导（INT-260）：RBAC 种子 + 首个 admin 账号自举。
+"""隔离库引导（INT-260，原旧 UI 套件 utils 目录，随旧 UI 套件退役迁入 tests/support）：
+RBAC 种子 + 首个 admin 账号自举。
 
-隔离库口径（负责人指定 intelligent_audio_test_test）下，UI 用例需要：
+隔离库口径（负责人指定 intelligent_audio_test_test）下，实机/隔离栈用例需要：
 1. permissions/roles/role_permissions 有 RBAC 种子（否则注册用户无任何权限，
    路由守卫把所有页面弹回首页）——种子由 scripts/seed.py 的 rbac 段
    以 DATABASE_URI 指向隔离库重播（幂等，按自然键 upsert）；
@@ -17,7 +18,7 @@ import sys
 
 import psycopg2
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SEED_SCRIPT = os.path.join(PROJECT_ROOT, 'scripts', 'seed.py')
 
 

@@ -2,14 +2,14 @@
 """INT-597（INT-993 当前基线重交付）：多栈并行测试隔离封装 —— 起/停一套与现役栈
 完全隔离的 docker compose 测试栈。
 
-背景：宿主形态并行栈（tests/ui/utils/parallel_stack.py，6000 段）硬编码共享隔离库
+背景：宿主形态并行栈（tests/support/parallel_stack.py，6000 段）硬编码共享隔离库
 intelligent_audio_test_test（SHIFT 写死、DATABASE_URL 指向共享宿主 Postgres），
 多 run 并发起栈必踩踏同一库（INT-138 验收被 INT-288 在跑 run 占用 6000 栈阻塞，
 负责人 2026-10-17 拍板「咱们不是有docker嘛」→ 本封装落地 docker 化隔离）。
 
 与 parallel_stack.py 的关系：
-  - parallel_stack.py = 宿主进程 UI 栈（vite + uvicorn），适用于单 run 独占 6000
-    段的浏览器实测；不提供多栈并行隔离（共享库/端口段均写死）。
+  - parallel_stack.py（已迁 tests/support/parallel_stack.py）= 宿主进程栈（vite + uvicorn），
+    原 UI 套件专用，旧 UI 退役后仅供 smoke_gate 兼容；不提供多栈并行隔离（共享库/端口段均写死）。
   - 本封装 = docker 容器化隔离栈，每栈一个独立 compose project：
       · 独立 postgres 容器 + 独立数据卷（docker volume 库隔离，零共享踩踏）；
       · 独立端口段（HTTP/gRPC/infra 整体偏移，与一切现役栈不重叠）；
@@ -19,8 +19,8 @@ intelligent_audio_test_test（SHIFT 写死、DATABASE_URL 指向共享宿主 Pos
       · DATABASE_URL 指向本栈 postgres 内的 intelligent_audio_test_test
         （POSTGRES_DB 覆盖，base compose 参数化），验收 gate 口径
         （/health database==隔离库名）原样满足。
-  - 适用范围：API 级验收/冒烟（登录→任务→用例→报告）与数据隔离验证；浏览器 UI
-    实测仍用 parallel_stack.py（容器形态 device_service 无法触达宿主 USB 实机，
+  - 适用范围：API 级验收/冒烟（登录→任务→用例→报告）、数据隔离验证与
+    tests/e2e/playwright 浏览器 UI 验收（容器形态 device_service 无法触达宿主 USB 实机，
     真机 E2E 段保留宿主栈例外）。
 
 运行纪律（INT-459 复用）：测完必 stop（down），起栈前探测端口段（本封装自动

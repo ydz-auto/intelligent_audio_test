@@ -19,7 +19,7 @@
 
     python tests/perf/canary_readonly.py \
         --frontend http://127.0.0.1:10880 --api http://127.0.0.1:7800 \
-        --report tests/ui/artifacts/qa_perf/canary.json
+        --report tests/artifacts/qa_perf/canary.json
 
 说明：真实生产金丝雀需要**生产地址与书面授权**（脚本默认拒绝非本机目标，
 需显式 --allow-remote 或 SEC_ALLOW_NON_LOCAL_HOST 才放宽 host，且目标 /health 仍须为

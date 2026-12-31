@@ -5,7 +5,7 @@
 
 | 脚本 | 用途 | 备注 |
 | --- | --- | --- |
-| `readonly_load.py` | 只读接口基线负载（20 并发 × 每接口 200 请求）与突发/恢复（定时并发 15s） | `baseline` / `burst` 两模式；`--strict` 未达门槛非 0 退出；结果 JSON 经 `--report` 输出到 `tests/ui/artifacts/qa_perf/` |
+| `readonly_load.py` | 只读接口基线负载（20 并发 × 每接口 200 请求）与突发/恢复（定时并发 15s） | `baseline` / `burst` 两模式；`--strict` 未达门槛非 0 退出；结果 JSON 经 `--report` 输出到 `tests/artifacts/qa_perf/` |
 | `microbench_auth.py` | 热点纯函数微基准：JWT HS256 签发/校验、bcrypt 校验、RSA-OAEP 解密、PEM 加载、200 条列表 JSON 序列化 | 纯 CPU，不连业务接口；仍先过隔离门禁（`--api` 或 `QA_PERF_API_BASE` 指向的栈需为隔离库） |
 | `canary_readonly.py` | 第 7 层发版后只读金丝雀（本地替身）：`/health`、关键页面可达、静态资源缓存/压缩头、安全头现状 | 默认仅回环 + 隔离库；`--allow-remote` 仅放宽 host（数据库仍须隔离库，共享库永不豁免）并写入报告 target 标注；生产金丝雀需生产地址与书面授权 |
 | `logs_load.py`（既有） | 日志域 `/logs`、`/logs/stats` 压测 | 口令需显式 `--password` 或环境变量，脚本内默认账号不适用于当前本地库 |
@@ -76,10 +76,10 @@ export UI_TEST_PASSWORD='<隔离栈账号口令>'
 export QA_PERF_API_BASE=http://127.0.0.1:7800
 
 python tests/perf/readonly_load.py baseline --base "$QA_PERF_API_BASE" --username "$UI_TEST_USERNAME" \
-    --concurrency 20 --requests 200 --report tests/ui/artifacts/qa_perf/iso_load_baseline.json
+    --concurrency 20 --requests 200 --report tests/artifacts/qa_perf/iso_load_baseline.json
 python tests/perf/readonly_load.py burst --base "$QA_PERF_API_BASE" --username "$UI_TEST_USERNAME" \
     --concurrency 60 --duration 15 --recovery-concurrency 20 --recovery-requests 60 \
-    --report tests/ui/artifacts/qa_perf/iso_load_burst.json
+    --report tests/artifacts/qa_perf/iso_load_burst.json
 
 python tests/perf/microbench_auth.py --api "$QA_PERF_API_BASE" --iterations 200
 python tests/perf/canary_readonly.py --frontend http://127.0.0.1:10880 --api "$QA_PERF_API_BASE"
@@ -114,7 +114,7 @@ python tests/perf/canary_readonly.py --frontend http://localhost:15173 --api htt
 
 - 账号：本地栈 `AUTH_MODE=dev`，当前库可用账号为 `admin`（admin 角色）；口令仅经环境变量/CLI
   传入，不写入脚本、报告、截图或日志。
-- 压测只针对只读 GET 接口，规模适中；产物统一落 `tests/ui/artifacts/qa_perf/`（已 gitignore）。
+- 压测只针对只读 GET 接口，规模适中；产物统一落 `tests/artifacts/qa_perf/`（已 gitignore）。
 - 真实生产金丝雀需要生产地址与书面授权；`canary_readonly.py` 默认 fail-closed，需显式
   `--allow-remote`（仅放宽 host）或设置 `SEC_ALLOW_NON_LOCAL_HOST`，目标仍必须是隔离测试库
   （共享业务库永不豁免），并在输出/报告 target 标注风险。

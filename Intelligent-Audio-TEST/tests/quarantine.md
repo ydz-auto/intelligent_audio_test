@@ -26,6 +26,6 @@
 
 ## 已知非隔离项（不要误登记）
 
-- `tests/api` / `tests/ui`：默认 `RUN_LIVE_STACK` 门控 skip（非用例腐败，属实机用例分层）。
+- `tests/api`：默认 `RUN_LIVE_STACK` 门控 skip（非用例腐败，属实机用例分层）；旧 `tests/ui` 已退役删除。
 - Windows 本机 PG collation 导致的 real-PG 用例 setup error：环境问题，Linux CI 上复验。
 - `tests/unit/agent/test_int1150_mcp_skill.py` 3 条 401 断言：`AUTH_MODE=off` 下的既有环境差异，非回归。

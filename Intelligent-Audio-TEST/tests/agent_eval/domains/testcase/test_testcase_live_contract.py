@@ -26,7 +26,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(scope='module')
 def client():
-    from tests.ui.utils.api_client import ApiClient
+    from tests.support.api_client import ApiClient
 
     api = ApiClient(os.environ.get('AGENT_EVAL_BASE', 'http://127.0.0.1:15000'))
     api.login(os.environ.get('AGENT_EVAL_USER', 'dev_user'),

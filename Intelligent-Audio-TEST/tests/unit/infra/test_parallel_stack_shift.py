@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""tests/ui/utils/parallel_stack.py 端口段偏移（INT-581）单元测试。
+"""tests/support/parallel_stack.py 端口段偏移（INT-581）单元测试。
 
 并发 run（如 INT-569 前端回归日巡与功能卡验收同时实测）争用同一端口段时，
 库存脚本 SHIFT 硬编码 +1000 无法换段。本测试验证新增的端口偏移参数：
@@ -19,7 +19,11 @@ import sys
 
 import pytest
 
-from tests.ui.utils import parallel_stack as ps
+# 单文件直跑时 BaseConfig 导入需假凭据（同 tests/unit/infra/test_live_stack_gates.py）
+os.environ.setdefault('OSS_ACCESS_KEY', 'test')
+os.environ.setdefault('OSS_SECRET_KEY', 'test')
+
+from tests.support import parallel_stack as ps
 
 
 @pytest.fixture(autouse=True)
@@ -85,18 +89,18 @@ class TestFrontendDerivation:
 class TestPidLogDirPerShift:
     def test_default_segment_paths(self):
         ps.configure(1000)
-        assert ps.PID_FILE.endswith(os.path.join('tests', 'ui', '_ui_stack.pid'))
+        assert ps.PID_FILE.endswith(os.path.join('tests', 'support', '_ui_stack.pid'))
         assert ps.LOG_DIR.endswith(os.path.join('logs', 'ui_stack'))
 
     def test_shifted_segment_paths(self):
         ps.configure(2000)
-        assert ps.PID_FILE.endswith(os.path.join('tests', 'ui', '_ui_stack2000.pid'))
+        assert ps.PID_FILE.endswith(os.path.join('tests', 'support', '_ui_stack2000.pid'))
         assert ps.LOG_DIR.endswith(os.path.join('logs', 'ui_stack', 'shift2000'))
 
     def test_back_to_default_restores_paths(self):
         ps.configure(2000)
         ps.configure(1000)
-        assert ps.PID_FILE.endswith(os.path.join('tests', 'ui', '_ui_stack.pid'))
+        assert ps.PID_FILE.endswith(os.path.join('tests', 'support', '_ui_stack.pid'))
         assert ps.LOG_DIR.endswith(os.path.join('logs', 'ui_stack'))
 
 
@@ -161,7 +165,7 @@ class TestPidCfg:
 class TestCliWiring:
     def test_status_shift_probes_correct_segment(self):
         """CLI --shift 经 argparse → configure → required_ports() 贯通。"""
-        script = os.path.join('tests', 'ui', 'utils', 'parallel_stack.py')
+        script = os.path.join('tests', 'support', 'parallel_stack.py')
         r = subprocess.run(
             [sys.executable, script, 'status', '--shift', '3456'],
             cwd=ps.PROJECT_ROOT, capture_output=True, text=True, timeout=30)

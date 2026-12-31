@@ -4,6 +4,42 @@
 的假失败反复消耗逐轮人工归因（int152 / int146 / int145 / int107 / int68 /
 int120 族），本规范固化其根因结论与收敛手段。
 
+## UI 验收入口（旧 tests/ui 已退役）
+
+旧 `tests/ui/`（Selenium + 旧 Vue 页面对象 / probe / smoke / run_gate 套件）已退役删除。
+其中仍被其它套件复用的共享工具已迁至 `tests/support/`：
+
+| 模块 | 用途 | 现调用方 |
+|---|---|---|
+| `tests/support/api_client.py` | RSA-OAEP 登录 + 测试数据自建自清 REST 客户端 | `tests/perf/*`、`tests/verify/*`、`tests/agent_eval/domains/*`、`scripts/smoke_gate.py` |
+| `tests/support/bootstrap.py` | 隔离库 RBAC 种子 + admin 自举 | `scripts/smoke_gate.py` |
+| `tests/support/parallel_stack.py` | 并行隔离栈启动器（端口 +1000，隔离库 `intelligent_audio_test_test`） | `scripts/smoke_gate.py`、`tests/unit/infra/test_parallel_stack_shift.py` |
+
+**现役 UI 验收入口 = `tests/e2e/playwright/`**（真实浏览器 Playwright 套件，React 前端）：
+
+```bash
+# 1) 起隔离栈（回环地址 + 隔离测试库 intelligent_audio_test_test；compose project 名只用 [a-z0-9-]）
+python docker/run_stack_iso.py up --name qa-e2e-iso --offset 2600 --auth-mode dev
+
+# 2) 显式开启 E2E 并指向隔离栈（凭据走环境变量，不落盘）
+export E2E_ENABLE=1
+export E2E_BASE_URL=http://127.0.0.1:10680
+export E2E_API_URL=http://127.0.0.1:7600
+export E2E_USERNAME=admin
+export E2E_PASSWORD='<隔离栈 dev 种子口令>'
+python -m pytest tests/e2e/playwright -q
+
+# 3) 清理隔离栈（含数据卷）
+python docker/run_stack_iso.py down --name qa-e2e-iso -v --yes
+```
+
+- 默认被 `pytest tests` 全量回归 skip，需 `E2E_ENABLE=1` 显式开启；会话启动即执行「回环 host +
+  隔离库」硬门禁（共享业务库永不豁免），不满足直接 exit 2 不跑任何用例。
+- 套件覆盖、门禁口径与环境变量表见 [`e2e/playwright/README.md`](e2e/playwright/README.md)；
+  性能/无障碍/故障注入只读探针见 [`e2e/README.md`](e2e/README.md) 与 [`perf/README.md`](perf/README.md)。
+- 旧 `tests/ui/` 的历史验收/设计记录保留在 `doc/验收/*`、`doc/矩阵测试/*` 与 `docs/oauth.md`
+  历史章节中，仅作留档，不再维护。
+
 ## 回归口径
 
 ```

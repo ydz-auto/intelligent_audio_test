@@ -2,7 +2,7 @@
 """React 前端（localhost:15173）CWV / 内存 / 无障碍与 UX 实测（§5、§7C，只读）。
 
 只读语义：仅登录与页面浏览/筛选，不提交任何写请求、不写库；不改生产代码。
-artifacts 输出到 tests/ui/artifacts/qa_perf/（.gitignore 已忽略）。
+artifacts 输出到 tests/artifacts/qa_perf/（.gitignore 已忽略）。
 
 硬门禁（默认 fail-closed，口径同 tests/security/stack_guard.py 新口径）：--base host 默认
 仅限回环地址（localhost / localhost.localdomain / 127.0.0.0/8 / ::1）且
@@ -34,7 +34,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 from stack_guard import assert_isolated_stack  # noqa: E402
 
-ART = os.path.join(PROJECT_ROOT, 'tests', 'ui', 'artifacts', 'qa_perf')
+ART = os.path.join(PROJECT_ROOT, 'tests', 'artifacts', 'qa_perf')
 
 ROUTES = [
     '/dashboard', '/tasks', '/testcases', '/audio-import', '/devices',

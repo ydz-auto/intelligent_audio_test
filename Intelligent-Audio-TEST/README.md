@@ -276,6 +276,23 @@ Intelligent-Audio-TEST/
 └── doc/                    # 功能设计文档（按模块分目录）
 ```
 
+## UI 验收
+
+旧 `tests/ui/`（Selenium + 旧 Vue 套件）已退役删除；UI 验收入口为
+[`tests/e2e/playwright/`](tests/e2e/playwright/README.md)（React 前端真实浏览器 E2E）：
+
+```bash
+python docker/run_stack_iso.py up --name qa-e2e-iso --offset 2600 --auth-mode dev
+E2E_ENABLE=1 E2E_BASE_URL=http://127.0.0.1:10680 E2E_API_URL=http://127.0.0.1:7600 \
+  E2E_USERNAME=admin E2E_PASSWORD='<隔离栈 dev 种子口令>' \
+  python -m pytest tests/e2e/playwright -q
+python docker/run_stack_iso.py down --name qa-e2e-iso -v --yes
+```
+
+默认被 `pytest tests` 全量回归 skip，需 `E2E_ENABLE=1` 显式开启；只允许回环地址 +
+隔离测试库（`intelligent_audio_test_test`）硬门禁。运行说明与套件索引见
+[`tests/README.md`](tests/README.md)「UI 验收入口」节与 [`tests/e2e/playwright/README.md`](tests/e2e/playwright/README.md)。
+
 ## CI
 
 GitHub Actions 工作流见仓库根 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（push 到 `V10.11.2` / `main` 及 PR 触发）：

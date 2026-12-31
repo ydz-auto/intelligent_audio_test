@@ -202,10 +202,8 @@ Intelligent-Audio-TEST/exports/
 TEMP/
 Intelligent-Audio-TEST/TEMP/
 
-# UI 测试取证产物（selenium 截图/证据）
-Intelligent-Audio-TEST/tests/ui/artifacts/
-Intelligent-Audio-TEST/tests/ui/_ui_stack.pid
-Intelligent-Audio-TEST/tests/ui/_pg_start.cmd
+# 测试取证产物（旧 tests/ui 已退役；性能/韧性探针产物落 tests/artifacts）
+Intelligent-Audio-TEST/tests/artifacts/
 
 # 进程 PID / 启动残留
 *.pid

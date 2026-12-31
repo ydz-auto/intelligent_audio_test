@@ -5,6 +5,11 @@
 写接口一律拦截在浏览器内：`/api/option/` 的任意非 GET 请求由专门 handler fulfill/挂起，
 其余非 GET 请求由兜底路由 abort 并计数，绝不 continue 到真实后端。
 
+> 旧 `tests/ui/`（Selenium + 旧 Vue 套件）已退役删除；**本目录是唯一 UI 验收入口**：
+> 主入口为 [`playwright/`](playwright/README.md)（`E2E_ENABLE=1 pytest tests/e2e/playwright`
+> + 隔离栈硬门禁），其余脚本为只读性能/故障注入探针。总览与运行命令见
+> [`tests/README.md`](../README.md)「UI 验收入口」节。
+
 ## 套件索引
 
 - `tests/e2e/playwright/`：V10.11.2 真实浏览器 **Playwright E2E 回归套件**（pytest 直接运行，
@@ -19,10 +24,10 @@
 
 | 脚本 | 覆盖 | 产物 |
 | --- | --- | --- |
-| `qa_perf_cwv_ux.py` | 10 条主路由冷加载 LCP/CLS、侧栏 SPA 切换 INP、20 次路由切换 JS heap 采样、对比度（浅/深）、重复 `<main>`/无标签控件/破图/脏文本、移动端横向溢出与 <44px 热区 | `tests/ui/artifacts/qa_perf/cwv_ux.json` + 截图 |
-| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留，断言 1 次写请求且收到 503）、慢提交零重复（断言 1 次写请求）、慢「对比报告」筛选（仅挂起 report_type=comparison 请求，徽章按 `data-slot="report-stats-row"` / `data-slot="report-stats-badge"` 定位，等四枚徽章渲染完成）+ 快速切回「全部报告」（放行旧响应前注入唯一标记报告，断言 href/徽章/主区文本不回写且标记不可见）、第三方/CDN 屏蔽 | `tests/ui/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
+| `qa_perf_cwv_ux.py` | 10 条主路由冷加载 LCP/CLS、侧栏 SPA 切换 INP、20 次路由切换 JS heap 采样、对比度（浅/深）、重复 `<main>`/无标签控件/破图/脏文本、移动端横向溢出与 <44px 热区 | `tests/artifacts/qa_perf/cwv_ux.json` + 截图 |
+| `qa_perf_resilience.py` | 429（列表/状态初始化）、502/503（列表/配置）、503（配置表单未保存保留，断言 1 次写请求且收到 503）、慢提交零重复（断言 1 次写请求）、慢「对比报告」筛选（仅挂起 report_type=comparison 请求，徽章按 `data-slot="report-stats-row"` / `data-slot="report-stats-badge"` 定位，等四枚徽章渲染完成）+ 快速切回「全部报告」（放行旧响应前注入唯一标记报告，断言 href/徽章/主区文本不回写且标记不可见）、第三方/CDN 屏蔽 | `tests/artifacts/qa_perf/resilience.json` + `resilience/*.png` |
 
-`tests/ui/artifacts/` 已在 `.gitignore` 中忽略。截图与 JSON 仅留工作树，不提交。
+`tests/artifacts/` 已在 `.gitignore` 中忽略。截图与 JSON 仅留工作树，不提交。
 
 ## 隔离门禁（硬门禁）
 

@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""UI 专用并行隔离栈（INT-260）：端口整体偏移，隔离库 intelligent_audio_test_test。
+"""并行隔离栈启动器（INT-260，原旧 UI 套件 utils 目录，随旧 UI 套件退役迁入 tests/support）：
+端口整体偏移，隔离库 intelligent_audio_test_test。
 
 背景：共享栈常被其它在途 run 占用（INT-261 UX 走查等），不可重启切换
 --test-db；本启动器以全偏移端口并行起一套栈，DATABASE_URL 直指隔离库，
@@ -20,12 +21,12 @@ shift<shift>），stop/status 需传相同 --shift（status 无参按 PID 文件
   （run_all.py 的 cleanup_occupied_ports 行为在此禁止复刻）；
 - DATABASE_URL 强制指向隔离库，启动后 /health database 字段复核。
 
-用法（建议经 run_gate.py 以 WMI 脱离 agent 进程树启动；start 常驻监督）：
-    python tests/ui/utils/parallel_stack.py start                           # 默认段（网关 6000/前端 6273）
-    python tests/ui/utils/parallel_stack.py start --shift 2000              # 换段（网关 7000/前端 7273）
-    python tests/ui/utils/parallel_stack.py start --shift 5000 --frontend-port 8273  # 显式前端（INT-553 变体）
-    python tests/ui/utils/parallel_stack.py stop --shift 2000               # 停指定段（不带参数停默认段）
-    python tests/ui/utils/parallel_stack.py status                          # 按 PID 文件记录段探测
+用法（建议经 WMI 脱离 agent 进程树启动；start 常驻监督）：
+    python tests/support/parallel_stack.py start                           # 默认段（网关 6000/前端 6273）
+    python tests/support/parallel_stack.py start --shift 2000              # 换段（网关 7000/前端 7273）
+    python tests/support/parallel_stack.py start --shift 5000 --frontend-port 8273  # 显式前端（INT-553 变体）
+    python tests/support/parallel_stack.py stop --shift 2000               # 停指定段（不带参数停默认段）
+    python tests/support/parallel_stack.py status                          # 按 PID 文件记录段探测
     # 等价环境变量：UI_STACK_SHIFT / UI_STACK_FRONTEND_PORT（CLI 参数优先级更高）
 """
 import argparse
@@ -36,7 +37,7 @@ import sys
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_ROOT)
 
 from dotenv import load_dotenv  # noqa: E402
@@ -67,7 +68,7 @@ DB_NAME = os.environ.get('UI_STACK_DATABASE_NAME', ISOLATED_TEST_DB_NAME)
 GATEWAY_HTTP = 5000 + SHIFT
 FRONTEND_PORT = int(os.environ.get('UI_STACK_FRONTEND_PORT', str(GATEWAY_HTTP + 273)))
 
-PID_FILE = os.path.join(BASE_DIR, 'tests', 'ui', f'_ui_stack{_suffix}.pid')
+PID_FILE = os.path.join(BASE_DIR, 'tests', 'support', f'_ui_stack{_suffix}.pid')
 LOG_DIR = os.path.join(BASE_DIR, 'logs', f'ui_stack{_suffix}')
 
 
@@ -98,10 +99,10 @@ def configure(shift: int | None = None, frontend_port: int | None = None) -> Non
     GATEWAY_HTTP = 5000 + SHIFT
     FRONTEND_PORT = fe if fe else 5273 + SHIFT
     if SHIFT == 1000:
-        PID_FILE = os.path.join(BASE_DIR, 'tests', 'ui', '_ui_stack.pid')
+        PID_FILE = os.path.join(BASE_DIR, 'tests', 'support', '_ui_stack.pid')
         LOG_DIR = os.path.join(BASE_DIR, 'logs', 'ui_stack')
     else:
-        PID_FILE = os.path.join(BASE_DIR, 'tests', 'ui', f'_ui_stack{SHIFT}.pid')
+        PID_FILE = os.path.join(BASE_DIR, 'tests', 'support', f'_ui_stack{SHIFT}.pid')
         LOG_DIR = os.path.join(BASE_DIR, 'logs', 'ui_stack', f'shift{SHIFT}')
 
 
@@ -252,7 +253,7 @@ def _ensure_postgres():
     if _port_busy('127.0.0.1', 5432):
         return
     print('[UI-STACK] Postgres 5432 未监听，经 WMI 脱离进程树拉起...', flush=True)
-    payload = os.path.join(BASE_DIR, 'tests', 'ui', '_pg_start.cmd')
+    payload = os.path.join(BASE_DIR, 'tests', 'support', '_pg_start.cmd')
     ps = (
         "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{"
         f"CommandLine = 'cmd.exe /c \"{payload}\"';"
@@ -318,7 +319,7 @@ def start():
     try:
         wait_ready()
         stop_hint = '' if SHIFT == 1000 else f' --shift {SHIFT}'
-        print(f'[UI-STACK] 监督中（stop: python tests/ui/utils/parallel_stack.py stop{stop_hint}）', flush=True)
+        print(f'[UI-STACK] 监督中（stop: python tests/support/parallel_stack.py stop{stop_hint}）', flush=True)
         while True:
             time.sleep(3)
             for name, p in procs:
@@ -433,7 +434,7 @@ def pid_status() -> str:
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
-        description='UI 专用并行隔离栈（默认端口+1000：网关 6000/前端 6273，隔离库）；'
+        description='并行隔离栈（原旧 UI 套件专用，已迁 tests/support；默认端口+1000：网关 6000/前端 6273，隔离库）；'
                     '并发 run 经 --shift 显式换段避免端口争用')
     parser.add_argument('action', choices=['start', 'stop', 'status'])
     parser.add_argument('--shift', type=int, default=None,
@@ -454,7 +455,7 @@ if __name__ == '__main__':
     elif args.action == 'stop' and args.shift is None:
         # 无参 stop：默认段 PID 不存在时，若只剩一个偏移段则自动对准；多个则报错
         import glob as _glob
-        candidates = _glob.glob(os.path.join(BASE_DIR, 'tests', 'ui', '_ui_stack*.pid'))
+        candidates = _glob.glob(os.path.join(BASE_DIR, 'tests', 'support', '_ui_stack*.pid'))
         if len(candidates) == 1:
             cfg = _read_pid_cfg(candidates[0])
             if cfg.get('shift') is not None:

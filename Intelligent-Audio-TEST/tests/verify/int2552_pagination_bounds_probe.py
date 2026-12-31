@@ -81,7 +81,7 @@ def main():
         RunCredentialRegistry, SharedToolRegistryBridge,
     )
     from shared.agent_tools import pagination
-    from tests.ui.utils.api_client import ApiClient
+    from tests.support.api_client import ApiClient
 
     client = ApiClient(args.base)
     client.login(args.user, args.password)

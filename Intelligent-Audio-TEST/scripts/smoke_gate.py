@@ -9,7 +9,7 @@ INT-95 附加条款移交：主链实机验收（7/7 步）通过后，把其精
 1. **目标栈 = 并行隔离栈（:6000，库 intelligent_audio_test_test）**，不是 :5000
    共享业务栈——本门禁含写操作（建用例/建任务/执行），写共享库即触碰 INT-246
    红线。:6000 栈跑的是磁盘检出代码（即待推送批次），与门禁语义一致；
-   栈未起时经 tests/ui/utils/parallel_stack.py 自动拉起（WMI 脱离进程树），
+   栈未起时经 tests/support/parallel_stack.py 自动拉起（WMI 脱离进程树），
    已起时直接复用（database 字段核验隔离库，拒绝误连共享库栈）。
 2. **裁判兜底 = INT-182 收编替身**（mock_services/mock_eval_server_judge.py，
    :5097）：维度种子以 EVAL_SERVER_URL=http://127.0.0.1:5097 播种，评估出分
@@ -31,7 +31,7 @@ INT-95 附加条款移交：主链实机验收（7/7 步）通过后，把其精
    - S3 dry 执行：创建 mock 适配器（MockDialogAdapter，零外部依赖）API 配置 →
      建 api 任务并关联用例 → start → 轮询终态 → 断言执行+评估双 completed。
    - S4 报告：POST /reports/generate-task → 轮询 completed → 断言 summary。
-5. 前置引导幂等：RBAC 种子（tests/ui/utils/bootstrap.py 口径）+ admin 自举 +
+5. 前置引导幂等：RBAC 种子（tests/support/bootstrap.py 口径）+ admin 自举 +
    voice_llm/turn_eval 维度种子（scripts/migrations seed 脚本，DATABASE_URI
    指向隔离库，幂等原地更新）——隔离库被 reset_test_db.py 清空后本门禁仍可
    一键自愈重建。
@@ -71,7 +71,7 @@ from cryptography.hazmat.primitives.asymmetric import padding  # noqa: E402
 
 from shared.constants.database import ISOLATED_TEST_DB_NAME, SHARED_BUSINESS_DB_NAME  # noqa: E402
 
-# ── 端口口径（tests/ui/utils/parallel_stack.py 的 +1000 偏移表）──────────
+# ── 端口口径（tests/support/parallel_stack.py 的 +1000 偏移表）──────────
 GATEWAY = 'http://127.0.0.1:6000'
 API_BASE = f'{GATEWAY}/api/v1'
 GATEWAY_HTTP = 6000
@@ -152,13 +152,13 @@ def ensure_stack() -> dict:
         if db == SHARED_BUSINESS_DB_NAME:
             raise GateFail(
                 f':{GATEWAY_HTTP} 是共享业务库栈（database={db}），本门禁含写操作，'
-                f'拒绝执行（INT-246 红线）。请以 python tests/ui/utils/parallel_stack.py '
+                f'拒绝执行（INT-246 红线）。请以 python tests/support/parallel_stack.py '
                 f'start 另起并行隔离栈，或先排查端口占用。')
         if db != ISOLATED_TEST_DB_NAME:
             raise GateFail(f':{GATEWAY_HTTP} /health database={db!r} 非隔离库，拒绝误连。')
         print(f'[前置] 复用并行隔离栈 :{GATEWAY_HTTP}（database={db}）')
         return body
-    launcher = os.path.join(PROJECT_ROOT, 'tests', 'ui', 'utils', 'parallel_stack.py')
+    launcher = os.path.join(PROJECT_ROOT, 'tests', 'support', 'parallel_stack.py')
     print(f'[前置] 并行隔离栈未起，WMI 脱离进程树启动（首次约 1-2 分钟）...')
     ps = (
         "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{"
@@ -176,7 +176,7 @@ def ensure_stack() -> dict:
             return body
         time.sleep(3)
     raise GateFail(f'隔离栈 180s 未就绪（详见 logs/ui_stack/ui_stack.log）。'
-                   f'手动检查: python tests/ui/utils/parallel_stack.py status')
+                   f'手动检查: python tests/support/parallel_stack.py status')
 
 
 # ── 前置 0b：裁判替身 :5097（复用常驻或自起自收）────────────────────
@@ -240,7 +240,7 @@ def _run_seed(script_rel: str, url: str, args=()) -> None:
 
 def bootstrap_db(url: str) -> None:
     """统一配置种子（RBAC / 算法 / 维度 / 参数 / 设备）+ admin 自举（全部幂等）。"""
-    from tests.ui.utils import bootstrap  # 复用 INT-260 口径（含 rbac 段播放）
+    from tests.support import bootstrap  # 复用 INT-260 口径（含 rbac 段播放）
     if not bootstrap.roles_seeded(url):
         bootstrap.seed_rbac(url)
         print('[前置] RBAC 种子完成')
@@ -267,7 +267,7 @@ def bootstrap_db(url: str) -> None:
         print(f'[前置] {fixed} 个维度端点归位 → {judge_url}')
 
     # admin 账号（空库首注册即 admin 角色；已存在则直接复用）
-    from tests.ui.utils.api_client import ApiClient
+    from tests.support.api_client import ApiClient
     api = ApiClient(GATEWAY)
     try:
         api.login('admin', 'admin123')

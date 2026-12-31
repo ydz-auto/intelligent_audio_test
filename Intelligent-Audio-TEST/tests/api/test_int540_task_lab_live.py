@@ -42,7 +42,7 @@ def _make_lab(api, code):
 def _make_case(api, case_id, lab_id=None):
     """经用例 CRUD 建用例；lab_id 写进 config JSONB（专属/通用）。
 
-    后端强制 group_id/group（创建时缺少直接 400，见 tests/ui/utils/api_client.py
+    后端强制 group_id/group（创建时缺少直接 400，见 tests/support/api_client.py
     create_testcase 同口径），此处补默认分组。
     """
     config = {'rounds': []}

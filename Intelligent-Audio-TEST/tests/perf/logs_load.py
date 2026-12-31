@@ -9,7 +9,7 @@
         --concurrency 10,40 --requests 200
 
 只发 GET（/logs、/logs/stats），不写库；账号需具备 log:read 权限。
-登录口径与 tests/ui/utils/api_client.py 一致（RSA-OAEP/SHA-256 加密）。
+登录口径与 tests/support/api_client.py 一致（RSA-OAEP/SHA-256 加密）。
 """
 import argparse
 import json
@@ -23,7 +23,7 @@ import httpx
 
 sys.path.insert(0, __file__.rsplit('tests', 1)[0])
 
-from tests.ui.utils.api_client import ApiClient  # noqa: E402
+from tests.support.api_client import ApiClient  # noqa: E402
 
 _CLIENT = dict(timeout=60, trust_env=False)
 

@@ -63,7 +63,7 @@ def main():
     from agent_service.infrastructure.tools.registry_bridge import (
         RunCredentialRegistry, SharedToolRegistryBridge,
     )
-    from tests.ui.utils.api_client import ApiClient
+    from tests.support.api_client import ApiClient
 
     client = ApiClient(args.base)
     client.login(args.user, args.password)

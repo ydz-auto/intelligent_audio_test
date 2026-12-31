@@ -24,7 +24,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 sys.path.insert(0, PROJECT_ROOT)
 
-from tests.ui.utils.api_client import ApiClient  # noqa: E402
+from tests.support.api_client import ApiClient  # noqa: E402
 
 from agent_service.application.tool_gateway import (  # noqa: E402
     INVALID_ARGUMENTS, PERMISSION_DENIED, SharedToolGateway,

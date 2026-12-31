@@ -7,18 +7,18 @@
 GET /health 的 database == intelligent_audio_test_test；共享业务库永不豁免
 （SEC_ALLOW_SHARED_STACK 已废止、不再读取）；仅 SEC_ALLOW_NON_LOCAL_HOST（1/true/yes/on）
 可放宽 host 校验且仅放宽 host（数据库隔离校验仍生效，告警）。
-登录口径与 tests/ui/utils/api_client.py 一致。
+登录口径与 tests/support/api_client.py 一致。
 
 用法（先起隔离栈 python docker/run_stack_iso.py up --name qa-perf-iso --offset 2800 --auth-mode dev）::
 
     export UI_TEST_PASSWORD='<隔离栈账号口令>'
     python tests/perf/readonly_load.py baseline \
         --base http://127.0.0.1:7800 --username admin \
-        --concurrency 20 --requests 200 --report tests/ui/artifacts/qa_perf/iso_load_baseline.json
+        --concurrency 20 --requests 200 --report tests/artifacts/qa_perf/iso_load_baseline.json
 
     python tests/perf/readonly_load.py burst \
         --base http://127.0.0.1:7800 --username admin \
-        --concurrency 60 --duration 15 --report tests/ui/artifacts/qa_perf/iso_load_burst.json
+        --concurrency 60 --duration 15 --report tests/artifacts/qa_perf/iso_load_burst.json
 
 账号默认取环境变量 UI_TEST_USERNAME / UI_TEST_PASSWORD（默认用户名 admin）；
 口令不落盘：经环境变量 UI_TEST_PASSWORD 或 --password 传入。
@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from stack_guard import assert_isolated_stack  # noqa: E402
 
-from tests.ui.utils.api_client import ApiClient  # noqa: E402
+from tests.support.api_client import ApiClient  # noqa: E402
 
 _CLIENT = dict(timeout=15, trust_env=False)
 
