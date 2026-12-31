@@ -2,9 +2,9 @@
 """INT-674 站点配置端点单测
 
 覆盖：
-1. 服务层（HomeService.get_site_config）：system_name/logo/support_email 取
+1. 服务层（HomeService.get_site_config）：system_name/logo/support_email/site_notice 取
    系统选项 KV（默认基线 ∪ 库内覆盖，显式空值覆盖默认）、version 取平台
-   版本常量（只读，不可配）
+   版本常量（只读，不可配）；公开端点只暴露白名单键，不透传其它 KV
 2. 路由层（GET /api/v1/home/site）：200 信封、snake_case 字段契约
 3. 权限（PUBLIC_PATHS）：prod（JWT 强制）态未登录 200 不 401；非白名单
    对照路径仍 401；已登录含权限亦可访问
@@ -120,30 +120,48 @@ class TestHomeServiceSiteConfig:
         assert result['success'] is True
         data = result['data']
         # wire 字段必须 snake_case（前端 infra 唯一转换层转 camelCase）
-        assert set(data) == {'system_name', 'version', 'logo', 'support_email'}
+        assert set(data) == {'system_name', 'version', 'logo', 'support_email', 'site_notice'}
         assert data['system_name'] == '智能语音测试平台'
         assert data['version'] == BaseConfig.PLATFORM_VERSION
         assert data['logo'] == ''
         assert data['support_email'] == ''
+        # 未配置公告时默认空字符串
+        assert data['site_notice'] == ''
 
     def test_upsert_reflects_in_site_config(self, sqlite_db):
         SystemOptionService.upsert('site.name', '自定义平台')
         SystemOptionService.upsert('site.support_email', 'support@example.com')
         SystemOptionService.upsert('site.logo', '/assets/logo.png')
+        SystemOptionService.upsert('site.notice', '系统维护通知：今晚 22:00 升级')
         result, _ = HomeService.get_site_config()
         data = result['data']
         assert data['system_name'] == '自定义平台'
         assert data['support_email'] == 'support@example.com'
         assert data['logo'] == '/assets/logo.png'
+        assert data['site_notice'] == '系统维护通知：今晚 22:00 升级'
         # version 不可配：库内无 version 键，仍取平台常量
         assert data['version'] == BaseConfig.PLATFORM_VERSION
 
     def test_explicit_empty_overrides_default(self, sqlite_db):
         SystemOptionService.upsert('site.name', '')
         SystemOptionService.upsert('site.support_email', '')
+        SystemOptionService.upsert('site.notice', '')
         result, _ = HomeService.get_site_config()
         assert result['data']['system_name'] == ''
         assert result['data']['support_email'] == ''
+        assert result['data']['site_notice'] == ''
+
+    def test_only_whitelisted_keys_exposed(self, sqlite_db):
+        """其它 system_options KV 不得透传到公开端点。"""
+        SystemOptionService.upsert('site.notice', '公告')
+        SystemOptionService.upsert('auth.invite_code', 'SECRET-CODE')
+        SystemOptionService.upsert('site.footer', '内部页脚')
+        result, _ = HomeService.get_site_config()
+        data = result['data']
+        assert set(data) == {'system_name', 'version', 'logo', 'support_email', 'site_notice'}
+        assert data['site_notice'] == '公告'
+        assert 'SECRET-CODE' not in str(data)
+        assert '内部页脚' not in str(data)
 
 
 # ==================== 路由层 ====================
@@ -157,19 +175,22 @@ class TestSiteConfigRoute:
         assert body['success'] is True
         assert body['code'] == 0
         data = body['data']
-        assert set(data) == {'system_name', 'version', 'logo', 'support_email'}
+        assert set(data) == {'system_name', 'version', 'logo', 'support_email', 'site_notice'}
         assert data['system_name'] == '智能语音测试平台'
         assert data['version'] == BaseConfig.PLATFORM_VERSION
         assert data['support_email'] == ''
+        assert data['site_notice'] == ''
 
     def test_put_then_get_reflects_upsert(self, client, sqlite_db):
         SystemOptionService.upsert('site.name', '新平台')
         SystemOptionService.upsert('site.support_email', 'ops@example.com')
+        SystemOptionService.upsert('site.notice', '站点公告内容')
         resp = client.get('/api/v1/home/site')
         assert resp.status_code == 200
         data = resp.json()['data']
         assert data['system_name'] == '新平台'
         assert data['support_email'] == 'ops@example.com'
+        assert data['site_notice'] == '站点公告内容'
 
     def test_logged_in_with_permission_accessible(self, client, sqlite_db):
         """已登录含权限亦可访问（假认证 permissions=['*']）。"""
