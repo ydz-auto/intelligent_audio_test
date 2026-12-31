@@ -109,6 +109,7 @@ export function AppHeader({
               silencedTasks={notifications.silencedTasks}
               onSilenceTask={notifications.silenceTask}
               onUnsilenceTask={notifications.unsilenceTask}
+              onClearSilencedTasks={notifications.clearSilencedTasks}
               onClearToasts={notifications.clearAllToasts}
             />
           )}

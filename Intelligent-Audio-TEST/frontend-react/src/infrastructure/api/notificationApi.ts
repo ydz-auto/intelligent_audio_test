@@ -225,12 +225,17 @@ export async function resolveNotificationNames(
       resolved = { ...resolved, title: name }
     }
   }
-  // 任务日志通知：正文前缀写明「哪个任务 / 哪个用例」（前缀幂等，重复解析不叠加）
+  // 任务日志通知：正文前缀写明「哪个任务 / 哪个用例」（前缀幂等，重复解析不叠加）；
+  // 同时保留 rawContent 原文供右下角 toast 摘要使用（标题已含任务名，不再重复前缀）
   if (item.taskId && item.kind === 'error' && options?.task !== false) {
     const name = await resolveTaskName(item.taskId)
     const caseLabel = item.testCaseId ? ` · 用例：${item.testCaseId}` : ''
     const prefix = `任务：${name}${caseLabel} — `
-    resolved = { ...resolved, taskName: name }
+    resolved = {
+      ...resolved,
+      taskName: name,
+      rawContent: item.rawContent ?? item.content,
+    }
     if (!item.content.startsWith(prefix)) {
       resolved = { ...resolved, content: `${prefix}${item.content}` }
     }

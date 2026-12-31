@@ -60,7 +60,9 @@ type NotificationPopoverProps = {
   silencedTasks?: SilencedTask[]
   onSilenceTask?: (taskId: string, label?: string) => void
   onUnsilenceTask?: (taskId: string) => void
-  /** 一键清除当前所有右下角 toast */
+  /** 清空全部已静默任务（恢复所有任务通知弹出） */
+  onClearSilencedTasks?: () => void
+  /** 一键清除当前通知层右下角 toast（不影响其他非通知 toast） */
   onClearToasts?: () => void
 }
 
@@ -126,6 +128,7 @@ export function NotificationPopover({
   silencedTasks = [],
   onSilenceTask,
   onUnsilenceTask,
+  onClearSilencedTasks,
   onClearToasts,
 }: NotificationPopoverProps) {
   const items = activeTab === 'notice' ? notice : announcements
@@ -207,9 +210,21 @@ export function NotificationPopover({
             aria-label='已静默任务'
             className='bg-muted/50 flex max-h-28 flex-col gap-1 overflow-y-auto rounded-md p-2'
           >
-            <p className='text-muted-foreground text-[11px]'>
-              已静默 {silencedTasks.length} 个任务的通知（仅记录，不弹出）
-            </p>
+            <div className='flex items-center justify-between gap-2'>
+              <p className='text-muted-foreground text-[11px]'>
+                已静默 {silencedTasks.length} 个任务的通知（仅记录，不弹出）
+              </p>
+              {onClearSilencedTasks ? (
+                <Button
+                  variant='ghost'
+                  size='xs'
+                  className='h-6 shrink-0 px-1.5 text-[11px]'
+                  onClick={() => onClearSilencedTasks()}
+                >
+                  全部恢复
+                </Button>
+              ) : null}
+            </div>
             {silencedTasks.map((task) => (
               <div
                 key={task.taskId}

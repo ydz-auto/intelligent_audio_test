@@ -24,11 +24,13 @@ import type {
   AppNotification,
   NotificationToastLevel,
 } from '@/domain/models/notification'
+import { useAuthStore } from '@/infrastructure/stores/auth-store'
 import { useNotificationPreferenceStore } from '@/infrastructure/stores/notification-preference-store'
 import {
   NOTIFICATION_MAX_AGGREGATED_MESSAGES,
   NOTIFICATION_PREVIEW_MAX_CHARS,
   NOTIFICATION_TOAST_DURATION,
+  isNotificationToastId,
 } from '@/lib/notification-toast-config'
 
 type ToastGroupMode = 'aggregate' | 'replace'
@@ -69,6 +71,12 @@ function formatTaskLabel(taskLabel: string): string {
   return taskLabel.startsWith('任务 #') ? taskLabel : `任务「${taskLabel}」`
 }
 
+/** 兜底标签「任务 #id」与后续动词/「的通知」之间补空格，避免「任务 #5执行报错」粘连 */
+function formatTaskLabelWithSeparator(taskLabel: string): string {
+  const label = formatTaskLabel(taskLabel)
+  return taskLabel.startsWith('任务 #') ? `${label} ` : label
+}
+
 function resolveGroupKey(item: AppNotification): string {
   return item.toastGroupKey || item.dedupeKey || item.id
 }
@@ -85,7 +93,7 @@ function truncateText(text: string, maxChars: number): string {
 function buildTitle(group: ToastGroup): string {
   if (isTaskLogGroup(group)) {
     const verb = group.level === 'warning' ? '执行警告' : '执行报错'
-    return `${formatTaskLabel(group.taskLabel)}${verb}（共 ${group.count} 条）`
+    return `${formatTaskLabelWithSeparator(group.taskLabel)}${verb}（共 ${group.count} 条）`
   }
   if (group.mode === 'aggregate' && group.count > 1) {
     return `${group.baseTitle}（共 ${group.count} 条）`
@@ -226,7 +234,8 @@ export function pushNotificationToast(item: AppNotification): string | null {
   const key = resolveGroupKey(item)
   const mode: ToastGroupMode = item.toastGroupKey ? 'aggregate' : 'replace'
   const level = resolveLevel(item)
-  const content = item.content || item.title || '新通知'
+  // 正文前缀「任务：X · 用例：Y — 」只给通知中心列表用；toast 标题已含任务名，摘要取原文
+  const content = item.rawContent || item.content || item.title || '新通知'
   const existing = groups.get(key)
 
   if (existing) {
@@ -282,6 +291,23 @@ function dismissGroups(predicate: (group: ToastGroup) => boolean): void {
   }
 }
 
+/**
+ * 仅关闭通知层 toast（`notify:` 前缀：聚合分组、静默/免打扰确认、日志计数），
+ * 不触碰登录失败/保存成功/表单校验等非通知 toast。
+ */
+function dismissNotificationLayerToasts(): void {
+  const ids = new Set<string>()
+  for (const group of groups.values()) ids.add(group.toastId)
+  try {
+    for (const item of toast.getToasts()) {
+      if (isNotificationToastId(item.id)) ids.add(item.id)
+    }
+  } catch {
+    // getToasts 不可用时仍按分组 id 清理
+  }
+  for (const id of ids) toast.dismiss(id)
+}
+
 /** 仅关闭某一任务的聚合通知卡片（静默/取消静默时用） */
 export function dismissTaskNotificationToasts(taskId: string): void {
   dismissGroups((group) => group.taskId === taskId)
@@ -292,12 +318,14 @@ export function silenceTaskNotification(taskId: string, label?: string): void {
   if (!taskId) return
   const preferences = useNotificationPreferenceStore.getState()
   preferences.silenceTask(taskId, label)
-  const display = formatTaskLabel(label?.trim() || `任务 #${taskId}`)
+  const display = formatTaskLabelWithSeparator(
+    label?.trim() || `任务 #${taskId}`
+  )
   dismissTaskNotificationToasts(taskId)
   toast.info(`已静默${display}的通知`, {
     id: `notify:silence:${taskId}`,
     description: '该任务后续的错误与警告只记录到通知中心，不再弹出提示。',
-    duration: 5000,
+    duration: NOTIFICATION_TOAST_DURATION.silenceConfirm,
     closeButton: true,
     action: {
       label: '取消静默',
@@ -344,20 +372,51 @@ export function toggleDndNotifications(): void {
   }
 }
 
-/** 一键清除当前所有 toast（并清空聚合计数状态，后续同组错误从 1 重新开始） */
+/** 一键清除当前通知层 toast（`notify:` 前缀；并清空聚合计数状态，不误清其他 toast） */
 export function clearAllNotificationToasts(): void {
+  dismissNotificationLayerToasts()
   groups.clear()
-  toast.dismiss()
 }
 
 /** 测试用：重置聚合状态与偏好（不触发任何 toast） */
 export function resetNotificationToastManager(): void {
   groups.clear()
+  trackedUserId = resolveCurrentUserId()
   useNotificationPreferenceStore.setState({
     dndEnabled: false,
     silencedTasks: [],
   })
 }
+
+/**
+ * 账号切换/登出清理（订阅 auth-store）：
+ * 清空聚合分组与通知层 toast（只 dismiss `notify:` 前缀，不误伤登录页提示），
+ * 并按新账号重新载入免打扰/静默偏好（登出复位为空，旧账号偏好留在其分键下）。
+ */
+function handleAccountChange(nextUserId: string | null): void {
+  dismissNotificationLayerToasts()
+  groups.clear()
+  useNotificationPreferenceStore.getState().switchAccount(nextUserId)
+}
+
+function resolveCurrentUserId(): string | null {
+  const id = useAuthStore.getState().user?.id
+  if (id == null) return null
+  const normalized = String(id).trim()
+  return normalized || null
+}
+
+let trackedUserId: string | null = resolveCurrentUserId()
+
+// 模块加载时按当前登录账号对齐偏好（persist 已按账号分键恢复，此处兜底复位）
+useNotificationPreferenceStore.getState().switchAccount(trackedUserId)
+
+useAuthStore.subscribe((state) => {
+  const nextUserId = state.user?.id == null ? null : String(state.user.id).trim() || null
+  if (nextUserId === trackedUserId) return
+  trackedUserId = nextUserId
+  handleAccountChange(nextUserId)
+})
 
 export function getNotificationToastGroupCount(): number {
   return groups.size

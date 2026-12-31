@@ -59,6 +59,7 @@ export function PublicHeader({ className }: { className?: string }) {
             silencedTasks={notifications.silencedTasks}
             onSilenceTask={notifications.silenceTask}
             onUnsilenceTask={notifications.unsilenceTask}
+            onClearSilencedTasks={notifications.clearSilencedTasks}
             onClearToasts={notifications.clearAllToasts}
           />
           <ConfigDrawer />

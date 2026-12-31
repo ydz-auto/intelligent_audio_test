@@ -33,6 +33,7 @@ function renderPopover(
     onToggleDnd: vi.fn(),
     onSilenceTask: vi.fn(),
     onUnsilenceTask: vi.fn(),
+    onClearSilencedTasks: vi.fn(),
     onClearToasts: vi.fn(),
   }
   render(
@@ -78,6 +79,19 @@ describe('NotificationPopover 静默与清除入口', () => {
     expect(cancelButtons.length).toBeGreaterThanOrEqual(1)
     await user.click(cancelButtons[0])
     expect(handlers.onUnsilenceTask).toHaveBeenCalledWith('1')
+  })
+
+  it('已静默任务列表提供「全部恢复」清空入口', async () => {
+    const user = userEvent.setup()
+    const handlers = renderPopover({
+      silencedTasks: [
+        { taskId: '1', label: '回归任务' },
+        { taskId: '2', label: '任务 #2' },
+      ],
+    })
+
+    await user.click(screen.getByRole('button', { name: '全部恢复' }))
+    expect(handlers.onClearSilencedTasks).toHaveBeenCalledTimes(1)
   })
 
   it('错误通知行可静默该任务，已静默任务行显示取消静默', async () => {

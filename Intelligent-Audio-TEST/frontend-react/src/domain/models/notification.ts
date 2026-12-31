@@ -39,4 +39,6 @@ export type AppNotification = {
   level?: NotificationToastLevel
   /** 任务展示名（名称解析回填；任务错误汇总标题使用） */
   taskName?: string
+  /** 原始正文（名称解析加「任务：X · 用例：Y — 」前缀前的原文；toast 摘要用，避免与标题重复） */
+  rawContent?: string
 }

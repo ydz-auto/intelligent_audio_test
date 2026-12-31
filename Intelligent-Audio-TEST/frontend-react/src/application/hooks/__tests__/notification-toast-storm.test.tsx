@@ -329,7 +329,7 @@ describe('站内通知 toast 聚合与去重', () => {
     await waitFor(() => {
       expect(screen.getByTestId('dnd-state')).toHaveTextContent('true')
     })
-    expect(localStorage.getItem('iatp:notify:v1:prefs')).toContain(
+    expect(localStorage.getItem('iatp:notify:v1:prefs:1')).toContain(
       '"dndEnabled":true'
     )
     await waitFor(() => {

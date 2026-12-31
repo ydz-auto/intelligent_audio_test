@@ -96,22 +96,24 @@ describe('Sonner Toaster 无障碍文案', () => {
     })
   })
 
-  it('通知工具条显示总数/折叠数与「全部清除」，全部清除后 toast 与工具条消失', async () => {
+  it('通知工具条显示总数/折叠数与「全部清除」，全部清除后通知 toast 与工具条消失', async () => {
     render(
       <>
         <Toaster />
         <NotificationToastToolbar />
       </>
     )
-    toast.info('提示 1')
-    toast.info('提示 2')
-    toast.info('提示 3')
-    toast.info('提示 4')
+    toast.info('提示 1', { id: 'notify:test:1' })
+    toast.info('提示 2', { id: 'notify:test:2' })
+    toast.info('提示 3', { id: 'notify:test:3' })
+    toast.info('提示 4', { id: 'notify:test:4' })
 
     const toolbar = await screen.findByRole('group', { name: '通知操作' })
     await waitFor(() => {
       expect(toolbar).toHaveTextContent('共 4 条通知（已折叠 1 条）')
     })
+    expect(toolbar.className).toContain('z-50')
+    expect(toolbar.className).not.toContain('z-[1000000000]')
     const clearButton = screen.getByRole('button', { name: '全部清除' })
     expect(clearButton.tagName).toBe('BUTTON')
     expect(clearButton).toBeEnabled()
@@ -120,6 +122,23 @@ describe('Sonner Toaster 无障碍文案', () => {
     await waitFor(() => {
       expect(document.querySelectorAll('[data-sonner-toast]')).toHaveLength(0)
     })
+    expect(
+      screen.queryByRole('group', { name: '通知操作' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('工具条不统计非通知 toast（登录失败/保存成功）', async () => {
+    render(
+      <>
+        <Toaster />
+        <NotificationToastToolbar />
+      </>
+    )
+    toast.success('保存成功')
+    toast.error('登录失败：账号或密码错误')
+
+    await screen.findByText('保存成功')
+    await screen.findByText('登录失败：账号或密码错误')
     expect(
       screen.queryByRole('group', { name: '通知操作' })
     ).not.toBeInTheDocument()

@@ -223,6 +223,10 @@ export function useNotifications() {
     clearAllNotificationToasts()
   }, [])
 
+  const clearSilencedTasks = useCallback(() => {
+    useNotificationPreferenceStore.getState().clearSilencedTasks()
+  }, [])
+
   return {
     popoverOpen,
     setPopoverOpen,
@@ -237,6 +241,7 @@ export function useNotifications() {
     silencedTasks,
     silenceTask,
     unsilenceTask,
+    clearSilencedTasks,
     toggleDnd,
     clearAllToasts,
   }
