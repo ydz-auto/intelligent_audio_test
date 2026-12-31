@@ -163,6 +163,26 @@ class TestHomeServiceSiteConfig:
         assert 'SECRET-CODE' not in str(data)
         assert '内部页脚' not in str(data)
 
+    def test_notice_preserves_whitespace_and_newlines(self, sqlite_db):
+        """多行公告原样返回：不 trim、保留换行。"""
+        raw = '  第一行公告\n第二行公告  \n'
+        SystemOptionService.upsert('site.notice', raw)
+        result, _ = HomeService.get_site_config()
+        assert result['data']['site_notice'] == raw
+
+    def test_non_string_option_values_coerced_to_empty(self, sqlite_db):
+        """system_options.value 为 JSON 列，非字符串值收敛为空字符串。"""
+        SystemOptionService.upsert('site.notice', 123)
+        SystemOptionService.upsert('site.name', True)
+        SystemOptionService.upsert('site.logo', ['/a.png'])
+        SystemOptionService.upsert('site.support_email', {'email': 'x@example.com'})
+        result, _ = HomeService.get_site_config()
+        data = result['data']
+        assert data['site_notice'] == ''
+        assert data['system_name'] == ''
+        assert data['logo'] == ''
+        assert data['support_email'] == ''
+
 
 # ==================== 路由层 ====================
 
