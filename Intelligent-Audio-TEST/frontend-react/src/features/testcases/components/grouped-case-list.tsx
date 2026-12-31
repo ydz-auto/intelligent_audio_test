@@ -311,10 +311,10 @@ export function CaseGroupCard({
   return (
     <div className='bg-card ring-foreground/10 overflow-hidden rounded-xl ring-1'>
       <div
-        className='flex cursor-pointer items-center justify-between gap-2 px-3 py-2'
+        className='flex cursor-pointer flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 py-2'
         onClick={onToggleExpanded}
       >
-        <div className='flex min-w-0 items-center gap-2'>
+        <div className='flex min-w-0 grow basis-60 items-center gap-2'>
           {onToggleAll != null && (
             <Checkbox
               checked={groupFullySelected}
@@ -324,14 +324,14 @@ export function CaseGroupCard({
           )}
           <ChevronDown
             aria-hidden='true'
-            className={cn('size-4 text-muted-foreground transition-transform', !expanded && '-rotate-90')}
+            className={cn('size-4 shrink-0 text-muted-foreground transition-transform', !expanded && '-rotate-90')}
           />
-          <span className='font-medium truncate'>{group.name}</span>
+          <span className='min-w-0 truncate font-medium'>{group.name}</span>
           <Badge variant='secondary' className='rounded-md px-1.5 font-mono text-[11px] tabular-nums'>
             {hitCount != null ? `命中 ${hitCount} 条` : `${group.testCaseCount} 条`}
           </Badge>
           {hitCount != null && hitCount !== group.testCaseCount && (
-            <span className='text-muted-foreground font-mono text-[11px] tabular-nums'>
+            <span className='text-muted-foreground shrink-0 font-mono text-[11px] whitespace-nowrap tabular-nums'>
               共 {group.testCaseCount} 条
             </span>
           )}
@@ -344,13 +344,13 @@ export function CaseGroupCard({
           {group.updatedAt && (
             // test_case_groups.created_at/updated_at 由后端按东八区墙钟落库（utc8now），
             // 原样展示即可；走 formatDateTime 会被当成 UTC 再多加 8 小时。
-            <span className='text-muted-foreground hidden font-mono text-[11px] tabular-nums sm:inline'>
+            <span className='text-muted-foreground hidden shrink-0 font-mono text-[11px] whitespace-nowrap tabular-nums sm:inline'>
               更新于 {formatLocalWallClock(group.updatedAt)}
             </span>
           )}
         </div>
         {/* 组头右区：子视图切换（计数/时长徽章之后、CaseGroupActions 之前，常显） */}
-        <div className='flex shrink-0 flex-wrap items-center gap-1.5' onClick={(e) => e.stopPropagation()}>
+        <div className='ms-auto flex shrink-0 flex-wrap items-center gap-1.5' onClick={(e) => e.stopPropagation()}>
           {!isMobile && (
             <CaseSubViewToggle
               value={subView as SubViewValue}

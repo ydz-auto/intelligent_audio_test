@@ -55,7 +55,7 @@ export function CaseSubViewToggle({
       onValueChange={(v) => onValueChange(v as SubViewValue)}
       aria-label='显示方式'
     >
-      <TabsList className='h-7 gap-0.5 p-0.5'>
+      <TabsList className='h-7 shrink-0 gap-0.5 p-0.5'>
         {options.map((o) => (
           <TabsTrigger key={o.key} value={o.key} className='px-2 text-xs'>
             {o.label}
