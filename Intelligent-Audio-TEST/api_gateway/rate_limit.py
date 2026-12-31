@@ -45,7 +45,7 @@ import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from starlette.concurrency import run_in_threadpool
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
@@ -436,8 +436,12 @@ def _read_security_rate_limit_option() -> bool:
                 pass
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
-    """网关限流中间件（挂在中间件最外层，尽早拒绝超限请求）。"""
+class RateLimitMiddleware:
+    """网关限流中间件（挂在中间件最外层，尽早拒绝超限请求）。
+
+    纯 ASGI 实现（非 BaseHTTPMiddleware）：超限请求直接返回 429，正常请求
+    直接透传，不引入额外 anyio 任务组 / memory stream 封装。
+    """
 
     def __init__(
         self,
@@ -454,7 +458,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         honor_system_option: Optional[bool] = None,
         system_option_ttl: Optional[float] = None,
     ):
-        super().__init__(app)
+        self.app = app
         from api_gateway.config.config import Config
         if enabled is not None:
             self.enabled = bool(enabled)
@@ -548,16 +552,20 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             self._option_cache['enabled'] = bool(value)
         return bool(value)
 
-    async def dispatch(self, request, call_next):
-        if not self.enabled:
-            return await call_next(request)
-        method = request.method
-        path = request.url.path
+    async def __call__(self, scope, receive, send):
+        if scope.get('type') != 'http' or not self.enabled:
+            await self.app(scope, receive, send)
+            return
+        method = scope.get('method', 'GET')
+        path = scope.get('path', '')
         if self._is_exempt(method, path):
-            return await call_next(request)
+            await self.app(scope, receive, send)
+            return
         if not await self._system_option_enabled():
-            return await call_next(request)
+            await self.app(scope, receive, send)
+            return
 
+        request = Request(scope)
         ip = self._client_ip(request)
         identity = self._identity(request, ip)
         rule = self._match_rule(method, path)
@@ -569,7 +577,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         allowed, retry_after, limit_burst, remaining = self.limiter.check_many(specs)
         if not allowed:
             seconds = max(1, int(math.ceil(retry_after)))
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=429,
                 content={
                     'success': False,
@@ -584,4 +592,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     'X-RateLimit-Reset': str(int(time.time()) + seconds),
                 },
             )
-        return await call_next(request)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

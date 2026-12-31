@@ -114,3 +114,84 @@ def test_middleware_rule_overrides_default_limits():
     client = TestClient(app)
     assert client.get('/ping').status_code == 200
     assert client.get('/ping').status_code == 429
+
+
+def test_default_thresholds_are_owner_confirmed_values():
+    """owner 已确认的默认阈值：身份 50rps/burst100、IP 150rps/burst300 不得被放宽。"""
+    from api_gateway.config.config import Config
+    assert float(Config.RATE_LIMIT_DEFAULT_RATE) == 50.0
+    assert int(Config.RATE_LIMIT_DEFAULT_BURST) == 100
+    assert float(Config.RATE_LIMIT_IP_RATE) == 150.0
+    assert int(Config.RATE_LIMIT_IP_BURST) == 300
+
+
+def test_identity_bucket_shared_across_endpoints_same_token():
+    """同一 Bearer token 的身份桶跨接口共享（默认统一阈值，不按 endpoint 分桶）。"""
+    app = FastAPI()
+
+    @app.get('/a')
+    def a():
+        return {'ok': True}
+
+    @app.get('/b')
+    def b():
+        return {'ok': True}
+
+    app.add_middleware(
+        RateLimitMiddleware, enabled=True, default_rate=0.001,
+        default_burst=2, ip_rate=1000.0, ip_burst=1000,
+        exempt_prefixes=(), honor_system_option=False,
+    )
+    client = TestClient(app)
+    headers = {'Authorization': 'Bearer same-token'}
+    assert client.get('/a', headers=headers).status_code == 200
+    assert client.get('/a', headers=headers).status_code == 200
+    # /a 已耗尽同一身份桶 → /b 直接 429；换 token 有独立桶
+    assert client.get('/b', headers=headers).status_code == 429
+    assert client.get(
+        '/b', headers={'Authorization': 'Bearer other-token'}
+    ).status_code == 200
+
+
+def test_burst_200_immediate_hits_identity_bucket_expected():
+    """20 并发 × 200 请求无间隔：默认身份桶 burst100 打满后 429 属预期。"""
+    limiter = TokenBucketLimiter()
+    specs = [('id:admin', 50.0, 100)]
+    now = 1000.0
+    allowed = sum(1 for _ in range(200) if limiter.check_many(specs, now=now)[0])
+    assert allowed == 100
+
+    # 按真实节拍 50rps（200 次分布在 4s 内）全部放行
+    limiter.reset()
+    allowed = sum(
+        1 for i in range(200)
+        if limiter.check_many(specs, now=1000.0 + i / 50.0)[0]
+    )
+    assert allowed == 200
+
+
+def test_fast_endpoint_burst_depletes_shared_bucket_for_next_endpoint():
+    """快接口 200 请求 <1s 打满身份桶后，紧随其后的快接口继续 429（QA 观测模型）。"""
+    limiter = TokenBucketLimiter()
+    specs = [('id:u', 50.0, 100), ('ip:127.0.0.1', 150.0, 300)]
+    # 200 请求 1s 内到达：可用约 burst + 期间补充（100 + 50*1）
+    allowed_first = sum(
+        1 for i in range(200)
+        if limiter.check_many(specs, now=100.0 + i * 0.005)[0]
+    )
+    assert 145 <= allowed_first <= 152
+    # 桶已接近耗尽，下一接口 200 请求 0.4s 内只放行补充量（<40）
+    allowed_next = sum(
+        1 for i in range(200)
+        if limiter.check_many(specs, now=101.0 + i * 0.002)[0]
+    )
+    assert allowed_next < 40
+
+
+def test_refill_caps_at_burst():
+    limiter = TokenBucketLimiter()
+    assert limiter.check_many([('k', 10.0, 3)], now=0.0)[0] is True
+    # 长时间空闲后 token 最多补回 burst（3），本次消费后剩余 2
+    allowed, _ra, burst, remaining = limiter.check_many(
+        [('k', 10.0, 3)], now=1000.0)
+    assert allowed is True and burst == 3 and remaining == 2

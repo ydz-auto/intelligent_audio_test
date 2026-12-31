@@ -3,7 +3,6 @@ from urllib.parse import parse_qsl, urlencode
 import re
 
 from pydantic.alias_generators import to_camel, to_snake
-from starlette.middleware.base import BaseHTTPMiddleware
 
 
 _SNAKE_LIKE_KEY_RE = re.compile(r"^[a-z0-9]+(?:_[a-z0-9]+)*$")
@@ -42,17 +41,24 @@ def add_case_aliases_to_query_string(query_string: str) -> str:
     return urlencode(out, doseq=True)
 
 
-class NamingAliasMiddleware(BaseHTTPMiddleware):
+class NamingAliasMiddleware:
     """为查询参数添加驼峰/蛇形别名，使前端 camelCase 与后端 snake_case 兼容。
 
     请求体由 Pydantic APIModel 的 alias_generator 处理；
     本中间件补齐原生查询参数（非 Pydantic 解析的 query params）的命名转换。
+
+    纯 ASGI 实现（非 BaseHTTPMiddleware）：只改写 scope.query_string，
+    不引入额外任务组封装。
     """
 
-    async def dispatch(self, request, call_next):
-        qs = request.url.query
-        if qs:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get('type') == 'http' and scope.get('query_string'):
+            qs = scope['query_string'].decode('utf-8')
             new_qs = add_case_aliases_to_query_string(qs)
             if new_qs != qs:
-                request.scope['query_string'] = new_qs.encode('utf-8')
-        return await call_next(request)
+                scope = dict(scope)
+                scope['query_string'] = new_qs.encode('utf-8')
+        await self.app(scope, receive, send)

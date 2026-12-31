@@ -318,8 +318,12 @@ class AuthMiddleware(BaseHTTPMiddleware):
         )
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    """SEC-10：统一安全响应头（nosniff / 防点击劫持 / Referrer-Policy / CSP）。"""
+class SecurityHeadersMiddleware:
+    """SEC-10：统一安全响应头（nosniff / 防点击劫持 / Referrer-Policy / CSP）。
+
+    纯 ASGI 实现（非 BaseHTTPMiddleware）：在 http.response.start 上补齐头，
+    不引入额外 anyio 任务组封装。
+    """
 
     _CSP = (
         "default-src 'self'; "
@@ -328,17 +332,34 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         "form-action 'self'"
     )
 
-    async def dispatch(self, request, call_next):
-        response = await call_next(request)
-        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
-        response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
-        response.headers.setdefault(
-            'Referrer-Policy', 'strict-origin-when-cross-origin')
-        path = request.url.path or ''
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get('type') != 'http':
+            await self.app(scope, receive, send)
+            return
+        path = scope.get('path') or ''
+        defaults = [
+            (b'x-content-type-options', b'nosniff'),
+            (b'x-frame-options', b'SAMEORIGIN'),
+            (b'referrer-policy', b'strict-origin-when-cross-origin'),
+        ]
         # Swagger/ReDoc 页面依赖 CDN 脚本，不附加严格 CSP，避免文档页白屏
         if not path.startswith(('/docs', '/redoc', '/openapi.json')):
-            response.headers.setdefault('Content-Security-Policy', self._CSP)
-        return response
+            defaults.append((b'content-security-policy', self._CSP.encode('latin-1')))
+
+        async def send_wrapper(message):
+            if message['type'] == 'http.response.start':
+                headers = list(message.get('headers') or [])
+                existing = {k.lower() for k, _ in headers}
+                for name, value in defaults:
+                    if name not in existing:
+                        headers.append((name, value))
+                message = dict(message, headers=headers)
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
 
 
 # INT-406：认证模式提示头中间件（共享组件，见 shared/utils/auth_mode_middleware.py）。

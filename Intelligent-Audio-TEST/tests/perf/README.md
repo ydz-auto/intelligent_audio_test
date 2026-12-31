@@ -88,6 +88,22 @@ python tests/perf/canary_readonly.py --frontend http://127.0.0.1:10880 --api "$Q
 python docker/run_stack_iso.py down --name qa-perf-iso -v --yes
 ```
 
+### 限流与请求节拍（429 观测结论）
+
+网关默认限流（`RATE_LIMIT_ENABLED=true`，owner 已确认阈值：身份桶 50rps/burst100、
+IP 桶 150rps/burst300）按 **Bearer token 身份** 建桶，且同一身份桶跨接口共享
+（默认 `RATE_LIMIT_RULES` 为空 = 统一阈值，不按 endpoint 分桶）。`readonly_load.py`
+全流程使用同一个 `admin` token：对空库/缓存命中的快接口（`/algorithm/options`、
+`/home/stats/summary` 等），20 并发 × 200 请求无间隔会在 <1s 内打满身份 burst，
+随后出现 429 属**预期限流行为**，不是限流实现缺陷，也不应通过放宽默认阈值规避。
+
+- 按真实节拍压测（保留限流开启）：`--pace-ms 350`（20 worker 时约 50rps 量级；
+  按实际接口延迟调整，使总 rps ≤ 50）。脚本默认 `--pace-ms 0` 保持历史无间隔行为。
+- 需要压接口吞吐上限（绕过限流观测查询性能）：在**隔离栈**网关临时设
+  `RATE_LIMIT_ENABLED=false`（只重建 api_gateway 容器），压测后恢复；不要对共享栈操作。
+- `burst` 模式门槛本就允许 200/409/429（优雅限流），`baseline` 门槛要求全 200；
+  若 baseline 在限流开启下出现 429，先按上两条对齐节拍/隔离开关再判定接口性能。
+
 ### 门槛口径（`readonly_load.py`）
 
 - **baseline**：全部请求 200（直接判 `ok == total`，不依赖四舍五入后的 `success_rate`），

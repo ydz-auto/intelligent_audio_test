@@ -8,18 +8,35 @@
 对齐 shared/utils/naming_middleware.py 的共享中间件先例：api_gateway 与
 auth_service 各自 create_app 中注册本中间件，避免跨服务 import 网关模块。
 """
-from starlette.middleware.base import BaseHTTPMiddleware
 
 
-class AuthModeHeaderMiddleware(BaseHTTPMiddleware):
-    """认证模式提示头中间件——给每个响应注入 ``X-Auth-Mode`` 头。"""
+class AuthModeHeaderMiddleware:
+    """认证模式提示头中间件——给每个响应注入 ``X-Auth-Mode`` 头。
+
+    纯 ASGI 实现（非 BaseHTTPMiddleware）：每个请求少一层 anyio task group /
+    memory stream 封装，高并发只读接口下降低网关 CPU 与尾延迟。
+    """
 
     def __init__(self, app, auth_mode: str = 'off'):
-        super().__init__(app)
+        self.app = app
         self.auth_mode = auth_mode
 
-    async def dispatch(self, request, call_next):
-        response = await call_next(request)
+    async def __call__(self, scope, receive, send):
+        if scope.get('type') != 'http':
+            await self.app(scope, receive, send)
+            return
         from shared.constants.auth_mode import AUTH_MODE_HEADER, normalize_auth_mode
-        response.headers[AUTH_MODE_HEADER] = normalize_auth_mode(self.auth_mode)
-        return response
+        header_name = AUTH_MODE_HEADER.lower().encode('latin-1')
+        header_value = normalize_auth_mode(self.auth_mode).encode('latin-1')
+
+        async def send_wrapper(message):
+            if message['type'] == 'http.response.start':
+                headers = [
+                    (k, v) for k, v in (message.get('headers') or [])
+                    if k.lower() != header_name
+                ]
+                headers.append((header_name, header_value))
+                message = dict(message, headers=headers)
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
