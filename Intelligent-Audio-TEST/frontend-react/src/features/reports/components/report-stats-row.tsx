@@ -38,7 +38,11 @@ export function ReportStatsRow({
 }: ReportStatsRowProps) {
   if (isLoading && !counts) {
     return (
-      <div className='flex flex-wrap items-center gap-2' aria-busy='true'>
+      <div
+        data-slot='report-stats-row'
+        className='flex flex-wrap items-center gap-2'
+        aria-busy='true'
+      >
         <Skeleton className='h-7 w-[150px] rounded-md' />
         <Skeleton className='h-7 w-[100px] rounded-md' />
         <Skeleton className='h-7 w-[120px] rounded-md' />
@@ -77,13 +81,14 @@ export function ReportStatsRow({
   }
 
   return (
-    <div className='flex flex-wrap items-center gap-2'>
+    <div data-slot='report-stats-row' className='flex flex-wrap items-center gap-2'>
       {STAT_BADGES.map((badge) => {
         const active = isActive(badge.kind)
         return (
           <button
             key={badge.kind}
             type='button'
+            data-slot='report-stats-badge'
             onClick={() => onQuickFilter(badge.kind)}
             aria-pressed={active}
             title='统计随当前关键词/收藏/回收站筛选收缩，点击徽章快速筛选'

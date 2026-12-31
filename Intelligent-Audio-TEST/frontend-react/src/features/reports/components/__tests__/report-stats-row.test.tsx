@@ -24,10 +24,28 @@ describe('ReportStatsRow', () => {
     const { container } = render(
       <ReportStatsRow isLoading onQuickFilter={vi.fn()} />
     )
+    expect(container.querySelector('[data-slot="report-stats-row"]')).not.toBeNull()
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
     expect(
       container.querySelectorAll('[data-slot="skeleton"]').length
     ).toBeGreaterThanOrEqual(1)
+  })
+
+  it('根节点带稳定 data-slot，四枚徽章按钮带稳定标识与可访问属性', () => {
+    const { container } = render(
+      <ReportStatsRow counts={counts} onQuickFilter={vi.fn()} />
+    )
+    const row = container.querySelector('[data-slot="report-stats-row"]')
+    expect(row).not.toBeNull()
+    const badges = container.querySelectorAll(
+      '[data-slot="report-stats-row"] [data-slot="report-stats-badge"]'
+    )
+    expect(badges).toHaveLength(4)
+    badges.forEach((badge) => {
+      expect(badge.tagName).toBe('BUTTON')
+      expect(badge).toHaveAttribute('aria-pressed', 'false')
+      expect(badge.getAttribute('title')).toContain('统计随当前关键词')
+    })
   })
 
   it('渲染四枚计数徽章', () => {
