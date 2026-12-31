@@ -363,7 +363,7 @@ class Guard:
         """URL 是否属于被监控的本栈目标。
 
         回环判定复用 tests/security/stack_guard.py::is_loopback_url（localhost、
-        127.0.0.0/8、::1 等）；同时接受 settings 中配置的目标 host，确保在
+        localhost.localdomain、127.0.0.0/8、::1 等）；同时接受 settings 中配置的目标 host，确保在
         SEC_ALLOW_NON_LOCAL_HOST 放宽 host 的模式下 HTTP 护栏仍生效而非静默关闭。
         """
         try:

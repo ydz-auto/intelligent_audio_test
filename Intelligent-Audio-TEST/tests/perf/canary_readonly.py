@@ -10,8 +10,8 @@
 硬门禁（默认 fail-closed，口径同 tests/security/stack_guard.py e11c9c481）：
   - API /health.database 必须为隔离测试库 intelligent_audio_test_test；
     共享业务库**永不豁免**（SEC_ALLOW_SHARED_STACK 已废止、不再读取）；
-  - host 默认仅允许本机回环地址（localhost/127.0.0.1/::1）；仅以下开关（取值
-    1/true/yes/on）可放宽 host 校验且**仅放宽 host**（数据库隔离校验仍生效）：
+  - host 默认仅限回环地址（localhost / localhost.localdomain / 127.0.0.0/8 / ::1）；
+    仅以下开关（取值 1/true/yes/on）可放宽 host 校验且**仅放宽 host**（数据库隔离校验仍生效）：
     · SEC_ALLOW_NON_LOCAL_HOST：环境变量开关；
     · ``--allow-remote``：命令行等价开关（并输出告警/在报告 target 字段标注风险）。
 

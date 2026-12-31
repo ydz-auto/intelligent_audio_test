@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""QA 安全黑盒探针公共工具（仅 localhost 本地测试栈）。
+"""QA 安全黑盒探针公共工具（仅限回环地址本地测试栈：localhost / localhost.localdomain / 127.0.0.0/8 / ::1）。
 
 约束：
 - 不打印/落盘明文密码、Token、Cookie；

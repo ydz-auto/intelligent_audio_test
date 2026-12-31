@@ -4,7 +4,8 @@
 安全套件会创建/软删 qa_sec_ 账号、分组、用例，SEC-08 还会驱动 audio_service
 在容器临时目录写文件；因此默认只允许对「隔离测试库栈」且在回环地址上运行：
 1. SEC_GATEWAY / SEC_FRONTEND / SEC_AUTH_DIRECT 必须是本机回环地址
-   （localhost / 127.0.0.0/8 / ::1），否则需显式设置 SEC_ALLOW_NON_LOCAL_HOST=1；
+   （仅限回环地址：localhost / localhost.localdomain / 127.0.0.0/8 / ::1），
+   否则需显式设置 SEC_ALLOW_NON_LOCAL_HOST=1；
 2. /health 返回的 database 必须是 intelligent_audio_test_test（即
    ``python stack.py up --test-db`` 或 run_stack_iso 起的隔离栈），否则 fail。
    共享业务库（intelligent_audio_test）**永不豁免**（INT-246 红线）；

@@ -29,8 +29,8 @@
 两个脚本启动前（登录/启动浏览器之前）经 `tests/perf/stack_guard.py` 统一校验 `--base`
 （内部复用 `tests/security/stack_guard.py` 新口径 e11c9c481 的常量/回环判定/取值口径）：
 
-1. host 默认仅允许 `localhost` / `127.0.0.1` / `::1`；仅显式设置 `SEC_ALLOW_NON_LOCAL_HOST`
-   可放宽 host 校验（输出 `[WARN][GATE]`），且仅放宽 host；
+1. host 默认仅限回环地址（`localhost` / `localhost.localdomain` / `127.0.0.0/8` / `::1`）；
+   仅显式设置 `SEC_ALLOW_NON_LOCAL_HOST` 可放宽 host 校验（输出 `[WARN][GATE]`），且仅放宽 host；
 2. `GET <base>/health`（前端 nginx 反代到本栈网关）的 `database` 必须等于
    `shared.constants.database.ISOLATED_TEST_DB_NAME`（`intelligent_audio_test_test`）；
    共享业务库**永不豁免**（`SEC_ALLOW_SHARED_STACK` 已废止、不再读取，旧

@@ -7,7 +7,8 @@
   - host 放宽只走 ``ENV_ALLOW_NON_LOCAL_HOST``（``SEC_ALLOW_NON_LOCAL_HOST``），
     且仅放宽 host 校验，数据库隔离校验仍强制生效；
   - 环境开关取值 ``_env_flag``（1/true/yes/on，大小写不敏感，fail-closed）；
-  - 回环判定复用 ``is_loopback_url``（localhost / 127.0.0.0/8 / ::1），
+  - 回环判定复用 ``is_loopback_url``（仅限回环地址：localhost /
+    localhost.localdomain / 127.0.0.0/8 / ::1），
     数据库拒绝复用 ``validate_health_database``（共享库永不豁免）。
 
 本模块只保留性能/韧性/金丝雀脚本所需的两点封装：``/health`` 探测重试，以及
@@ -25,7 +26,6 @@ import urllib.request
 
 from tests.security import stack_guard as _security_guard
 
-LOOPBACK_HOSTS = {'localhost', '127.0.0.1', '::1'}
 #: 已废止（仅用于检测并提示，不再读取放行共享库）
 DEPRECATED_SHARED_STACK_ENV = _security_guard.ENV_ALLOW_SHARED_STACK
 #: 唯一的 host 放宽开关（远端*隔离*栈场景；数据库隔离校验仍强制）
@@ -51,7 +51,11 @@ def isolated_db_name() -> str:
 
 
 def assert_loopback(url: str, label: str, allow_non_local_host: bool = False) -> bool:
-    """校验 URL 为本机回环（复用安全套件 is_loopback_url）；返回是否显式放宽 host。"""
+    """校验 URL 为本机回环（复用安全套件 is_loopback_url）；返回是否显式放宽 host。
+
+    回环口径以 ``tests/security/stack_guard.py::is_loopback_url`` 为准：仅限回环地址
+    （localhost / localhost.localdomain / 127.0.0.0/8 / ::1）。
+    """
     if _security_guard.is_loopback_url(url):
         return False
     if allow_non_local_host or env_flag(ALLOW_NON_LOCAL_HOST_ENV):
@@ -62,8 +66,9 @@ def assert_loopback(url: str, label: str, allow_non_local_host: bool = False) ->
               flush=True)
         return True
     raise SystemExit(
-        f'[GATE] 拒绝执行：{label} 目标地址 {url} 非本机回环地址（仅允许 '
-        f'localhost/127.0.0.1/::1 等回环地址，口径同 tests/security/stack_guard.py）。'
+        f'[GATE] 拒绝执行：{label} 目标地址 {url} 非回环地址（仅限回环地址：'
+        f'localhost / localhost.localdomain / 127.0.0.0/8 / ::1，'
+        f'口径同 tests/security/stack_guard.py）。'
         f'如确需访问非本机隔离栈，请显式设置 {ALLOW_NON_LOCAL_HOST_ENV}=1'
         '（仅放宽 host，隔离库校验仍生效；生产金丝雀还需地址与书面授权）。')
 
@@ -72,7 +77,8 @@ def assert_isolated_stack(base_url: str, label: str = '目标栈',
                           allow_non_local_host: bool = False,
                           health_timeout: float = 12.0,
                           health_retries: int = 2) -> dict:
-    """启动前硬门禁：host 默认仅回环，且 /health.database == 隔离测试库。
+    """启动前硬门禁：host 默认仅限回环地址（localhost / localhost.localdomain /
+    127.0.0.0/8 / ::1），且 /health.database == 隔离测试库。
 
     共享业务库永不豁免（无 allow_shared 参数；SEC_ALLOW_SHARED_STACK 已废止不读取）。
     返回 ``{'database': ..., 'bypassed_non_local_host': bool}``。host 被显式放宽时

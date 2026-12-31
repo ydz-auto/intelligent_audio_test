@@ -3,7 +3,8 @@
 
 只对**隔离本地 Docker 栈**的**只读 GET** 接口发压；不发写请求、不写库。
 启动前硬门禁（默认 fail-closed，口径同 tests/security/stack_guard.py 新口径）：目标 host
-默认仅回环且 GET /health 的 database == intelligent_audio_test_test；共享业务库永不豁免
+默认仅限回环地址（localhost / localhost.localdomain / 127.0.0.0/8 / ::1），且
+GET /health 的 database == intelligent_audio_test_test；共享业务库永不豁免
 （SEC_ALLOW_SHARED_STACK 已废止、不再读取）；仅 SEC_ALLOW_NON_LOCAL_HOST（1/true/yes/on）
 可放宽 host 校验且仅放宽 host（数据库隔离校验仍生效，告警）。
 登录口径与 tests/ui/utils/api_client.py 一致。

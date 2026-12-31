@@ -1,6 +1,6 @@
 # tests/perf — 性能与只读金丝雀脚本
 
-只对**隔离本地 Docker 栈**（`localhost` 回环 + 隔离测试库 `intelligent_audio_test_test`）操作的
+只对**隔离本地 Docker 栈**（仅限回环地址：`localhost` / `localhost.localdomain` / `127.0.0.0/8` / `::1` + 隔离测试库 `intelligent_audio_test_test`）操作的
 只读基准/巡检脚本；不写库、不提交产物。
 
 | 脚本 | 用途 | 备注 |
@@ -20,7 +20,8 @@
 取值口径与 `validate_health_database` 共享库拒绝语义，仅额外封装 `/health` 探测重试与
 `allow_non_local_host` 调用方开关（canary `--allow-remote`）；启动前统一执行：
 
-1. **仅本机回环 host**：目标 host 默认必须是 `localhost` / `127.0.0.1` / `::1`；仅显式设置
+1. **仅限回环 host**：目标 host 默认仅限回环地址（`localhost` / `localhost.localdomain` /
+   `127.0.0.0/8` / `::1`）；仅显式设置
    `SEC_ALLOW_NON_LOCAL_HOST`（或 canary `--allow-remote`）可放宽 host 校验（输出
    `[WARN][GATE]`），且**仅放宽 host**，数据库隔离校验仍强制生效。
 2. **仅隔离测试库，共享业务库永不豁免**：`GET <api>/health` 的 `database` 必须等于
