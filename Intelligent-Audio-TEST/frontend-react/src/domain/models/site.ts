@@ -16,6 +16,11 @@ export type SiteConfig = {
   logo: string
   /** 支持邮箱（缺省空串 → 页脚 mailto 不渲染） */
   supportEmail: string
+  /**
+   * 站点公告原文（公开端点 /home/site 的 site_notice，取 system_options
+   * 的 site.notice；未登录/无 option:read 的公告页签数据源，缺省空串）
+   */
+  siteNotice: string
 }
 
 /** 站点配置缺省值（红线④ 品牌常量本地化；后端端点落定后仅替换 infrastructure 读写） */
@@ -24,4 +29,5 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   version: '演示版',
   logo: '',
   supportEmail: '',
+  siteNotice: '',
 }
