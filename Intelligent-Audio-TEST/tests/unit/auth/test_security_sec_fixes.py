@@ -411,6 +411,9 @@ class TestSsrfAndPathGuard:
     @pytest.mark.parametrize('value', [
         '/tmp/evil.wav', '\\tmp\\evil.wav', '../evil.wav', 'a/../../evil.wav',
         'C:\\evil.wav', '//server/share/evil.wav', 'a\x00b.wav',
+    ], ids=[
+        'unix-abs', 'win-abs', 'dotdot', 'nested-dotdot',
+        'drive-prefix', 'unc', 'nul-byte',
     ])
     def test_relative_path_rejects_escape(self, value):
         from shared.utils.path_guard import UnsafePathError, validate_relative_path

@@ -258,21 +258,34 @@ class TestRealDbPersistence:
     """真库落库取证：create 返回 UUID 主键，回读/清理按本卡唯一用例名定位。"""
 
     def setup_method(self):
-        from shared.models.database import init_db
+        from shared.models.database import (
+            init_db, get_db_session, remove_db_session,
+        )
         from task_service.infrastructure.persistence.models import TestCase, TestCaseGroup
         from shared.models.database import Base, get_engine
 
+        # 清理前序用例（FakeRepo 路径）可能遗留的无 bind scoped session
+        remove_db_session()
         init_db(pool_size=2)
         # INT-463：create 经 group_id 直传路径会回查分组可见性，需建 test_case_groups 表
         Base.metadata.create_all(bind=get_engine(), tables=[TestCase.__table__, TestCaseGroup.__table__])
+        # SEC-11：显式 group_id 要求分组存在（缺失/软删返回 400）；播种本回归分组 g1
+        session = get_db_session()
+        try:
+            if session.get(TestCaseGroup, 'g1') is None:
+                session.add(TestCaseGroup(id='g1', name='INT-173 真库分组'))
+                session.commit()
+        finally:
+            session.close()
 
     def teardown_method(self):
         from shared.models.database import get_db_session, remove_db_session
-        from task_service.infrastructure.persistence.models import TestCase
+        from task_service.infrastructure.persistence.models import TestCase, TestCaseGroup
 
         session = get_db_session()
         try:
             session.query(TestCase).filter_by(name=_INT173_CASE_NAME).delete()
+            session.query(TestCaseGroup).filter_by(id='g1').delete()
             session.commit()
         finally:
             remove_db_session()

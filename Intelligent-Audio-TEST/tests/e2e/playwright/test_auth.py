@@ -78,11 +78,19 @@ def test_login_success_redirects_and_persists_session(fresh_desktop):
     guard.assert_clean()
 
 
-def test_logout_clears_session_and_guards_protected_route(desktop_light):
-    """登出确认弹窗（取消/确认）→ 返回 /login、清 token、受保护路由弹回登录。"""
-    s = desktop_light
+def test_logout_clears_session_and_guards_protected_route(fresh_desktop):
+    """登出确认弹窗（取消/确认）→ 返回 /login、清 token、受保护路由弹回登录。
+
+    使用独立 fresh 上下文重新登录一份会话再登出：SEC-01 后 /auth/logout 会吊销
+    当前 Bearer JWT，不得复用 session 级共享 auth_session token（否则后续用例 401）。
+    """
+    s = fresh_desktop
     page, guard = s['page'], s['guard']
     settings = s['settings']
+    # 独立登录（本上下文自建 token，不污染共享 auth_session 登录态）
+    login_ui(page, settings)
+    wait_page_ready(page, '工作台')
+    assert '/dashboard' in page.url
     goto_page(page, settings, '/dashboard', must_text='工作台')
 
     # 打开用户菜单 → 登出 → 取消，会话仍在
