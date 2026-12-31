@@ -104,6 +104,22 @@ describe('TagCaseList', () => {
     expect(screen.getAllByText('按用例分组').length).toBeGreaterThan(0)
   })
 
+  it('标签卡组头在窄宽度下可换行且右侧操作区不压缩（约 1000px 布局回归）', () => {
+    render(<Harness />)
+    const name = screen.getAllByText('音箱')[0]
+    const left = name.parentElement as HTMLElement
+    const header = left.parentElement as HTMLElement
+    expect(header.className).toContain('flex-wrap')
+    expect(left.className).toContain('min-w-0')
+    expect(left.className).toContain('grow')
+    const right = header.lastElementChild as HTMLElement
+    expect(right.className).toContain('shrink-0')
+    expect(right.className).toContain('ms-auto')
+    // 子视图切换胶囊不压缩
+    const tabsList = right.querySelector('[data-slot="tabs-list"]') as HTMLElement
+    expect(tabsList.className).toContain('shrink-0')
+  })
+
   it('审计 P3-1：移动端（≤640px）组头不渲染 Tabs，子视图切换收进「显示方式」下拉', async () => {
     mockMobile(true)
     try {

@@ -255,14 +255,22 @@ class HomeService:
         return summary, degraded
 
     @staticmethod
+    def _str_option(kv, key, default=''):
+        """读取字符串型系统选项：仅字符串原样返回，非字符串（JSON 列可为
+        任意类型）收敛为空字符串，避免公开端点下发非字符串值。"""
+        value = kv.get(key, default)
+        return value if isinstance(value, str) else ''
+
+    @staticmethod
     def get_site_config():
         """站点配置读侧（公开端点 GET /api/v1/home/site 数据源，INT-674）。
 
-        字段为公开展示数据：system_name / logo / support_email 取系统选项 KV
-        （SystemOptionService.get_all() 全量 KV = 领域默认基线 ∪ 库内覆盖，
-        显式空值覆盖默认），version 取平台版本常量（只读展示，不可配）。
+        字段为公开展示数据：system_name / logo / support_email / site_notice 取
+        系统选项 KV（SystemOptionService.get_all() 全量 KV = 领域默认基线 ∪
+        库内覆盖，显式空值覆盖默认），version 取平台版本常量（只读展示，不可配）。
         读侧，无副作用；数据源与 /api/option/ 同源（system_options KV），
-        设置页改 KV → 壳品牌同源生效。
+        设置页改 KV → 壳品牌同源生效。公开端点只显式挑出上述白名单键，
+        不透传其它 system_options KV。字符串字段经 _str_option 做类型收敛。
         """
         try:
             result, http = SystemOptionService.get_all()
@@ -270,10 +278,12 @@ class HomeService:
                 return error_response(message="读取站点配置失败")
             kv = result.get('data') or {}
             return success_response(data={
-                'system_name': kv.get('site.name', SYSTEM_OPTION_DEFAULTS.get('site.name', '')),
+                'system_name': HomeService._str_option(
+                    kv, 'site.name', SYSTEM_OPTION_DEFAULTS.get('site.name', '')),
                 'version': BaseConfig.PLATFORM_VERSION,
-                'logo': kv.get('site.logo', ''),
-                'support_email': kv.get('site.support_email', ''),
+                'logo': HomeService._str_option(kv, 'site.logo'),
+                'support_email': HomeService._str_option(kv, 'site.support_email'),
+                'site_notice': HomeService._str_option(kv, 'site.notice'),
             })
         except Exception as e:
             return error_response(message=f"读取站点配置失败: {str(e)}")

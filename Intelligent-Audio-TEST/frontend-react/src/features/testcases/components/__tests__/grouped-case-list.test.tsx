@@ -286,6 +286,23 @@ describe('GroupedCaseList', () => {
     expect(screen.queryByText('总时长 —')).not.toBeInTheDocument()
   })
 
+  it('组头元信息单行不折行（约 1000px 布局回归）：更新时间 nowrap，组头与右侧操作区允许换行', () => {
+    render(<Harness />)
+    const updated = screen.getByText(
+      `更新于 ${formatLocalWallClock(GROUPS[0].updatedAt)}`
+    )
+    expect(updated.className).toContain('whitespace-nowrap')
+    expect(updated.className).toContain('shrink-0')
+    const left = updated.parentElement as HTMLElement
+    const header = left.parentElement as HTMLElement
+    expect(left.className).toContain('min-w-0')
+    expect(left.className).toContain('grow')
+    expect(header.className).toContain('flex-wrap')
+    const right = header.lastElementChild as HTMLElement
+    expect(right.className).toContain('shrink-0')
+    expect(right.className).toContain('ms-auto')
+  })
+
   it('INT-1267：/groups 空组也渲染，组头计数用 testCaseCount', async () => {
     render(<Harness />)
     // 空组（testCaseCount=0）同样渲染分组卡 + 0 条徽章

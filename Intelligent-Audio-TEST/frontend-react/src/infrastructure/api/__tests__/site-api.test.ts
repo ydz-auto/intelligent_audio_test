@@ -33,11 +33,21 @@ describe('fetchSiteConfig', () => {
     expect(config.supportEmail).toBe('support@example.com')
   })
 
+  it('site_notice → siteNotice（保留多行原文）', async () => {
+    getMock.mockResolvedValue({
+      system_name: '智能语音测试平台',
+      site_notice: '第一行\n第二行\n第三行',
+    })
+    const config = await fetchSiteConfig()
+    expect(config.siteNotice).toBe('第一行\n第二行\n第三行')
+  })
+
   it('字段缺省回退默认（system_name 缺省「智能语音测试平台」）', async () => {
     getMock.mockResolvedValue({})
     const config = await fetchSiteConfig()
     expect(config.systemName).toBe(DEFAULT_SITE_CONFIG.systemName)
     expect(config.version).toBe(DEFAULT_SITE_CONFIG.version)
+    expect(config.siteNotice).toBe('')
   })
 
   it('端点缺失/请求失败（404/网络异常）→ 回落缺省配置，不抛错', async () => {

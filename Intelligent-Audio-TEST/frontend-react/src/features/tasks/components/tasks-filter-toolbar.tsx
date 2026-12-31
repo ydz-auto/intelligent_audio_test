@@ -1,7 +1,7 @@
 /**
  * 任务筛选工具栏（09_任务域.md §3.5，LogsFilterToolbar 形态：
  * `bg-card/50 rounded-lg border p-2.5 sm:p-3` 容器；三行结构——
- * 筛选行（primaryFilters 网格）→ stats 徽章行 + 动作行 → 高级筛选展开区）。
+ * 筛选行（flex-wrap 换行，各筛选器不压缩）→ stats 徽章行 + 动作行 → 高级筛选展开区）。
  * 表单模式：点「查询」才提交（onSearch 显式查询，对齐 usage-logs 行为）。
  * 页签裁剪：评估状态仅日常；发布状态仅已发布；合并状态仅合并。
  * 任务类型 facet 已移除（INT-1241，负责人 2026-10-22：前端不再区分 API测试/端到端测试）。
@@ -226,7 +226,7 @@ function SelectFilter({
 }) {
   return (
     <Select value={value} onValueChange={(next) => onChange(next ?? '')}>
-      <SelectTrigger size='sm' className='h-8 gap-1.5 px-2.5' aria-label={label}>
+      <SelectTrigger size='sm' className='h-8 shrink-0 gap-1.5 px-2.5' aria-label={label}>
         <SelectValue>{options.find((o) => o.value === value)?.label ?? label}</SelectValue>
       </SelectTrigger>
       <SelectContent align='start'>
@@ -317,9 +317,9 @@ export function TasksFilterToolbar({
 
   return (
     <div className='bg-card/50 rounded-lg border p-2.5 sm:p-3'>
-      {/* 筛选行（primaryFilters 网格） */}
-      <div className='grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] sm:items-start'>
-        <div className='relative'>
+      {/* 筛选行：flex-wrap 换行（各筛选器保持单行不压缩，间距一致、行内居中对齐） */}
+      <div className='flex flex-wrap items-center gap-2'>
+        <div className='relative w-full sm:w-[240px] sm:shrink-0 lg:w-[260px]'>
           <Search
             aria-hidden='true'
             className='text-muted-foreground absolute start-2 top-1/2 size-3.5 -translate-y-1/2'
@@ -329,7 +329,7 @@ export function TasksFilterToolbar({
             value={searchInput}
             onChange={(e) => handleSearchChange(e.target.value)}
             placeholder='搜索任务名称、描述或标签'
-            className='h-8 w-full sm:w-[200px] lg:w-[240px] ps-7'
+            className='h-8 w-full ps-7'
             aria-label='搜索任务'
           />
         </div>

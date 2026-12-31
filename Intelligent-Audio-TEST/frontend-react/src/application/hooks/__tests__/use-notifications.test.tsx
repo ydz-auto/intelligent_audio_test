@@ -18,6 +18,8 @@ import {
 } from '@/infrastructure/api/notificationApi'
 import { useNotificationReadStore } from '@/infrastructure/stores/notification-read-store'
 import { useAuthStore } from '@/infrastructure/stores/auth-store'
+import { useSiteConfigStore } from '@/infrastructure/stores/site-config-store'
+import { DEFAULT_SITE_CONFIG } from '@/domain/models/site'
 import type { AppNotification } from '@/domain/models/notification'
 
 vi.mock('@/application/settings/use-system-options', () => ({
@@ -61,10 +63,14 @@ function makeEvent(overrides: Partial<AppNotification> = {}): AppNotification {
 
 describe('useNotifications', () => {
   beforeEach(() => {
-    useAuthStore.setState({ user: makeUser(['sse:read']) })
+    useAuthStore.setState({ user: makeUser(['sse:read', 'option:read']) })
     useNotificationReadStore.setState({
       lastReadEventSeq: 0,
       readAnnouncementIds: [],
+    })
+    useSiteConfigStore.setState({
+      config: { ...DEFAULT_SITE_CONFIG },
+      loaded: true,
     })
     localStorage.clear()
     mockUseSystemOptions.mockReturnValue({
@@ -148,7 +154,7 @@ describe('useNotifications', () => {
 
   it('INT-1289：持 task:read / report:read 时名称解析门控为 true', async () => {
     useAuthStore.setState({
-      user: makeUser(['sse:read', 'task:read', 'report:read']),
+      user: makeUser(['sse:read', 'option:read', 'task:read', 'report:read']),
     })
     renderHook(() => useNotifications())
 
@@ -166,7 +172,7 @@ describe('useNotifications', () => {
 
   it('任务日志通知只发给创建人/更新人：非归属用户不入列表、不弹 toast', async () => {
     useAuthStore.setState({
-      user: makeUser(['sse:read', 'task:read']),
+      user: makeUser(['sse:read', 'option:read', 'task:read']),
     })
     mockIsTaskOwned.mockResolvedValue(false)
     const { result } = renderHook(() => useNotifications())
@@ -184,7 +190,7 @@ describe('useNotifications', () => {
 
   it('任务日志通知归属用户（创建人/更新人）正常入列表', async () => {
     useAuthStore.setState({
-      user: makeUser(['sse:read', 'task:read']),
+      user: makeUser(['sse:read', 'option:read', 'task:read']),
     })
     mockIsTaskOwned.mockResolvedValue(true)
     const { result } = renderHook(() => useNotifications())
@@ -197,5 +203,99 @@ describe('useNotifications', () => {
     })
 
     await waitFor(() => expect(result.current.notice).toHaveLength(1))
+  })
+
+  it('未登录（guest 视角）：不建立 SSE 订阅，公告取 /home/site 的 site_notice 原文', async () => {
+    useAuthStore.setState({ user: null })
+    useSiteConfigStore.setState({
+      config: { ...DEFAULT_SITE_CONFIG, siteNotice: '第一行公告\n第二行公告' },
+      loaded: true,
+    })
+    mockUseSystemOptions.mockReturnValue({
+      data: { 'site.notice': '私有 KV 公告' },
+      isLoading: false,
+    })
+
+    const { result } = renderHook(() => useNotifications())
+
+    expect(mockSubscribe).not.toHaveBeenCalled()
+    await waitFor(() => expect(result.current.announcements).toHaveLength(1))
+    expect(result.current.announcements[0].content).toBe('第一行公告\n第二行公告')
+    expect(result.current.loading).toBe(false)
+  })
+
+  it('已登录但无 option:read（guest 角色持 sse:read）：不订阅 SSE，公告取 site_notice', async () => {
+    useAuthStore.setState({
+      user: makeUser(['sse:read', 'report:read', 'home:read']),
+    })
+    useSiteConfigStore.setState({
+      config: { ...DEFAULT_SITE_CONFIG, siteNotice: '公开公告' },
+      loaded: true,
+    })
+    mockUseSystemOptions.mockReturnValue({
+      data: { 'site.notice': '不应展示的私有 KV 公告' },
+      isLoading: false,
+    })
+
+    const { result } = renderHook(() => useNotifications())
+
+    expect(mockSubscribe).not.toHaveBeenCalled()
+    await waitFor(() => expect(result.current.announcements).toHaveLength(1))
+    expect(result.current.announcements[0].content).toBe('公开公告')
+  })
+
+  it('持 option:read：公告仍走 system_options.site.notice（不回退）', async () => {
+    useAuthStore.setState({
+      user: makeUser(['sse:read', 'option:read']),
+    })
+    useSiteConfigStore.setState({
+      config: { ...DEFAULT_SITE_CONFIG, siteNotice: '公开端点公告' },
+      loaded: true,
+    })
+    mockUseSystemOptions.mockReturnValue({
+      data: { 'site.notice': '私有 KV 公告' },
+      isLoading: false,
+    })
+
+    const { result } = renderHook(() => useNotifications())
+
+    await waitFor(() => expect(result.current.announcements).toHaveLength(1))
+    expect(result.current.announcements[0].content).toBe('私有 KV 公告')
+    expect(mockSubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('未登录且站点配置未加载完成：公告加载中；加载完成显示空态', async () => {
+    useAuthStore.setState({ user: null })
+    useSiteConfigStore.setState({
+      config: { ...DEFAULT_SITE_CONFIG },
+      loaded: false,
+    })
+
+    const { result, rerender } = renderHook(() => useNotifications())
+    expect(result.current.loading).toBe(true)
+
+    useSiteConfigStore.setState({ loaded: true })
+    rerender()
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.announcements).toHaveLength(0)
+  })
+
+  it('持 option:read 但 option 查询失败（无数据）：公告回落 site_notice', async () => {
+    useAuthStore.setState({
+      user: makeUser(['sse:read', 'option:read']),
+    })
+    useSiteConfigStore.setState({
+      config: { ...DEFAULT_SITE_CONFIG, siteNotice: '公开端点公告' },
+      loaded: true,
+    })
+    mockUseSystemOptions.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+    })
+
+    const { result } = renderHook(() => useNotifications())
+
+    await waitFor(() => expect(result.current.announcements).toHaveLength(1))
+    expect(result.current.announcements[0].content).toBe('公开端点公告')
   })
 })

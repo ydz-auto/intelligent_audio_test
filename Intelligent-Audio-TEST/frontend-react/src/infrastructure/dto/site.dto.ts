@@ -12,6 +12,8 @@ export interface SiteConfigDto {
   version?: string | null
   logo?: string | null
   support_email?: string | null
+  /** 站点公告原文（system_options.site.notice 原样字符串，未配置为空串） */
+  site_notice?: string | null
 }
 
 /** snake_case → camelCase Domain（缺字段回落 DEFAULT_SITE_CONFIG 对应值） */
@@ -21,5 +23,6 @@ export function toSiteConfig(raw: SiteConfigDto): SiteConfig {
     version: raw.version || '演示版',
     logo: raw.logo || '',
     supportEmail: raw.support_email || '',
+    siteNotice: raw.site_notice || '',
   }
 }

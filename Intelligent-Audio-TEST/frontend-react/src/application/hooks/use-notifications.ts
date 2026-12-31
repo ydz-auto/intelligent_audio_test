@@ -6,6 +6,7 @@ import {
   subscribeNotificationStream,
 } from '@/infrastructure/api/notificationApi'
 import { useSystemOptions } from '@/application/settings/use-system-options'
+import { useSiteConfig } from '@/application/hooks/use-site-config'
 import {
   useNotificationReadStore,
 } from '@/infrastructure/stores/notification-read-store'
@@ -46,6 +47,8 @@ function hashAnnouncement(content: string): string {
  * 数据源真实化：
  * - 通知页签 = SSE 事件流（subscribeNotificationStream → sse:read）
  * - 公告页签 = 站点公告（system_options.site.notice，option API）
+ * - 公共/低权限（未登录或无 option:read，如 guest）不订阅 SSE；公告改读公开
+ *   端点 GET /home/site 的 site_notice（经 site-config-store 单次引导，不重复请求）
  * 未读机制照搬 02_导航栏.md §3.6（localStorage 已读标记，两页签之和）。
  */
 export function useNotifications() {
@@ -57,6 +60,10 @@ export function useNotifications() {
   const user = useAuthStore((s) => s.user)
   const userId = user?.id
   const hasSseRead = hasPermission(user, 'sse:read')
+  /** option:read 门控：公告私有 KV 链路 + 通知 SSE 均只在具备该权限时启用 */
+  const hasOptionRead = hasPermission(user, 'option:read')
+  /** 未登录 / 无 option:read（公共访客、guest）不建立 SSE 订阅 */
+  const canSubscribeSse = Boolean(user) && hasSseRead && hasOptionRead
   /** INT-1289：名称解析按资源读权限门控——无 task:read / report:read 不发 /tasks、/reports 快照请求 */
   const hasTaskRead = hasPermission(user, 'task:read')
   const hasReportRead = hasPermission(user, 'report:read')
@@ -77,7 +84,7 @@ export function useNotifications() {
 
   // ===== 通知页签：SSE 事件流 =====
   useEffect(() => {
-    if (!hasSseRead) return
+    if (!canSubscribeSse) return
     const off = subscribeNotificationStream({
       onStatusChange: (status) => setSseStatus(status),
       onEvent: (raw) => {
@@ -128,14 +135,20 @@ export function useNotifications() {
       },
     })
     return off
-  }, [hasSseRead, hasTaskRead, hasReportRead, userId])
+  }, [canSubscribeSse, hasTaskRead, hasReportRead, userId])
 
-  // ===== 公告页签：站点公告（site.notice）=====
+  // ===== 公告页签：站点公告 =====
+  // 有 option:read 沿用 system_options.site.notice（option API，5min staleTime）；
+  // 未登录/无 option:read 改读公开端点 /home/site 的 site_notice（站点配置 store
+  // 已在应用启动时单次引导，不新增请求）。
   const { data: options, isLoading: optionsLoading } = useSystemOptions()
-  const noticeContent = useMemo(
-    () => resolveSiteNoticeSettings(options).notice.trim(),
-    [options]
-  )
+  const { config: siteConfig, loaded: siteConfigLoaded } = useSiteConfig()
+  const noticeContent = useMemo(() => {
+    if (hasOptionRead && options !== undefined) {
+      return resolveSiteNoticeSettings(options).notice.trim()
+    }
+    return siteConfig.siteNotice.trim()
+  }, [hasOptionRead, options, siteConfig.siteNotice])
   /** 公告已读 id = 内容哈希（内容为空 → 无公告，不写已读） */
   const announcementId = useMemo(
     () => (noticeContent ? `site-notice:${hashAnnouncement(noticeContent)}` : ''),
@@ -167,9 +180,13 @@ export function useNotifications() {
     return noticeUnread + announcementUnread
   }, [notice, lastReadEventSeq, announcementId, readAnnouncementIds])
 
+  const announcementLoading = hasOptionRead ? optionsLoading : !siteConfigLoaded
   const loading = useMemo(
-    () => (hasSseRead ? sseStatus === 'connecting' || sseStatus === 'reconnecting' : false) || optionsLoading,
-    [hasSseRead, sseStatus, optionsLoading]
+    () =>
+      (canSubscribeSse
+        ? sseStatus === 'connecting' || sseStatus === 'reconnecting'
+        : false) || announcementLoading,
+    [canSubscribeSse, sseStatus, announcementLoading]
   )
 
   // ===== 已读动作 =====

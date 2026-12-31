@@ -291,10 +291,10 @@ export function TagCaseList({
         return (
           <div key={group.name} className='bg-card ring-foreground/10 overflow-hidden rounded-xl ring-1'>
             <div
-              className='flex cursor-pointer items-center justify-between gap-2 px-3 py-2'
+              className='flex cursor-pointer flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 py-2'
               onClick={() => toggleTagExpanded(group.name)}
             >
-              <div className='flex min-w-0 items-center gap-2'>
+              <div className='flex min-w-0 grow basis-60 items-center gap-2'>
                 {onToggleAll != null && (
                   <Checkbox
                     checked={groupFullySelected}
@@ -304,23 +304,25 @@ export function TagCaseList({
                 )}
                 <ChevronDown
                   aria-hidden='true'
-                  className={cn('size-4 text-muted-foreground transition-transform', !isExpanded && '-rotate-90')}
+                  className={cn('size-4 shrink-0 text-muted-foreground transition-transform', !isExpanded && '-rotate-90')}
                 />
                 <span
                   aria-hidden='true'
                   className='size-2 shrink-0 rounded-full'
                   style={{ backgroundColor: group.color ?? '#94a3b8' }}
                 />
-                <span className='font-medium truncate'>{group.name}</span>
+                <span className='min-w-0 truncate font-medium'>{group.name}</span>
                 {group.categoryName && (
-                  <span className='text-muted-foreground text-xs'>{group.categoryName}</span>
+                  <span className='text-muted-foreground shrink-0 text-xs whitespace-nowrap'>
+                    {group.categoryName}
+                  </span>
                 )}
                 <Badge variant='secondary' className='rounded-md px-1.5 font-mono text-[11px] tabular-nums'>
                   {group.cases.length} 条
                 </Badge>
               </div>
               {/* 标签卡组头右区：子视图切换（§3.6，常显；移动端收「显示方式」下拉） */}
-              <div className='flex shrink-0 flex-wrap items-center gap-1.5' onClick={(e) => e.stopPropagation()}>
+              <div className='ms-auto flex shrink-0 flex-wrap items-center gap-1.5' onClick={(e) => e.stopPropagation()}>
                 {isMobile ? (
                   <SubViewDisplayMenu
                     value={subView}

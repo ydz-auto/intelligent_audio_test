@@ -297,9 +297,16 @@ export function NotificationPopover({
                               </span>
                             )}
                           </div>
-                          <p className='text-muted-foreground line-clamp-2 text-xs'>
-                            {item.content}
-                          </p>
+                          {item.tab === 'announcement' ? (
+                            /* 站点公告完整展示：保留换行、不截断，超出滚动区可滚 */
+                            <p className='text-muted-foreground whitespace-pre-line break-words text-xs'>
+                              {item.content}
+                            </p>
+                          ) : (
+                            <p className='text-muted-foreground line-clamp-2 text-xs'>
+                              {item.content}
+                            </p>
+                          )}
                           {item.kind === 'error' && item.taskId ? (
                             <div className='flex justify-end'>
                               <Button

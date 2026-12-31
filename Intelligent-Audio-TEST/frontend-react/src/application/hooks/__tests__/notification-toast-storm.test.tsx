@@ -145,7 +145,7 @@ describe('站内通知 toast 聚合与去重', () => {
     resetNotificationToastManager()
     localStorage.clear()
     useAuthStore.setState({
-      user: makeUser(['sse:read', 'task:read', 'report:read']),
+      user: makeUser(['sse:read', 'option:read', 'task:read', 'report:read']),
     })
     useNotificationReadStore.setState({
       lastReadEventSeq: 0,

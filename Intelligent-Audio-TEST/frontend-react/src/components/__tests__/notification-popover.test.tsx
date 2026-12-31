@@ -1,5 +1,8 @@
 /**
- * 通知中心 Popover：免打扰开关、已静默任务恢复、任务错误行「静默该任务」、清除提示入口。
+ * 通知中心 Popover：
+ * - 免打扰开关、已静默任务恢复、任务错误行「静默该任务」、清除提示入口
+ * - 公告完整展示回归：公告页签多行公告保留换行（whitespace-pre-line）、不截断（无 line-clamp），位于滚动区内；
+ *   通知页签事件项维持原样（line-clamp-2 截断）
  */
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -21,6 +24,30 @@ const errorNotice: AppNotification = {
   taskName: '回归任务',
   dedupeKey: 'log:1',
   toastGroupKey: 'task-log:1:ERROR',
+}
+
+function makeAnnouncement(content: string): AppNotification {
+  return {
+    id: 'site-notice:abc',
+    tab: 'announcement',
+    title: '站点公告',
+    content,
+    createdAt: '',
+    read: false,
+    kind: 'task',
+  }
+}
+
+function makeNoticeEvent(): AppNotification {
+  return {
+    id: '1:task:1',
+    tab: 'notice',
+    title: '任务 #1',
+    content: '进度 50%',
+    createdAt: '2026-10-18T16:00:00Z',
+    read: false,
+    kind: 'task',
+  }
 }
 
 function renderPopover(
@@ -120,5 +147,40 @@ describe('NotificationPopover 静默与清除入口', () => {
 
     await user.click(screen.getByRole('button', { name: '清除提示' }))
     expect(handlers.onClearToasts).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('NotificationPopover 公告展示', () => {
+  it('公告页签：多行公告完整展示（保留换行、不截断）且位于滚动区内', async () => {
+    const content = '第一行更新公告\n第二行更新公告\n第三行更新公告\n第四行更新公告'
+    renderPopover({
+      activeTab: 'announcement',
+      notice: [],
+      announcements: [makeAnnouncement(content)],
+      loading: false,
+    })
+
+    const paragraph = await screen.findByText(/第一行更新公告/)
+    expect(paragraph.tagName).toBe('P')
+    expect(paragraph.textContent).toBe(content)
+    expect(paragraph.className).toContain('whitespace-pre-line')
+    expect(paragraph.className).not.toContain('line-clamp')
+    expect(
+      paragraph.closest('[data-slot="scroll-area-viewport"]')
+    ).not.toBeNull()
+  })
+
+  it('通知页签：事件项保持两行截断（line-clamp-2）', async () => {
+    renderPopover({
+      activeTab: 'notice',
+      notice: [makeNoticeEvent()],
+      announcements: [],
+      loading: false,
+    })
+
+    const paragraph = await screen.findByText('进度 50%')
+    expect(paragraph.tagName).toBe('P')
+    expect(paragraph.className).toContain('line-clamp-2')
+    expect(paragraph.className).not.toContain('whitespace-pre-line')
   })
 })
