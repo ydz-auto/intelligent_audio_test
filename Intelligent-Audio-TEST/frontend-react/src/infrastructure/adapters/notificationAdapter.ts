@@ -84,6 +84,7 @@ export function mapSseEventToNotification(event: SseEvent): AppNotification | nu
         dedupeKey: makeNoticeId('task', taskId),
         tab: 'notice',
         kind: 'task',
+        level: 'info',
         title: `任务 #${taskId}`,
         content: `进度 ${progress}%`,
         createdAt: updatedAt,
@@ -98,11 +99,15 @@ export function mapSseEventToNotification(event: SseEvent): AppNotification | nu
       const updatedAt = nowIso()
       if (!reportId && !data?.taskId) return null
       const key = makeNoticeId('report', reportId || asString(data?.taskId))
+      const ref = reportId || asString(data?.taskId)
       return {
         id: key,
         dedupeKey: key,
+        // 同一报告/任务的生成失败合并为一条带计数的 toast（失败可重复触发）
+        toastGroupKey: success ? undefined : makeNoticeId('report-error', ref),
         tab: 'notice',
         kind: success ? 'report' : 'error',
+        level: success ? 'success' : 'error',
         title: reportId ? `报告 #${reportId}` : '报告生成',
         content: success ? '报告已生成' : (asString(data?.error) || '报告生成失败'),
         createdAt: updatedAt,
@@ -120,6 +125,7 @@ export function mapSseEventToNotification(event: SseEvent): AppNotification | nu
         dedupeKey: key,
         tab: 'notice',
         kind: 'import',
+        level: 'info',
         title: percentage >= 100 ? '数据导入完成' : '数据导入',
         content: asString(data?.message) || `进度 ${percentage}%`,
         createdAt: updatedAt,
@@ -136,16 +142,25 @@ export function mapSseEventToNotification(event: SseEvent): AppNotification | nu
       const logRef =
         asString(payload.id) || `${asString(data?.task_id)}:${asString(payload.content)}`
       const key = makeNoticeId('log', logRef)
+      const taskId = asString(data?.task_id)
+      // 同一任务 + 同一级别（ERROR/WARNING）的日志合并为一条汇总 toast；
+      // 列表行仍按日志 id 去重，保留逐条明细。
+      const toastGroupKey = makeNoticeId(
+        'task-log',
+        `${taskId || 'unknown'}:${level}`
+      )
       return {
         id: key,
         dedupeKey: key,
+        toastGroupKey,
         tab: 'notice',
         kind: 'error',
+        level: level === 'ERROR' ? 'error' : 'warning',
         title: `[${level}] ${asString(payload.module) || '任务日志'}`,
         content: asString(payload.content),
         createdAt: updatedAt,
         read: false,
-        taskId: asString(data?.task_id) || undefined,
+        taskId: taskId || undefined,
         testCaseId: asString(data?.test_case_id) || undefined,
       }
     }

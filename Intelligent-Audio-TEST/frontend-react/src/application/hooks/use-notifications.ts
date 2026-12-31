@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { toast } from 'sonner'
 
 import {
   isTaskOwnedByUser,
@@ -10,6 +9,7 @@ import { useSystemOptions } from '@/application/settings/use-system-options'
 import {
   useNotificationReadStore,
 } from '@/infrastructure/stores/notification-read-store'
+import { useNotificationPreferenceStore } from '@/infrastructure/stores/notification-preference-store'
 import { useAuthStore } from '@/infrastructure/stores/auth-store'
 import { hasPermission } from '@/domain/models/user'
 import { resolveSiteNoticeSettings } from '@/domain/models/option'
@@ -18,6 +18,13 @@ import type {
   NotificationTab,
 } from '@/domain/models/notification'
 import type { SseStatus } from '@/infrastructure/realtime/sse'
+import {
+  clearAllNotificationToasts,
+  pushNotificationToast,
+  silenceTaskNotification,
+  toggleDndNotifications,
+  unsilenceTaskNotification,
+} from '@/application/notifications/notification-toast-manager'
 
 /** 会话内通知列表上界（SSE 事件流只增不减，防止无界堆积） */
 const MAX_NOTICE_ITEMS = 50
@@ -61,11 +68,12 @@ export function useNotifications() {
     markAnnouncementRead,
   } = useNotificationReadStore()
 
+  const dndEnabled = useNotificationPreferenceStore((s) => s.dndEnabled)
+  const silencedTasks = useNotificationPreferenceStore((s) => s.silencedTasks)
+
   /** 会话内事件序号（未读比对：最新事件键；初始以持久已读序号为基线，
    *  P3-1：跨会话单调递增，刷新后新事件 seq 才不会被旧持久值吞掉） */
   const eventSeqRef = useRef(lastReadEventSeq)
-  /** 会话内已弹 toast 的业务 key 集合（同 key 只弹一次，防高频进度/重复错误刷屏） */
-  const toastKeysRef = useRef<Set<string>>(new Set())
 
   // ===== 通知页签：SSE 事件流 =====
   useEffect(() => {
@@ -96,10 +104,10 @@ export function useNotifications() {
             return [item, ...prev].slice(0, MAX_NOTICE_ITEMS)
           })
           // 负责人 2026-10-28：新通知自动弹 toast（不必再点铃铛才看到）。
-          // 去重：进度类（kind=task）高频静默不弹；其余按 dedupeKey 同 key 只弹一次
-          if (item.kind !== 'task' && item.dedupeKey && !toastKeysRef.current.has(item.dedupeKey)) {
-            toastKeysRef.current.add(item.dedupeKey)
-            toast(item.title || '新通知', { description: item.content })
+          // 进度类（kind=task）高频静默不弹；其余交给通知聚合管理器：
+          // 稳定 id 原地更新、同任务同类错误合并计数、免打扰/按任务静默拦截。
+          if (item.kind !== 'task') {
+            pushNotificationToast(item)
           }
           // 任务日志通知前面已同步解析完毕，其余类型不阻塞行渲染：
           // 先以 id 占位，解析完成局部更新（无 task:read / report:read 时跳过快照请求，INT-1289）
@@ -198,6 +206,27 @@ export function useNotifications() {
     [markEventsRead, markAnnouncementRead, announcementId]
   )
 
+  // ===== 静默 / 免打扰 / 一键清除（toast 层；通知中心列表仍保留） =====
+  const silenceTask = useCallback((taskId: string, label?: string) => {
+    silenceTaskNotification(taskId, label)
+  }, [])
+
+  const unsilenceTask = useCallback((taskId: string) => {
+    unsilenceTaskNotification(taskId)
+  }, [])
+
+  const toggleDnd = useCallback(() => {
+    toggleDndNotifications()
+  }, [])
+
+  const clearAllToasts = useCallback(() => {
+    clearAllNotificationToasts()
+  }, [])
+
+  const clearSilencedTasks = useCallback(() => {
+    useNotificationPreferenceStore.getState().clearSilencedTasks()
+  }, [])
+
   return {
     popoverOpen,
     setPopoverOpen,
@@ -208,6 +237,13 @@ export function useNotifications() {
     unreadCount,
     loading,
     markAllRead,
+    dndEnabled,
+    silencedTasks,
+    silenceTask,
+    unsilenceTask,
+    clearSilencedTasks,
+    toggleDnd,
+    clearAllToasts,
   }
 }
 

@@ -104,6 +104,13 @@ export function AppHeader({
               announcements={notifications.announcements}
               loading={notifications.loading}
               onMarkAllRead={notifications.markAllRead}
+              dndEnabled={notifications.dndEnabled}
+              onToggleDnd={notifications.toggleDnd}
+              silencedTasks={notifications.silencedTasks}
+              onSilenceTask={notifications.silenceTask}
+              onUnsilenceTask={notifications.unsilenceTask}
+              onClearSilencedTasks={notifications.clearSilencedTasks}
+              onClearToasts={notifications.clearAllToasts}
             />
           )}
           <LanguageSwitcher />

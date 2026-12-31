@@ -1061,3 +1061,37 @@ For commercial licensing, please contact support@quantumnous.com
     background-color: #fff;
   }
 }
+
+/* ── 站内通知（Sonner）卡片约束：限宽限高、长文本截断/内部滚动、关闭按钮始终可见可点 ── */
+[data-sonner-toast][data-styled='true'] {
+  max-width: min(22rem, calc(100vw - 2rem));
+  align-items: flex-start !important;
+  overflow: visible !important;
+}
+[data-sonner-toast][data-styled='true'] > [data-icon] {
+  margin-top: 2px;
+}
+[data-sonner-toast][data-styled='true'] [data-content] {
+  max-height: min(42vh, 16rem);
+  overflow: hidden;
+}
+[data-sonner-toast][data-styled='true'] [data-title] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+[data-sonner-toast][data-styled='true'] [data-description] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+[data-sonner-toast][data-styled='true'] [data-close-button] {
+  z-index: 20 !important;
+  pointer-events: auto;
+  flex-shrink: 0;
+}

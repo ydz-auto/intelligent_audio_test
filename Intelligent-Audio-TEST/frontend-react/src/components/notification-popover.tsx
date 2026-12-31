@@ -21,6 +21,7 @@ import type {
   NotificationTab,
 } from '@/domain/models/notification'
 import { notificationDotClass } from '@/infrastructure/adapters/notificationAdapter'
+import type { SilencedTask } from '@/infrastructure/stores/notification-preference-store'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -52,6 +53,17 @@ type NotificationPopoverProps = {
   loading?: boolean
   /** 全部已读动作（INT-731 接线后真实调用已读标记 store） */
   onMarkAllRead?: () => void
+  /** 全局免打扰开关（静默所有自动弹出的 toast；通知中心列表照常记录） */
+  dndEnabled?: boolean
+  onToggleDnd?: () => void
+  /** 已按任务静默的通知任务（可在此恢复） */
+  silencedTasks?: SilencedTask[]
+  onSilenceTask?: (taskId: string, label?: string) => void
+  onUnsilenceTask?: (taskId: string) => void
+  /** 清空全部已静默任务（恢复所有任务通知弹出） */
+  onClearSilencedTasks?: () => void
+  /** 一键清除当前通知层右下角 toast（不影响其他非通知 toast） */
+  onClearToasts?: () => void
 }
 
 /** 相对时间梯（02_导航栏.md §3.6 照搬 newAPI getRelativeTime 实测） */
@@ -111,8 +123,17 @@ export function NotificationPopover({
   announcements,
   loading = false,
   onMarkAllRead,
+  dndEnabled = false,
+  onToggleDnd,
+  silencedTasks = [],
+  onSilenceTask,
+  onUnsilenceTask,
+  onClearSilencedTasks,
+  onClearToasts,
 }: NotificationPopoverProps) {
   const items = activeTab === 'notice' ? notice : announcements
+  const isTaskSilenced = (taskId?: string) =>
+    Boolean(taskId) && silencedTasks.some((task) => task.taskId === taskId)
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -160,6 +181,68 @@ export function NotificationPopover({
             任务与报告的最新动态
           </p>
         </PopoverHeader>
+
+        <div className='flex flex-wrap items-center justify-between gap-2 px-1'>
+          <Button
+            variant={dndEnabled ? 'secondary' : 'ghost'}
+            size='sm'
+            aria-pressed={dndEnabled}
+            className='h-7 px-2 text-xs'
+            onClick={() => onToggleDnd?.()}
+          >
+            {dndEnabled ? '免打扰已开启' : '免打扰'}
+          </Button>
+          {onClearToasts ? (
+            <Button
+              variant='ghost'
+              size='sm'
+              className='text-muted-foreground h-7 px-2 text-xs'
+              onClick={() => onClearToasts()}
+            >
+              清除提示
+            </Button>
+          ) : null}
+        </div>
+
+        {silencedTasks.length > 0 ? (
+          <div
+            role='group'
+            aria-label='已静默任务'
+            className='bg-muted/50 flex max-h-28 flex-col gap-1 overflow-y-auto rounded-md p-2'
+          >
+            <div className='flex items-center justify-between gap-2'>
+              <p className='text-muted-foreground text-[11px]'>
+                已静默 {silencedTasks.length} 个任务的通知（仅记录，不弹出）
+              </p>
+              {onClearSilencedTasks ? (
+                <Button
+                  variant='ghost'
+                  size='xs'
+                  className='h-6 shrink-0 px-1.5 text-[11px]'
+                  onClick={() => onClearSilencedTasks()}
+                >
+                  全部恢复
+                </Button>
+              ) : null}
+            </div>
+            {silencedTasks.map((task) => (
+              <div
+                key={task.taskId}
+                className='flex items-center justify-between gap-2 text-xs'
+              >
+                <span className='min-w-0 truncate'>{task.label}</span>
+                <Button
+                  variant='ghost'
+                  size='xs'
+                  className='h-6 shrink-0 px-1.5 text-[11px]'
+                  onClick={() => onUnsilenceTask?.(task.taskId)}
+                >
+                  取消静默
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : null}
 
         <Tabs
           value={activeTab}
@@ -217,6 +300,29 @@ export function NotificationPopover({
                           <p className='text-muted-foreground line-clamp-2 text-xs'>
                             {item.content}
                           </p>
+                          {item.kind === 'error' && item.taskId ? (
+                            <div className='flex justify-end'>
+                              <Button
+                                variant='ghost'
+                                size='xs'
+                                className='text-muted-foreground h-6 px-1.5 text-[11px]'
+                                onClick={() => {
+                                  if (isTaskSilenced(item.taskId)) {
+                                    onUnsilenceTask?.(item.taskId!)
+                                  } else {
+                                    onSilenceTask?.(
+                                      item.taskId!,
+                                      item.taskName || `任务 #${item.taskId}`
+                                    )
+                                  }
+                                }}
+                              >
+                                {isTaskSilenced(item.taskId)
+                                  ? '取消静默'
+                                  : '静默该任务'}
+                              </Button>
+                            </div>
+                          ) : null}
                         </div>
                       </div>
                       {idx < items.length - 1 ? <Separator /> : null}

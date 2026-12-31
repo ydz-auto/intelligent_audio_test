@@ -29,11 +29,26 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { Toaster as Sonner, type ToasterProps } from 'sonner'
 
 import { useTheme } from '@/context/theme-provider'
+import { NOTIFICATION_VISIBLE_TOAST_LIMIT } from '@/lib/notification-toast-config'
 
 // sonner 2.x 默认无障碍文案为英文（关闭按钮「Close toast」、容器「Notifications」），
 // 全中文界面下统一改为中文（E2E-KNOWN-008）。
-const TOAST_OPTIONS = { closeButtonAriaLabel: '关闭提示' }
+const TOAST_OPTIONS = {
+  closeButtonAriaLabel: '关闭提示',
+  duration: 4000,
+  classNames: {
+    toast: 'notification-toast',
+    title: 'notification-toast-title',
+    description: 'notification-toast-description',
+    closeButton: 'notification-toast-close',
+  },
+}
 const CONTAINER_ARIA_LABEL = '通知'
+/** 右下角固定位置：底部留出 76px 给「全部清除」工具条，避免遮挡关闭按钮 */
+const TOAST_OFFSET = { bottom: 76, right: 24 }
+const MOBILE_TOAST_OFFSET = { bottom: 72, right: 16 }
+/** 通知卡片限宽（窄屏自适应），配合 index.css 的高度/滚动约束避免长文本占满半屏 */
+const TOAST_WIDTH = 'min(22rem, calc(100vw - 2rem))'
 
 const Toaster = (props: ToasterProps) => {
   const { resolvedTheme } = useTheme()
@@ -42,7 +57,13 @@ const Toaster = (props: ToasterProps) => {
     <Sonner
       theme={resolvedTheme}
       className='toaster group'
+      position='bottom-right'
       closeButton
+      richColors
+      visibleToasts={NOTIFICATION_VISIBLE_TOAST_LIMIT}
+      gap={12}
+      offset={TOAST_OFFSET}
+      mobileOffset={MOBILE_TOAST_OFFSET}
       toastOptions={TOAST_OPTIONS}
       containerAriaLabel={CONTAINER_ARIA_LABEL}
       icons={{
@@ -84,6 +105,7 @@ const Toaster = (props: ToasterProps) => {
       }}
       style={
         {
+          '--width': TOAST_WIDTH,
           '--normal-bg': 'var(--popover)',
           '--normal-text': 'var(--popover-foreground)',
           '--normal-border': 'var(--border)',

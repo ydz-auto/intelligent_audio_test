@@ -4,10 +4,12 @@
  * - P3-2：公告已读 id = 内容哈希 → 内容更新自然生成新 id、重新提示未读
  */
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import type { Mock } from 'vitest'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useNotifications } from '@/application/hooks/use-notifications'
+import { resetNotificationToastManager } from '@/application/notifications/notification-toast-manager'
 import { useSystemOptions } from '@/application/settings/use-system-options'
 import {
   isTaskOwnedByUser,
@@ -75,6 +77,11 @@ describe('useNotifications', () => {
     mockResolveNames.mockImplementation(async (item: AppNotification) => item)
     mockIsTaskOwned.mockReset()
     mockIsTaskOwned.mockResolvedValue(true)
+  })
+
+  afterEach(() => {
+    toast.dismiss()
+    resetNotificationToastManager()
   })
 
   it('P3-1：刷新后事件序号以持久已读基线起步，新事件正确计入未读', async () => {

@@ -170,8 +170,11 @@ describe('resolveNotificationNames（任务日志写明任务/用例）', () => 
     expect(resolved.content).toBe(
       '任务：某任务A · 用例：case-1 — body_template 占位符无值未注入'
     )
+    expect(resolved.taskName).toBe('某任务A')
+    expect(resolved.rawContent).toBe('body_template 占位符无值未注入')
     const again = await resolveNotificationNames(resolved, { task: true })
     expect(again.content).toBe(resolved.content)
+    expect(again.rawContent).toBe('body_template 占位符无值未注入')
   })
 })
 

@@ -54,6 +54,13 @@ export function PublicHeader({ className }: { className?: string }) {
             announcements={notifications.announcements}
             loading={notifications.loading}
             onMarkAllRead={notifications.markAllRead}
+            dndEnabled={notifications.dndEnabled}
+            onToggleDnd={notifications.toggleDnd}
+            silencedTasks={notifications.silencedTasks}
+            onSilenceTask={notifications.silenceTask}
+            onUnsilenceTask={notifications.unsilenceTask}
+            onClearSilencedTasks={notifications.clearSilencedTasks}
+            onClearToasts={notifications.clearAllToasts}
           />
           <ConfigDrawer />
         </div>

@@ -20,6 +20,9 @@ import {
   type LogWsFilter,
 } from '@/infrastructure/realtime/useLogRealtimeWs'
 
+/** 实时日志计数 toast 的稳定 id：高频日志窗口复用同一条，只更新计数不堆叠新卡 */
+const LOG_COUNT_TOAST_ID = 'notify:logs:new'
+
 /** 实时连接状态（§4.6 指示器文案映射；ws=主通道已连 / polling=轮询兜底） */
 export type LogRealtimeConnection = 'idle' | 'connecting' | 'ws' | 'polling' | 'error'
 
@@ -104,7 +107,9 @@ export function useLogRealtime(
           wsToastTimerRef.current = null
           const count = wsToastCountRef.current
           wsToastCountRef.current = 0
-          if (count > 0) toast.info(`新收到 ${count} 条日志`)
+          if (count > 0) {
+            toast.info(`新收到 ${count} 条日志`, { id: LOG_COUNT_TOAST_ID })
+          }
         }, 800)
       }
     }
@@ -196,7 +201,9 @@ export function useLogRealtime(
           idleStreakRef.current = 0
           setLogRate(result.items.length / (currentDelay / 1000))
           if (config.notifyNewLogs) {
-            toast.info(`新收到 ${result.items.length} 条日志`)
+            toast.info(`新收到 ${result.items.length} 条日志`, {
+              id: LOG_COUNT_TOAST_ID,
+            })
           }
         } else {
           idleStreakRef.current += 1
