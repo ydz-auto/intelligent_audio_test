@@ -2,8 +2,9 @@
 """运行配置、本地地址守卫与隔离测试库硬门禁（复用 tests/security/stack_guard.py 新口径）。
 
 硬门禁（对齐安全/性能套件统一口径 e11c9c481 / tests/security/stack_guard.py）：
-1. 地址守卫：E2E_BASE_URL / E2E_API_URL 默认仅允许本机回环地址
-   （is_loopback_url：localhost / 127.0.0.0/8 / ::1）；仅显式设置
+1. 地址守卫：E2E_BASE_URL / E2E_API_URL 默认仅限回环地址
+   （is_loopback_url：localhost / localhost.localdomain / 127.0.0.0/8 / ::1）；
+   仅显式设置
    ``SEC_ALLOW_NON_LOCAL_HOST``（1/true/yes/on）可放宽 host 校验。
    旧 ``SEC_ALLOW_NON_LOOPBACK`` 已失效、旧 ``SEC_ALLOW_SHARED_STACK`` 已废止。
 2. 隔离库门禁：GET /health 的 database 必须等于
@@ -110,8 +111,9 @@ def _local_only(url: str, name: str) -> str:
         )
         return url.rstrip('/')
     raise GateError(
-        f'[GATE] 拒绝执行：{name} 目标地址 {url!r} 非本机回环地址（仅允许 '
-        'localhost/127.0.0.1/::1 等回环地址，口径同 tests/security/stack_guard.py）。'
+        f'[GATE] 拒绝执行：{name} 目标地址 {url!r} 非回环地址（仅限回环地址：'
+        'localhost / localhost.localdomain / 127.0.0.0/8 / ::1，'
+        '口径同 tests/security/stack_guard.py）。'
         f'本套件含写操作与故障注入，请改用回环地址的隔离栈，或显式设置 '
         f'{ALLOW_NON_LOCAL_HOST_ENV}=1（仅放宽 host，隔离库校验仍生效；'
         f'{DEPRECATED_SHARED_STACK_ENV} 已废止、{DEPRECATED_NON_LOOPBACK_ENV} 已失效）。'

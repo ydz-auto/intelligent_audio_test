@@ -56,7 +56,7 @@ D:/00_env/conda_envs/intelligent_audio_test/python.exe tests/security/static_sca
    （`intelligent_audio_test`），直接 `pytest.fail` 并提示先起隔离栈；
    **共享库永不豁免**：`SEC_ALLOW_SHARED_STACK` 已废止，即使设置也不会放行共享库（INT-246）；
 2. `SEC_GATEWAY` / `SEC_FRONTEND` / `SEC_AUTH_DIRECT` 必须是 http/https 回环地址
-   （localhost / 127.0.0.0/8 / ::1）；确需对远端**隔离**栈运行时显式设置
+   （仅限回环地址：localhost / localhost.localdomain / 127.0.0.0/8 / ::1）；确需对远端**隔离**栈运行时显式设置
    `SEC_ALLOW_NON_LOCAL_HOST=1`（旧名 `SEC_ALLOW_NON_LOOPBACK` 不再生效），数据库隔离校验仍生效。
 3. 护栏单测：`pytest tests/unit/auth/test_security_sec_fixes.py::TestSecurityStackGuard -q`。
 

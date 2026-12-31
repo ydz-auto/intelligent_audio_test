@@ -14,8 +14,9 @@ Playwright Chromium 同步 API。**默认被 `pytest tests` 全量回归跳过**
 （`support/config.py` 的 `_local_only` / `assert_isolated_stack`，
 `conftest.py` 的 `pytest_sessionstart`）。默认 fail-closed：
 
-1. **地址守卫**：`E2E_BASE_URL` / `E2E_API_URL` 的 host 默认仅允许本机回环地址
-   （`is_loopback_url`：`localhost` / `127.0.0.0/8` / `::1`）。仅显式设置
+1. **地址守卫**：`E2E_BASE_URL` / `E2E_API_URL` 的 host 默认仅限回环地址
+   （`is_loopback_url`：`localhost` / `localhost.localdomain` / `127.0.0.0/8` / `::1`）。
+   仅显式设置
    `SEC_ALLOW_NON_LOCAL_HOST`（取 `1`/`true`/`yes`/`on`，其它值视为未设置）
    可**仅放宽 host 校验**，输出 `[WARN][GATE]`；数据库隔离校验仍强制。
    旧 `SEC_ALLOW_NON_LOOPBACK` 已失效（仅告警、不放宽）。
@@ -71,7 +72,7 @@ python docker/run_stack_iso.py down --name qa-e2e-iso -v --yes
 
 依赖：`pytest`、`playwright`（1.63，已装 chromium）、`httpx`、`cryptography`
 （均为 `D:/00_env/conda_envs/intelligent_audio_test` 既有依赖）。
-不自动起停容器、不访问非 localhost、不改数据库。
+不自动起停容器、不访问非回环地址、不改数据库。
 
 ### 门禁自检（应被拒绝）
 
