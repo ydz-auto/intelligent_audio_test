@@ -156,8 +156,13 @@ def _one_request(client, url, token):
         return 'net_error', (time.perf_counter() - t0) * 1000, f'{type(exc).__name__}:{exc}'[:100]
 
 
-def run_fixed(target, token, concurrency, requests):
-    """固定总请求数：concurrency 并发 × 共 requests 次。"""
+def run_fixed(target, token, concurrency, requests, pace_ms=0.0):
+    """固定总请求数：concurrency 并发 × 共 requests 次。
+
+    pace_ms>0 时每个 worker 在每次请求后额外等待 pace_ms 毫秒（模拟真实
+    用户节拍）；网关默认限流（身份 50rps/burst100）下，无间隔压测的 20 并发
+    × 200 请求会在 <1s 内打满 burst 并出现预期 429，需要按节拍或关闭限流。
+    """
     latencies = []
     status_counts = {}
     error_samples = []
@@ -178,6 +183,8 @@ def run_fixed(target, token, concurrency, requests):
                         latencies.append(dt)
                     elif sample:
                         error_samples.append(f'{status}:{sample}')
+                if pace_ms > 0:
+                    time.sleep(pace_ms / 1000.0)
 
     t0 = time.perf_counter()
     threads = min(concurrency, requests)
@@ -188,7 +195,7 @@ def run_fixed(target, token, concurrency, requests):
     return _summarize(latencies, status_counts, error_samples, elapsed, threads, target, requests)
 
 
-def run_duration(target, token, concurrency, duration):
+def run_duration(target, token, concurrency, duration, pace_ms=0.0):
     """定时并发：concurrency 个 worker 持续 duration 秒不断请求。"""
     latencies = []
     status_counts = {}
@@ -209,6 +216,8 @@ def run_duration(target, token, concurrency, duration):
                         latencies.append(dt)
                     elif sample:
                         error_samples.append(f'{status}:{sample}')
+                if pace_ms > 0:
+                    time.sleep(pace_ms / 1000.0)
 
     t0 = time.perf_counter()
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -247,7 +256,8 @@ def cmd_baseline(args):
         for url in paths:
             warm.get(url, headers={'Authorization': f'Bearer {token}'})  # 预热
     for url in paths:
-        res = run_fixed(url, token, args.concurrency, args.requests)
+        res = run_fixed(url, token, args.concurrency, args.requests,
+                        pace_ms=args.pace_ms)
         results.append(res)
         print(json.dumps(res, ensure_ascii=False), flush=True)
     if args.report:
@@ -280,12 +290,14 @@ def cmd_burst(args):
         for url in paths:
             warm.get(url, headers={'Authorization': f'Bearer {token}'})
     for url in paths:
-        res = run_duration(url, token, args.concurrency, args.duration)
+        res = run_duration(url, token, args.concurrency, args.duration,
+                           pace_ms=args.pace_ms)
         results.append(res)
         print(json.dumps(res, ensure_ascii=False), flush=True)
         # 停止后 10 秒内恢复：立刻用恢复期并发采样（短时 20 并发 × 60 次）
         time.sleep(0.2)
-        rec = run_fixed(url, token, args.recovery_concurrency, args.recovery_requests)
+        rec = run_fixed(url, token, args.recovery_concurrency,
+                        args.recovery_requests, pace_ms=args.pace_ms)
         print('RECOVERY', json.dumps(rec, ensure_ascii=False), flush=True)
         results.append({'phase': 'recovery', **rec})
     if args.report:
@@ -311,6 +323,12 @@ def main():
     ap.add_argument('--recovery-requests', type=int, default=60)
     ap.add_argument('--timeout', type=float, default=15.0,
                     help='单请求读超时（秒）；高负载隔离主机可调大')
+    ap.add_argument('--pace-ms', type=float, default=0.0,
+                    help='每个 worker 每次请求后的等待毫秒数（默认 0=无间隔）。'
+                         '网关限流开启且单账号压测时，默认身份桶 50rps/burst100：'
+                         '20 并发 × 200 请求无间隔会在 <1s 打满 burst 出现预期 429；'
+                         '按真实节拍（如 20 并发设 300~400ms）或压测环境设 '
+                         'RATE_LIMIT_ENABLED=false 可避免')
     ap.add_argument('--strict', action='store_true',
                     help='未达门槛时以非 0 退出（基线 ok==total 全 200、0 4xx/0 5xx/0 超时/P95<100ms/P99<250ms；突发 0 5xx/仅 200|409|429）')
     ap.add_argument('--report', default='')

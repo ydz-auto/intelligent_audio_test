@@ -428,15 +428,27 @@ class TaskReadModel(
 
             page = page or 1
             per_page = per_page or 20
-            # count 单独走窄计数（不物化实体全部列，也不在子查询里重算双状态）
-            total = (query.order_by(None)
-                     .with_entities(func.count(Task.id)).scalar() or 0)
+            # count 并入分页 SQL（标量子查询，PG 作 InitPlan；与 audio_repository
+            # INT-2001 同口径）：非空页少一次 DB 往返；空页回退窄计数。
+            total_subquery = (query.order_by(None)
+                              .with_entities(func.count(Task.id)).scalar_subquery())
             # INT-1462：tags 一次 selectin 批量取回，消除列表逐任务懒加载 N+1
-            tasks = (query.options(selectinload(Task.tags))
+            _rows = (query.options(selectinload(Task.tags))
                      .order_by(Task.created_at.desc())
+                     .add_columns(total_subquery.label('_filtered_total'))
                      .offset((page - 1) * per_page)
                      .limit(per_page)
                      .all())
+            if _rows:
+                total = int(_rows[0][1] or 0)
+                tasks = [row[0] for row in _rows]
+            elif page > 1:
+                total = (query.order_by(None)
+                         .with_entities(func.count(Task.id)).scalar() or 0)
+                tasks = []
+            else:
+                total = 0
+                tasks = []
             pagination = build_pagination(query, page, per_page, total, tasks)
 
             items = []
@@ -458,17 +470,24 @@ class TaskReadModel(
                         TaskCase.task_id,
                         TaskCase.execution_status,
                         TaskCase.evaluation_status,
+                        TaskCase.device_type,
                         func.count(TaskCase.id),
                     )
                     .filter(TaskCase.task_id.in_(page_task_ids),
                             task_case_not_removed(TaskCase))
                     .group_by(TaskCase.task_id,
                               TaskCase.execution_status,
-                              TaskCase.evaluation_status)
+                              TaskCase.evaluation_status,
+                              TaskCase.device_type)
                     .all()
                 )
                 _agg_flags = {}
-                for _tid, _exec_st, _eval_st, _cnt in _case_rows:
+                _case_device_types: Dict[int, List[str]] = {}
+                for _tid, _exec_st, _eval_st, _dev_type, _cnt in _case_rows:
+                    if _dev_type:
+                        _dts = _case_device_types.setdefault(_tid, [])
+                        if _dev_type not in _dts:
+                            _dts.append(_dev_type)
                     _flags = _agg_flags.setdefault(_tid, {
                         'has_cases': False,
                         'has_exec_active': False,
@@ -612,10 +631,6 @@ class TaskReadModel(
                         source_tasks_map.setdefault(cid, briefs)
                 except Exception as cp_err:
                     logger.debug("挑选合并容器批量判定降级（表可能未建）: %s", cp_err)
-            # 批量取页面任务的用例级被测设备类型集合（差异#2 收尾：取代 task.type 输出）。
-            # INT-1233：无用例级 device_type 行（含无 task_case_relations 的历史任务）
-            # 按任务级设备/API 关系回退派生（与 read model device_types 输出同口径）。
-            device_types_map = fetch_task_device_types(session, page_task_ids) if page_task_ids else {}
             # 收藏全局可见：所有用户对本页任务的收藏记录（is_favorite + 收藏人列表）
             favorite_users_map: Dict[int, List[int]] = {}
             if page_task_ids:
@@ -642,10 +657,33 @@ class TaskReadModel(
             reports_by_task: Dict[int, List[Dict[str, Any]]] = {}
             devices_by_task: Dict[int, List[Dict[str, Any]]] = {}
             apis_by_task: Dict[int, List[Dict[str, Any]]] = {}
+            device_rel_task_ids: set = set()
+            api_rel_task_ids: set = set()
             if page_task_ids and not deleted:
                 reports_by_task = self._fetch_reports_batch(page_task_ids)
-                devices_by_task, apis_by_task = self._fetch_relation_briefs_batch(
-                    session, page_task_ids)
+                (devices_by_task, apis_by_task,
+                 device_rel_task_ids, api_rel_task_ids) = (
+                    self._fetch_relation_briefs_batch(session, page_task_ids))
+            # 批量取页面任务的用例级被测设备类型集合（差异#2 收尾：取代 task.type 输出）。
+            # INT-1233：无用例级 device_type 行（含无 task_case_relations 的历史任务）
+            # 按任务级设备/API 关系回退派生（与 read model device_types 输出同口径）。
+            # 用例级 device_type 复用上方 TaskCase 聚合列，任务级回退复用设备/API
+            # 关系批量结果，不再额外发 fetch_task_device_types 查询。
+            device_types_map: Dict[int, List[str]] = {}
+            if page_task_ids:
+                from shared.models.common_enums import DeviceType
+                for _tid in page_task_ids:
+                    _dts = _case_device_types.get(_tid)
+                    if _dts:
+                        device_types_map[_tid] = _dts
+                        continue
+                    _fb: List[str] = []
+                    if _tid in device_rel_task_ids:
+                        _fb.append(DeviceType.PHYSICAL.value)
+                    if _tid in api_rel_task_ids:
+                        _fb.append(DeviceType.HTTP_API.value)
+                    if _fb:
+                        device_types_map[_tid] = _fb
             for task in tasks:
                 # INT-301：SQL 派生的执行/评估双状态（评估推进只落评估侧）
                 task_execution_status, task_evaluation_status = dual_status_map.get(
@@ -756,24 +794,41 @@ class TaskReadModel(
             # 计数/facet；独立于列表分页，仅统计未删除容器任务）。表缺失降级 None。
             container_stats: Optional[Dict[str, int]] = None
             try:
-                from sqlalchemy import func as sa_func, union as sa_union
+                from sqlalchemy import (
+                    func as sa_func, literal, select as sa_select, union_all,
+                )
                 _deleted_flag = (True if deleted else False)
-                whole_q = (session.query(TaskMergeRelation.merged_task_id)
-                           .join(Task, Task.id == TaskMergeRelation.merged_task_id)
-                           .filter(Task.deleted == _deleted_flag)  # noqa: E712
-                           .distinct())
-                picked_q = (session.query(TaskCherryPickRelation.cherry_pick_task_id)
-                            .join(Task, Task.id == TaskCherryPickRelation.cherry_pick_task_id)
-                            .filter(Task.deleted == _deleted_flag)  # noqa: E712
-                            .distinct())
-                whole_count = int(whole_q.count() or 0)
-                picked_count = int(picked_q.count() or 0)
-                union_sub = sa_union(whole_q, picked_q).subquery()
-                union_count = int(session.query(sa_func.count()).select_from(union_sub).scalar() or 0)
+                # 整任务合并 / 挑选合并两表 UNION ALL 后按容器任务 ID 去重聚合，
+                # 一次往返同时得到 total（并集）/ whole / picked（原 3 次 count 查询）。
+                _whole_sel = sa_select(
+                    TaskMergeRelation.merged_task_id.label('tid'),
+                    literal(1).label('is_whole'),
+                    literal(0).label('is_picked'),
+                ).join(
+                    Task, Task.id == TaskMergeRelation.merged_task_id
+                ).where(Task.deleted == _deleted_flag)
+                _picked_sel = sa_select(
+                    TaskCherryPickRelation.cherry_pick_task_id.label('tid'),
+                    literal(0).label('is_whole'),
+                    literal(1).label('is_picked'),
+                ).join(
+                    Task, Task.id == TaskCherryPickRelation.cherry_pick_task_id
+                ).where(Task.deleted == _deleted_flag)
+                _union_sub = union_all(_whole_sel, _picked_sel).subquery()
+                _per_tid = sa_select(
+                    _union_sub.c.tid.label('tid'),
+                    sa_func.max(_union_sub.c.is_whole).label('is_whole'),
+                    sa_func.max(_union_sub.c.is_picked).label('is_picked'),
+                ).group_by(_union_sub.c.tid).subquery()
+                _stat_row = session.query(
+                    sa_func.count(_per_tid.c.tid),
+                    sa_func.coalesce(sa_func.sum(_per_tid.c.is_whole), 0),
+                    sa_func.coalesce(sa_func.sum(_per_tid.c.is_picked), 0),
+                ).one()
                 container_stats = {
-                    'total': union_count,
-                    'whole': whole_count,
-                    'picked': picked_count,
+                    'total': int(_stat_row[0] or 0),
+                    'whole': int(_stat_row[1] or 0),
+                    'picked': int(_stat_row[2] or 0),
                 }
             except Exception as cp_err:
                 # 表缺失（旧测试夹具未建表）时降级 None；失败语句已把事务置为
@@ -851,7 +906,11 @@ class TaskReadModel(
                     grouped[task_id] = rows
             return grouped
 
-        return _group(device_ids_by_task, device_briefs), _group(api_ids_by_task, api_briefs)
+        # 同时返回关系存在集合（含设备/API 已删的任务），供 device_types 任务级
+        # 回退派生复用（口径同 fetch_task_device_types ②）。
+        return (_group(device_ids_by_task, device_briefs),
+                _group(api_ids_by_task, api_briefs),
+                set(device_ids_by_task), set(api_ids_by_task))
 
     @staticmethod
     def _to_dto(task: Task, session=None) -> Dict[str, Any]:
